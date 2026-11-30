@@ -1,9 +1,13 @@
 //! Outgoing mail: `EmailSender` trait, identity → provider routing, MIME builder,
 //! outbox worker entry point. Provider impls live in submodules.
 
+mod b64;
 pub mod cloudflare;
 pub mod resend;
 pub mod ses;
+pub mod worker;
+
+pub use worker::run_outbox_worker;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -11,7 +15,6 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::config::{Config, Identity, ProviderConfig, resolve_secret};
-use crate::web::AppState;
 
 /// Spec §7.2. `message_id`, `in_reply_to`, `references` carry angle brackets
 /// (`<uuid@domain>`), exactly as they appear in headers.
@@ -211,7 +214,10 @@ pub fn build_mime(email: &OutgoingEmail) -> Vec<u8> {
             a.data.as_slice(),
         );
     }
-    b.write_to_vec().unwrap_or_default()
+    b.write_to_vec().unwrap_or_else(|e| {
+        tracing::error!(error = %e, message_id = %email.message_id, "build_mime failed");
+        Vec::new()
+    })
 }
 
 /// Render the Markdown composer body to (text, html).
@@ -222,11 +228,72 @@ pub fn render_markdown(md: &str) -> (String, String) {
     (md.to_string(), html)
 }
 
-/// Task 2: outbox worker. Stub — implemented by the sender session
-/// (poll `db::outbox::claim_due` every 2s, send, `ImapCommand::AppendSent`).
-pub async fn run_outbox_worker(state: AppState) {
-    let _ = state;
-    tracing::warn!("outbox worker not implemented yet");
+pub(crate) fn http_client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(30))
+        .build()
+        .unwrap_or_default()
+}
+
+/// HTTP status -> error class: 429/5xx (and 408) transient, other non-2xx permanent.
+pub(crate) fn classify_status(status: u16, body: &str) -> SendError {
+    let snippet: String = body.chars().take(500).collect();
+    let msg = format!("http {status}: {snippet}");
+    if status == 429 || status == 408 || status >= 500 {
+        SendError::Transient(msg)
+    } else {
+        SendError::Permanent(msg)
+    }
+}
+
+/// Network-level failure (connect, timeout, body read): always retryable.
+pub(crate) fn classify_failure(e: reqwest::Error) -> SendError {
+    SendError::Transient(format!("network: {e}"))
+}
+
+#[cfg(test)]
+pub(crate) mod testutil {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+
+    pub fn sample() -> OutgoingEmail {
+        OutgoingEmail {
+            from: "me@domain-a.com".into(),
+            from_name: "Me".into(),
+            to: vec!["you@x.com".into()],
+            subject: "Re: Hi".into(),
+            text: "hello".into(),
+            message_id: "<abc@domain-a.com>".into(),
+            in_reply_to: Some("<parent@x.com>".into()),
+            references: vec!["<root@x.com>".into(), "<parent@x.com>".into()],
+            ..Default::default()
+        }
+    }
+
+    /// (path, Authorization header) of each request received.
+    pub type Hits = Arc<Mutex<Vec<(String, Option<String>)>>>;
+
+    /// Local HTTP server answering every POST with `status`/`body`. Returns its origin.
+    pub async fn mock_server(status: u16, body: &'static str) -> (String, Hits) {
+        use axum::http::{HeaderMap, StatusCode, Uri};
+        let hits: Hits = Hits::default();
+        let h = hits.clone();
+        let app = axum::Router::new().fallback(move |uri: Uri, headers: HeaderMap| {
+            let h = h.clone();
+            async move {
+                let auth = headers
+                    .get("authorization")
+                    .and_then(|v| v.to_str().ok())
+                    .map(String::from);
+                h.lock().unwrap().push((uri.path().to_string(), auth));
+                (StatusCode::from_u16(status).unwrap(), body)
+            }
+        });
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+        (format!("http://{addr}"), hits)
+    }
 }
 
 #[cfg(test)]
@@ -284,6 +351,27 @@ mod tests {
         let mut other = email();
         other.from = "nobody@else.com".into();
         assert!(reg.send(&other).await.is_err());
+    }
+
+    #[test]
+    fn mime_alternative_attachments_and_no_bcc() {
+        let mut e = email();
+        e.html = Some("<p>hello</p>".into());
+        e.bcc = vec!["secret@x.com".into()];
+        e.cc = vec!["cc@x.com".into()];
+        e.attachments = vec![Attachment {
+            filename: "a.txt".into(),
+            content_type: "text/plain".into(),
+            data: b"attached".to_vec(),
+        }];
+        let raw = String::from_utf8(build_mime(&e)).unwrap();
+        assert!(raw.contains("multipart/mixed"), "{raw}");
+        assert!(raw.contains("multipart/alternative"), "{raw}");
+        assert!(raw.contains("text/html") && raw.contains("text/plain"));
+        assert!(raw.contains("a.txt"));
+        assert!(raw.contains("Cc: cc@x.com") || raw.contains("cc@x.com"));
+        assert!(!raw.to_lowercase().contains("bcc"), "{raw}");
+        assert!(!raw.contains("secret@x.com"), "{raw}");
     }
 
     #[test]
