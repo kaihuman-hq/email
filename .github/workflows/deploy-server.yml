@@ -1,0 +1,16 @@
+name: deploy-server
+on:
+  push:
+    branches: [main]
+    paths: ["server/**", "web/**", "deploy/**", ".github/workflows/deploy-server.yml"]
+  workflow_dispatch:
+concurrency: deploy-server
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: superfly/flyctl-actions/setup-flyctl@master
+      - run: flyctl deploy --remote-only --config deploy/fly.toml --dockerfile deploy/Dockerfile .
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
