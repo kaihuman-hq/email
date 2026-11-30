@@ -1,0 +1,34 @@
+import htmx from 'htmx.org';
+
+function enhance(form: HTMLFormElement): void {
+  if (form.dataset.enhanced) return;
+  form.dataset.enhanced = '1';
+  const ta = form.querySelector<HTMLTextAreaElement>('textarea[name=body]');
+  const grow = () => {
+    if (!ta) return;
+    ta.style.height = 'auto';
+    ta.style.height = ta.scrollHeight + 'px';
+  };
+  ta?.addEventListener('input', grow);
+  grow();
+  form.addEventListener('keydown', (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+      e.preventDefault();
+      htmx.trigger(form, 'submit');
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      form.remove();
+    }
+  });
+  ta?.focus();
+}
+
+export function composer(el: HTMLElement): void {
+  const run = () => {
+    const f = document.getElementById('compose');
+    if (f instanceof HTMLFormElement) enhance(f);
+  };
+  document.body.addEventListener('htmx:afterSwap', run);
+  run();
+  void el;
+}

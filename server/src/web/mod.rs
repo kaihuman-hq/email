@@ -1,5 +1,8 @@
 //! Axum router, shared `AppState`, embedded static assets.
 
+pub mod auth;
+pub mod compose;
+pub mod error;
 pub mod routes;
 pub mod sse;
 pub mod templates;
@@ -7,7 +10,8 @@ pub mod templates;
 use std::sync::Arc;
 
 use axum::Router;
-use axum::routing::get;
+use axum::middleware;
+use axum::routing::{delete, get, post};
 use tokio::sync::{broadcast, mpsc};
 
 use crate::config::Config;
@@ -32,12 +36,28 @@ pub struct AppState {
 #[allow_missing = true]
 pub struct Assets;
 
-/// Full application router. Other sessions add spec §8 routes in `routes.rs`.
+/// Full application router (spec §8 + `/login`, `/healthz`).
 pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/healthz", get(routes::healthz))
         .route("/", get(routes::index))
+        .route("/login", get(auth::login_page).post(auth::login))
+        .route("/sidebar", get(routes::sidebar))
+        .route("/containers/{name}", get(routes::container))
+        .route("/threads/{id}", get(routes::thread))
+        .route("/threads/{id}/container", post(routes::move_thread))
+        .route("/threads/{id}/kaihuman", post(routes::promote))
+        .route("/search", get(routes::search))
+        .route("/screener/decide", post(routes::screener_decide))
+        .route("/compose", get(compose::compose_form))
+        .route("/send", post(compose::send))
+        .route("/outbox/{id}", delete(compose::cancel))
+        .route("/events", get(routes::events))
         .fallback(routes::static_asset)
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            auth::require_auth,
+        ))
         .layer(tower_http::trace::TraceLayer::new_for_http())
         .with_state(state)
 }
