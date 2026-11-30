@@ -4,7 +4,8 @@ use maud::{DOCTYPE, Markup, html};
 
 use crate::config::Identity;
 use crate::db::Container;
-use crate::db::threads::{MessageRow, SearchHit, ThreadRow};
+use crate::db::rules::SenderRule;
+use crate::db::threads::{MessageRow, ScreenerRow, SearchHit, ThreadRow};
 
 fn head(title: &str) -> Markup {
     html! {
@@ -13,6 +14,34 @@ fn head(title: &str) -> Markup {
         title { (title) }
         link rel="stylesheet" href="/assets/app.css";
     }
+}
+
+/// Percent-encode everything but unreserved URL characters.
+pub fn url_escape(s: &str) -> String {
+    s.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+/// Point a shell (embedded `index.html` or [`shell`]) at a deep-linked thread:
+/// list shows its container, pane loads the thread.
+pub fn deep_link_shell(index_html: &str, c: Container, gm_thrid: i64) -> String {
+    index_html
+        .replacen(
+            "hx-get=\"/containers/needs-answer\"",
+            &format!("hx-get=\"/containers/{}\"", c.as_str()),
+            1,
+        )
+        .replacen(
+            "<main id=\"pane\">",
+            &format!("<main id=\"pane\" hx-get=\"/threads/{gm_thrid}\" hx-trigger=\"load\">"),
+            1,
+        )
 }
 
 /// Fallback shell, used when `web/dist/index.html` is not embedded.
@@ -24,7 +53,7 @@ pub fn shell() -> Markup {
             body {
                 aside #sidebar hx-get="/sidebar" hx-trigger="load, mail-changed from:body" {}
                 section #list hx-get="/containers/needs-answer" hx-trigger="load" {}
-                main #pane { p.empty { "Select a thread" } }
+                main #pane {}
                 div #toast-root {}
                 div #palette-root {}
                 script type="module" src="/assets/app.js" {}
@@ -73,6 +102,7 @@ pub fn sidebar(counts: &[(Container, i64)], active: Option<Container>) -> Markup
                 }
             }
             a.compose-link hx-get="/compose" hx-target="#pane" { "Compose" }
+            a.rules-link hx-get="/rules" hx-target="#pane" { "Sender rules" }
         }
     }
 }
@@ -98,27 +128,91 @@ pub fn fmt_time(ts: i64) -> String {
     )
 }
 
-fn thread_row(t: &ThreadRow, excerpt: Option<&str>, screener: bool) -> Markup {
+fn row_link(t: &ThreadRow, excerpt: Option<&str>) -> Markup {
     html! {
-        li {
-            a.thread-row.unread[t.unread_count > 0] data-thrid=(t.gm_thrid)
-                hx-get={"/threads/" (t.gm_thrid)} hx-target="#pane" {
-                span.subject { (t.subject) }
-                span.snippet { (excerpt.unwrap_or(&t.snippet)) }
-                time { (fmt_time(t.last_message_at)) }
+        a.thread-row.unread[t.unread_count > 0] data-thrid=(t.gm_thrid)
+            hx-get={"/threads/" (t.gm_thrid)} hx-target="#pane" {
+            span.subject { (t.subject) }
+            span.snippet { (excerpt.unwrap_or(&t.snippet)) }
+            time { (fmt_time(t.last_message_at)) }
+        }
+    }
+}
+
+fn thread_row(t: &ThreadRow, excerpt: Option<&str>) -> Markup {
+    html! { li { (row_link(t, excerpt)) } }
+}
+
+const ALLOW_TARGETS: [Container; 3] = [
+    Container::NeedsAnswer,
+    Container::Feed,
+    Container::PaperTrail,
+];
+
+fn target_select(suggest_feed: bool) -> Markup {
+    let pick = if suggest_feed {
+        Container::Feed
+    } else {
+        Container::NeedsAnswer
+    };
+    html! {
+        select name="target" aria-label="Allow into" {
+            @for c in ALLOW_TARGETS {
+                option value=(c.as_str()) selected[c == pick] { (label(c)) }
             }
-            @if screener {
-                form.decide hx-post="/screener/decide" hx-swap="none" {
-                    input type="hidden" name="gm_thrid" value=(t.gm_thrid);
-                    select name="target" {
-                        @for c in [Container::NeedsAnswer, Container::Feed, Container::PaperTrail] {
-                            option value=(c.as_str()) { (label(c)) }
-                        }
-                    }
-                    button name="action" value="allow" { "Allow" }
-                    button name="action" value="block" { "Block" }
+        }
+    }
+}
+
+fn scope_select() -> Markup {
+    html! {
+        select name="scope" aria-label="Rule scope" {
+            option value="sender" { "this sender" }
+            option value="domain" { "whole domain" }
+        }
+    }
+}
+
+fn screener_row(r: &ScreenerRow) -> Markup {
+    let t = &r.thread;
+    html! {
+        li.screener-row {
+            input.pick type="checkbox" name="gm_thrid" value=(t.gm_thrid) form="screener-bulk"
+                aria-label="Select for bulk decision";
+            div.sender {
+                strong { (if r.from_name.is_empty() { &r.from_addr } else { &r.from_name }) }
+                " <" (r.from_addr) ">"
+                @if t.suggest_feed {
+                    " " span.hint title="Has a List-Unsubscribe header" { "Looks like a newsletter: suggest Feed" }
                 }
             }
+            (row_link(t, None))
+            form.decide hx-post="/screener/decide" hx-swap="none" {
+                input type="hidden" name="gm_thrid" value=(t.gm_thrid);
+                (target_select(t.suggest_feed))
+                (scope_select())
+                button name="action" value="allow" { "Allow" }
+                button name="action" value="block" { "Block" }
+            }
+        }
+    }
+}
+
+/// Screener: per-sender decisions plus a bulk form over checked rows.
+pub fn screener_list(rows: &[ScreenerRow]) -> Markup {
+    html! {
+        h2 { (label(Container::Screener)) }
+        @if rows.is_empty() { p.empty { "Nothing here." } } @else {
+            form #screener-bulk.decide hx-post="/screener/decide" hx-swap="none" {
+                "Selected: "
+                (target_select(false))
+                (scope_select())
+                button name="action" value="allow" { "Allow" }
+                button name="action" value="block" { "Block" }
+            }
+        }
+        ul #threads data-container="screener" {
+            @for r in rows { (screener_row(r)) }
         }
     }
 }
@@ -128,7 +222,35 @@ pub fn thread_list(c: Container, threads: &[ThreadRow]) -> Markup {
         h2 { (label(c)) }
         @if threads.is_empty() { p.empty { "Nothing here." } }
         ul #threads data-container=(c.as_str()) {
-            @for t in threads { (thread_row(t, None, c == Container::Screener)) }
+            @for t in threads { (thread_row(t, None)) }
+        }
+    }
+}
+
+/// Sender rules management (list + delete).
+pub fn rules_view(rules: &[SenderRule]) -> Markup {
+    html! {
+        section #rules {
+            h2 { "Sender rules" }
+            @if rules.is_empty() { p.empty { "No rules yet. Decide senders in the Screener." } } @else {
+                table.rules {
+                    thead { tr { th { "Pattern" } th { "Action" } th { "Container" } th { "Added" } th {} } }
+                    tbody {
+                        @for r in rules {
+                            tr {
+                                td { code { (r.pattern) } }
+                                td { (r.action.as_str()) }
+                                td { (label(r.target_container)) }
+                                td { (fmt_time(r.created_at)) }
+                                td {
+                                    button hx-delete={"/rules/" (url_escape(&r.pattern))}
+                                        hx-target="#pane" hx-confirm={"Delete rule " (r.pattern) "?"} { "Delete" }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -139,7 +261,7 @@ pub fn search_results(q: &str, hits: &[SearchHit], gmail_note: bool) -> Markup {
         @if gmail_note { p.empty { "Gmail-side search is not available yet." } }
         @if hits.is_empty() && !gmail_note { p.empty { "No local results." } }
         ul #threads {
-            @for h in hits { (thread_row(&h.thread, Some(&h.excerpt), false)) }
+            @for h in hits { (thread_row(&h.thread, Some(&h.excerpt))) }
         }
         @if !q.is_empty() && !gmail_note {
             button.gmail-search hx-get="/search" hx-vals=(serde_json::json!({"q": q, "gmail": "1"}).to_string())
@@ -174,7 +296,12 @@ fn message_doc(m: &MessageRow) -> String {
     )
 }
 
-pub fn thread_view(t: &ThreadRow, messages: &[MessageRow], reply_from: &str) -> Markup {
+pub fn thread_view(
+    t: &ThreadRow,
+    messages: &[MessageRow],
+    reply_from: &str,
+    kaihuman_url: &str,
+) -> Markup {
     html! {
         article data-thrid=(t.gm_thrid) data-container=(t.container) data-from=(reply_from) {
             header {
@@ -188,7 +315,7 @@ pub fn thread_view(t: &ThreadRow, messages: &[MessageRow], reply_from: &str) -> 
                     button data-action="promote" hx-post={"/threads/" (t.gm_thrid) "/kaihuman"}
                         hx-target="#kaihuman-badge" { "To kaihuman" }
                     span #kaihuman-badge {
-                        @if let Some(r) = &t.kaihuman_ref { (kaihuman_badge(r)) }
+                        @if let Some(r) = &t.kaihuman_ref { (kaihuman_badge(r, kaihuman_url)) }
                     }
                 }
             }
@@ -209,8 +336,24 @@ pub fn thread_view(t: &ThreadRow, messages: &[MessageRow], reply_from: &str) -> 
     }
 }
 
-pub fn kaihuman_badge(reference: &str) -> Markup {
-    html! { span.badge { "kaihuman: " (reference) } }
+/// Badge for a promoted thread. Links to `url_template` (`{id}` replaced) when
+/// set, else to the reference itself when it is already a URL.
+pub fn kaihuman_badge(reference: &str, url_template: &str) -> Markup {
+    let href = if !url_template.is_empty() {
+        Some(url_template.replace("{id}", &url_escape(reference)))
+    } else if reference.starts_with("https://") || reference.starts_with("http://") {
+        Some(reference.to_string())
+    } else {
+        None
+    };
+    html! {
+        span.badge {
+            "kaihuman: "
+            @if let Some(h) = href {
+                a href=(h) target="_blank" rel="noopener noreferrer" { (reference) }
+            } @else { (reference) }
+        }
+    }
 }
 
 pub struct ComposeInit<'a> {
@@ -258,6 +401,18 @@ mod tests {
     fn time_format() {
         assert_eq!(fmt_time(0), "1970-01-01 00:00");
         assert_eq!(fmt_time(1_700_000_000), "2023-11-14 22:13");
+    }
+
+    #[test]
+    fn deep_link_rewrites_shell() {
+        let s = shell().into_string();
+        let d = deep_link_shell(&s, Container::Waiting, 42);
+        assert!(d.contains(r#"hx-get="/containers/waiting""#), "{d}");
+        assert!(
+            d.contains(r#"<main id="pane" hx-get="/threads/42" hx-trigger="load">"#),
+            "{d}"
+        );
+        assert_eq!(url_escape("@a.b+c"), "%40a.b%2Bc");
     }
 
     #[test]

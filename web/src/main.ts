@@ -18,7 +18,9 @@ document.body.addEventListener('htmx:responseError', (e) => {
 });
 
 // Remember the last list URL so live events can re-fetch it.
-export const state = { listUrl: '/containers/needs-answer' };
+export const state = {
+  listUrl: document.getElementById('list')?.getAttribute('hx-get') ?? '/containers/needs-answer',
+};
 document.body.addEventListener('htmx:beforeRequest', (e) => {
   const d = (e as CustomEvent).detail as { elt: Element; pathInfo?: { requestPath: string }; target?: Element };
   if (d.target?.id === 'list' && d.pathInfo) state.listUrl = d.pathInfo.requestPath;

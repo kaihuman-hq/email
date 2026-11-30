@@ -387,10 +387,10 @@ When a new message arrives in `[Gmail]/All Mail`:
 - [ ] Build minimal Axum + HTMX UI for container views, thread reading, FTS5 search, and Markdown compose/reply.
 
 ### Phase 2: HEY Workflow & `kaihuman`
-- [ ] Implement `sender_rules` table, Screener UI, and auto-clearing `waiting` on incoming replies.
-- [ ] Add SolidJS islands for keyboard navigation, `Cmd+K` palette, and Undo Send toast.
-- [ ] Implement `kaihuman.rs` webhook client and one-keystroke promotion (`p`).
-- [ ] Add SSE live updates (`GET /events`) so new mail appears without page reload.
+- [x] Implement `sender_rules` table, Screener UI, and auto-clearing `waiting` on incoming replies.
+- [x] Add SolidJS islands for keyboard navigation, `Cmd+K` palette, and Undo Send toast.
+- [x] Implement `kaihuman.rs` webhook client and one-keystroke promotion (`p`).
+- [x] Add SSE live updates (`GET /events`) so new mail appears without page reload.
 
 ### Phase 3: AI & Calendar
 - [ ] Add `triage/ai.rs` for optional auto-triage suggestions, context-aware reply drafting, and structured extraction for `kaihuman`.

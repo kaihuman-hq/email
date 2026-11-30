@@ -131,6 +131,16 @@ pub fn list_rules(conn: &Connection) -> DbResult<Vec<SenderRule>> {
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
+/// Whether normalized `pattern` (`a@b.com` or `@b.com`) covers `addr`.
+pub fn pattern_matches(pattern: &str, addr: &str) -> bool {
+    let addr = addr.trim().to_ascii_lowercase();
+    if pattern.starts_with('@') {
+        domain_pattern(&addr).as_deref() == Some(pattern)
+    } else {
+        addr == pattern
+    }
+}
+
 /// Rule for a sender: exact address first, then `@domain`.
 pub fn match_sender(conn: &Connection, from_addr: &str) -> DbResult<Option<SenderRule>> {
     let exact = from_addr.trim().to_ascii_lowercase();
@@ -185,6 +195,10 @@ mod tests {
                     .target_container,
                 Container::PaperTrail
             );
+            assert!(pattern_matches("@substack.com", "A@Substack.com"));
+            assert!(pattern_matches("a@substack.com", " a@substack.com"));
+            assert!(!pattern_matches("@substack.com", "a@sub.substack.com"));
+            assert!(!pattern_matches("a@substack.com", "b@substack.com"));
             assert!(delete_rule(c, "@SUBSTACK.com")?);
             assert!(!delete_rule(c, "@substack.com")?);
             Ok(())

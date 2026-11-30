@@ -646,20 +646,22 @@ pub fn ingest(
     let label_container = f.labels.iter().find_map(|l| Container::from_gmail_label(l));
     let in_inbox = f.labels.iter().any(|l| l == INBOX);
 
+    let mut suggest_feed = false;
     let container = if known {
         current.or(label_container).unwrap_or(Container::Done)
     } else if backfill && current.is_none() && (label_container.is_some() || !in_inbox) {
         label_container.unwrap_or(Container::Done)
     } else {
         let own = cfg.is_own_address(&parsed.from_addr);
-        decide(
+        let d = decide(
             conn,
             &parsed.from_addr,
             current.or(label_container),
             own,
             parsed.list_unsubscribe,
-        )?
-        .container
+        )?;
+        suggest_feed = d.suggest_feed;
+        d.container
     };
 
     let nm = NewMessage {
@@ -683,6 +685,9 @@ pub fn ingest(
         received_at: f.internal_date.or(parsed.date).unwrap_or_else(now_unix),
     };
     let inserted = threads::upsert_message(conn, &nm, container)?;
+    if suggest_feed {
+        threads::set_suggest_feed(conn, gm_thrid, true)?;
+    }
     let container_changed = current.is_some_and(|c| c != container);
     if container_changed {
         threads::set_container(conn, gm_thrid, container)?;
@@ -845,6 +850,30 @@ mod tests {
             ack: None,
         };
         assert!(!is_abandoned(&no_ack));
+    }
+
+    #[test]
+    fn ingest_persists_feed_hint() {
+        let db = Db::open_in_memory().unwrap();
+        let cfg = cfg();
+        db.with_conn(|c| {
+            let mut f = fetched(1, 11, 500, "news@letter.com", &["\\Inbox"]);
+            let raw = String::from_utf8(f.raw.take().unwrap()).unwrap();
+            f.raw = Some(format!("List-Unsubscribe: <mailto:u@letter.com>\r\n{raw}").into_bytes());
+            let r = ingest(c, &cfg, &f, false)?;
+            assert_eq!(r.container, Container::Screener);
+            assert!(threads::get_thread(c, 500)?.unwrap().suggest_feed);
+            // Plain unknown sender: no hint.
+            ingest(
+                c,
+                &cfg,
+                &fetched(2, 12, 501, "who@x.com", &["\\Inbox"]),
+                false,
+            )?;
+            assert!(!threads::get_thread(c, 501)?.unwrap().suggest_feed);
+            Ok(())
+        })
+        .unwrap();
     }
 
     #[test]
