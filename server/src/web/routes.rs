@@ -50,9 +50,24 @@ fn vary_hx(mut r: Response) -> Response {
     r
 }
 
-/// `GET /`: the app shell.
-pub async fn index() -> Response {
-    html_response(shell_html())
+/// `GET /`: the app shell, opening on the Screener when it has items.
+pub async fn index(State(s): State<AppState>) -> Response {
+    let screener: i64 =
+        s.db.call(|c| {
+            Ok(c.query_row(
+                "SELECT COUNT(*) FROM threads WHERE container = 'screener'",
+                [],
+                |r| r.get(0),
+            )?)
+        })
+        .await
+        .unwrap_or(0);
+    let html = shell_html();
+    html_response(if screener > 0 {
+        templates::list_shell(&html, Container::Screener)
+    } else {
+        html
+    })
 }
 
 /// Embedded asset, else the index (client-side fallback).
@@ -65,7 +80,7 @@ pub async fn static_asset(uri: Uri) -> Response {
         )
             .into_response(),
         None if path.contains('.') => StatusCode::NOT_FOUND.into_response(),
-        None => index().await,
+        None => html_response(shell_html()),
     }
 }
 
@@ -74,8 +89,61 @@ fn parse_container(s: &str) -> AppResult<Container> {
 }
 
 pub async fn sidebar(State(s): State<AppState>) -> AppResult<Markup> {
-    let counts = s.db.call(|c| threads::container_counts(c)).await?;
+    let counts =
+        s.db.call(|c| {
+            let mut out = Vec::new();
+            for (container, total) in threads::container_counts(c)? {
+                let unread: i64 = c.query_row(
+                    "SELECT COUNT(*) FROM threads WHERE container = ?1 AND unread_count > 0",
+                    [container.as_str()],
+                    |r| r.get(0),
+                )?;
+                out.push(templates::SidebarCount {
+                    container,
+                    unread,
+                    total,
+                });
+            }
+            Ok(out)
+        })
+        .await?;
     Ok(templates::sidebar(&counts, None))
+}
+
+/// List-row extras: the latest sender who is not one of my identities (else
+/// the latest sender), message count and whether any message has attachments.
+fn row_meta(
+    c: &rusqlite::Connection,
+    me: &[String],
+    gm_thrid: i64,
+) -> crate::db::DbResult<templates::RowMeta> {
+    let mut stmt = c.prepare_cached(
+        "SELECT from_name, from_addr, has_attachments FROM messages
+         WHERE gm_thrid = ?1 ORDER BY received_at DESC, id DESC",
+    )?;
+    let rows = stmt
+        .query_map([gm_thrid], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, bool>(2)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let pick = rows
+        .iter()
+        .find(|(_, a, _)| !me.iter().any(|m| m.eq_ignore_ascii_case(a)))
+        .or(rows.first());
+    Ok(templates::RowMeta {
+        from_name: pick.map(|p| p.0.clone()).unwrap_or_default(),
+        from_addr: pick.map(|p| p.1.clone()).unwrap_or_default(),
+        messages: rows.len() as i64,
+        attachments: rows.iter().any(|r| r.2),
+    })
+}
+
+fn my_addrs(s: &AppState) -> Vec<String> {
+    s.cfg.identities.iter().map(|i| i.email.clone()).collect()
 }
 
 pub async fn container(State(s): State<AppState>, Path(name): Path<String>) -> AppResult<Markup> {
@@ -84,9 +152,18 @@ pub async fn container(State(s): State<AppState>, Path(name): Path<String>) -> A
         let rows = s.db.call(|c0| threads::list_screener(c0, PAGE)).await?;
         return Ok(templates::screener_list(&rows));
     }
+    let me = my_addrs(&s);
     let rows =
-        s.db.call(move |c0| threads::list_container(c0, c, PAGE, 0))
-            .await?;
+        s.db.call(move |c0| {
+            threads::list_container(c0, c, PAGE, 0)?
+                .into_iter()
+                .map(|t| {
+                    let m = row_meta(c0, &me, t.gm_thrid)?;
+                    Ok((t, m))
+                })
+                .collect::<crate::db::DbResult<Vec<_>>>()
+        })
+        .await?;
     Ok(templates::thread_list(c, &rows))
 }
 
@@ -151,8 +228,22 @@ pub async fn search(State(s): State<AppState>, Query(p): Query<SearchQuery>) -> 
     if !p.gmail.is_empty() {
         return Ok(templates::search_results(&p.q, &[], true));
     }
+    if p.q.trim().is_empty() {
+        return Ok(templates::search_prompt());
+    }
     let q = p.q.clone();
-    let hits = s.db.call(move |c| threads::search(c, &q, PAGE)).await?;
+    let me = my_addrs(&s);
+    let hits =
+        s.db.call(move |c| {
+            threads::search(c, &q, PAGE)?
+                .into_iter()
+                .map(|h| {
+                    let m = row_meta(c, &me, h.thread.gm_thrid)?;
+                    Ok((h, m))
+                })
+                .collect::<crate::db::DbResult<Vec<_>>>()
+        })
+        .await?;
     Ok(templates::search_results(&p.q, &hits, false))
 }
 
