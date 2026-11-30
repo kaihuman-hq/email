@@ -11,7 +11,7 @@ export function initImages(): void {
       null;
     if (!frame) return;
     const doc = frame.getAttribute('srcdoc') ?? '';
-    const next = doc.replace(/<img\b[^>]*>/gi, (tag) => tag.replace(/\bdata-src=/gi, 'src='));
+    const next = doc.replace(/<img\b[^>]*>/gi, (tag) => tag.replace(/\ssrc=("[^"]*"|'[^']*'|[^\s>]+)/gi, '').replace(/\bdata-src=/gi, 'src='));
     frame.removeAttribute('srcdoc');
     frame.setAttribute('srcdoc', next);
     btn.remove();

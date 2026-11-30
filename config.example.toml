@@ -1,5 +1,6 @@
 # Copy to config.toml (or put the whole file into env EMAIL_CONFIG_TOML).
 # Path override: EMAIL_CONFIG=/path/to/config.toml
+# Env overrides (win over this file): EMAIL_BIND -> server.bind, EMAIL_DB_PATH -> server.db_path
 # Secrets are never stored here: each `*_env` names the env var holding the value.
 
 [server]

@@ -10,6 +10,8 @@ use serde::Deserialize;
 
 pub const ENV_CONFIG_PATH: &str = "EMAIL_CONFIG";
 pub const ENV_CONFIG_TOML: &str = "EMAIL_CONFIG_TOML";
+pub const ENV_DB_PATH: &str = "EMAIL_DB_PATH";
+pub const ENV_BIND: &str = "EMAIL_BIND";
 pub const DEFAULT_CONFIG_PATH: &str = "./config.toml";
 
 #[derive(Debug, thiserror::Error)]
@@ -172,16 +174,32 @@ pub struct KaihumanConfig {
 }
 
 impl Config {
-    /// Load from `EMAIL_CONFIG_TOML` or the `EMAIL_CONFIG` path (default `./config.toml`).
+    /// Load from `EMAIL_CONFIG_TOML` or the `EMAIL_CONFIG` path (default `./config.toml`),
+    /// then apply `EMAIL_BIND` / `EMAIL_DB_PATH` overrides.
     pub fn load() -> Result<Self, ConfigError> {
-        if let Some(text) = std::env::var(ENV_CONFIG_TOML)
-            .ok()
-            .filter(|s| !s.trim().is_empty())
-        {
-            return Self::from_toml_str(&text);
+        Self::load_with(|k| std::env::var(k).ok())
+    }
+
+    /// [`Config::load`] with an injectable env lookup.
+    pub fn load_with(lookup: impl Fn(&str) -> Option<String>) -> Result<Self, ConfigError> {
+        let mut cfg = if let Some(text) = lookup(ENV_CONFIG_TOML).filter(|s| !s.trim().is_empty()) {
+            Self::from_toml_str(&text)?
+        } else {
+            let path = lookup(ENV_CONFIG_PATH).unwrap_or_else(|| DEFAULT_CONFIG_PATH.into());
+            Self::from_path(Path::new(&path))?
+        };
+        cfg.apply_env_overrides(&lookup);
+        Ok(cfg)
+    }
+
+    /// `EMAIL_BIND` -> `server.bind`, `EMAIL_DB_PATH` -> `server.db_path` (non-blank only).
+    pub fn apply_env_overrides(&mut self, lookup: &impl Fn(&str) -> Option<String>) {
+        if let Some(v) = lookup(ENV_BIND).filter(|s| !s.trim().is_empty()) {
+            self.server.bind = v.trim().to_string();
         }
-        let path = std::env::var(ENV_CONFIG_PATH).unwrap_or_else(|_| DEFAULT_CONFIG_PATH.into());
-        Self::from_path(Path::new(&path))
+        if let Some(v) = lookup(ENV_DB_PATH).filter(|s| !s.trim().is_empty()) {
+            self.server.db_path = PathBuf::from(v.trim());
+        }
     }
 
     pub fn from_path(path: &Path) -> Result<Self, ConfigError> {
@@ -307,6 +325,33 @@ mod tests {
             Config::from_toml_str(t),
             Err(ConfigError::Invalid(_))
         ));
+    }
+
+    #[test]
+    fn env_overrides_bind_and_db_path() {
+        let toml = "[gmail]\nusername = \"me@gmail.com\"\n";
+        let lookup = |k: &str| match k {
+            ENV_CONFIG_TOML => Some(toml.to_string()),
+            ENV_BIND => Some("0.0.0.0:8080".to_string()),
+            ENV_DB_PATH => Some("/data/mail.db".to_string()),
+            _ => None,
+        };
+        let cfg = Config::load_with(lookup).unwrap();
+        assert_eq!(cfg.server.bind, "0.0.0.0:8080");
+        assert_eq!(cfg.server.db_path, PathBuf::from("/data/mail.db"));
+    }
+
+    #[test]
+    fn env_overrides_absent_or_blank_keep_file_values() {
+        let toml = "[gmail]\nusername = \"me@gmail.com\"\n[server]\nbind = \"1.2.3.4:1\"\n";
+        let lookup = |k: &str| match k {
+            ENV_CONFIG_TOML => Some(toml.to_string()),
+            ENV_BIND => Some("  ".to_string()),
+            _ => None,
+        };
+        let cfg = Config::load_with(lookup).unwrap();
+        assert_eq!(cfg.server.bind, "1.2.3.4:1");
+        assert_eq!(cfg.server.db_path, PathBuf::from("./data/mail.db"));
     }
 
     #[test]

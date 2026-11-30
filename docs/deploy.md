@@ -15,7 +15,7 @@ fly secrets set -a email-server \
   EMAIL_CONFIG_TOML="$(cat config.toml)" \
   RESEND_API_KEY=... # plus CF / SES keys named in config.toml *_env
 ```
-Set `[server] bind = "0.0.0.0:8080"` and `db_path = "/data/mail.db"` in the TOML. Deploy: `fly deploy -c deploy/fly.toml --dockerfile deploy/Dockerfile .` (repo root). Health: `GET /healthz`.
+The image sets `EMAIL_BIND=0.0.0.0:8080` and `EMAIL_DB_PATH=/data/mail.db`; these env vars override `server.bind` and `server.db_path` from the TOML (blank values are ignored). Deploy: `fly deploy -c deploy/fly.toml --dockerfile deploy/Dockerfile .` (repo root). Health: `GET /healthz`.
 
 ## App (Cloudflare Pages `email-app`)
 Create project `email-app` (direct upload). Set variable `BACKEND_URL=https://email-server.fly.dev` so `web/functions/[[path]].ts` proxies to Fly. The app is then same-origin; log in with `APP_TOKEN`.
