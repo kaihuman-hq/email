@@ -9,7 +9,20 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: npx --yes wrangler@3 pages deploy landing/public --project-name=email-landing --branch=main
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+          key: cascivo-web-${{ runner.os }}-v1
+      - name: Install cascivo-web
+        run: command -v cascivo-web || cargo install --git https://github.com/cascivo/cascivo cascivo-web --locked
+      - name: Build
+        run: cascivo-web build landing --out landing/dist
+      - name: Deploy
+        run: npx --yes wrangler@3 pages deploy landing/dist --project-name email-landing --branch=main
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

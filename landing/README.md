@@ -1,8 +1,10 @@
 # landing
 
-Static landing page, deployed to Cloudflare Pages (`email-landing`). Output dir: `landing/public`.
+Static landing page built with [cascivo-web](https://github.com/cascivo/cascivo) and deployed to Cloudflare Pages (`email-landing`).
 
-## Why plain HTML
-The plan calls for `cascivo-web`, but `cargo install --git https://github.com/cascivo/cascivo cascivo-web` was blocked in this session (permission denied by the environment), so it was never installed. This is the fallback: plain static HTML plus a small hand-written stylesheet using cascivo-style tokens (light/dark via `prefers-color-scheme`). To migrate later, port `public/index.html` into a cascivo-web project and swap in `@cascivo/themes`.
-
-Build: none. Preview with `python3 -m http.server -d landing/public`.
+- Content: `pages/` (Markdown with `cv` fences), layout: `layouts/`, static files: `public/`, config: `site.toml` (theme `light`, `dark_theme = "dark"`).
+- Install: `cargo install --git https://github.com/cascivo/cascivo cascivo-web --locked`
+- Build: `cascivo-web build landing --out landing/dist` (from repo root)
+- Output dir: `landing/dist`
+- Preview: `cascivo-web dev landing`
+- Deploy: `wrangler pages deploy landing/dist --project-name email-landing` (CI does this on push to `main`).
