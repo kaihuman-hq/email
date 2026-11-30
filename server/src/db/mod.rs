@@ -1,0 +1,177 @@
+//! SQLite access: connection setup (WAL), migration runner, async wrapper.
+//!
+//! All query helpers in submodules are synchronous functions taking a
+//! `&Connection` / `&mut Connection`; async callers go through [`Db::call`],
+//! which runs them on the blocking pool.
+
+pub mod outbox;
+pub mod rules;
+pub mod threads;
+
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+
+use rusqlite::{Connection, OptionalExtension, params};
+
+pub use threads::Container;
+
+/// Ordered list of embedded migrations: (version, sql).
+const MIGRATIONS: &[(i64, &str)] = &[(1, include_str!("../../migrations/001_init.sql"))];
+
+#[derive(Debug, thiserror::Error)]
+pub enum DbError {
+    #[error(transparent)]
+    Sqlite(#[from] rusqlite::Error),
+    #[error("json: {0}")]
+    Json(#[from] serde_json::Error),
+    #[error("io: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("blocking task failed: {0}")]
+    Join(#[from] tokio::task::JoinError),
+    #[error("db mutex poisoned")]
+    Poisoned,
+}
+
+pub type DbResult<T> = Result<T, DbError>;
+
+/// Shared handle to the single SQLite connection.
+#[derive(Clone)]
+pub struct Db {
+    conn: Arc<Mutex<Connection>>,
+}
+
+impl std::fmt::Debug for Db {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Db")
+    }
+}
+
+impl Db {
+    /// Open (creating parent dirs), apply PRAGMAs and run migrations.
+    pub fn open(path: &Path) -> DbResult<Self> {
+        if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+            std::fs::create_dir_all(dir)?;
+        }
+        Self::init(Connection::open(path)?)
+    }
+
+    /// Fresh in-memory database with the full schema (tests).
+    pub fn open_in_memory() -> DbResult<Self> {
+        Self::init(Connection::open_in_memory()?)
+    }
+
+    fn init(mut conn: Connection) -> DbResult<Self> {
+        configure(&conn)?;
+        migrate(&mut conn)?;
+        Ok(Self {
+            conn: Arc::new(Mutex::new(conn)),
+        })
+    }
+
+    /// Run `f` with the connection on tokio's blocking pool.
+    pub async fn call<F, R>(&self, f: F) -> DbResult<R>
+    where
+        F: FnOnce(&mut Connection) -> DbResult<R> + Send + 'static,
+        R: Send + 'static,
+    {
+        let conn = Arc::clone(&self.conn);
+        tokio::task::spawn_blocking(move || {
+            let mut guard = conn.lock().map_err(|_| DbError::Poisoned)?;
+            f(&mut guard)
+        })
+        .await?
+    }
+
+    /// Run `f` synchronously on the current thread (tests, non-async contexts).
+    pub fn with_conn<F, R>(&self, f: F) -> DbResult<R>
+    where
+        F: FnOnce(&mut Connection) -> DbResult<R>,
+    {
+        let mut guard = self.conn.lock().map_err(|_| DbError::Poisoned)?;
+        f(&mut guard)
+    }
+}
+
+fn configure(conn: &Connection) -> rusqlite::Result<()> {
+    // journal_mode returns a row; in-memory DBs report "memory", which is fine.
+    let _mode: String = conn.query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0))?;
+    conn.execute_batch(
+        "PRAGMA foreign_keys = ON; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000;",
+    )
+}
+
+/// Apply all pending migrations, each in its own transaction.
+pub fn migrate(conn: &mut Connection) -> DbResult<()> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS schema_migrations (
+            version INTEGER PRIMARY KEY,
+            applied_at INTEGER NOT NULL
+        )",
+    )?;
+    let current: i64 = conn
+        .query_row("SELECT MAX(version) FROM schema_migrations", [], |r| {
+            r.get::<_, Option<i64>>(0)
+        })
+        .optional()?
+        .flatten()
+        .unwrap_or(0);
+    for (version, sql) in MIGRATIONS.iter().filter(|(v, _)| *v > current) {
+        let tx = conn.transaction()?;
+        tx.execute_batch(sql)?;
+        tx.execute(
+            "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, ?2)",
+            params![version, now_unix()],
+        )?;
+        tx.commit()?;
+        tracing::info!(version, "applied migration");
+    }
+    Ok(())
+}
+
+/// Current Unix time in seconds.
+pub fn now_unix() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn migrations_idempotent() {
+        let db = Db::open_in_memory().unwrap();
+        db.with_conn(|c| {
+            migrate(c)?;
+            let n: i64 = c.query_row("SELECT COUNT(*) FROM schema_migrations", [], |r| r.get(0))?;
+            assert_eq!(n, MIGRATIONS.len() as i64);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn opens_file_db_in_wal() {
+        let dir = std::env::temp_dir().join(format!("email-db-test-{}", uuid::Uuid::new_v4()));
+        let path = dir.join("nested/mail.db");
+        let db = Db::open(&path).unwrap();
+        let mode: String = db
+            .with_conn(|c| Ok(c.query_row("PRAGMA journal_mode", [], |r| r.get(0))?))
+            .unwrap();
+        assert_eq!(mode, "wal");
+        drop(db);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn async_call() {
+        let db = Db::open_in_memory().unwrap();
+        let n = db
+            .call(|c| Ok(c.query_row("SELECT 41 + 1", [], |r| r.get::<_, i64>(0))?))
+            .await
+            .unwrap();
+        assert_eq!(n, 42);
+    }
+}

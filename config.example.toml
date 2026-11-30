@@ -1,0 +1,61 @@
+# Copy to config.toml (or put the whole file into env EMAIL_CONFIG_TOML).
+# Path override: EMAIL_CONFIG=/path/to/config.toml
+# Secrets are never stored here: each `*_env` names the env var holding the value.
+
+[server]
+bind = "127.0.0.1:8080"          # Fly: "0.0.0.0:8080"
+base_url = "https://mail.internal.local"
+db_path = "./data/mail.db"       # Fly: "/data/mail.db"
+auth_token_env = "APP_TOKEN"     # login token for the single user
+
+[gmail]
+imap_host = "imap.gmail.com"
+imap_port = 993
+username = "user@gmail.com"
+app_password_env = "GMAIL_APP_PASSWORD"
+sync_months_back = 12
+
+[providers.cf]
+type = "cloudflare"
+account_id = "your-cf-account-id"
+api_token_env = "CF_EMAIL_TOKEN"
+
+[providers.resend]
+type = "resend"
+api_key_env = "RESEND_API_KEY"
+
+[providers.ses]
+type = "ses_smtp"
+host = "email-smtp.eu-central-1.amazonaws.com"
+port = 587
+username_env = "SES_SMTP_USER"
+password_env = "SES_SMTP_PASS"
+
+[[identities]]
+email = "you@domain-a.com"
+name = "Your Name"
+provider = "cf"
+default = true
+
+[[identities]]
+email = "you@domain-b.com"
+name = "Your Name"
+provider = "resend"
+
+[[identities]]
+email = "you@domain-c.com"
+name = "Your Name"
+provider = "ses"
+
+[ai]
+enabled = false
+provider = "openai_compatible"
+base_url = "https://api.anthropic.com/v1"
+api_key_env = "AI_API_KEY"
+triage_model = "fast-model-id"
+draft_model = "quality-model-id"
+
+[kaihuman]
+enabled = false
+webhook_url = "http://127.0.0.1:9000/api/ingest/email"
+api_token_env = "KAIHUMAN_API_TOKEN"

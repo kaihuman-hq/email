@@ -1,0 +1,323 @@
+//! `config.toml` loading and `*_env` secret resolution.
+//!
+//! Source order: env `EMAIL_CONFIG_TOML` (full TOML text, used on Fly), else the
+//! file at env `EMAIL_CONFIG` (default `./config.toml`).
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use serde::Deserialize;
+
+pub const ENV_CONFIG_PATH: &str = "EMAIL_CONFIG";
+pub const ENV_CONFIG_TOML: &str = "EMAIL_CONFIG_TOML";
+pub const DEFAULT_CONFIG_PATH: &str = "./config.toml";
+
+#[derive(Debug, thiserror::Error)]
+pub enum ConfigError {
+    #[error("reading config file {path}: {source}")]
+    Read {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+    #[error("parsing config: {0}")]
+    Parse(#[from] toml::de::Error),
+    #[error("invalid config: {0}")]
+    Invalid(String),
+    #[error("secret env var `{0}` is not set or empty")]
+    MissingSecret(String),
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Config {
+    #[serde(default)]
+    pub server: ServerConfig,
+    pub gmail: GmailConfig,
+    #[serde(default)]
+    pub providers: BTreeMap<String, ProviderConfig>,
+    #[serde(default)]
+    pub identities: Vec<Identity>,
+    #[serde(default)]
+    pub ai: AiConfig,
+    #[serde(default)]
+    pub kaihuman: KaihumanConfig,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ServerConfig {
+    #[serde(default = "default_bind")]
+    pub bind: String,
+    #[serde(default = "default_base_url")]
+    pub base_url: String,
+    #[serde(default = "default_db_path")]
+    pub db_path: PathBuf,
+    #[serde(default = "default_auth_token_env")]
+    pub auth_token_env: String,
+}
+
+impl Default for ServerConfig {
+    fn default() -> Self {
+        Self {
+            bind: default_bind(),
+            base_url: default_base_url(),
+            db_path: default_db_path(),
+            auth_token_env: default_auth_token_env(),
+        }
+    }
+}
+
+fn default_bind() -> String {
+    "127.0.0.1:8080".into()
+}
+fn default_base_url() -> String {
+    "http://127.0.0.1:8080".into()
+}
+fn default_db_path() -> PathBuf {
+    PathBuf::from("./data/mail.db")
+}
+fn default_auth_token_env() -> String {
+    "APP_TOKEN".into()
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GmailConfig {
+    #[serde(default = "default_imap_host")]
+    pub imap_host: String,
+    #[serde(default = "default_imap_port")]
+    pub imap_port: u16,
+    pub username: String,
+    #[serde(default = "default_gmail_pw_env")]
+    pub app_password_env: String,
+    #[serde(default = "default_months_back")]
+    pub sync_months_back: u32,
+}
+
+fn default_imap_host() -> String {
+    "imap.gmail.com".into()
+}
+fn default_imap_port() -> u16 {
+    993
+}
+fn default_gmail_pw_env() -> String {
+    "GMAIL_APP_PASSWORD".into()
+}
+fn default_months_back() -> u32 {
+    12
+}
+
+/// A sending provider, keyed by its name in `[providers.<name>]`.
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ProviderConfig {
+    Cloudflare {
+        account_id: String,
+        api_token_env: String,
+    },
+    Resend {
+        api_key_env: String,
+    },
+    SesSmtp {
+        host: String,
+        #[serde(default = "default_smtp_port")]
+        port: u16,
+        username_env: String,
+        password_env: String,
+    },
+}
+
+fn default_smtp_port() -> u16 {
+    587
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Identity {
+    pub email: String,
+    #[serde(default)]
+    pub name: String,
+    /// Key into `providers`.
+    pub provider: String,
+    #[serde(default)]
+    pub default: bool,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AiConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub provider: String,
+    #[serde(default)]
+    pub base_url: String,
+    #[serde(default)]
+    pub api_key_env: String,
+    #[serde(default)]
+    pub triage_model: String,
+    #[serde(default)]
+    pub draft_model: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct KaihumanConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub webhook_url: String,
+    #[serde(default)]
+    pub api_token_env: String,
+}
+
+impl Config {
+    /// Load from `EMAIL_CONFIG_TOML` or the `EMAIL_CONFIG` path (default `./config.toml`).
+    pub fn load() -> Result<Self, ConfigError> {
+        if let Some(text) = std::env::var(ENV_CONFIG_TOML)
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+        {
+            return Self::from_toml_str(&text);
+        }
+        let path = std::env::var(ENV_CONFIG_PATH).unwrap_or_else(|_| DEFAULT_CONFIG_PATH.into());
+        Self::from_path(Path::new(&path))
+    }
+
+    pub fn from_path(path: &Path) -> Result<Self, ConfigError> {
+        let text = std::fs::read_to_string(path).map_err(|source| ConfigError::Read {
+            path: path.to_path_buf(),
+            source,
+        })?;
+        Self::from_toml_str(&text)
+    }
+
+    pub fn from_toml_str(text: &str) -> Result<Self, ConfigError> {
+        let cfg: Config = toml::from_str(text)?;
+        cfg.validate()?;
+        Ok(cfg)
+    }
+
+    fn validate(&self) -> Result<(), ConfigError> {
+        for id in &self.identities {
+            if !self.providers.contains_key(&id.provider) {
+                return Err(ConfigError::Invalid(format!(
+                    "identity {} references unknown provider `{}`",
+                    id.email, id.provider
+                )));
+            }
+            if !id.email.contains('@') {
+                return Err(ConfigError::Invalid(format!(
+                    "identity email `{}` is not an address",
+                    id.email
+                )));
+            }
+        }
+        if self.identities.iter().filter(|i| i.default).count() > 1 {
+            return Err(ConfigError::Invalid(
+                "more than one identity has default = true".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// The `default = true` identity, else the first one.
+    pub fn default_identity(&self) -> Option<&Identity> {
+        self.identities
+            .iter()
+            .find(|i| i.default)
+            .or_else(|| self.identities.first())
+    }
+
+    /// Case-insensitive identity lookup by address.
+    pub fn identity(&self, email: &str) -> Option<&Identity> {
+        self.identities
+            .iter()
+            .find(|i| i.email.eq_ignore_ascii_case(email.trim()))
+    }
+
+    /// True when `addr` is one of the user's own addresses (identities or Gmail login).
+    pub fn is_own_address(&self, addr: &str) -> bool {
+        self.identity(addr).is_some() || self.gmail.username.eq_ignore_ascii_case(addr.trim())
+    }
+
+    pub fn gmail_app_password(&self) -> Result<String, ConfigError> {
+        resolve_secret(&self.gmail.app_password_env)
+    }
+
+    pub fn auth_token(&self) -> Result<String, ConfigError> {
+        resolve_secret(&self.server.auth_token_env)
+    }
+}
+
+/// Read the secret stored in env var `env_name`.
+pub fn resolve_secret(env_name: &str) -> Result<String, ConfigError> {
+    resolve_secret_with(env_name, |k| std::env::var(k).ok())
+}
+
+/// Like [`resolve_secret`] with an injectable lookup (tests, alternate stores).
+pub fn resolve_secret_with(
+    env_name: &str,
+    lookup: impl Fn(&str) -> Option<String>,
+) -> Result<String, ConfigError> {
+    if env_name.is_empty() {
+        return Err(ConfigError::MissingSecret("<empty env name>".into()));
+    }
+    match lookup(env_name) {
+        Some(v) if !v.trim().is_empty() => Ok(v),
+        _ => Err(ConfigError::MissingSecret(env_name.into())),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const EXAMPLE: &str = include_str!("../../config.example.toml");
+
+    #[test]
+    fn parses_example() {
+        let cfg = Config::from_toml_str(EXAMPLE).unwrap();
+        assert_eq!(cfg.gmail.imap_port, 993);
+        assert_eq!(cfg.providers.len(), 3);
+        assert!(matches!(
+            cfg.providers["ses"],
+            ProviderConfig::SesSmtp { port: 587, .. }
+        ));
+        assert_eq!(cfg.default_identity().unwrap().provider, "cf");
+        assert!(cfg.is_own_address("YOU@domain-b.com"));
+        assert!(!cfg.is_own_address("stranger@x.com"));
+        assert_eq!(cfg.server.db_path, PathBuf::from("./data/mail.db"));
+        assert_eq!(cfg.server.auth_token_env, "APP_TOKEN");
+    }
+
+    #[test]
+    fn defaults_minimal() {
+        let cfg = Config::from_toml_str("[gmail]\nusername = \"me@gmail.com\"\n").unwrap();
+        assert_eq!(cfg.server.bind, "127.0.0.1:8080");
+        assert_eq!(cfg.gmail.app_password_env, "GMAIL_APP_PASSWORD");
+        assert!(!cfg.ai.enabled);
+        assert!(cfg.default_identity().is_none());
+    }
+
+    #[test]
+    fn rejects_unknown_provider() {
+        let t = "[gmail]\nusername='a@b.c'\n[[identities]]\nemail='x@y.z'\nprovider='nope'\n";
+        assert!(matches!(
+            Config::from_toml_str(t),
+            Err(ConfigError::Invalid(_))
+        ));
+    }
+
+    #[test]
+    fn secret_resolution() {
+        let lookup = |k: &str| match k {
+            "SET" => Some("s3cret".to_string()),
+            "BLANK" => Some("  ".to_string()),
+            _ => None,
+        };
+        assert_eq!(resolve_secret_with("SET", lookup).unwrap(), "s3cret");
+        assert!(resolve_secret_with("BLANK", lookup).is_err());
+        assert!(resolve_secret_with("MISSING", lookup).is_err());
+    }
+}

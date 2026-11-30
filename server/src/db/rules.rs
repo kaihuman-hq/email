@@ -1,0 +1,194 @@
+//! `sender_rules`: screener decisions. Patterns are lowercase exact addresses
+//! (`boss@co.com`) or domains (`@substack.com`).
+
+use std::fmt;
+use std::str::FromStr;
+
+use rusqlite::{Connection, OptionalExtension, Row, params};
+use serde::{Deserialize, Serialize};
+
+use super::{Container, DbResult, now_unix};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RuleAction {
+    Allow,
+    Block,
+}
+
+impl RuleAction {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            RuleAction::Allow => "allow",
+            RuleAction::Block => "block",
+        }
+    }
+}
+
+impl fmt::Display for RuleAction {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl FromStr for RuleAction {
+    type Err = String;
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "allow" => Ok(RuleAction::Allow),
+            "block" => Ok(RuleAction::Block),
+            _ => Err(format!("unknown rule action `{s}`")),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SenderRule {
+    pub pattern: String,
+    pub action: RuleAction,
+    pub target_container: Container,
+    pub created_at: i64,
+}
+
+impl SenderRule {
+    fn from_row(r: &Row<'_>) -> rusqlite::Result<Self> {
+        let action: String = r.get("action")?;
+        let target: String = r.get("target_container")?;
+        Ok(Self {
+            pattern: r.get("pattern")?,
+            action: action.parse().unwrap_or(RuleAction::Allow),
+            target_container: target.parse().unwrap_or(Container::Screener),
+            created_at: r.get("created_at")?,
+        })
+    }
+}
+
+/// Normalize a user-entered pattern: trim + lowercase; `domain.com` → `@domain.com`.
+pub fn normalize_pattern(p: &str) -> String {
+    let p = p.trim().to_ascii_lowercase();
+    if p.contains('@') { p } else { format!("@{p}") }
+}
+
+/// Domain pattern (`@domain`) for an address, if it has one.
+pub fn domain_pattern(addr: &str) -> Option<String> {
+    let addr = addr.trim().to_ascii_lowercase();
+    let (_, domain) = addr.rsplit_once('@')?;
+    (!domain.is_empty()).then(|| format!("@{domain}"))
+}
+
+/// Insert or replace a rule. `block` rules always target `done`.
+pub fn upsert_rule(
+    conn: &Connection,
+    pattern: &str,
+    action: RuleAction,
+    target: Container,
+) -> DbResult<SenderRule> {
+    let rule = SenderRule {
+        pattern: normalize_pattern(pattern),
+        action,
+        target_container: if action == RuleAction::Block {
+            Container::Done
+        } else {
+            target
+        },
+        created_at: now_unix(),
+    };
+    conn.execute(
+        "INSERT INTO sender_rules (pattern, action, target_container, created_at)
+         VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT(pattern) DO UPDATE SET action = excluded.action,
+            target_container = excluded.target_container, created_at = excluded.created_at",
+        params![
+            rule.pattern,
+            rule.action.as_str(),
+            rule.target_container.as_str(),
+            rule.created_at
+        ],
+    )?;
+    Ok(rule)
+}
+
+pub fn delete_rule(conn: &Connection, pattern: &str) -> DbResult<bool> {
+    Ok(conn.execute(
+        "DELETE FROM sender_rules WHERE pattern = ?1",
+        [normalize_pattern(pattern)],
+    )? > 0)
+}
+
+pub fn get_rule(conn: &Connection, pattern: &str) -> DbResult<Option<SenderRule>> {
+    Ok(conn
+        .query_row(
+            "SELECT * FROM sender_rules WHERE pattern = ?1",
+            [normalize_pattern(pattern)],
+            SenderRule::from_row,
+        )
+        .optional()?)
+}
+
+pub fn list_rules(conn: &Connection) -> DbResult<Vec<SenderRule>> {
+    let mut stmt = conn.prepare_cached("SELECT * FROM sender_rules ORDER BY pattern")?;
+    let rows = stmt.query_map([], SenderRule::from_row)?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// Rule for a sender: exact address first, then `@domain`.
+pub fn match_sender(conn: &Connection, from_addr: &str) -> DbResult<Option<SenderRule>> {
+    let exact = from_addr.trim().to_ascii_lowercase();
+    if exact.contains('@')
+        && let Some(r) = get_rule(conn, &exact)?
+    {
+        return Ok(Some(r));
+    }
+    match domain_pattern(&exact) {
+        Some(d) => get_rule(conn, &d),
+        None => Ok(None),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::Db;
+
+    #[test]
+    fn crud_and_matching() {
+        let db = Db::open_in_memory().unwrap();
+        db.with_conn(|c| {
+            upsert_rule(c, "Substack.com", RuleAction::Allow, Container::Feed)?;
+            upsert_rule(
+                c,
+                "boss@substack.com",
+                RuleAction::Allow,
+                Container::NeedsAnswer,
+            )?;
+            let blocked = upsert_rule(c, "@spam.biz", RuleAction::Block, Container::Feed)?;
+            assert_eq!(blocked.target_container, Container::Done);
+
+            let r = match_sender(c, "Boss@Substack.com")?.unwrap();
+            assert_eq!(r.target_container, Container::NeedsAnswer);
+            let r = match_sender(c, "news@substack.com")?.unwrap();
+            assert_eq!(r.pattern, "@substack.com");
+            assert_eq!(r.target_container, Container::Feed);
+            assert_eq!(
+                match_sender(c, "x@spam.biz")?.unwrap().action,
+                RuleAction::Block
+            );
+            assert!(match_sender(c, "who@else.org")?.is_none());
+            assert!(match_sender(c, "garbage")?.is_none());
+
+            // Replace.
+            upsert_rule(c, "@substack.com", RuleAction::Allow, Container::PaperTrail)?;
+            assert_eq!(list_rules(c)?.len(), 3);
+            assert_eq!(
+                match_sender(c, "news@substack.com")?
+                    .unwrap()
+                    .target_container,
+                Container::PaperTrail
+            );
+            assert!(delete_rule(c, "@SUBSTACK.com")?);
+            assert!(!delete_rule(c, "@substack.com")?);
+            Ok(())
+        })
+        .unwrap();
+    }
+}
