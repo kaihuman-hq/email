@@ -5,21 +5,54 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
     <title>mail</title>
+    <script>
+      (function () {
+        var t = null;
+        try { t = localStorage.getItem('theme'); } catch (e) {}
+        if (t !== 'light' && t !== 'dark') t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+        document.documentElement.setAttribute('data-theme', t);
+      })();
+    </script>
     <script type="module" src="/src/main.ts"></script>
   </head>
   <body hx-boost="false">
+    <a class="skip" href="#list">Skip to conversations</a>
     <div id="app">
       <header id="bar">
-        <span class="brand">mail</span>
-        <input id="q" name="q" type="search" placeholder="search  ( / )" autocomplete="off"
-          hx-get="/search" hx-trigger="input changed delay:150ms" hx-target="#list" />
-        <kbd>Ctrl/Cmd+K</kbd>
+        <span class="brand"><span class="brand-mark" aria-hidden="true">m</span><span class="label">mail</span></span>
+        <label class="search">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
+          <input id="q" name="q" type="search" placeholder="Search mail" aria-label="Search mail" autocomplete="off"
+            hx-get="/search" hx-trigger="input changed delay:150ms" hx-target="#list" />
+          <kbd aria-hidden="true">/</kbd>
+        </label>
+        <button type="button" class="btn btn-ghost palette-btn" data-palette title="Command palette">
+          <span class="label">Commands</span> <kbd>Ctrl/⌘ K</kbd>
+        </button>
       </header>
       <aside id="sidebar" hx-get="/sidebar" hx-trigger="load, mail-changed from:body"></aside>
-      <section id="list" hx-get="/containers/needs-answer" hx-trigger="load"></section>
-      <main id="pane"></main>
+      <section id="list" aria-label="Conversations" hx-get="/containers/needs-answer" hx-trigger="load"></section>
+      <main id="pane">
+        <div class="pane-empty">
+          <div class="empty">
+            <span class="empty-icon"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13h4l2 3h4l2-3h4"/><path d="M5 5h14l1 8v5H4v-5z"/></svg></span>
+            <p class="empty-title">No conversation open</p>
+            <p class="muted">Pick one from the list, or drive it from the keyboard.</p>
+          </div>
+          <dl class="keys">
+            <div><dt><kbd>j</kbd><kbd>k</kbd></dt><dd>Next / previous</dd></div>
+            <div><dt><kbd>o</kbd></dt><dd>Open</dd></div>
+            <div><dt><kbd>r</kbd></dt><dd>Reply</dd></div>
+            <div><dt><kbd>e</kbd></dt><dd>Done</dd></div>
+            <div><dt><kbd>w</kbd></dt><dd>Waiting</dd></div>
+            <div><dt><kbd>c</kbd></dt><dd>Compose</dd></div>
+            <div><dt><kbd>/</kbd></dt><dd>Search</dd></div>
+            <div><dt><kbd>Ctrl/⌘ K</kbd></dt><dd>Commands</dd></div>
+          </dl>
+        </div>
+      </main>
     </div>
-    <div id="toast-root" data-island-host></div>
+    <div id="toast-root" data-island-host aria-live="polite"></div>
     <div id="palette-root" data-island="palette"></div>
     <div hidden data-island="keys"></div>
     <div hidden data-island="composer"></div>

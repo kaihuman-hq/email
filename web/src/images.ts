@@ -17,3 +17,17 @@ export function initImages(): void {
     btn.remove();
   });
 }
+
+// Sandboxed message frames cannot be measured (no same-origin), so estimate a height from the
+// text length and block count the server put on them; the frame still scrolls if it is short.
+export function sizeFrames(root: ParentNode): void {
+  root.querySelectorAll<HTMLIFrameElement>('iframe[data-chars]').forEach((f) => {
+    if (!f.clientWidth) return; // hidden (narrow list view): measure when shown
+    const w = Math.max(240, f.clientWidth - 40);
+    const chars = Number(f.dataset.chars) || 0;
+    const blocks = Number(f.dataset.blocks) || 0;
+    const lines = blocks + Math.ceil((chars * 8) / w);
+    const rich = f.dataset.rich === '1' ? 640 : 0;
+    f.style.height = `${Math.min(4000, Math.max(140, rich, 40 + lines * 25))}px`;
+  });
+}
