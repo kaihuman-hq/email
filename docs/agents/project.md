@@ -3,9 +3,9 @@
 Notes for AI agents that are specific to this repository. `CLAUDE.md` imports this file; edit it
 freely, template updates never touch it.
 
-- What this project is:
-- Commands beyond the CI steps in `AGENTS.md`:
-- Conventions and decisions:
+- What this project is: single-binary personal web email client (Gmail IMAP store + Cloudflare/Resend/SES sending). Spec: `docs/spec.md`; Phase 1 decisions: `docs/phase1-plan.md`.
+- Commands beyond the CI steps in `AGENTS.md`: `pnpm install && pnpm build` in `web/` (embedded via rust-embed); `cascivo-web build landing --out landing/dist`; run server with `EMAIL_CONFIG=config.toml cargo run -p email-server`.
+- Conventions and decisions: crate `server/` (binary `email`); backend on Fly.io (`deploy/`), `web/` + `landing/` on Cloudflare Pages; outbox never re-sends after provider success (`sent_unarchived` = APPEND pending).
 
 ## Blocked
 

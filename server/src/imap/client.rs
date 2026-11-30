@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use anyhow::{Context, anyhow, bail};
+use anyhow::{Context, anyhow};
 use futures::TryStreamExt;
 use imap_proto::{AttributeValue, Response, Status};
 use tokio::net::TcpStream;
@@ -211,6 +211,12 @@ pub fn uid_set(uids: &[u32]) -> String {
     out.join(",")
 }
 
+/// A command the server answered with a tagged NO/BAD (or that was refused
+/// locally before sending): the session is still usable.
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub struct Rejected(pub String);
+
 /// IMAP quoted string (escapes `\` and `"`).
 pub fn quote(s: &str) -> String {
     format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
@@ -245,10 +251,12 @@ async fn run_collect(session: &mut ImapSession, cmd: &str) -> anyhow::Result<Vec
     let id = session.run_command(cmd).await?;
     let mut out = Vec::new();
     loop {
-        let resp = session
-            .read_response()
-            .await?
-            .ok_or_else(|| anyhow!("connection closed during `{cmd}`"))?;
+        let resp = session.read_response().await?.ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::UnexpectedEof,
+                format!("connection closed during `{cmd}`"),
+            )
+        })?;
         match resp.parsed() {
             Response::Done {
                 tag,
@@ -256,11 +264,12 @@ async fn run_collect(session: &mut ImapSession, cmd: &str) -> anyhow::Result<Vec
                 outcome,
             } if *tag == id => {
                 if *status != Status::Ok {
-                    bail!(
+                    return Err(Rejected(format!(
                         "`{cmd}` failed: {:?} {}",
                         status,
                         outcome.information.as_deref().unwrap_or("")
-                    );
+                    ))
+                    .into());
                 }
                 return Ok(out);
             }
@@ -295,6 +304,41 @@ pub async fn store_labels(
     Ok(())
 }
 
+/// `UID STORE <uids> +FLAGS (add)` then `-FLAGS (remove)` (system flags, e.g. `\Seen`).
+pub async fn store_flags(
+    session: &mut ImapSession,
+    uids: &[u32],
+    add: &[String],
+    remove: &[String],
+) -> anyhow::Result<()> {
+    if uids.is_empty() {
+        return Ok(());
+    }
+    let set = uid_set(uids);
+    for (op, flags) in [("+", add), ("-", remove)] {
+        if flags.is_empty() {
+            continue;
+        }
+        if flags
+            .iter()
+            .any(|f| !f.starts_with('\\') || !f[1..].chars().all(|c| c.is_ascii_alphanumeric()))
+        {
+            return Err(Rejected(format!("invalid flag list {flags:?}")).into());
+        }
+        let q = format!("{op}FLAGS.SILENT ({})", flags.join(" "));
+        let stream = session.uid_store(&set, &q).await?;
+        let _: Vec<_> = stream.try_collect().await?;
+    }
+    Ok(())
+}
+
+/// `UID SEARCH <query>` in the selected mailbox, sorted.
+pub async fn uid_search(session: &mut ImapSession, query: &str) -> anyhow::Result<Vec<u32>> {
+    let mut uids: Vec<u32> = session.uid_search(query).await?.into_iter().collect();
+    uids.sort_unstable();
+    Ok(uids)
+}
+
 /// `APPEND "[Gmail]/Sent Mail" (\Seen) {raw}`.
 pub async fn append_sent(session: &mut ImapSession, raw: &[u8]) -> anyhow::Result<()> {
     session
@@ -306,7 +350,7 @@ pub async fn append_sent(session: &mut ImapSession, raw: &[u8]) -> anyhow::Resul
 /// `UID SEARCH X-GM-RAW "<query>"` (Gmail search syntax) in the selected mailbox.
 pub async fn search_raw(session: &mut ImapSession, query: &str) -> anyhow::Result<Vec<u32>> {
     if !query.is_ascii() || query.contains(['\r', '\n']) {
-        bail!("X-GM-RAW query must be single-line ASCII");
+        return Err(Rejected("X-GM-RAW query must be single-line ASCII".into()).into());
     }
     let mut uids: Vec<u32> = session
         .uid_search(format!("X-GM-RAW {}", quote(query)))

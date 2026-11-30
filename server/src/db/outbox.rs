@@ -1,7 +1,8 @@
 //! Outbox queue (Undo Send + retries). Status lifecycle (docs/phase1-plan.md):
 //!
-//! `queued` → (claim) `sending` → `sent`                       provider ok + APPEND ok
-//!                               → `sent_unarchived`            provider ok, APPEND failed (retry APPEND only)
+//! `queued` → (claim) `sending` → `sent_unarchived`            provider ok (recorded before APPEND)
+//!                                 → `sent`                     APPEND ok
+//!                                 (stays on APPEND failure; retry APPEND only)
 //!                               → `queued` (backoff) / `failed` provider error, `failed` after [`MAX_ATTEMPTS`]
 //! Undo = delete while `queued` and `send_at > now`.
 
@@ -163,7 +164,7 @@ pub fn mark_sent(conn: &Connection, id: &str) -> DbResult<bool> {
     set_status(conn, id, OutboxStatus::Sent, None)
 }
 
-/// Provider accepted the mail but APPEND to Sent Mail failed. Never re-send.
+/// Provider accepted the mail; APPEND to Sent Mail pending or failed. Never re-send.
 pub fn mark_sent_unarchived(conn: &Connection, id: &str, err: &str) -> DbResult<bool> {
     set_status(conn, id, OutboxStatus::SentUnarchived, Some(err))
 }
@@ -217,8 +218,9 @@ pub fn list_sent_unarchived(conn: &Connection) -> DbResult<Vec<OutboxRow>> {
 }
 
 /// Startup recovery: rows stuck in `sending` after a crash go back to `queued`.
-/// (A crash between provider-accept and status update can cause one duplicate
-/// send; losing mail silently is considered worse.)
+/// Provider success is recorded (`sent_unarchived`) before the APPEND, so only a
+/// crash in the short window between provider-accept and that write can cause
+/// one duplicate send; losing mail silently is considered worse.
 pub fn recover_stale_sending(conn: &Connection) -> DbResult<usize> {
     Ok(conn.execute(
         "UPDATE outbox SET status = 'queued' WHERE status = 'sending'",

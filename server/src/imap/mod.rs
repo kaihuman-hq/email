@@ -23,10 +23,19 @@ pub enum ImapCommand {
         add: Vec<String>,
         remove: Vec<String>,
     },
-    /// `APPEND "[Gmail]/Sent Mail" (\Seen)` of `raw`. `ack` (if set) receives the outcome.
+    /// `UID STORE <uids> +FLAGS (add)` / `-FLAGS (remove)` on All Mail (e.g. `\Seen`).
+    SetFlags {
+        uids: Vec<u32>,
+        add: Vec<String>,
+        remove: Vec<String>,
+    },
+    /// `APPEND "[Gmail]/Sent Mail" (\Seen)` of `raw`, skipped when a sent copy with
+    /// `message_id` already exists (idempotent). `ack` (if set) receives the outcome;
+    /// a command whose ack receiver is gone (caller timed out) is dropped unrun.
     AppendSent {
         raw: Vec<u8>,
         outbox_id: String,
+        message_id: String,
         ack: Option<oneshot::Sender<Result<(), String>>>,
     },
     /// Deep archive search: `UID SEARCH X-GM-RAW "<query>"` on All Mail; messages not yet

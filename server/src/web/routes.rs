@@ -75,17 +75,30 @@ pub async fn container(State(s): State<AppState>, Path(name): Path<String>) -> A
 }
 
 pub async fn thread(State(s): State<AppState>, Path(id): Path<i64>) -> AppResult<Markup> {
-    let (t, msgs) =
+    let (t, msgs, read_uids) =
         s.db.call(move |c| {
             let t = threads::get_thread(c, id)?;
-            if t.is_some() {
-                threads::mark_thread_read(c, id)?;
-            }
+            let read_uids = if t.is_some() {
+                threads::mark_thread_read(c, id)?
+            } else {
+                Vec::new()
+            };
             let t = threads::get_thread(c, id)?;
-            Ok((t, threads::thread_messages(c, id)?))
+            Ok((t, threads::thread_messages(c, id)?, read_uids))
         })
         .await?;
     let t = t.ok_or_else(|| AppError::not_found("thread not found"))?;
+    if !read_uids.is_empty() {
+        queue_imap(
+            &s,
+            ImapCommand::SetFlags {
+                uids: read_uids,
+                add: vec!["\\Seen".into()],
+                remove: Vec::new(),
+            },
+            id,
+        );
+    }
     let from = super::compose::reply_identity(&s, &msgs);
     Ok(templates::thread_view(&t, &msgs, &from))
 }
@@ -107,6 +120,24 @@ pub async fn search(State(s): State<AppState>, Query(p): Query<SearchQuery>) -> 
     Ok(templates::search_results(&p.q, &hits, false))
 }
 
+/// Queue a Gmail mutation without waiting: SQLite is the source of truth, so a
+/// full or closed IMAP channel only logs (the change is not synced to Gmail).
+fn queue_imap(s: &AppState, cmd: ImapCommand, gm_thrid: i64) {
+    use tokio::sync::mpsc::error::TrySendError;
+    match s.imap_tx.try_send(cmd) {
+        Ok(()) => {}
+        Err(TrySendError::Full(_)) => {
+            tracing::warn!(
+                gm_thrid,
+                "imap command queue full; change not synced to Gmail"
+            )
+        }
+        Err(TrySendError::Closed(_)) => {
+            tracing::warn!(gm_thrid, "imap worker gone; change not synced to Gmail")
+        }
+    }
+}
+
 /// Move a thread, update SQLite, queue the Gmail label change and notify the UI.
 pub async fn apply_container(
     s: &AppState,
@@ -121,15 +152,14 @@ pub async fn apply_container(
         .await?;
     let prev = prev.ok_or_else(|| AppError::not_found("thread not found"))?;
     if prev != target {
+        let (add, remove) = crate::imap::sync::thread_move_delta(Some(prev), target);
         let cmd = ImapCommand::SetContainer {
             gm_thrid,
             uids,
-            add: target.gmail_label().into_iter().collect(),
-            remove: prev.gmail_label().into_iter().collect(),
+            add,
+            remove,
         };
-        if s.imap_tx.send(cmd).await.is_err() {
-            tracing::warn!(gm_thrid, "imap worker gone; label change not synced");
-        }
+        queue_imap(s, cmd, gm_thrid);
     }
     let _ = s.ui_tx.send(UiEvent::ThreadUpdated { gm_thrid });
     Ok(prev)

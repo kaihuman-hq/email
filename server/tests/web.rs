@@ -220,7 +220,39 @@ async fn move_and_screener_decide() {
         } => {
             assert_eq!((gm_thrid, uids), (100, vec![7]));
             assert_eq!(add, vec!["c/waiting"]);
-            assert_eq!(remove, vec!["c/screener"]);
+            for l in ["c/screener", "c/needs-answer", "c/feed", "c/paper-trail"] {
+                assert!(remove.contains(&l.to_string()), "{remove:?}");
+            }
+            assert!(!remove.contains(&"c/waiting".to_string()));
+            assert!(!remove.contains(&"\\Inbox".to_string()));
+        }
+        other => panic!("{other:?}"),
+    }
+    // To done: drop \Inbox and every c/* label.
+    call(
+        &c.app,
+        form("POST", "/threads/100/container", "container=done"),
+        true,
+    )
+    .await;
+    match c.imap_rx.try_recv().unwrap() {
+        ImapCommand::SetContainer { add, remove, .. } => {
+            assert!(add.is_empty(), "{add:?}");
+            assert!(remove.contains(&"\\Inbox".to_string()) && remove.len() == 6);
+        }
+        other => panic!("{other:?}"),
+    }
+    // Leaving done: back into \Inbox.
+    call(
+        &c.app,
+        form("POST", "/threads/100/container", "container=waiting"),
+        true,
+    )
+    .await;
+    match c.imap_rx.try_recv().unwrap() {
+        ImapCommand::SetContainer { add, remove, .. } => {
+            assert_eq!(add, vec!["c/waiting", "\\Inbox"]);
+            assert_eq!(remove.len(), 4);
         }
         other => panic!("{other:?}"),
     }
@@ -390,4 +422,59 @@ async fn events_stream_emits() {
         text.contains("event: new_mail") && text.contains("\"gm_thrid\":5"),
         "{text}"
     );
+}
+
+#[tokio::test]
+async fn opening_thread_syncs_seen_flag() {
+    let mut c = ctx("");
+    assert_eq!(
+        call(&c.app, get("/threads/100"), true).await.0,
+        StatusCode::OK
+    );
+    match c.imap_rx.try_recv().unwrap() {
+        ImapCommand::SetFlags { uids, add, remove } => {
+            assert_eq!(uids, vec![7]);
+            assert_eq!(add, vec!["\\Seen"]);
+            assert!(remove.is_empty());
+        }
+        other => panic!("{other:?}"),
+    }
+    // Already read: nothing more to sync.
+    call(&c.app, get("/threads/100"), true).await;
+    assert!(c.imap_rx.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn full_imap_channel_does_not_block_move() {
+    let c = ctx("");
+    while c
+        .state
+        .imap_tx
+        .try_send(ImapCommand::SetFlags {
+            uids: vec![1],
+            add: vec![],
+            remove: vec![],
+        })
+        .is_ok()
+    {}
+    let res = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        call(
+            &c.app,
+            form("POST", "/threads/100/container", "container=feed"),
+            true,
+        ),
+    )
+    .await
+    .expect("move must not wait on a full IMAP channel");
+    assert_eq!(res.0, StatusCode::OK);
+    let cont = c
+        .state
+        .db
+        .with_conn(|conn| email_server::db::threads::get_thread(conn, 100))
+        .unwrap()
+        .unwrap()
+        .container;
+    assert_eq!(cont, "feed");
+    drop(c.imap_rx);
 }

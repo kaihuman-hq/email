@@ -3,7 +3,9 @@
 //! Flow per connection: SELECT (CONDSTORE) All Mail → backfill (first run or
 //! UIDVALIDITY reset) or delta by `last_uid` + `CHANGEDSINCE` flag refresh → loop
 //! { run queued commands → IDLE until server data, timeout or a command }.
-//! Errors drop the connection and reconnect with exponential backoff.
+//! Commands are also serviced between FETCH chunks, so a long backfill does not
+//! starve APPENDs and label moves. A tagged NO/BAD fails only that command;
+//! I/O / connection errors drop the connection and reconnect with exponential backoff.
 
 use std::collections::VecDeque;
 use std::time::Duration;
@@ -94,7 +96,7 @@ fn queue_offline(cmd: ImapCommand, pending: &mut VecDeque<ImapCommand>) {
         ImapCommand::SearchRaw { ack, .. } => {
             let _ = ack.send(Err("imap offline".into()));
         }
-        cmd @ ImapCommand::SetContainer { .. } => {
+        cmd @ (ImapCommand::SetContainer { .. } | ImapCommand::SetFlags { .. }) => {
             if pending.len() >= MAX_PENDING {
                 pending.pop_front();
             }
@@ -127,22 +129,14 @@ async fn session_loop(
         state,
         condstore,
         uid_validity,
+        rx,
+        pending,
     };
     sync.initial(&mut s, mailbox_modseq).await?;
 
     loop {
         // 1. Run queued commands (before refresh, so Gmail reflects local moves).
-        while let Ok(cmd) = rx.try_recv() {
-            pending.push_back(cmd);
-        }
-        while let Some(cmd) = pending.pop_front() {
-            if let Err((e, retry)) = sync.execute(&mut s, cmd).await {
-                if let Some(cmd) = retry {
-                    pending.push_front(cmd);
-                }
-                return Err(e);
-            }
-        }
+        sync.run_commands(&mut s).await?;
 
         // 2. IDLE until the server reports something, the timeout hits, or a command arrives.
         let mut idle = s.idle();
@@ -152,7 +146,7 @@ async fn session_loop(
             tokio::pin!(fut);
             tokio::select! {
                 r = &mut fut => (r, None),
-                c = rx.recv() => {
+                c = sync.rx.recv() => {
                     drop(stop);
                     (fut.await, Some(c))
                 }
@@ -161,7 +155,7 @@ async fn session_loop(
         // Keep a received command even if IDLE teardown fails (replayed after reconnect).
         let closed = match cmd {
             Some(Some(cmd)) => {
-                pending.push_back(cmd);
+                sync.pending.push_back(cmd);
                 false
             }
             Some(None) => true,
@@ -178,20 +172,43 @@ async fn session_loop(
             async_imap::extensions::idle::IdleResponse::ManualInterrupt
         ) {
             // Run queued commands first, then pull server changes.
-            while let Ok(cmd) = rx.try_recv() {
-                pending.push_back(cmd);
-            }
-            while let Some(cmd) = pending.pop_front() {
-                if let Err((e, retry)) = sync.execute(&mut s, cmd).await {
-                    if let Some(cmd) = retry {
-                        pending.push_front(cmd);
-                    }
-                    return Err(e);
-                }
-            }
+            sync.run_commands(&mut s).await?;
             sync.refresh(&mut s, None).await?;
         }
     }
+}
+
+/// True for errors that mean the session is unusable (I/O, lost connection,
+/// unparseable stream). Tagged NO/BAD and local validation failures are not.
+pub fn is_connection_error(e: &anyhow::Error) -> bool {
+    use async_imap::error::Error as E;
+    e.chain().any(|c| {
+        if let Some(ie) = c.downcast_ref::<E>() {
+            matches!(ie, E::Io(_) | E::ConnectionLost | E::Parse(_))
+        } else {
+            c.is::<std::io::Error>()
+        }
+    })
+}
+
+/// `UID SEARCH` key matching an already-archived sent copy of `message_id`
+/// (searched in All Mail, restricted to Gmail's `\Sent` label). `None` when the
+/// id cannot be searched safely (empty, non-ASCII, CR/LF).
+pub fn sent_copy_query(message_id: &str) -> Option<String> {
+    let id = message_id.trim();
+    if id.is_empty() || !id.is_ascii() || id.contains(['\r', '\n']) {
+        return None;
+    }
+    Some(format!(
+        "HEADER Message-ID {} X-GM-LABELS \\Sent",
+        client::quote(id)
+    ))
+}
+
+/// An APPEND whose caller stopped waiting (ack timed out): running it later
+/// would race the outbox's own APPEND retry and archive a duplicate copy.
+pub fn is_abandoned(cmd: &ImapCommand) -> bool {
+    matches!(cmd, ImapCommand::AppendSent { ack: Some(ack), .. } if ack.is_closed())
 }
 
 type CmdError = (anyhow::Error, Option<ImapCommand>);
@@ -200,9 +217,28 @@ struct Syncer<'a> {
     state: &'a AppState,
     condstore: bool,
     uid_validity: u32,
+    rx: &'a mut mpsc::Receiver<ImapCommand>,
+    pending: &'a mut VecDeque<ImapCommand>,
 }
 
 impl Syncer<'_> {
+    /// Drain the channel into `pending` and run everything queued. Errors only on
+    /// connection-level failures (the failed command is re-queued when replayable).
+    async fn run_commands(&mut self, s: &mut ImapSession) -> anyhow::Result<()> {
+        while let Ok(cmd) = self.rx.try_recv() {
+            self.pending.push_back(cmd);
+        }
+        while let Some(cmd) = self.pending.pop_front() {
+            if let Err((e, retry)) = self.execute(s, cmd).await {
+                if let Some(cmd) = retry {
+                    self.pending.push_front(cmd);
+                }
+                return Err(e);
+            }
+        }
+        Ok(())
+    }
+
     fn items(&self, base: &str) -> String {
         if self.condstore {
             base.replacen(')', " MODSEQ)", 1)
@@ -333,6 +369,8 @@ impl Syncer<'_> {
                 st.last_uid = st.last_uid.max(*max);
             }
             self.save_state(*st).await?;
+            // Service APPENDs / label moves between chunks (long backfills).
+            self.run_commands(s).await?;
         }
         Ok(())
     }
@@ -349,10 +387,11 @@ impl Syncer<'_> {
             .db
             .call(move |c| ingest(c, &cfg, &f, backfill))
             .await?;
-        if let Some(change) = &out.labels {
-            if let Err(e) = client::store_labels(s, &change.uids, &change.add, &change.remove).await
-            {
-                tracing::warn!(gm_thrid = out.gm_thrid, error = %e, "syncing c/* label to Gmail failed");
+        if let Some(change) = &out.labels
+            && let Err(e) = client::store_labels(s, &change.uids, &change.add, &change.remove).await
+        {
+            tracing::warn!(gm_thrid = out.gm_thrid, error = %e, "syncing c/* label to Gmail failed");
+            if is_connection_error(&e) {
                 return Err(e);
             }
         }
@@ -368,9 +407,23 @@ impl Syncer<'_> {
         Ok(())
     }
 
-    /// Execute one command. On a connection-level error, returns the command
-    /// for replay when it is safe to retry (label updates).
+    /// Execute one command. A tagged NO/BAD fails only this command (reported to
+    /// its ack, or logged); on a connection-level error, returns `Err` with the
+    /// command for replay when it is safe to retry (label/flag updates).
     async fn execute(&mut self, s: &mut ImapSession, cmd: ImapCommand) -> Result<(), CmdError> {
+        let fatal = |e: anyhow::Error, retry: Option<ImapCommand>| -> Result<(), CmdError> {
+            if is_connection_error(&e) {
+                Err((e, retry))
+            } else {
+                Ok(())
+            }
+        };
+        if is_abandoned(&cmd) {
+            if let ImapCommand::AppendSent { outbox_id, .. } = &cmd {
+                tracing::info!(%outbox_id, "APPEND abandoned by caller; skipped");
+            }
+            return Ok(());
+        }
         match cmd {
             ImapCommand::SetContainer {
                 gm_thrid,
@@ -379,48 +432,95 @@ impl Syncer<'_> {
                 remove,
             } => {
                 let target = if uids.is_empty() {
-                    self.state
+                    match self
+                        .state
                         .db
                         .call(move |c| threads::thread_uids(c, gm_thrid))
                         .await
-                        .map_err(|e| (e.into(), None))?
+                    {
+                        Ok(u) => u,
+                        Err(e) => {
+                            tracing::warn!(gm_thrid, error = %e, "label sync: thread lookup failed");
+                            return Ok(());
+                        }
+                    }
                 } else {
                     uids.clone()
                 };
-                client::store_labels(s, &target, &add, &remove)
-                    .await
-                    .map_err(|e| {
+                match client::store_labels(s, &target, &add, &remove).await {
+                    Ok(()) => Ok(()),
+                    Err(e) => {
+                        tracing::warn!(gm_thrid, error = %format!("{e:#}"), "label STORE failed");
                         let retry = ImapCommand::SetContainer {
                             gm_thrid,
                             uids,
                             add,
                             remove,
                         };
-                        (e, Some(retry))
-                    })
+                        fatal(e, Some(retry))
+                    }
+                }
+            }
+            ImapCommand::SetFlags { uids, add, remove } => {
+                match client::store_flags(s, &uids, &add, &remove).await {
+                    Ok(()) => Ok(()),
+                    Err(e) => {
+                        tracing::warn!(error = %format!("{e:#}"), "flag STORE failed");
+                        fatal(e, Some(ImapCommand::SetFlags { uids, add, remove }))
+                    }
+                }
             }
             ImapCommand::AppendSent {
                 raw,
                 outbox_id,
+                message_id,
                 ack,
             } => {
-                let res = client::append_sent(s, &raw).await;
+                let res = self.append_once(s, &raw, &message_id).await;
                 match &res {
-                    Ok(()) => tracing::info!(%outbox_id, "APPENDed sent copy"),
-                    Err(e) => tracing::warn!(%outbox_id, error = %e, "APPEND failed"),
+                    Ok(true) => tracing::info!(%outbox_id, "APPENDed sent copy"),
+                    Ok(false) => {
+                        tracing::info!(%outbox_id, "sent copy already archived; APPEND skipped")
+                    }
+                    Err(e) => {
+                        tracing::warn!(%outbox_id, error = %format!("{e:#}"), "APPEND failed")
+                    }
                 }
                 if let Some(ack) = ack {
-                    let _ = ack.send(res.as_ref().map(|_| ()).map_err(|e| e.to_string()));
+                    let _ = ack.send(res.as_ref().map(|_| ()).map_err(|e| format!("{e:#}")));
                 }
-                res.map_err(|e| (e, None))
+                match res {
+                    Ok(_) => Ok(()),
+                    Err(e) => fatal(e, None),
+                }
             }
             ImapCommand::SearchRaw { query, ack } => {
                 let res = self.search(s, &query).await;
-                let reply = res.as_ref().map(Vec::clone).map_err(|e| e.to_string());
+                let reply = res.as_ref().map(Vec::clone).map_err(|e| format!("{e:#}"));
                 let _ = ack.send(reply);
-                res.map(|_| ()).map_err(|e| (e, None))
+                match res {
+                    Ok(_) => Ok(()),
+                    Err(e) => fatal(e, None),
+                }
             }
         }
+    }
+
+    /// APPEND unless a sent copy with `message_id` already exists (a previous
+    /// APPEND whose ack was lost). `Ok(true)` = appended, `Ok(false)` = skipped.
+    async fn append_once(
+        &mut self,
+        s: &mut ImapSession,
+        raw: &[u8],
+        message_id: &str,
+    ) -> anyhow::Result<bool> {
+        if let Some(q) = sent_copy_query(message_id)
+            && !client::uid_search(s, &q).await?.is_empty()
+        {
+            return Ok(false);
+        }
+        client::append_sent(s, raw).await?;
+        Ok(true)
     }
 
     /// `X-GM-RAW` search; hydrates unknown messages (newest `SEARCH_LIMIT`).
@@ -498,18 +598,26 @@ pub fn label_delta(container: Container, labels: &[String]) -> (Vec<String>, Vec
     (add, remove)
 }
 
-/// Full label set to strip when moving a whole thread (other messages' labels unknown).
-fn thread_move_delta(container: Container) -> (Vec<String>, Vec<String>) {
+/// Labels to add / remove when moving a whole thread from `prev` to `container`
+/// (other messages' labels unknown, so every other `c/*` label is stripped).
+/// `done` also removes `\Inbox`; leaving `done` adds it back.
+pub fn thread_move_delta(
+    prev: Option<Container>,
+    container: Container,
+) -> (Vec<String>, Vec<String>) {
     let want = container.gmail_label();
     let mut remove: Vec<String> = Container::ALL
         .iter()
         .filter_map(|c| c.gmail_label())
         .filter(|l| Some(l) != want.as_ref())
         .collect();
+    let mut add: Vec<String> = want.into_iter().collect();
     if container == Container::Done {
         remove.push(INBOX.to_string());
+    } else if prev == Some(Container::Done) {
+        add.push(INBOX.to_string());
     }
-    (want.into_iter().collect(), remove)
+    (add, remove)
 }
 
 /// Parse → triage → upsert one fetched message (spec §6 Task 1, §7.3).
@@ -581,7 +689,7 @@ pub fn ingest(
     }
 
     let labels = if container_changed {
-        let (add, remove) = thread_move_delta(container);
+        let (add, remove) = thread_move_delta(current, container);
         Some(LabelChange {
             uids: threads::thread_uids(conn, gm_thrid)?,
             add,
@@ -676,8 +784,67 @@ mod tests {
             label_delta(Container::Done, &l(&["\\Inbox", "c/waiting", "Work"])),
             (vec![], l(&["c/waiting", "\\Inbox"]))
         );
-        let (add, remove) = thread_move_delta(Container::Done);
+        let (add, remove) = thread_move_delta(Some(Container::Feed), Container::Done);
         assert!(add.is_empty() && remove.len() == 6 && remove.contains(&"\\Inbox".to_string()));
+        let (add, remove) = thread_move_delta(Some(Container::Done), Container::Feed);
+        assert_eq!(add, l(&["c/feed", "\\Inbox"]));
+        assert_eq!(remove.len(), 4);
+        let (add, remove) = thread_move_delta(Some(Container::Waiting), Container::Feed);
+        assert_eq!(add, l(&["c/feed"]));
+        assert!(!remove.contains(&"\\Inbox".to_string()) && remove.len() == 4);
+    }
+
+    #[test]
+    fn connection_vs_tagged_errors() {
+        use async_imap::error::Error as E;
+        let fatal = |e: anyhow::Error| is_connection_error(&e);
+        assert!(!fatal(E::No("[TRYCREATE]".into()).into()));
+        assert!(!fatal(E::Bad("syntax".into()).into()));
+        assert!(!fatal(E::Append.into()));
+        assert!(!fatal(anyhow::Error::new(client::Rejected("NO".into()))));
+        assert!(!fatal(
+            anyhow::Error::new(client::Rejected("x".into())).context("STORE")
+        ));
+        assert!(fatal(E::ConnectionLost.into()));
+        assert!(fatal(
+            E::Io(std::io::Error::from(std::io::ErrorKind::BrokenPipe)).into()
+        ));
+        assert!(fatal(
+            anyhow::Error::new(std::io::Error::from(std::io::ErrorKind::UnexpectedEof))
+                .context("fetch")
+        ));
+    }
+
+    #[test]
+    fn sent_copy_search() {
+        assert_eq!(
+            sent_copy_query("<abc@d.com>").as_deref(),
+            Some("HEADER Message-ID \"<abc@d.com>\" X-GM-LABELS \\Sent")
+        );
+        assert_eq!(sent_copy_query(""), None);
+        assert_eq!(sent_copy_query("<a\r\nb>"), None);
+        assert_eq!(sent_copy_query("<\u{e9}@x>"), None);
+    }
+
+    #[test]
+    fn abandoned_append_is_skipped() {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let cmd = ImapCommand::AppendSent {
+            raw: vec![1],
+            outbox_id: "o".into(),
+            message_id: "<m@x>".into(),
+            ack: Some(tx),
+        };
+        assert!(!is_abandoned(&cmd));
+        drop(rx);
+        assert!(is_abandoned(&cmd));
+        let no_ack = ImapCommand::AppendSent {
+            raw: vec![1],
+            outbox_id: "o".into(),
+            message_id: "<m@x>".into(),
+            ack: None,
+        };
+        assert!(!is_abandoned(&no_ack));
     }
 
     #[test]
