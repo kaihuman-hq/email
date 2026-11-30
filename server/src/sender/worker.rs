@@ -1,0 +1,474 @@
+//! Outbox worker. Invariant (docs/phase1-plan.md): a row leaves `queued/sending`
+//! as `sent` only when the provider send AND the IMAP APPEND both succeeded.
+//! Provider ok is persisted as `sent_unarchived` ("append pending") BEFORE the APPEND,
+//! so a crash mid-APPEND never re-sends; APPEND ok -> `sent`, failed -> stays
+//! `sent_unarchived` and only the APPEND is retried (idempotent on the IMAP side).
+
+use std::time::Duration;
+
+use tokio::sync::oneshot;
+
+use super::{OutgoingEmail, build_mime};
+use crate::db::outbox::{self, OutboxRow, OutboxStatus};
+use crate::db::{self, DbResult};
+use crate::imap::ImapCommand;
+use crate::web::{AppState, UiEvent};
+
+const POLL: Duration = Duration::from_secs(2);
+/// Re-try pending Sent-Mail APPENDs every N polls (~30s).
+const APPEND_RETRY_EVERY: u32 = 15;
+const CLAIM_BATCH: i64 = 10;
+const APPEND_TIMEOUT: Duration = Duration::from_secs(60);
+
+pub async fn run_outbox_worker(state: AppState) {
+    match state.db.call(|c| outbox::recover_stale_sending(c)).await {
+        Ok(0) => {}
+        Ok(n) => tracing::warn!(rows = n, "outbox: requeued rows stuck in `sending`"),
+        Err(e) => tracing::error!(error = %e, "outbox: stale-row recovery failed"),
+    }
+    let mut n: u32 = 0;
+    loop {
+        if let Err(e) = tick(&state, db::now_unix(), APPEND_TIMEOUT).await {
+            tracing::error!(error = %e, "outbox tick failed");
+        }
+        n = n.wrapping_add(1);
+        if n.is_multiple_of(APPEND_RETRY_EVERY)
+            && let Err(e) = retry_unarchived(&state, APPEND_TIMEOUT).await
+        {
+            tracing::error!(error = %e, "outbox APPEND retry pass failed");
+        }
+        tokio::time::sleep(POLL).await;
+    }
+}
+
+fn emit(state: &AppState, id: &str, status: OutboxStatus) {
+    // No subscribers is normal (no browser open); not an error.
+    if state
+        .ui_tx
+        .send(UiEvent::OutboxStatus {
+            id: id.to_string(),
+            status,
+        })
+        .is_err()
+    {
+        tracing::debug!(%id, %status, "outbox status event: no listeners");
+    }
+}
+
+/// Ask the IMAP task to APPEND `email` to Sent Mail and wait for its ack. `timeout`
+/// covers both queueing (channel full) and the ack.
+async fn append_sent(
+    state: &AppState,
+    email: &OutgoingEmail,
+    outbox_id: &str,
+    timeout: Duration,
+) -> Result<(), String> {
+    let (tx, rx) = oneshot::channel();
+    let cmd = ImapCommand::AppendSent {
+        raw: build_mime(email),
+        outbox_id: outbox_id.to_string(),
+        message_id: email.message_id.clone(),
+        ack: Some(tx),
+    };
+    let run = async {
+        state
+            .imap_tx
+            .send(cmd)
+            .await
+            .map_err(|_| "imap task is not running".to_string())?;
+        rx.await
+            .map_err(|_| "imap task dropped the APPEND ack".to_string())?
+    };
+    match tokio::time::timeout(timeout, run).await {
+        Ok(r) => r,
+        Err(_) => Err("APPEND timed out (IMAP queue full or no ack)".into()),
+    }
+}
+
+/// Claim due rows and process each one.
+pub async fn tick(state: &AppState, now: i64, append_timeout: Duration) -> DbResult<usize> {
+    let rows = state
+        .db
+        .call(move |c| outbox::claim_due(c, now, CLAIM_BATCH))
+        .await?;
+    let n = rows.len();
+    for row in rows {
+        emit(state, &row.id, OutboxStatus::Sending);
+        process(state, row, now, append_timeout).await;
+    }
+    Ok(n)
+}
+
+async fn set<F>(state: &AppState, id: &str, what: &'static str, f: F) -> Option<OutboxStatus>
+where
+    F: FnOnce(&rusqlite::Connection) -> DbResult<OutboxStatus> + Send + 'static,
+{
+    match state.db.call(move |c| f(c)).await {
+        Ok(s) => {
+            emit(state, id, s);
+            Some(s)
+        }
+        Err(e) => {
+            tracing::error!(%id, error = %e, "outbox: failed to record {what}");
+            None
+        }
+    }
+}
+
+async fn fail(state: &AppState, id: &str, err: String) {
+    tracing::error!(%id, error = %err, "outbox: permanent failure");
+    let id2 = id.to_string();
+    set(state, id, "failure", move |c| {
+        outbox::mark_failed(c, &id2, &err)?;
+        Ok(OutboxStatus::Failed)
+    })
+    .await;
+}
+
+async fn process(state: &AppState, row: OutboxRow, now: i64, append_timeout: Duration) {
+    let id = row.id.clone();
+    let email: OutgoingEmail = match serde_json::from_str(&row.payload_json) {
+        Ok(e) => e,
+        Err(e) => return fail(state, &id, format!("bad payload: {e}")).await,
+    };
+    match state.senders.send(&email).await {
+        Ok(res) => {
+            tracing::info!(%id, provider_id = %res.provider_id, "outbox: provider accepted");
+            // Persist provider success before the APPEND: a crash while awaiting
+            // the ack must not leave the row `sending` (requeued => double send).
+            let (id2, pending) = (
+                id.clone(),
+                format!("append pending (provider id {})", res.provider_id),
+            );
+            if let Err(e) = state
+                .db
+                .call(move |c| outbox::mark_sent_unarchived(c, &id2, &pending))
+                .await
+            {
+                tracing::error!(%id, error = %e, "outbox: failed to record provider success");
+            }
+            match append_sent(state, &email, &id, append_timeout).await {
+                Ok(()) => {
+                    let id2 = id.clone();
+                    set(state, &id, "sent", move |c| {
+                        outbox::mark_sent(c, &id2)?;
+                        Ok(OutboxStatus::Sent)
+                    })
+                    .await;
+                }
+                Err(e) => {
+                    tracing::warn!(%id, error = %e, "outbox: APPEND failed; will retry APPEND only");
+                    let id2 = id.clone();
+                    set(state, &id, "sent_unarchived", move |c| {
+                        outbox::mark_sent_unarchived(c, &id2, &e)?;
+                        Ok(OutboxStatus::SentUnarchived)
+                    })
+                    .await;
+                }
+            }
+        }
+        Err(e) if e.is_retryable() => {
+            let msg = e.to_string();
+            tracing::warn!(%id, error = %msg, attempts = row.attempts + 1, "outbox: transient send error");
+            let id2 = id.clone();
+            set(state, &id, "retry", move |c| {
+                Ok(outbox::mark_retry(c, &id2, &msg, now)?.unwrap_or(OutboxStatus::Failed))
+            })
+            .await;
+        }
+        Err(e) => fail(state, &id, e.to_string()).await,
+    }
+}
+
+/// Retry the Sent-Mail APPEND (never the provider send) for `sent_unarchived` rows.
+pub async fn retry_unarchived(state: &AppState, append_timeout: Duration) -> DbResult<usize> {
+    let rows = state.db.call(|c| outbox::list_sent_unarchived(c)).await?;
+    let mut done = 0;
+    for row in rows {
+        let email: OutgoingEmail = match serde_json::from_str(&row.payload_json) {
+            Ok(e) => e,
+            Err(e) => {
+                tracing::error!(id = %row.id, error = %e, "outbox: unarchived row has bad payload");
+                continue;
+            }
+        };
+        match append_sent(state, &email, &row.id, append_timeout).await {
+            Ok(()) => {
+                let id = row.id.clone();
+                if set(state, &row.id, "sent", move |c| {
+                    outbox::mark_sent(c, &id)?;
+                    Ok(OutboxStatus::Sent)
+                })
+                .await
+                .is_some()
+                {
+                    done += 1;
+                }
+            }
+            Err(e) => tracing::warn!(id = %row.id, error = %e, "outbox: APPEND retry failed"),
+        }
+    }
+    Ok(done)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use tokio::sync::{broadcast, mpsc};
+
+    use super::*;
+    use crate::config::{Config, Identity};
+    use crate::db::Db;
+    use crate::sender::testutil::sample;
+    use crate::sender::{EmailSender, SendError, SendResult, SenderRegistry};
+
+    struct Fake {
+        calls: Arc<AtomicUsize>,
+        result: fn() -> Result<SendResult, SendError>,
+    }
+    #[async_trait::async_trait]
+    impl EmailSender for Fake {
+        async fn send(&self, _: &OutgoingEmail) -> Result<SendResult, SendError> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            (self.result)()
+        }
+    }
+
+    fn ok() -> Result<SendResult, SendError> {
+        Ok(SendResult {
+            provider_id: "p".into(),
+            message_id: "<abc@domain-a.com>".into(),
+        })
+    }
+
+    struct Harness {
+        state: AppState,
+        calls: Arc<AtomicUsize>,
+        rx: broadcast::Receiver<UiEvent>,
+        id: String,
+        appends: Arc<AtomicUsize>,
+    }
+
+    /// `append`: ack result of the fake IMAP task (None = drop the ack).
+    fn harness(
+        result: fn() -> Result<SendResult, SendError>,
+        append: Option<Result<(), String>>,
+    ) -> Harness {
+        let cfg = Config::from_toml_str(
+            "[gmail]\nimap_host=\"h\"\nusername=\"u\"\n[providers.p]\ntype=\"resend\"\napi_key_env=\"K\"\n",
+        )
+        .unwrap();
+        let db = Db::open_in_memory().unwrap();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let mut reg = SenderRegistry::new(vec![Identity {
+            email: "me@domain-a.com".into(),
+            name: "Me".into(),
+            provider: "p".into(),
+            default: true,
+        }]);
+        reg.insert(
+            "p",
+            Arc::new(Fake {
+                calls: calls.clone(),
+                result,
+            }),
+        );
+        let (ui_tx, rx) = broadcast::channel(32);
+        let (imap_tx, mut imap_rx) = mpsc::channel(8);
+        let appends = Arc::new(AtomicUsize::new(0));
+        let a2 = appends.clone();
+        tokio::spawn(async move {
+            while let Some(cmd) = imap_rx.recv().await {
+                if let ImapCommand::AppendSent { raw, ack, .. } = cmd {
+                    assert!(!raw.is_empty());
+                    a2.fetch_add(1, Ordering::SeqCst);
+                    if let (Some(ack), Some(r)) = (ack, append.clone()) {
+                        let _ = ack.send(r);
+                    }
+                }
+            }
+        });
+        let payload = serde_json::to_string(&sample()).unwrap();
+        let id = db
+            .with_conn(|c| outbox::enqueue(c, "me@domain-a.com", &payload, 0))
+            .unwrap();
+        Harness {
+            state: AppState {
+                cfg: Arc::new(cfg),
+                db,
+                senders: Arc::new(reg),
+                ui_tx,
+                imap_tx,
+            },
+            calls,
+            rx,
+            id,
+            appends,
+        }
+    }
+
+    fn row(h: &Harness) -> OutboxRow {
+        h.state
+            .db
+            .with_conn(|c| outbox::get(c, &h.id))
+            .unwrap()
+            .unwrap()
+    }
+
+    fn events(h: &mut Harness) -> Vec<OutboxStatus> {
+        let mut v = vec![];
+        while let Ok(UiEvent::OutboxStatus { status, .. }) = h.rx.try_recv() {
+            v.push(status);
+        }
+        v
+    }
+
+    const T: Duration = Duration::from_millis(300);
+
+    #[tokio::test]
+    async fn success_marks_sent() {
+        let mut h = harness(ok, Some(Ok(())));
+        assert_eq!(tick(&h.state, 10, T).await.unwrap(), 1);
+        assert_eq!(row(&h).status, OutboxStatus::Sent);
+        assert_eq!(h.calls.load(Ordering::SeqCst), 1);
+        assert_eq!(h.appends.load(Ordering::SeqCst), 1);
+        assert_eq!(events(&mut h), [OutboxStatus::Sending, OutboxStatus::Sent]);
+    }
+
+    #[tokio::test]
+    async fn append_failure_then_append_only_retry() {
+        let h = harness(ok, Some(Err("boom".into())));
+        tick(&h.state, 10, T).await.unwrap();
+        let r = row(&h);
+        assert_eq!(r.status, OutboxStatus::SentUnarchived);
+        assert_eq!(r.last_error.as_deref(), Some("boom"));
+        // Not re-sent on later ticks.
+        assert_eq!(tick(&h.state, 1_000_000, T).await.unwrap(), 0);
+        assert_eq!(h.calls.load(Ordering::SeqCst), 1);
+        // Failing retry keeps the state; APPEND attempted again, provider untouched.
+        assert_eq!(retry_unarchived(&h.state, T).await.unwrap(), 0);
+        assert_eq!(h.appends.load(Ordering::SeqCst), 2);
+        assert_eq!(row(&h).status, OutboxStatus::SentUnarchived);
+        assert_eq!(h.calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn append_retry_success_marks_sent() {
+        let h = harness(ok, Some(Ok(())));
+        h.state
+            .db
+            .with_conn(|c| {
+                outbox::claim_due(c, 10, 1)?;
+                outbox::mark_sent_unarchived(c, &h.id, "earlier")
+            })
+            .unwrap();
+        assert_eq!(retry_unarchived(&h.state, T).await.unwrap(), 1);
+        assert_eq!(row(&h).status, OutboxStatus::Sent);
+        assert_eq!(h.calls.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn dropped_ack_is_unarchived() {
+        let h = harness(ok, None);
+        tick(&h.state, 10, T).await.unwrap();
+        assert_eq!(row(&h).status, OutboxStatus::SentUnarchived);
+    }
+
+    #[tokio::test]
+    async fn transient_requeues_with_backoff() {
+        let mut h = harness(|| Err(SendError::Transient("503".into())), Some(Ok(())));
+        tick(&h.state, 10, T).await.unwrap();
+        let r = row(&h);
+        assert_eq!(r.status, OutboxStatus::Queued);
+        assert_eq!(r.attempts, 1);
+        assert_eq!(r.send_at, 10 + outbox::backoff_secs(1));
+        assert_eq!(h.appends.load(Ordering::SeqCst), 0);
+        assert_eq!(tick(&h.state, 11, T).await.unwrap(), 0, "not due yet");
+        assert_eq!(
+            events(&mut h),
+            [OutboxStatus::Sending, OutboxStatus::Queued]
+        );
+    }
+
+    #[tokio::test]
+    async fn permanent_and_config_fail() {
+        for f in [
+            (|| Err(SendError::Permanent("422".into()))) as fn() -> _,
+            || Err(SendError::Config("no provider".into())),
+        ] {
+            let mut h = harness(f, Some(Ok(())));
+            tick(&h.state, 10, T).await.unwrap();
+            let r = row(&h);
+            assert_eq!(r.status, OutboxStatus::Failed);
+            assert!(r.last_error.is_some());
+            assert_eq!(
+                events(&mut h),
+                [OutboxStatus::Sending, OutboxStatus::Failed]
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn provider_success_persisted_before_append() {
+        let mut h = harness(ok, Some(Ok(())));
+        let (tx, mut rx) = mpsc::channel(1);
+        h.state.imap_tx = tx;
+        let state = h.state.clone();
+        let t = tokio::spawn(async move { tick(&state, 10, Duration::from_secs(5)).await });
+        let Some(ImapCommand::AppendSent {
+            ack, message_id, ..
+        }) = rx.recv().await
+        else {
+            panic!("expected AppendSent");
+        };
+        assert_eq!(message_id, "<abc@domain-a.com>");
+        // While the APPEND is in flight the provider success is already durable:
+        // a crash now must not lead to a re-send.
+        assert_eq!(row(&h).status, OutboxStatus::SentUnarchived);
+        h.state
+            .db
+            .with_conn(|c| outbox::recover_stale_sending(c))
+            .unwrap();
+        assert_eq!(row(&h).status, OutboxStatus::SentUnarchived);
+        ack.unwrap().send(Ok(())).unwrap();
+        t.await.unwrap().unwrap();
+        let r = row(&h);
+        assert_eq!((r.status, r.last_error), (OutboxStatus::Sent, None));
+        assert_eq!(events(&mut h), [OutboxStatus::Sending, OutboxStatus::Sent]);
+    }
+
+    #[tokio::test]
+    async fn full_imap_channel_times_out() {
+        let mut h = harness(ok, Some(Ok(())));
+        let (tx, _rx) = mpsc::channel(1);
+        tx.try_send(ImapCommand::SetFlags {
+            uids: vec![1],
+            add: vec![],
+            remove: vec![],
+        })
+        .unwrap();
+        h.state.imap_tx = tx;
+        tokio::time::timeout(Duration::from_secs(5), tick(&h.state, 10, T))
+            .await
+            .expect("tick must not block on a full IMAP channel")
+            .unwrap();
+        assert_eq!(row(&h).status, OutboxStatus::SentUnarchived);
+    }
+
+    #[tokio::test]
+    async fn bad_payload_fails() {
+        let h = harness(ok, Some(Ok(())));
+        h.state
+            .db
+            .with_conn(|c| {
+                c.execute("UPDATE outbox SET payload_json = 'nope'", [])?;
+                Ok(())
+            })
+            .unwrap();
+        tick(&h.state, 10, T).await.unwrap();
+        assert_eq!(row(&h).status, OutboxStatus::Failed);
+        assert_eq!(h.calls.load(Ordering::SeqCst), 0);
+    }
+}

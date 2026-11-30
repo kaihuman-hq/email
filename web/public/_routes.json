@@ -1,0 +1,1 @@
+{"version":1,"include":["/login","/healthz","/sidebar","/containers/*","/threads/*","/search","/screener/*","/send","/outbox/*","/events","/compose","/preview"],"exclude":[]}

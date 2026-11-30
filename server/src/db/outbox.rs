@@ -1,0 +1,341 @@
+//! Outbox queue (Undo Send + retries). Status lifecycle (docs/phase1-plan.md):
+//!
+//! `queued` → (claim) `sending` → `sent_unarchived`            provider ok (recorded before APPEND)
+//!                                 → `sent`                     APPEND ok
+//!                                 (stays on APPEND failure; retry APPEND only)
+//!                               → `queued` (backoff) / `failed` provider error, `failed` after [`MAX_ATTEMPTS`]
+//! Undo = delete while `queued` and `send_at > now`.
+
+use std::fmt;
+use std::str::FromStr;
+
+use rusqlite::{Connection, OptionalExtension, Row, params};
+use serde::{Deserialize, Serialize};
+
+use super::DbResult;
+
+/// Provider attempts before a row becomes `failed`.
+pub const MAX_ATTEMPTS: i64 = 5;
+/// Undo Send window.
+pub const UNDO_DELAY_SECS: i64 = 10;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OutboxStatus {
+    Queued,
+    Sending,
+    Sent,
+    SentUnarchived,
+    Failed,
+}
+
+impl OutboxStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            OutboxStatus::Queued => "queued",
+            OutboxStatus::Sending => "sending",
+            OutboxStatus::Sent => "sent",
+            OutboxStatus::SentUnarchived => "sent_unarchived",
+            OutboxStatus::Failed => "failed",
+        }
+    }
+}
+
+impl fmt::Display for OutboxStatus {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl FromStr for OutboxStatus {
+    type Err = String;
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        [
+            OutboxStatus::Queued,
+            OutboxStatus::Sending,
+            OutboxStatus::Sent,
+            OutboxStatus::SentUnarchived,
+            OutboxStatus::Failed,
+        ]
+        .into_iter()
+        .find(|v| v.as_str() == s)
+        .ok_or_else(|| format!("unknown outbox status `{s}`"))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct OutboxRow {
+    pub id: String,
+    pub from_identity: String,
+    /// Serialized `sender::OutgoingEmail`.
+    pub payload_json: String,
+    pub send_at: i64,
+    pub status: OutboxStatus,
+    pub attempts: i64,
+    pub last_error: Option<String>,
+}
+
+impl OutboxRow {
+    fn from_row(r: &Row<'_>) -> rusqlite::Result<Self> {
+        let status: String = r.get("status")?;
+        Ok(Self {
+            id: r.get("id")?,
+            from_identity: r.get("from_identity")?,
+            payload_json: r.get("payload_json")?,
+            send_at: r.get("send_at")?,
+            status: status.parse().unwrap_or(OutboxStatus::Failed),
+            attempts: r.get("attempts")?,
+            last_error: r.get("last_error")?,
+        })
+    }
+}
+
+/// Retry delay after `attempts` failed provider attempts: 30s, 60s, 120s… capped at 1h.
+pub fn backoff_secs(attempts: i64) -> i64 {
+    let exp = attempts.clamp(1, 8) - 1;
+    (30_i64 << exp).min(3600)
+}
+
+/// Queue a message; returns the new outbox id (UUID v4).
+pub fn enqueue(
+    conn: &Connection,
+    from_identity: &str,
+    payload_json: &str,
+    send_at: i64,
+) -> DbResult<String> {
+    let id = uuid::Uuid::new_v4().to_string();
+    conn.execute(
+        "INSERT INTO outbox (id, from_identity, payload_json, send_at, status)
+         VALUES (?1, ?2, ?3, ?4, 'queued')",
+        params![id, from_identity, payload_json, send_at],
+    )?;
+    Ok(id)
+}
+
+/// Undo Send: delete if still `queued` and not yet due. Returns `true` if cancelled.
+pub fn cancel(conn: &Connection, id: &str, now: i64) -> DbResult<bool> {
+    Ok(conn.execute(
+        "DELETE FROM outbox WHERE id = ?1 AND status = 'queued' AND send_at > ?2",
+        params![id, now],
+    )? > 0)
+}
+
+pub fn get(conn: &Connection, id: &str) -> DbResult<Option<OutboxRow>> {
+    Ok(conn
+        .query_row(
+            "SELECT * FROM outbox WHERE id = ?1",
+            [id],
+            OutboxRow::from_row,
+        )
+        .optional()?)
+}
+
+/// Atomically move up to `limit` due `queued` rows to `sending` and return them.
+pub fn claim_due(conn: &Connection, now: i64, limit: i64) -> DbResult<Vec<OutboxRow>> {
+    let mut stmt = conn.prepare_cached(
+        "UPDATE outbox SET status = 'sending'
+         WHERE id IN (
+            SELECT id FROM outbox WHERE status = 'queued' AND send_at <= ?1
+            ORDER BY send_at, id LIMIT ?2
+         )
+         RETURNING *",
+    )?;
+    let mut rows: Vec<OutboxRow> = stmt
+        .query_map(params![now, limit], OutboxRow::from_row)?
+        .collect::<Result<_, _>>()?;
+    rows.sort_by(|a, b| (a.send_at, &a.id).cmp(&(b.send_at, &b.id)));
+    Ok(rows)
+}
+
+fn set_status(
+    conn: &Connection,
+    id: &str,
+    status: OutboxStatus,
+    err: Option<&str>,
+) -> DbResult<bool> {
+    Ok(conn.execute(
+        "UPDATE outbox SET status = ?2, last_error = ?3 WHERE id = ?1",
+        params![id, status.as_str(), err],
+    )? > 0)
+}
+
+/// Provider send and IMAP APPEND both succeeded.
+pub fn mark_sent(conn: &Connection, id: &str) -> DbResult<bool> {
+    set_status(conn, id, OutboxStatus::Sent, None)
+}
+
+/// Provider accepted the mail; APPEND to Sent Mail pending or failed. Never re-send.
+pub fn mark_sent_unarchived(conn: &Connection, id: &str, err: &str) -> DbResult<bool> {
+    set_status(conn, id, OutboxStatus::SentUnarchived, Some(err))
+}
+
+/// Permanent failure (non-retryable provider error or attempts exhausted).
+pub fn mark_failed(conn: &Connection, id: &str, err: &str) -> DbResult<bool> {
+    conn.execute(
+        "UPDATE outbox SET attempts = attempts + 1 WHERE id = ?1",
+        [id],
+    )?;
+    set_status(conn, id, OutboxStatus::Failed, Some(err))
+}
+
+/// Record a failed provider attempt: requeue with backoff, or `failed` once
+/// [`MAX_ATTEMPTS`] is reached. Returns the resulting status.
+pub fn mark_retry(
+    conn: &Connection,
+    id: &str,
+    err: &str,
+    now: i64,
+) -> DbResult<Option<OutboxStatus>> {
+    let attempts: Option<i64> = conn
+        .query_row(
+            "UPDATE outbox SET attempts = attempts + 1, last_error = ?2 WHERE id = ?1
+             RETURNING attempts",
+            params![id, err],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(attempts) = attempts else {
+        return Ok(None);
+    };
+    if attempts >= MAX_ATTEMPTS {
+        set_status(conn, id, OutboxStatus::Failed, Some(err))?;
+        return Ok(Some(OutboxStatus::Failed));
+    }
+    conn.execute(
+        "UPDATE outbox SET status = 'queued', send_at = ?2 WHERE id = ?1",
+        params![id, now + backoff_secs(attempts)],
+    )?;
+    Ok(Some(OutboxStatus::Queued))
+}
+
+/// Rows whose Sent-Mail APPEND still needs retrying.
+pub fn list_sent_unarchived(conn: &Connection) -> DbResult<Vec<OutboxRow>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT * FROM outbox WHERE status = 'sent_unarchived' ORDER BY send_at, id",
+    )?;
+    let rows = stmt.query_map([], OutboxRow::from_row)?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// Startup recovery: rows stuck in `sending` after a crash go back to `queued`.
+/// Provider success is recorded (`sent_unarchived`) before the APPEND, so only a
+/// crash in the short window between provider-accept and that write can cause
+/// one duplicate send; losing mail silently is considered worse.
+pub fn recover_stale_sending(conn: &Connection) -> DbResult<usize> {
+    Ok(conn.execute(
+        "UPDATE outbox SET status = 'queued' WHERE status = 'sending'",
+        [],
+    )?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::Db;
+
+    #[test]
+    fn enqueue_cancel_claim() {
+        let db = Db::open_in_memory().unwrap();
+        db.with_conn(|c| {
+            let now = 1_000;
+            let a = enqueue(c, "me@a.com", "{}", now + UNDO_DELAY_SECS)?;
+            let b = enqueue(c, "me@a.com", "{}", now + 5)?;
+            let r = get(c, &a)?.unwrap();
+            assert_eq!((r.status, r.attempts), (OutboxStatus::Queued, 0));
+
+            // Undo before due.
+            assert!(cancel(c, &a, now)?);
+            assert!(get(c, &a)?.is_none());
+            assert!(!cancel(c, &a, now)?);
+
+            // Not due yet.
+            assert!(claim_due(c, now, 10)?.is_empty());
+            // Undo after due is refused.
+            assert!(!cancel(c, &b, now + 5)?);
+
+            let claimed = claim_due(c, now + 5, 10)?;
+            assert_eq!(claimed.len(), 1);
+            assert_eq!(claimed[0].id, b);
+            assert_eq!(claimed[0].status, OutboxStatus::Sending);
+            // Already claimed: not claimable again, not cancellable.
+            assert!(claim_due(c, now + 100, 10)?.is_empty());
+            assert!(!cancel(c, &b, now)?);
+
+            assert!(mark_sent(c, &b)?);
+            assert_eq!(get(c, &b)?.unwrap().status, OutboxStatus::Sent);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn claim_respects_limit_and_order() {
+        let db = Db::open_in_memory().unwrap();
+        db.with_conn(|c| {
+            let ids: Vec<String> = (0..5)
+                .map(|i| enqueue(c, "me@a.com", "{}", 100 - i))
+                .collect::<Result<_, _>>()?;
+            let first = claim_due(c, 1_000, 2)?;
+            assert_eq!(
+                first.iter().map(|r| r.send_at).collect::<Vec<_>>(),
+                vec![96, 97]
+            );
+            assert_eq!(claim_due(c, 1_000, 10)?.len(), 3);
+            assert_eq!(recover_stale_sending(c)?, 5);
+            assert_eq!(get(c, &ids[0])?.unwrap().status, OutboxStatus::Queued);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn retry_backoff_then_failed() {
+        let db = Db::open_in_memory().unwrap();
+        db.with_conn(|c| {
+            let id = enqueue(c, "me@a.com", "{}", 0)?;
+            for attempt in 1..MAX_ATTEMPTS {
+                assert_eq!(claim_due(c, i64::MAX, 1)?.len(), 1);
+                assert_eq!(
+                    mark_retry(c, &id, "503", 1_000)?,
+                    Some(OutboxStatus::Queued)
+                );
+                let r = get(c, &id)?.unwrap();
+                assert_eq!(r.attempts, attempt);
+                assert_eq!(r.send_at, 1_000 + backoff_secs(attempt));
+                assert_eq!(r.last_error.as_deref(), Some("503"));
+            }
+            claim_due(c, i64::MAX, 1)?;
+            assert_eq!(
+                mark_retry(c, &id, "503", 1_000)?,
+                Some(OutboxStatus::Failed)
+            );
+            assert_eq!(get(c, &id)?.unwrap().attempts, MAX_ATTEMPTS);
+            assert_eq!(mark_retry(c, "nope", "x", 0)?, None);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn unarchived_and_failed() {
+        let db = Db::open_in_memory().unwrap();
+        db.with_conn(|c| {
+            let a = enqueue(c, "me@a.com", "{}", 0)?;
+            let b = enqueue(c, "me@a.com", "{}", 0)?;
+            claim_due(c, 10, 10)?;
+            mark_sent_unarchived(c, &a, "APPEND timeout")?;
+            mark_failed(c, &b, "422 invalid recipient")?;
+            let un = list_sent_unarchived(c)?;
+            assert_eq!(un.len(), 1);
+            assert_eq!(un[0].id, a);
+            assert!(claim_due(c, i64::MAX, 10)?.is_empty(), "never re-sent");
+            let fb = get(c, &b)?.unwrap();
+            assert_eq!((fb.status, fb.attempts), (OutboxStatus::Failed, 1));
+            assert_eq!(backoff_secs(1), 30);
+            assert_eq!(backoff_secs(3), 120);
+            assert_eq!(backoff_secs(50), 3600);
+            Ok(())
+        })
+        .unwrap();
+    }
+}

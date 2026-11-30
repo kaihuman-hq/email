@@ -1,0 +1,23 @@
+{
+  "name": "email-web",
+  "private": true,
+  "packageManager": "pnpm@12.23.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "pnpm typecheck && vite build",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@cascivo/elements": "0.1.0",
+    "@cascivo/solid": "0.1.0",
+    "@cascivo/themes": "1.0.3",
+    "htmx.org": "2.0.11",
+    "solid-js": "1.9.20"
+  },
+  "devDependencies": {
+    "typescript": "7.0.2",
+    "vite": "8.4.0",
+    "vite-plugin-solid": "2.11.17"
+  }
+}

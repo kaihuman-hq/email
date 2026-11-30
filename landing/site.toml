@@ -1,0 +1,8 @@
+title = "email"
+base_url = "https://email-landing.pages.dev"
+lang = "en"
+theme = "light"
+dark_theme = "dark"
+
+[brand]
+font = "ui-monospace"

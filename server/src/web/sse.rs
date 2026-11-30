@@ -1,0 +1,42 @@
+//! Live UI events pushed over `GET /events` (SSE handler added by the web session).
+
+use serde::{Deserialize, Serialize};
+
+use crate::db::outbox::OutboxStatus;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum UiEvent {
+    NewMail { gm_thrid: i64 },
+    ThreadUpdated { gm_thrid: i64 },
+    OutboxStatus { id: String, status: OutboxStatus },
+}
+
+impl UiEvent {
+    /// SSE `event:` name.
+    pub fn name(&self) -> &'static str {
+        match self {
+            UiEvent::NewMail { .. } => "new_mail",
+            UiEvent::ThreadUpdated { .. } => "thread_updated",
+            UiEvent::OutboxStatus { .. } => "outbox_status",
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn json_shape() {
+        let e = UiEvent::OutboxStatus {
+            id: "x".into(),
+            status: OutboxStatus::SentUnarchived,
+        };
+        assert_eq!(
+            serde_json::to_string(&e).unwrap(),
+            r#"{"type":"outbox_status","id":"x","status":"sent_unarchived"}"#
+        );
+        assert_eq!(e.name(), "outbox_status");
+    }
+}
