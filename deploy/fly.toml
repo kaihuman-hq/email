@@ -1,5 +1,5 @@
-app = "email-server"
-primary_region = "iad"
+app = "kaihuman-email"
+primary_region = "fra"
 
 [build]
   dockerfile = "Dockerfile"
