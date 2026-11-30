@@ -171,6 +171,10 @@ pub struct KaihumanConfig {
     pub webhook_url: String,
     #[serde(default)]
     pub api_token_env: String,
+    /// Optional link for the thread-header badge; `{id}` is replaced by the
+    /// stored `kaihuman_ref` (e.g. `https://kaihuman.example/items/{id}`).
+    #[serde(default)]
+    pub entity_url: String,
 }
 
 impl Config {

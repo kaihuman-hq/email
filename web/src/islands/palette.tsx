@@ -1,6 +1,7 @@
 import { For, createMemo, createSignal, onCleanup, onMount, Show } from 'solid-js';
 import { defineIsland } from '@cascivo/solid';
 import htmx from 'htmx.org';
+import { archive, currentThread, kaihuman, moveTo, reply, sendersRules } from './actions';
 
 interface Cmd { label: string; run: () => void }
 
@@ -12,6 +13,16 @@ const commands: Cmd[] = [
   })),
   { label: 'Search…', run: () => document.getElementById('q')?.focus() },
   { label: 'Compose new', run: () => void htmx.ajax('get', '/compose', '#pane') },
+  { label: 'Sender rules', run: sendersRules },
+];
+const threadCommands: Cmd[] = [
+  { label: 'Archive thread', run: archive },
+  { label: 'Move to waiting', run: () => moveTo('waiting') },
+  { label: 'Move to needs answer', run: () => moveTo('needs-answer') },
+  { label: 'Move to feed', run: () => moveTo('feed') },
+  { label: 'Move to paper trail', run: () => moveTo('paper-trail') },
+  { label: 'Send to kaihuman', run: kaihuman },
+  { label: 'Reply', run: reply },
 ];
 
 function fuzzy(q: string, s: string): boolean {
@@ -30,8 +41,9 @@ function Palette() {
   const [q, setQ] = createSignal('');
   const [sel, setSel] = createSignal(0);
   let input: HTMLInputElement | undefined;
-  const items = createMemo(() => commands.filter((c) => fuzzy(q(), c.label)));
-  const show = () => { setQ(''); setSel(0); setOpen(true); queueMicrotask(() => input?.focus()); };
+  const [all, setAll] = createSignal<Cmd[]>(commands);
+  const items = createMemo(() => all().filter((c) => fuzzy(q(), c.label)));
+  const show = () => { setAll(currentThread() ? [...threadCommands, ...commands] : commands); setQ(''); setSel(0); setOpen(true); queueMicrotask(() => input?.focus()); };
   const close = () => setOpen(false);
   const run = (c?: Cmd) => { close(); c?.run(); };
   onMount(() => {

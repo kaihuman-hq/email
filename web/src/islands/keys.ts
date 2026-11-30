@@ -1,4 +1,4 @@
-import htmx from 'htmx.org';
+import { archive, kaihuman, reply, waiting } from './actions';
 
 const typing = (t: EventTarget | null): boolean => {
   const el = t as HTMLElement | null;
@@ -16,7 +16,8 @@ export function keys(): void {
     n.classList.add('selected');
     n.scrollIntoView({ block: 'nearest' });
   };
-  const act = (a: string) => document.querySelector<HTMLElement>(`#pane [data-action=${a}]`)?.click();
+  const pick = () =>
+    document.querySelector<HTMLInputElement>('#list .thread-row.selected')?.closest('li')?.querySelector<HTMLInputElement>('input.pick')?.click();
 
   document.addEventListener('keydown', (e) => {
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
@@ -38,14 +39,13 @@ export function keys(): void {
         if (s) { e.preventDefault(); s.click(); }
         break;
       }
-      case 'e': act('archive'); break;
-      case 'r': act('reply'); break;
-      case 'w': act('waiting'); break;
-      case 'p': act('promote'); break;
+      case 'e': archive(); break;
+      case 'r': reply(); break;
+      case 'w': waiting(); break;
+      case 'p': kaihuman(); break;
+      case 'x': pick(); break;
       case '/': e.preventDefault(); document.getElementById('q')?.focus(); break;
       default: return;
     }
   });
-  // Keep selection fresh after list swaps.
-  void htmx;
 }
