@@ -339,11 +339,40 @@ pub async fn uid_search(session: &mut ImapSession, query: &str) -> anyhow::Resul
     Ok(uids)
 }
 
-/// `APPEND "[Gmail]/Sent Mail" (\Seen) {raw}`.
-pub async fn append_sent(session: &mut ImapSession, raw: &[u8]) -> anyhow::Result<()> {
-    session
-        .append(super::SENT_MAIL, Some("(\\Seen)"), None, raw)
+/// `LIST "" "*"` and resolve the localized `\All` / `\Sent` mailbox names.
+pub async fn resolve_mailboxes(session: &mut ImapSession) -> anyhow::Result<super::Mailboxes> {
+    use async_imap::types::NameAttribute as N;
+    let names: Vec<_> = session
+        .list(Some(""), Some("*"))
+        .await?
+        .try_collect()
         .await?;
+    let list: Vec<(String, Vec<String>)> = names
+        .iter()
+        .map(|n| {
+            let attrs = n
+                .attributes()
+                .iter()
+                .map(|a| match a {
+                    N::All => "\\All".to_string(),
+                    N::Sent => "\\Sent".to_string(),
+                    N::Extension(s) => s.to_string(),
+                    _ => String::new(),
+                })
+                .collect();
+            (n.name().to_string(), attrs)
+        })
+        .collect();
+    Ok(super::resolve_mailboxes(&list))
+}
+
+/// `APPEND <sent mailbox> (\Seen) {raw}`.
+pub async fn append_sent(
+    session: &mut ImapSession,
+    mailbox: &str,
+    raw: &[u8],
+) -> anyhow::Result<()> {
+    session.append(mailbox, Some("(\\Seen)"), None, raw).await?;
     Ok(())
 }
 
