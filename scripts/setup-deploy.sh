@@ -26,6 +26,7 @@ IDENTITIES="" USED=" "
 while :; do
   EMAIL=$(ask "From address (empty = done)")
   [ -z "$EMAIL" ] && break
+  [[ $EMAIL == ?*@?*.?* ]] || { echo "'$EMAIL' is not an email address; try again (empty = done)" >&2; continue; }
   NAME=$(ask "Display name" "${NAME:-}")
   PROV=$(ask "Provider (cf/resend/ses)" "cf")
   case "$PROV" in cf|resend|ses) ;; *) die "unknown provider $PROV";; esac

@@ -14,7 +14,7 @@ use rusqlite::Connection;
 use tokio::sync::mpsc;
 
 use super::client::{self, FETCH_FLAGS, FETCH_FULL, FetchedMessage, ImapClient, ImapSession};
-use super::{ALL_MAIL, ImapCommand, parse};
+use super::{ImapCommand, Mailboxes, parse};
 use crate::config::Config;
 use crate::db::threads::{self, NewMessage, SyncState};
 use crate::db::{Container, DbResult, now_unix};
@@ -115,11 +115,22 @@ async fn session_loop(
     backoff: &mut Duration,
 ) -> anyhow::Result<()> {
     let mut s = client.connect(password).await?;
-    let (condstore, mailbox_modseq, uid_validity) = match s.select_condstore(ALL_MAIL).await {
+    let boxes = match client::resolve_mailboxes(&mut s).await {
+        Ok(b) => b,
+        Err(e) => {
+            tracing::warn!(error = %format!("{e:#}"), "LIST failed; using default mailbox names");
+            Mailboxes::default()
+        }
+    };
+    tracing::info!(all = %boxes.all, sent = %boxes.sent, "resolved Gmail mailboxes");
+    let all = boxes.all.clone();
+    let (condstore, mailbox_modseq, uid_validity) = match s.select_condstore(&all).await {
         Ok(mb) => (true, mb.highest_modseq, mb.uid_validity.unwrap_or(0)),
         Err(e) => {
             tracing::debug!(error = %e, "SELECT (CONDSTORE) failed; plain SELECT");
-            let mb = s.select(ALL_MAIL).await?;
+            let mb = s.select(&all).await.inspect_err(
+                |e| tracing::error!(mailbox = %all, error = %e, "SELECT mailbox failed"),
+            )?;
             (false, None, mb.uid_validity.unwrap_or(0))
         }
     };
@@ -129,6 +140,7 @@ async fn session_loop(
         state,
         condstore,
         uid_validity,
+        boxes,
         rx,
         pending,
     };
@@ -217,6 +229,7 @@ struct Syncer<'a> {
     state: &'a AppState,
     condstore: bool,
     uid_validity: u32,
+    boxes: Mailboxes,
     rx: &'a mut mpsc::Receiver<ImapCommand>,
     pending: &'a mut VecDeque<ImapCommand>,
 }
@@ -248,17 +261,19 @@ impl Syncer<'_> {
     }
 
     async fn load_state(&self) -> anyhow::Result<Option<SyncState>> {
+        let name = self.boxes.all.clone();
         Ok(self
             .state
             .db
-            .call(|c| threads::get_sync_state(c, ALL_MAIL))
+            .call(move |c| threads::get_sync_state(c, &name))
             .await?)
     }
 
     async fn save_state(&self, st: SyncState) -> anyhow::Result<()> {
+        let name = self.boxes.all.clone();
         self.state
             .db
-            .call(move |c| threads::set_sync_state(c, ALL_MAIL, st))
+            .call(move |c| threads::set_sync_state(c, &name, st))
             .await?;
         Ok(())
     }
@@ -519,7 +534,7 @@ impl Syncer<'_> {
         {
             return Ok(false);
         }
-        client::append_sent(s, raw).await?;
+        client::append_sent(s, &self.boxes.sent, raw).await?;
         Ok(true)
     }
 

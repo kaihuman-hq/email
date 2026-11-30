@@ -285,15 +285,36 @@ pub fn resolve_secret_with(
     if env_name.is_empty() {
         return Err(ConfigError::MissingSecret("<empty env name>".into()));
     }
+    // `*_env` must name a variable (UPPER_SNAKE). Anything else is likely a pasted
+    // secret value: never echo it back into logs.
+    if !is_env_name(env_name) {
+        return Err(ConfigError::MissingSecret(
+            "<value is not an env var name; put the NAME (e.g. CF_EMAIL_TOKEN) in config and the secret in that env var>".into(),
+        ));
+    }
     match lookup(env_name) {
         Some(v) if !v.trim().is_empty() => Ok(v),
         _ => Err(ConfigError::MissingSecret(env_name.into())),
     }
 }
 
+fn is_env_name(s: &str) -> bool {
+    let mut chars = s.chars();
+    matches!(chars.next(), Some('A'..='Z' | '_'))
+        && chars.all(|c| matches!(c, 'A'..='Z' | '0'..='9' | '_'))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn secret_value_in_env_field_is_never_echoed() {
+        let pasted = "cfut_abcDEF123secretvalue";
+        let err = resolve_secret_with(pasted, |_| Some("x".into())).unwrap_err();
+        assert!(!err.to_string().contains(pasted));
+        assert!(resolve_secret_with("CF_EMAIL_TOKEN", |_| Some("x".into())).is_ok());
+    }
 
     const EXAMPLE: &str = include_str!("../../config.example.toml");
 
