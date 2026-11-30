@@ -549,6 +549,9 @@ async fn thread_deep_link_renders_shell() {
     assert!(body.contains("hx-get=\"/threads/100\""), "{body}");
     assert!(body.contains("/containers/screener"), "{body}");
     assert!(!body.contains("sandbox="), "shell, not fragment");
+    assert_eq!(h[header::VARY], "HX-Request");
+    let (_, _, h) = call(&c.app, hx(get("/threads/100")), true).await;
+    assert_eq!(h[header::VARY], "HX-Request");
     // Unknown thread still 404s.
     assert_eq!(
         call(&c.app, get("/threads/999"), true).await.0,
@@ -603,12 +606,16 @@ async fn screener_view_hint_and_sender_wide_decide() {
         form(
             "POST",
             "/screener/decide",
-            "gm_thrid=102&gm_thrid=103&action=block",
+            "gm_thrid=102&gm_thrid=103&gm_thrid=102&action=block",
         ),
         true,
     )
     .await;
     assert_eq!(st, StatusCode::OK, "{body}");
+    assert!(
+        body.contains("2 rule(s) saved, 2 thread(s) moved"),
+        "{body}"
+    );
     assert_eq!(container_of(&c.state, 102), "done");
     assert_eq!(container_of(&c.state, 103), "done");
     assert_eq!(container_of(&c.state, 104), "needs-answer");

@@ -43,6 +43,13 @@ fn html_response(body: String) -> Response {
     ([(header::CONTENT_TYPE, "text/html; charset=utf-8")], body).into_response()
 }
 
+/// `/threads/:id` answers with a fragment or the shell depending on `HX-Request`.
+fn vary_hx(mut r: Response) -> Response {
+    r.headers_mut()
+        .insert(header::VARY, HeaderValue::from_static("HX-Request"));
+    r
+}
+
 /// `GET /`: the app shell.
 pub async fn index() -> Response {
     html_response(shell_html())
@@ -96,11 +103,11 @@ pub async fn thread(
                 .await?
                 .ok_or_else(|| AppError::not_found("thread not found"))?;
         let c = parse_container(&t.container).unwrap_or(Container::NeedsAnswer);
-        return Ok(html_response(templates::deep_link_shell(
+        return Ok(vary_hx(html_response(templates::deep_link_shell(
             &shell_html(),
             c,
             id,
-        )));
+        ))));
     }
     let (t, msgs, read_uids) =
         s.db.call(move |c| {
@@ -127,7 +134,9 @@ pub async fn thread(
         );
     }
     let from = super::compose::reply_identity(&s, &msgs);
-    Ok(templates::thread_view(&t, &msgs, &from, &s.cfg.kaihuman.entity_url).into_response())
+    Ok(vary_hx(
+        templates::thread_view(&t, &msgs, &from, &s.cfg.kaihuman.entity_url).into_response(),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -246,13 +255,14 @@ pub async fn screener_decide(
                 .map_err(|_| AppError::bad(format!("bad gm_thrid `{v}`")))
         })
         .collect::<AppResult<_>>()?;
+    ids.sort_unstable();
     ids.dedup();
     if ids.is_empty() {
         return Err(AppError::bad("no thread selected"));
     }
     let (moves, n_rules) =
         s.db.call(move |c| {
-            let mut patterns: Vec<String> = Vec::new();
+            let mut patterns: Vec<(String, Container)> = Vec::new();
             let mut moves: Vec<(i64, Container)> = Vec::new();
             for id in &ids {
                 let Some(m) = threads::latest_message(c, *id)? else {
@@ -265,8 +275,8 @@ pub async fn screener_decide(
                 };
                 let rule = rules::upsert_rule(c, &pattern, action, target)?;
                 moves.push((*id, rule.target_container));
-                if !patterns.contains(&rule.pattern) {
-                    patterns.push(rule.pattern);
+                if !patterns.iter().any(|(p, _)| *p == rule.pattern) {
+                    patterns.push((rule.pattern, rule.target_container));
                 }
             }
             for row in threads::list_screener(c, i64::MAX)? {
@@ -274,14 +284,11 @@ pub async fn screener_decide(
                 if moves.iter().any(|(m, _)| *m == id) {
                     continue;
                 }
-                if let Some(p) = patterns
+                if let Some((_, to)) = patterns
                     .iter()
-                    .find(|p| rules::pattern_matches(p, &row.from_addr))
+                    .find(|(p, _)| rules::pattern_matches(p, &row.from_addr))
                 {
-                    let rule = rules::get_rule(c, p)?;
-                    if let Some(rule) = rule {
-                        moves.push((id, rule.target_container));
-                    }
+                    moves.push((id, *to));
                 }
             }
             Ok((moves, patterns.len()))

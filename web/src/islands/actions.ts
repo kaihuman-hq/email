@@ -39,8 +39,12 @@ export function kaihuman(): void {
   const c = currentThread();
   if (!c) return;
   const id = encodeURIComponent(c.id);
+  // Badge host exists only when the thread is open; else promote without a swap.
+  const open = !c.row && document.getElementById('kaihuman-badge');
   void htmx
-    .ajax('post', `/threads/${id}/kaihuman`, { target: '#kaihuman-badge', swap: 'innerHTML' })
+    .ajax('post', `/threads/${id}/kaihuman`, open
+      ? { target: '#kaihuman-badge', swap: 'innerHTML' }
+      : { target: '#pane', swap: 'none' })
     .then(() => htmx.ajax('get', `/threads/${id}`, '#pane'));
 }
 

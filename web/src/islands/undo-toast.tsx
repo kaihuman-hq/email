@@ -12,10 +12,8 @@ function UndoToast(p: Props) {
   let safety: ReturnType<typeof setTimeout> | undefined;
   let removal: ReturnType<typeof setTimeout> | undefined;
   const finish = (delay = 1500) => { clearTimeout(removal); removal = setTimeout(() => p.root.remove(), delay); };
-  const onStatus = (e: Event) => {
-    const d = (e as CustomEvent<{ id: string; status: string }>).detail;
-    if (!d || d.id !== p.id || counting) return;
-    switch (d.status) {
+  const apply = (status: string) => {
+    switch (status) {
       case 'sending': setMsg('Sending…'); break;
       case 'queued': setMsg('Retrying…'); break;
       case 'sent': setMsg('Sent'); clearTimeout(safety); finish(1500); break;
@@ -23,16 +21,25 @@ function UndoToast(p: Props) {
       case 'failed': setMsg('Send failed'); setFailed(true); clearTimeout(safety); clearTimeout(removal); break;
     }
   };
+  // Background tabs throttle the countdown: the server may report before it ends.
+  // Any status means the undo window is over, so stop counting and show it.
+  const onStatus = (e: Event) => {
+    const d = (e as CustomEvent<{ id: string; status: string }>).detail;
+    if (!d || d.id !== p.id) return;
+    if (counting) { endCountdown(); }
+    apply(d.status);
+  };
+  const endCountdown = () => {
+    clearInterval(timer);
+    counting = false;
+    if (!msg()) setMsg('Sending…');
+    safety = setTimeout(() => p.root.remove(), 120_000);
+  };
   onMount(() => {
     window.addEventListener('outbox-status', onStatus);
     timer = setInterval(() => {
       setLeft((n) => n - 1);
-      if (left() <= 0) {
-        clearInterval(timer);
-        counting = false;
-        if (!msg()) setMsg('Sending…');
-        safety = setTimeout(() => p.root.remove(), 120_000);
-      }
+      if (left() <= 0 && counting) endCountdown();
     }, 1000);
   });
   onCleanup(() => {

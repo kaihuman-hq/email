@@ -19,6 +19,9 @@ export function initLiveUpdates(state: { listUrl: string }): void {
     const list = document.getElementById('list');
     const sel = document.querySelector<HTMLElement>('#list .thread-row.selected')?.dataset.thrid;
     const top = list?.scrollTop ?? 0;
+    const picked = new Set(
+      [...document.querySelectorAll<HTMLInputElement>('#list input.pick:checked')].map((i) => i.value),
+    );
     void htmx.ajax('get', state.listUrl, '#list').then(() => {
       const l = document.getElementById('list');
       if (!l) return;
@@ -26,6 +29,9 @@ export function initLiveUpdates(state: { listUrl: string }): void {
         for (const r of l.querySelectorAll<HTMLElement>('.thread-row')) {
           if (r.dataset.thrid === sel) r.classList.add('selected');
         }
+      }
+      for (const i of l.querySelectorAll<HTMLInputElement>('input.pick')) {
+        if (picked.has(i.value)) i.checked = true;
       }
       l.scrollTop = top;
     });
