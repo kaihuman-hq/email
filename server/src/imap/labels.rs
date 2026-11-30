@@ -88,7 +88,8 @@ fn b64_decode(s: &str) -> Option<Vec<u8>> {
             acc &= (1 << bits) - 1;
         }
     }
-    Some(out)
+    // Padding bits must be fewer than one sextet and zero (RFC 2152).
+    (bits < 6 && acc == 0 && !out.is_empty()).then_some(out)
 }
 
 fn utf16_units(bytes: &[u8]) -> Option<Vec<u16>> {
@@ -113,6 +114,8 @@ mod tests {
         assert_eq!(normalize("Tom &- Jerry"), "Tom & Jerry");
         // Not valid modified UTF-7: kept as-is.
         assert_eq!(normalize("R&D"), "R&D");
+        assert_eq!(normalize("R&D-Team"), "R&D-Team");
+        assert_eq!(normalize("&AOR-"), "&AOR-"); // non-zero padding bits
         assert_eq!(normalize("c/feed"), "c/feed");
         assert!(is_inbox("\\INBOX") && !is_inbox("Inbox"));
     }
