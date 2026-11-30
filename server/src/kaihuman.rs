@@ -3,7 +3,9 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::web::AppState;
+use crate::config::resolve_secret;
+use crate::db::threads;
+use crate::web::{AppState, UiEvent};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PromotePayload {
@@ -31,10 +33,63 @@ pub enum KaihumanError {
 
 /// Push thread `gm_thrid` to kaihuman; returns the stored `kaihuman_ref`.
 pub async fn promote(state: &AppState, gm_thrid: i64) -> Result<String, KaihumanError> {
-    if !state.cfg.kaihuman.enabled {
+    let cfg = &state.cfg.kaihuman;
+    if !cfg.enabled {
         return Err(KaihumanError::Disabled);
     }
-    Err(KaihumanError::Http(format!(
-        "promote({gm_thrid}) not implemented yet"
-    )))
+    let (thread, latest) = state
+        .db
+        .call(move |c| {
+            Ok((
+                threads::get_thread(c, gm_thrid)?,
+                threads::latest_message(c, gm_thrid)?,
+            ))
+        })
+        .await?;
+    let thread = thread.ok_or(KaihumanError::NotFound(gm_thrid))?;
+    let payload = PromotePayload {
+        source: "email_client".into(),
+        gm_thrid: gm_thrid.to_string(),
+        deep_link: format!(
+            "{}/threads/{gm_thrid}",
+            state.cfg.server.base_url.trim_end_matches('/')
+        ),
+        subject: thread.subject,
+        from: latest.map(|m| m.from_addr).unwrap_or_default(),
+        snippet: thread.snippet,
+        // Phase 3 fills this via `triage::ai::extract`.
+        extracted: None,
+    };
+    let mut req = reqwest::Client::new().post(&cfg.webhook_url).json(&payload);
+    if !cfg.api_token_env.is_empty() {
+        let token =
+            resolve_secret(&cfg.api_token_env).map_err(|e| KaihumanError::Http(e.to_string()))?;
+        req = req.bearer_auth(token);
+    }
+    let resp = req
+        .send()
+        .await
+        .map_err(|e| KaihumanError::Http(e.to_string()))?;
+    if !resp.status().is_success() {
+        return Err(KaihumanError::Http(format!(
+            "webhook returned {}",
+            resp.status()
+        )));
+    }
+    let body: serde_json::Value = resp
+        .json()
+        .await
+        .map_err(|e| KaihumanError::Http(format!("bad response: {e}")))?;
+    let reference = match body.get("id") {
+        Some(serde_json::Value::String(s)) if !s.is_empty() => s.clone(),
+        Some(serde_json::Value::Number(n)) => n.to_string(),
+        _ => return Err(KaihumanError::Http("response has no `id`".into())),
+    };
+    let r = reference.clone();
+    state
+        .db
+        .call(move |c| threads::set_kaihuman_ref(c, gm_thrid, &r))
+        .await?;
+    let _ = state.ui_tx.send(UiEvent::ThreadUpdated { gm_thrid });
+    Ok(reference)
 }
