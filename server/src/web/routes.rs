@@ -31,16 +31,28 @@ pub async fn healthz(State(state): State<AppState>) -> Response {
     }
 }
 
-/// `GET /`: embedded `index.html` (web build) or the maud fallback shell.
-pub async fn index() -> Response {
+/// App shell HTML: embedded `index.html` (web build) or the maud fallback.
+fn shell_html() -> String {
     match Assets::get("index.html") {
-        Some(f) => (
-            [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
-            f.data.into_owned(),
-        )
-            .into_response(),
-        None => templates::shell().into_response(),
+        Some(f) => String::from_utf8_lossy(&f.data).into_owned(),
+        None => templates::shell().into_string(),
     }
+}
+
+fn html_response(body: String) -> Response {
+    ([(header::CONTENT_TYPE, "text/html; charset=utf-8")], body).into_response()
+}
+
+/// `/threads/:id` answers with a fragment or the shell depending on `HX-Request`.
+fn vary_hx(mut r: Response) -> Response {
+    r.headers_mut()
+        .insert(header::VARY, HeaderValue::from_static("HX-Request"));
+    r
+}
+
+/// `GET /`: the app shell.
+pub async fn index() -> Response {
+    html_response(shell_html())
 }
 
 /// Embedded asset, else the index (client-side fallback).
@@ -68,13 +80,35 @@ pub async fn sidebar(State(s): State<AppState>) -> AppResult<Markup> {
 
 pub async fn container(State(s): State<AppState>, Path(name): Path<String>) -> AppResult<Markup> {
     let c = parse_container(&name)?;
+    if c == Container::Screener {
+        let rows = s.db.call(|c0| threads::list_screener(c0, PAGE)).await?;
+        return Ok(templates::screener_list(&rows));
+    }
     let rows =
         s.db.call(move |c0| threads::list_container(c0, c, PAGE, 0))
             .await?;
     Ok(templates::thread_list(c, &rows))
 }
 
-pub async fn thread(State(s): State<AppState>, Path(id): Path<i64>) -> AppResult<Markup> {
+/// `GET /threads/:id`: HTMX fragment, or (direct navigation, e.g. a kaihuman
+/// deep link) the full app shell that loads the thread into the pane.
+pub async fn thread(
+    State(s): State<AppState>,
+    Path(id): Path<i64>,
+    headers: HeaderMap,
+) -> AppResult<Response> {
+    if !headers.contains_key("hx-request") {
+        let t =
+            s.db.call(move |c| threads::get_thread(c, id))
+                .await?
+                .ok_or_else(|| AppError::not_found("thread not found"))?;
+        let c = parse_container(&t.container).unwrap_or(Container::NeedsAnswer);
+        return Ok(vary_hx(html_response(templates::deep_link_shell(
+            &shell_html(),
+            c,
+            id,
+        ))));
+    }
     let (t, msgs, read_uids) =
         s.db.call(move |c| {
             let t = threads::get_thread(c, id)?;
@@ -100,7 +134,9 @@ pub async fn thread(State(s): State<AppState>, Path(id): Path<i64>) -> AppResult
         );
     }
     let from = super::compose::reply_identity(&s, &msgs);
-    Ok(templates::thread_view(&t, &msgs, &from))
+    Ok(vary_hx(
+        templates::thread_view(&t, &msgs, &from, &s.cfg.kaihuman.entity_url).into_response(),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -190,50 +226,110 @@ pub async fn move_thread(
     ))))
 }
 
-#[derive(Deserialize)]
-pub struct DecideForm {
-    gm_thrid: i64,
-    action: String,
-    #[serde(default)]
-    target: String,
-    /// `domain` → rule on `@domain` instead of the exact address.
-    #[serde(default)]
-    scope: String,
-}
-
+/// `POST /screener/decide`: form fields `gm_thrid` (repeatable: bulk), `action`
+/// (`allow`/`block`), `target` (allow container, default `needs-answer`),
+/// `scope` (`domain` → rule on `@domain`). Saves one rule per sender and routes
+/// the chosen threads plus every other screener thread the new rules cover.
 pub async fn screener_decide(
     State(s): State<AppState>,
-    Form(f): Form<DecideForm>,
+    Form(fields): Form<Vec<(String, String)>>,
 ) -> AppResult<Response> {
-    let action: RuleAction = f.action.parse().map_err(AppError::bad)?;
-    let target = if f.target.is_empty() {
-        Container::NeedsAnswer
-    } else {
-        parse_container(&f.target)?
+    let field = |k: &str| {
+        fields
+            .iter()
+            .find(|(n, _)| n == k)
+            .map(|(_, v)| v.as_str())
+            .unwrap_or("")
     };
-    let (id, domain) = (f.gm_thrid, f.scope == "domain");
-    let rule =
-        s.db.call(move |c| {
-            let Some(m) = threads::latest_message(c, id)? else {
-                return Ok(None);
-            };
-            let pattern = if domain {
-                rules::domain_pattern(&m.from_addr).unwrap_or(m.from_addr)
-            } else {
-                m.from_addr
-            };
-            Ok(Some(rules::upsert_rule(c, &pattern, action, target)?))
+    let action: RuleAction = field("action").parse().map_err(AppError::bad)?;
+    let target = match field("target") {
+        "" => Container::NeedsAnswer,
+        t => parse_container(t)?,
+    };
+    let domain = field("scope") == "domain";
+    let mut ids: Vec<i64> = fields
+        .iter()
+        .filter(|(n, _)| n == "gm_thrid")
+        .map(|(_, v)| {
+            v.parse()
+                .map_err(|_| AppError::bad(format!("bad gm_thrid `{v}`")))
         })
-        .await?
-        .ok_or_else(|| AppError::not_found("thread not found"))?;
-    apply_container(&s, id, rule.target_container).await?;
-    Ok(hx_changed(templates::note("Rule saved")))
+        .collect::<AppResult<_>>()?;
+    ids.sort_unstable();
+    ids.dedup();
+    if ids.is_empty() {
+        return Err(AppError::bad("no thread selected"));
+    }
+    let (moves, n_rules) =
+        s.db.call(move |c| {
+            let mut patterns: Vec<(String, Container)> = Vec::new();
+            let mut moves: Vec<(i64, Container)> = Vec::new();
+            for id in &ids {
+                let Some(m) = threads::latest_message(c, *id)? else {
+                    continue;
+                };
+                let pattern = if domain {
+                    rules::domain_pattern(&m.from_addr).unwrap_or(m.from_addr)
+                } else {
+                    m.from_addr
+                };
+                let rule = rules::upsert_rule(c, &pattern, action, target)?;
+                moves.push((*id, rule.target_container));
+                if !patterns.iter().any(|(p, _)| *p == rule.pattern) {
+                    patterns.push((rule.pattern, rule.target_container));
+                }
+            }
+            for row in threads::list_screener(c, i64::MAX)? {
+                let id = row.thread.gm_thrid;
+                if moves.iter().any(|(m, _)| *m == id) {
+                    continue;
+                }
+                if let Some((_, to)) = patterns
+                    .iter()
+                    .find(|(p, _)| rules::pattern_matches(p, &row.from_addr))
+                {
+                    moves.push((id, *to));
+                }
+            }
+            Ok((moves, patterns.len()))
+        })
+        .await?;
+    if moves.is_empty() {
+        return Err(AppError::not_found("thread not found"));
+    }
+    for (id, c) in &moves {
+        apply_container(&s, *id, *c).await?;
+    }
+    Ok(hx_changed(templates::note(&format!(
+        "{n_rules} rule(s) saved, {} thread(s) moved",
+        moves.len()
+    ))))
+}
+
+/// `GET /rules`: sender rules management view.
+pub async fn rules_view(State(s): State<AppState>) -> AppResult<Markup> {
+    let list = s.db.call(|c| rules::list_rules(c)).await?;
+    Ok(templates::rules_view(&list))
+}
+
+/// `DELETE /rules/:pattern`: remove a rule; returns the refreshed view.
+pub async fn delete_rule(
+    State(s): State<AppState>,
+    Path(pattern): Path<String>,
+) -> AppResult<Response> {
+    let (deleted, list) =
+        s.db.call(move |c| Ok((rules::delete_rule(c, &pattern)?, rules::list_rules(c)?)))
+            .await?;
+    if !deleted {
+        return Err(AppError::not_found("rule not found"));
+    }
+    Ok(hx_changed(templates::rules_view(&list)))
 }
 
 pub async fn promote(State(s): State<AppState>, Path(id): Path<i64>) -> AppResult<Response> {
     use crate::kaihuman::KaihumanError as K;
     match crate::kaihuman::promote(&s, id).await {
-        Ok(r) => Ok(templates::kaihuman_badge(&r).into_response()),
+        Ok(r) => Ok(templates::kaihuman_badge(&r, &s.cfg.kaihuman.entity_url).into_response()),
         Err(K::Disabled) => Err(AppError(
             StatusCode::CONFLICT,
             "kaihuman is disabled".into(),

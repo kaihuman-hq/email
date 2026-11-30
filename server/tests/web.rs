@@ -115,6 +115,42 @@ fn get(uri: &str) -> Request<Body> {
     Request::get(uri).body(Body::empty()).unwrap()
 }
 
+fn hx(mut r: Request<Body>) -> Request<Body> {
+    r.headers_mut()
+        .insert("hx-request", "true".parse().unwrap());
+    r
+}
+
+fn add_msg(state: &AppState, msgid: i64, thrid: i64, from: &str, c: Container) {
+    state
+        .db
+        .with_conn(|conn| {
+            let m = NewMessage {
+                gm_msgid: msgid,
+                gm_thrid: thrid,
+                imap_uid: msgid as u32 + 10,
+                message_id_header: format!("<m{msgid}@x.com>"),
+                from_addr: from.into(),
+                subject: format!("subject {msgid}"),
+                body_text: "hello".into(),
+                received_at: 1_700_000_000 + msgid,
+                ..Default::default()
+            };
+            upsert_message(conn, &m, c)?;
+            Ok(())
+        })
+        .unwrap();
+}
+
+fn container_of(state: &AppState, thrid: i64) -> String {
+    state
+        .db
+        .with_conn(|c| email_server::db::threads::get_thread(c, thrid))
+        .unwrap()
+        .unwrap()
+        .container
+}
+
 fn form(method: &str, uri: &str, body: &str) -> Request<Body> {
     Request::builder()
         .method(method)
@@ -178,7 +214,7 @@ async fn container_thread_and_search() {
     let (_, body, _) = call(&c.app, get("/sidebar"), true).await;
     assert!(body.contains("Screener") && body.contains("count"));
 
-    let (st, body, _) = call(&c.app, get("/threads/100"), true).await;
+    let (st, body, _) = call(&c.app, hx(get("/threads/100")), true).await;
     assert_eq!(st, StatusCode::OK);
     assert!(body.contains("sandbox="), "{body}");
     assert!(
@@ -388,6 +424,10 @@ async fn kaihuman_promote_via_mock() {
     let (st, body, _) = call(&c.app, form("POST", "/threads/100/kaihuman", ""), true).await;
     assert_eq!(st, StatusCode::OK, "{body}");
     assert!(body.contains("kh-42"));
+    assert!(
+        !body.contains("href="),
+        "no link without entity_url: {body}"
+    );
     let (auth, v) = seen.lock().unwrap().clone().unwrap();
     assert_eq!(auth, format!("Bearer {}", token()));
     assert_eq!(v["source"], "email_client");
@@ -428,7 +468,7 @@ async fn events_stream_emits() {
 async fn opening_thread_syncs_seen_flag() {
     let mut c = ctx("");
     assert_eq!(
-        call(&c.app, get("/threads/100"), true).await.0,
+        call(&c.app, hx(get("/threads/100")), true).await.0,
         StatusCode::OK
     );
     match c.imap_rx.try_recv().unwrap() {
@@ -477,4 +517,169 @@ async fn full_imap_channel_does_not_block_move() {
         .container;
     assert_eq!(cont, "feed");
     drop(c.imap_rx);
+}
+
+#[tokio::test]
+async fn kaihuman_badge_links_with_entity_url() {
+    let c = ctx("[kaihuman]\nentity_url = \"https://kh.example/e/{id}\"\n");
+    c.state
+        .db
+        .with_conn(|conn| email_server::db::threads::set_kaihuman_ref(conn, 100, "kh 7"))
+        .unwrap();
+    let (_, body, _) = call(&c.app, hx(get("/threads/100")), true).await;
+    assert!(
+        body.contains(r#"href="https://kh.example/e/kh%207""#),
+        "{body}"
+    );
+}
+
+#[tokio::test]
+async fn thread_deep_link_renders_shell() {
+    let c = ctx("");
+    // Direct navigation (no HX-Request): full app shell that loads the thread.
+    let (st, body, h) = call(&c.app, get("/threads/100"), true).await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(
+        h[header::CONTENT_TYPE]
+            .to_str()
+            .unwrap()
+            .starts_with("text/html")
+    );
+    assert!(body.contains("id=\"sidebar\""), "{body}");
+    assert!(body.contains("hx-get=\"/threads/100\""), "{body}");
+    assert!(body.contains("/containers/screener"), "{body}");
+    assert!(!body.contains("sandbox="), "shell, not fragment");
+    assert_eq!(h[header::VARY], "HX-Request");
+    let (_, _, h) = call(&c.app, hx(get("/threads/100")), true).await;
+    assert_eq!(h[header::VARY], "HX-Request");
+    // Unknown thread still 404s.
+    assert_eq!(
+        call(&c.app, get("/threads/999"), true).await.0,
+        StatusCode::NOT_FOUND
+    );
+    // Unauthenticated deep link → login redirect, not the shell.
+    let (st, _, _) = call(&c.app, get("/threads/100"), false).await;
+    assert_ne!(st, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn screener_view_hint_and_sender_wide_decide() {
+    let c = ctx("");
+    add_msg(&c.state, 2, 101, "alice@x.com", Container::Screener);
+    add_msg(&c.state, 3, 102, "bob@y.com", Container::Screener);
+    add_msg(&c.state, 4, 103, "carol@z.com", Container::Screener);
+    add_msg(&c.state, 5, 104, "dave@w.com", Container::NeedsAnswer);
+    c.state
+        .db
+        .with_conn(|conn| email_server::db::threads::set_suggest_feed(conn, 102, true))
+        .unwrap();
+
+    let (_, body, _) = call(&c.app, hx(get("/containers/screener")), true).await;
+    assert!(body.contains("screener-bulk"), "{body}");
+    assert!(
+        body.contains("alice@x.com") && body.contains("bob@y.com"),
+        "{body}"
+    );
+    assert_eq!(body.matches("class=\"hint\"").count(), 1, "{body}");
+    assert!(body.contains(r#"<option value="feed" selected>"#), "{body}");
+
+    // Allowing alice routes every screener thread from her.
+    let (st, _, h) = call(
+        &c.app,
+        form(
+            "POST",
+            "/screener/decide",
+            "gm_thrid=100&action=allow&target=paper-trail",
+        ),
+        true,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(h["hx-trigger"], "mail-changed");
+    assert_eq!(container_of(&c.state, 100), "paper-trail");
+    assert_eq!(container_of(&c.state, 101), "paper-trail");
+    assert_eq!(container_of(&c.state, 102), "screener");
+
+    // Bulk block.
+    let (st, body, _) = call(
+        &c.app,
+        form(
+            "POST",
+            "/screener/decide",
+            "gm_thrid=102&gm_thrid=103&gm_thrid=102&action=block",
+        ),
+        true,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    assert!(
+        body.contains("2 rule(s) saved, 2 thread(s) moved"),
+        "{body}"
+    );
+    assert_eq!(container_of(&c.state, 102), "done");
+    assert_eq!(container_of(&c.state, 103), "done");
+    assert_eq!(container_of(&c.state, 104), "needs-answer");
+    let rules = c
+        .state
+        .db
+        .with_conn(|c| email_server::db::rules::list_rules(c))
+        .unwrap();
+    let pats: Vec<_> = rules.iter().map(|r| r.pattern.as_str()).collect();
+    assert_eq!(pats, ["alice@x.com", "bob@y.com", "carol@z.com"]);
+
+    // Nothing selected → 400.
+    let (st, _, _) = call(
+        &c.app,
+        form("POST", "/screener/decide", "action=block"),
+        true,
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn rules_view_lists_and_deletes() {
+    let c = ctx("");
+    c.state
+        .db
+        .with_conn(|conn| {
+            use email_server::db::rules::{RuleAction, upsert_rule};
+            upsert_rule(conn, "@news.com", RuleAction::Allow, Container::Feed)?;
+            upsert_rule(conn, "spam@bad.com", RuleAction::Block, Container::Done)?;
+            Ok(())
+        })
+        .unwrap();
+    let (st, body, _) = call(&c.app, hx(get("/rules")), true).await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(
+        body.contains("@news.com") && body.contains("spam@bad.com"),
+        "{body}"
+    );
+    assert!(body.contains("hx-delete=\"/rules/%40news.com\""), "{body}");
+
+    let (st, body, h) = call(
+        &c.app,
+        Request::delete("/rules/%40news.com")
+            .body(Body::empty())
+            .unwrap(),
+        true,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(h["hx-trigger"], "mail-changed");
+    assert!(
+        !body.contains("@news.com") && body.contains("spam@bad.com"),
+        "{body}"
+    );
+    let (st, _, _) = call(
+        &c.app,
+        Request::delete("/rules/nope%40x.com")
+            .body(Body::empty())
+            .unwrap(),
+        true,
+    )
+    .await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+    let (_, body, _) = call(&c.app, hx(get("/sidebar")), true).await;
+    assert!(body.contains("hx-get=\"/rules\""), "{body}");
 }

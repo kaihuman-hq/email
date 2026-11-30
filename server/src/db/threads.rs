@@ -83,6 +83,8 @@ pub struct ThreadRow {
     pub unread_count: i64,
     pub container: String,
     pub kaihuman_ref: Option<String>,
+    /// Screener hint: unknown sender with `List-Unsubscribe` (suggest `feed`).
+    pub suggest_feed: bool,
 }
 
 impl ThreadRow {
@@ -95,11 +97,12 @@ impl ThreadRow {
             unread_count: r.get("unread_count")?,
             container: r.get("container")?,
             kaihuman_ref: r.get("kaihuman_ref")?,
+            suggest_feed: r.get("suggest_feed")?,
         })
     }
 }
 
-const THREAD_COLS: &str = "t.gm_thrid, t.subject, t.snippet, t.last_message_at, t.unread_count, t.container, t.kaihuman_ref";
+const THREAD_COLS: &str = "t.gm_thrid, t.subject, t.snippet, t.last_message_at, t.unread_count, t.container, t.kaihuman_ref, t.suggest_feed";
 
 /// Message as produced by IMAP ingestion.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -345,6 +348,42 @@ pub fn list_container(
         ThreadRow::from_row,
     )?;
     Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// Screener entry: thread + sender of its latest message.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ScreenerRow {
+    pub thread: ThreadRow,
+    pub from_addr: String,
+    pub from_name: String,
+}
+
+/// Threads in the screener with their latest sender, newest first.
+pub fn list_screener(conn: &Connection, limit: i64) -> DbResult<Vec<ScreenerRow>> {
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT {THREAD_COLS},
+            (SELECT m.from_addr FROM messages m WHERE m.gm_thrid = t.gm_thrid
+             ORDER BY m.received_at DESC, m.id DESC LIMIT 1) AS from_addr,
+            (SELECT m.from_name FROM messages m WHERE m.gm_thrid = t.gm_thrid
+             ORDER BY m.received_at DESC, m.id DESC LIMIT 1) AS from_name
+         FROM threads t WHERE t.container = 'screener'
+         ORDER BY t.last_message_at DESC LIMIT ?1"
+    ))?;
+    let rows = stmt.query_map([limit], |r| {
+        Ok(ScreenerRow {
+            thread: ThreadRow::from_row(r)?,
+            from_addr: r.get::<_, Option<String>>("from_addr")?.unwrap_or_default(),
+            from_name: r.get::<_, Option<String>>("from_name")?.unwrap_or_default(),
+        })
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+pub fn set_suggest_feed(conn: &Connection, gm_thrid: i64, on: bool) -> DbResult<bool> {
+    Ok(conn.execute(
+        "UPDATE threads SET suggest_feed = ?2 WHERE gm_thrid = ?1",
+        params![gm_thrid, on],
+    )? > 0)
 }
 
 /// Thread counts per container (sidebar). Includes zero counts.

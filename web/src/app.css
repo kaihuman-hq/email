@@ -35,3 +35,12 @@ button { cursor: pointer; } button:hover { border-color: var(--acc); color: var(
 .palette ul { list-style: none; margin: 0; padding: 4px 0; } .palette li { padding: 5px 12px; cursor: pointer; }
 .palette li.active { background: var(--sel); color: var(--acc); }
 @media (max-width: 800px) { #app { grid-template: "bar" auto "side" auto "list" 1fr "pane" 1fr / 1fr; } }
+.screener-row { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; padding: 6px 12px; border-bottom: 1px solid var(--line); }
+.screener-row form { display: inline-flex; gap: 6px; align-items: center; margin: 0; }
+.screener-row .pick { margin-right: 4px; }
+.hint { color: var(--acc); font-size: 12px; }
+.rules { width: 100%; border-collapse: collapse; }
+.rules th, .rules td { text-align: left; padding: 4px 10px; border-bottom: 1px solid var(--line); }
+.rules th { color: var(--mut); font-weight: 400; }
+.badge a { color: var(--acc); text-decoration: underline; }
+.toast .toast-close { border: 0; padding: 0 6px; font-size: 16px; line-height: 1; }

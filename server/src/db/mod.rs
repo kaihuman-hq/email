@@ -16,7 +16,10 @@ use rusqlite::{Connection, OptionalExtension, params};
 pub use threads::Container;
 
 /// Ordered list of embedded migrations: (version, sql).
-const MIGRATIONS: &[(i64, &str)] = &[(1, include_str!("../../migrations/001_init.sql"))];
+const MIGRATIONS: &[(i64, &str)] = &[
+    (1, include_str!("../../migrations/001_init.sql")),
+    (2, include_str!("../../migrations/002_suggest_feed.sql")),
+];
 
 #[derive(Debug, thiserror::Error)]
 pub enum DbError {

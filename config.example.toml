@@ -60,3 +60,5 @@ draft_model = "quality-model-id"
 enabled = false
 webhook_url = "http://127.0.0.1:9000/api/ingest/email"
 api_token_env = "KAIHUMAN_API_TOKEN"
+# Badge link in the thread header; {id} = returned entity id.
+entity_url = ""

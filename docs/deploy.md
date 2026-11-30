@@ -2,29 +2,28 @@
 
 Three targets: backend on Fly.io, app and landing on Cloudflare Pages. CI deploys on push to `main` (path-filtered) or via manual dispatch.
 
-## GitHub secrets
-`CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` (Pages edit), `FLY_API_TOKEN`.
+## Already provisioned
+| What | Name |
+| :--- | :--- |
+| Fly app (org `adam-urban`, region `fra`) | `kaihuman-email` → `https://kaihuman-email.fly.dev` |
+| Fly volume | `data` (1 GB, `fra`), mounted at `/data` |
+| Fly IPs | shared IPv4 + dedicated IPv6 |
+| Pages app | `email-app` → `https://mail.kaihuman.com` (`BACKEND_URL=https://kaihuman-email.fly.dev`) |
+| Pages landing | `email-landing` → `https://email.kaihuman.com` |
 
-## Backend (Fly app `email-server`)
-One-time:
-```
-fly apps create email-server
-fly volumes create data --size 1 --region iad -a email-server
-fly secrets set -a email-server \
-  GMAIL_APP_PASSWORD=... APP_TOKEN=... \
-  EMAIL_CONFIG_TOML="$(cat config.toml)" \
-  RESEND_API_KEY=... # plus CF / SES keys named in config.toml *_env
-```
-The image sets `EMAIL_BIND=0.0.0.0:8080` and `EMAIL_DB_PATH=/data/mail.db`; these env vars override `server.bind` and `server.db_path` from the TOML (blank values are ignored). Deploy: `fly deploy -c deploy/fly.toml --dockerfile deploy/Dockerfile .` (repo root). Health: `GET /healthz`.
+## Owner steps (values never go in the repo or chat)
+1. GitHub repo secrets: `FLY_API_TOKEN` (Fly dashboard → app `kaihuman-email` → Tokens → deploy token),
+   `CLOUDFLARE_API_TOKEN` (template "Cloudflare Pages: Edit"), `CLOUDFLARE_ACCOUNT_ID`.
+2. Fly app secrets (dashboard → `kaihuman-email` → Secrets, or `fly secrets set -a kaihuman-email ...`):
+   - `GMAIL_APP_PASSWORD`: Google app password (needs 2-Step Verification): https://myaccount.google.com/apppasswords
+   - `APP_TOKEN`: your login token for the app; generate one, e.g. `openssl rand -hex 32`.
+   - `EMAIL_CONFIG_TOML`: contents of your edited `config.example.toml` (Gmail username, identities, providers).
+   - Provider keys named by `*_env` in that TOML (e.g. `RESEND_API_KEY`, `CF_EMAIL_TOKEN`, `SES_SMTP_USER`/`SES_SMTP_PASS`).
+3. Gmail: enable IMAP (Gmail settings → Forwarding and POP/IMAP).
+4. Re-run the deploy workflows (Actions → deploy-server / deploy-web / deploy-landing → Run workflow) or push to `main`.
 
-## App (Cloudflare Pages `email-app`)
-Create project `email-app` (direct upload). Set variable `BACKEND_URL=https://email-server.fly.dev` so `web/functions/[[path]].ts` proxies to Fly. The app is then same-origin; log in with `APP_TOKEN`.
+The image sets `EMAIL_BIND=0.0.0.0:8080` and `EMAIL_DB_PATH=/data/mail.db`; they override `server.bind` and `server.db_path` from the TOML. Manual deploy: `fly deploy -c deploy/fly.toml --dockerfile deploy/Dockerfile .` (repo root). Health: `GET /healthz`.
 
-## Landing (Cloudflare Pages `email-landing`)
-Create project `email-landing`; it serves `landing/public`.
-
-## DNS
-- Landing: custom domain on `email-landing`, e.g. `example.com`.
-- App: custom domain on `email-app`, e.g. `mail.example.com`.
-- Fly host is not exposed to users; only Pages talks to it.
+## DNS / mail
+- The Fly host is not shown to users; only Pages talks to it.
 - Sending domains: add the SPF/DKIM/DMARC records your provider (Cloudflare Email / Resend / SES) gives you. Inbound: Cloudflare Email Routing forwards to Gmail.
