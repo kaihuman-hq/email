@@ -307,6 +307,18 @@ pub fn update_message_flags(
     Ok(n > 0)
 }
 
+/// True when a message with this X-GM-MSGID is stored.
+pub fn message_exists(conn: &Connection, gm_msgid: i64) -> DbResult<bool> {
+    Ok(conn
+        .query_row(
+            "SELECT 1 FROM messages WHERE gm_msgid = ?1",
+            [gm_msgid],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some())
+}
+
 pub fn get_thread(conn: &Connection, gm_thrid: i64) -> DbResult<Option<ThreadRow>> {
     Ok(conn
         .query_row(

@@ -1,7 +1,25 @@
 //! MIME → text/HTML/ICS via mail-parser, HTML sanitized with ammonia.
-//! Minimal version — the IMAP session extends it (spy-pixel stripping etc.).
+//!
+//! Sanitizer policy (spec §7.4): scripts, event handlers, forms, `<style>` blocks and
+//! `<link>`s are removed; external `<img src>` is moved to `data-src` with a
+//! transparent placeholder (spy pixels never load until the user opts in);
+//! `cid:` and `data:` images are kept; CSS `url(...)` to remote hosts is neutered.
 
-use mail_parser::MimeHeaders;
+use std::borrow::Cow;
+use std::sync::LazyLock;
+
+use mail_parser::{MessagePart, MimeHeaders};
+
+/// Metadata of one attachment (content is re-fetched from IMAP on demand).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AttachmentMeta {
+    pub filename: String,
+    pub content_type: String,
+    pub size: usize,
+    /// `Content-ID` without angle brackets (target of `cid:` references).
+    pub content_id: Option<String>,
+    pub inline: bool,
+}
 
 /// Parsed content of one RFC 5322 message.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -19,6 +37,11 @@ pub struct ParsedMessage {
     pub has_attachments: bool,
     pub has_ics: bool,
     pub list_unsubscribe: bool,
+    /// `Date:` header as Unix seconds.
+    pub date: Option<i64>,
+    pub attachments: Vec<AttachmentMeta>,
+    /// First `text/calendar` part (Phase 3 calendar handling).
+    pub ics: Option<String>,
 }
 
 /// Parse raw message bytes. `None` if unparseable.
@@ -43,6 +66,10 @@ pub fn parse(raw: &[u8]) -> Option<ParsedMessage> {
         .unwrap_or_default()
     };
     let (from_addr, from_name) = first_addr(msg.from());
+
+    let attachments: Vec<AttachmentMeta> = msg.attachments().map(attachment_meta).collect();
+    let ics_part = msg.parts.iter().find(|p| is_ics(p));
+    let html = msg.body_html(0);
     Some(ParsedMessage {
         message_id: msg
             .message_id()
@@ -61,19 +88,181 @@ pub fn parse(raw: &[u8]) -> Option<ParsedMessage> {
         cc_addrs: all_addrs(msg.cc()),
         subject: msg.subject().unwrap_or_default().to_string(),
         body_text: msg.body_text(0).map(|t| t.into_owned()).unwrap_or_default(),
-        body_html_clean: msg.body_html(0).map(|h| sanitize_html(&h)),
-        has_attachments: msg.attachment_count() > 0,
-        has_ics: msg
-            .parts
-            .iter()
-            .any(|p| p.is_content_type("text", "calendar")),
+        body_html_clean: html.map(|h| sanitize_html(&h)),
+        has_attachments: attachments.iter().any(|a| !a.inline),
+        has_ics: ics_part.is_some(),
         list_unsubscribe: msg.header("List-Unsubscribe").is_some(),
+        date: msg.date().map(|d| d.to_timestamp()),
+        ics: ics_part.map(|p| String::from_utf8_lossy(p.contents()).into_owned()),
+        attachments,
     })
 }
 
-/// Sanitize untrusted HTML (ammonia defaults).
+fn is_ics(p: &MessagePart<'_>) -> bool {
+    p.is_content_type("text", "calendar")
+        || p.is_content_type("application", "ics")
+        || p.attachment_name()
+            .is_some_and(|n| n.to_ascii_lowercase().ends_with(".ics"))
+}
+
+fn attachment_meta(p: &MessagePart<'_>) -> AttachmentMeta {
+    let content_type = p
+        .content_type()
+        .map(|ct| match ct.subtype() {
+            Some(sub) => format!("{}/{}", ct.ctype(), sub),
+            None => ct.ctype().to_string(),
+        })
+        .unwrap_or_else(|| "application/octet-stream".into())
+        .to_ascii_lowercase();
+    let content_id = p
+        .content_id()
+        .map(|c| c.trim_matches(|ch| ch == '<' || ch == '>').to_string());
+    let disposition = p
+        .content_disposition()
+        .map(|d| d.ctype().to_ascii_lowercase());
+    let explicit_inline = disposition.as_deref() == Some("inline");
+    let explicit_attachment = disposition.as_deref() == Some("attachment");
+    AttachmentMeta {
+        filename: p.attachment_name().unwrap_or_default().to_string(),
+        content_type,
+        size: p.contents().len(),
+        inline: explicit_inline || (content_id.is_some() && !explicit_attachment),
+        content_id,
+    }
+}
+
+/// 1x1 transparent GIF used in place of blocked remote images.
+pub const IMG_PLACEHOLDER: &str =
+    "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+
+static CLEANER: LazyLock<ammonia::Builder<'static>> = LazyLock::new(|| {
+    let mut b = ammonia::Builder::default();
+    b.add_url_schemes(["cid", "data"])
+        .add_generic_attributes([
+            "style",
+            "align",
+            "valign",
+            "width",
+            "height",
+            "bgcolor",
+            "border",
+            "cellpadding",
+            "cellspacing",
+            "color",
+            "dir",
+        ])
+        .attribute_filter(filter_attribute);
+    b
+});
+
+fn filter_attribute<'u>(element: &str, attribute: &str, value: &'u str) -> Option<Cow<'u, str>> {
+    let lower = value.trim_start().to_ascii_lowercase();
+    match attribute {
+        // `data:` is only for images; never as a link/other URL target.
+        "href" | "cite" | "action" if lower.starts_with("data:") => None,
+        "src" if element != "img" && lower.starts_with("data:") => None,
+        "style" => clean_style(value),
+        _ => Some(Cow::Borrowed(value)),
+    }
+}
+
+/// Neuter remote loads in inline CSS. Keeps `url(cid:…)` / `url(data:…)`.
+fn clean_style(value: &str) -> Option<Cow<'_, str>> {
+    let lower = value.to_ascii_lowercase();
+    if lower.contains("image-set") || lower.contains("expression(") || lower.contains("@import") {
+        return None;
+    }
+    if !lower.contains("url(") {
+        return Some(Cow::Borrowed(value));
+    }
+    let mut out = String::with_capacity(value.len());
+    let mut rest = value;
+    while let Some(i) = rest.to_ascii_lowercase().find("url(") {
+        out.push_str(&rest[..i]);
+        let after = &rest[i + 4..];
+        let target = after
+            .trim_start()
+            .trim_start_matches(['"', '\''])
+            .to_ascii_lowercase();
+        if target.starts_with("cid:") || target.starts_with("data:") {
+            out.push_str(&rest[i..i + 4]);
+        } else {
+            out.push_str("blocked(");
+        }
+        rest = after;
+    }
+    out.push_str(rest);
+    Some(Cow::Owned(out))
+}
+
+/// Sanitize untrusted HTML and block remote images.
 pub fn sanitize_html(html: &str) -> String {
-    ammonia::clean(html)
+    let clean = CLEANER.clean(html).to_string();
+    block_remote_images(&clean)
+}
+
+fn is_remote_url(v: &str) -> bool {
+    let v = v.trim_start().to_ascii_lowercase();
+    v.starts_with("http:") || v.starts_with("https:") || v.starts_with("//")
+}
+
+/// Rewrite `<img src="http…">` → `<img src="PLACEHOLDER" data-src="http…">`.
+///
+/// Operates on ammonia's normalized serialization: attributes are double-quoted,
+/// text `<` is escaped, comments are gone. Tags are tokenized with quote
+/// tracking so `>` / `<img` inside attribute values are not misread.
+fn block_remote_images(html: &str) -> String {
+    let mut out = String::with_capacity(html.len() + 64);
+    let mut rest = html;
+    while let Some(start) = rest.find('<') {
+        out.push_str(&rest[..start]);
+        let tag_and_after = &rest[start..];
+        let end = tag_end(tag_and_after).unwrap_or(tag_and_after.len());
+        let tag = &tag_and_after[..end];
+        if tag.len() > 4 && tag[..4].eq_ignore_ascii_case("<img") {
+            out.push_str(&rewrite_img(tag));
+        } else {
+            out.push_str(tag);
+        }
+        rest = &tag_and_after[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Byte index just past the closing `>` of the tag starting at `s[0] == '<'`.
+fn tag_end(s: &str) -> Option<usize> {
+    let mut quote: Option<char> = None;
+    for (i, c) in s.char_indices().skip(1) {
+        match (quote, c) {
+            (Some(q), c) if c == q => quote = None,
+            (Some(_), _) => {}
+            (None, '"' | '\'') => quote = Some(c),
+            (None, '>') => return Some(i + 1),
+            _ => {}
+        }
+    }
+    None
+}
+
+fn rewrite_img(tag: &str) -> String {
+    const SRC: &str = " src=\"";
+    let Some(i) = tag.find(SRC) else {
+        return tag.to_string();
+    };
+    let val_start = i + SRC.len();
+    let Some(len) = tag[val_start..].find('"') else {
+        return tag.to_string();
+    };
+    let url = &tag[val_start..val_start + len];
+    if !is_remote_url(url) {
+        return tag.to_string();
+    }
+    format!(
+        "{} src=\"{IMG_PLACEHOLDER}\" data-src=\"{url}\"{}",
+        &tag[..i],
+        &tag[val_start + len + 1..]
+    )
 }
 
 #[cfg(test)]
@@ -82,7 +271,7 @@ mod tests {
 
     #[test]
     fn parses_basic() {
-        let raw = b"From: Ann <ann@x.com>\r\nTo: me@y.com\r\nSubject: Hi\r\nMessage-ID: <m1@x.com>\r\nList-Unsubscribe: <mailto:u@x.com>\r\n\r\nHello there\r\n";
+        let raw = b"From: Ann <ann@x.com>\r\nTo: me@y.com\r\nSubject: Hi\r\nMessage-ID: <m1@x.com>\r\nDate: Tue, 1 Jul 2025 10:00:00 +0000\r\nList-Unsubscribe: <mailto:u@x.com>\r\n\r\nHello there\r\n";
         let p = parse(raw).unwrap();
         assert_eq!(p.from_addr, "ann@x.com");
         assert_eq!(p.from_name, "Ann");
@@ -90,6 +279,127 @@ mod tests {
         assert_eq!(p.to_addrs, vec!["me@y.com"]);
         assert!(p.body_text.contains("Hello there"));
         assert!(p.list_unsubscribe);
-        assert!(sanitize_html("<script>x</script><b>ok</b>").contains("<b>ok</b>"));
+        assert_eq!(p.date, Some(1_751_364_000));
+        assert!(!p.has_attachments && !p.has_ics);
+    }
+
+    const MULTIPART: &[u8] = b"From: Bob <bob@corp.com>\r\n\
+To: me@y.com, other@y.com\r\n\
+Cc: cc@y.com\r\n\
+Subject: =?UTF-8?Q?Meeting_=E2=9C=93?=\r\n\
+Message-ID: <m2@corp.com>\r\n\
+In-Reply-To: <m1@x.com>\r\n\
+References: <m0@x.com> <m1@x.com>\r\n\
+MIME-Version: 1.0\r\n\
+Content-Type: multipart/mixed; boundary=\"OUT\"\r\n\
+\r\n\
+--OUT\r\n\
+Content-Type: multipart/related; boundary=\"REL\"\r\n\
+\r\n\
+--REL\r\n\
+Content-Type: multipart/alternative; boundary=\"ALT\"\r\n\
+\r\n\
+--ALT\r\n\
+Content-Type: text/plain; charset=utf-8\r\n\
+\r\n\
+Plain body\r\n\
+--ALT\r\n\
+Content-Type: text/html; charset=utf-8\r\n\
+\r\n\
+<p onclick=\"evil()\">Hi<script>alert(1)</script><img src=\"cid:logo1\"><img src=\"https://t.example/p.gif?u=1\" width=\"1\"></p>\r\n\
+--ALT--\r\n\
+--REL\r\n\
+Content-Type: image/png\r\n\
+Content-ID: <logo1>\r\n\
+Content-Disposition: inline\r\n\
+Content-Transfer-Encoding: base64\r\n\
+\r\n\
+iVBORw0KGgo=\r\n\
+--REL--\r\n\
+--OUT\r\n\
+Content-Type: text/calendar; method=REQUEST; charset=utf-8\r\n\
+Content-Disposition: attachment; filename=\"invite.ics\"\r\n\
+\r\n\
+BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n\
+--OUT\r\n\
+Content-Type: application/pdf; name=\"doc.pdf\"\r\n\
+Content-Disposition: attachment; filename=\"doc.pdf\"\r\n\
+Content-Transfer-Encoding: base64\r\n\
+\r\n\
+JVBERi0=\r\n\
+--OUT--\r\n";
+
+    #[test]
+    fn parses_multipart_fixture() {
+        let p = parse(MULTIPART).unwrap();
+        assert_eq!(p.subject, "Meeting ✓");
+        assert_eq!(p.cc_addrs, vec!["cc@y.com"]);
+        assert_eq!(p.to_addrs.len(), 2);
+        assert_eq!(p.in_reply_to.as_deref(), Some("<m1@x.com>"));
+        assert_eq!(p.references.as_deref(), Some("<m0@x.com> <m1@x.com>"));
+        assert!(p.body_text.contains("Plain body"));
+        assert!(p.has_ics);
+        assert!(p.ics.as_deref().unwrap().contains("BEGIN:VCALENDAR"));
+        assert!(p.has_attachments);
+        let pdf = p
+            .attachments
+            .iter()
+            .find(|a| a.filename == "doc.pdf")
+            .unwrap();
+        assert_eq!(pdf.content_type, "application/pdf");
+        assert!(!pdf.inline);
+        let logo = p
+            .attachments
+            .iter()
+            .find(|a| a.content_id.as_deref() == Some("logo1"))
+            .unwrap();
+        assert!(logo.inline);
+
+        let html = p.body_html_clean.unwrap();
+        assert!(!html.contains("script") && !html.contains("alert"));
+        assert!(!html.contains("onclick"));
+        assert!(html.contains("src=\"cid:logo1\""));
+        assert!(html.contains("data-src=\"https://t.example/p.gif?u=1\""));
+        assert!(!html.contains(" src=\"https://"));
+    }
+
+    #[test]
+    fn sanitizer_blocks_pixels_and_scripts() {
+        let out = sanitize_html(
+            r#"<div onload="x()"><script>steal()</script><img alt="a>b" src="http://spy.io/o.png"><img src="data:image/png;base64,AAA"><a href="data:text/html,x">l</a><a href="https://ok.io">ok</a></div>"#,
+        );
+        assert!(!out.contains("steal") && !out.contains("onload"));
+        assert!(out.contains(&format!(
+            "src=\"{IMG_PLACEHOLDER}\" data-src=\"http://spy.io/o.png\""
+        )));
+        assert!(out.contains("src=\"data:image/png;base64,AAA\""));
+        assert!(!out.contains("data:text/html"));
+        assert!(out.contains("href=\"https://ok.io\""));
+        assert!(out.contains("rel=\"noopener noreferrer\""));
+    }
+
+    #[test]
+    fn sanitizer_handles_tricky_markup() {
+        // `<img` inside an attribute value must not be rewritten; protocol-relative is remote.
+        let out =
+            sanitize_html(r#"<p title="<img src=&quot;x&quot;>">t</p><img src="//cdn.io/a.gif">"#);
+        assert!(out.contains("data-src=\"//cdn.io/a.gif\""));
+        assert_eq!(out.matches("data-src").count(), 1);
+    }
+
+    #[test]
+    fn sanitizer_neuters_css_urls() {
+        let out = sanitize_html(
+            r#"<div style="background:url('https://spy.io/bg.png');color:red">x</div><p style="background:url(cid:bg)">y</p><style>@import url(https://x)</style><link rel="stylesheet" href="https://x">"#,
+        );
+        assert!(!out.contains("https://spy.io") || out.contains("blocked("));
+        assert!(!out.contains("url('https"));
+        assert!(out.contains("color:red"));
+        assert!(out.contains("url(cid:bg)"));
+        assert!(!out.contains("@import") && !out.contains("<link"));
+        assert_eq!(
+            clean_style("background-image:image-set(\"a.png\" 1x)"),
+            None
+        );
     }
 }

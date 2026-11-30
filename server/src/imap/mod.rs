@@ -29,4 +29,11 @@ pub enum ImapCommand {
         outbox_id: String,
         ack: Option<oneshot::Sender<Result<(), String>>>,
     },
+    /// Deep archive search: `UID SEARCH X-GM-RAW "<query>"` on All Mail; messages not yet
+    /// stored are fetched and ingested (no triage). `ack` receives the matching X-GM-THRIDs,
+    /// newest first.
+    SearchRaw {
+        query: String,
+        ack: oneshot::Sender<Result<Vec<i64>, String>>,
+    },
 }

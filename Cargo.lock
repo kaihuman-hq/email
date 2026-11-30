@@ -445,6 +445,7 @@ dependencies = [
  "async-trait",
  "axum",
  "futures",
+ "imap-proto",
  "lettre",
  "mail-builder",
  "mail-parser",
