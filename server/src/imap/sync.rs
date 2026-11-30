@@ -14,6 +14,7 @@ use rusqlite::Connection;
 use tokio::sync::mpsc;
 
 use super::client::{self, FETCH_FLAGS, FETCH_FULL, FetchedMessage, ImapClient, ImapSession};
+use super::labels::{INBOX, is_inbox};
 use super::{ImapCommand, Mailboxes, parse};
 use crate::config::Config;
 use crate::db::threads::{self, NewMessage, SyncState};
@@ -32,9 +33,17 @@ const BACKOFF_MAX: Duration = Duration::from_secs(300);
 /// Commands kept while offline; older label updates are dropped beyond this.
 const MAX_PENDING: usize = 1000;
 
-const INBOX: &str = "\\Inbox";
-
 pub async fn run_sync(state: AppState, mut rx: mpsc::Receiver<ImapCommand>) {
+    let cfg = std::sync::Arc::clone(&state.cfg);
+    match state
+        .db
+        .call(move |c| crate::triage::repair::repair_inbox_triage(c, &cfg))
+        .await
+    {
+        Ok(0) => {}
+        Ok(n) => tracing::info!(threads = n, "re-triaged Inbox threads stored as done"),
+        Err(e) => tracing::error!(error = %e, "inbox triage repair failed"),
+    }
     let client = ImapClient::new(&state.cfg.gmail);
     let mut pending: VecDeque<ImapCommand> = VecDeque::new();
     let mut backoff = BACKOFF_MIN;
@@ -607,7 +616,7 @@ pub fn label_delta(container: Container, labels: &[String]) -> (Vec<String>, Vec
         .filter(|l| Container::from_gmail_label(l).is_some() && Some(*l) != want.as_ref())
         .cloned()
         .collect();
-    if container == Container::Done && has(INBOX) {
+    if container == Container::Done && labels.iter().any(|l| is_inbox(l)) {
         remove.push(INBOX.to_string());
     }
     (add, remove)
@@ -638,7 +647,12 @@ pub fn thread_move_delta(
 /// Parse → triage → upsert one fetched message (spec §6 Task 1, §7.3).
 ///
 /// `backfill`: historic mail. Gmail state wins (a `c/*` label, or archived → `done`);
-/// only threads still in `\Inbox` without a container label go through triage.
+/// only threads still in `\Inbox` without a container label go through triage, and
+/// `\Inbox` is never removed in Gmail.
+///
+/// A new message still in `\Inbox` (no `c/*` label) re-triages a `done` thread
+/// (an older archived message may have been ingested first, or a reply arrived);
+/// only that message is relabeled, the rest of the thread is left untouched.
 pub fn ingest(
     conn: &mut Connection,
     cfg: &Config,
@@ -659,19 +673,22 @@ pub fn ingest(
     let current: Option<Container> =
         threads::get_thread(conn, gm_thrid)?.and_then(|t| t.container.parse().ok());
     let label_container = f.labels.iter().find_map(|l| Container::from_gmail_label(l));
-    let in_inbox = f.labels.iter().any(|l| l == INBOX);
+    let in_inbox = f.labels.iter().any(|l| is_inbox(l));
+    let reopen =
+        !known && in_inbox && label_container.is_none() && current == Some(Container::Done);
+    let prior = if reopen { None } else { current };
 
     let mut suggest_feed = false;
     let container = if known {
         current.or(label_container).unwrap_or(Container::Done)
-    } else if backfill && current.is_none() && (label_container.is_some() || !in_inbox) {
+    } else if backfill && prior.is_none() && (label_container.is_some() || !in_inbox) {
         label_container.unwrap_or(Container::Done)
     } else {
         let own = cfg.is_own_address(&parsed.from_addr);
         let d = decide(
             conn,
             &parsed.from_addr,
-            current.or(label_container),
+            prior.or(label_container),
             own,
             parsed.list_unsubscribe,
         )?;
@@ -708,7 +725,7 @@ pub fn ingest(
         threads::set_container(conn, gm_thrid, container)?;
     }
 
-    let labels = if container_changed {
+    let mut labels = if container_changed && !reopen {
         let (add, remove) = thread_move_delta(current, container);
         Some(LabelChange {
             uids: threads::thread_uids(conn, gm_thrid)?,
@@ -723,6 +740,12 @@ pub fn ingest(
             remove,
         })
     };
+    if backfill && let Some(lc) = labels.as_mut() {
+        lc.remove.retain(|l| !is_inbox(l));
+        if lc.add.is_empty() && lc.remove.is_empty() {
+            labels = None;
+        }
+    }
     Ok(Ingested {
         gm_thrid,
         inserted,
@@ -972,6 +995,67 @@ mod tests {
             let r = ingest(c, &cfg, &fetched(3, 13, 300, "x@a.com", &["\\Inbox"]), true)?;
             assert_eq!(r.container, Container::Screener);
             assert_eq!(threads::get_thread(c, 300)?.unwrap().last_message_at, 1003);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn inbox_message_reopens_done_thread_without_archiving() {
+        let db = Db::open_in_memory().unwrap();
+        let cfg = cfg();
+        db.with_conn(|c| {
+            // Backfill: older archived message first → thread done.
+            let r = ingest(c, &cfg, &fetched(1, 11, 100, "x@a.com", &[]), true)?;
+            assert_eq!(r.container, Container::Done);
+            // Later message of the same thread still in the Inbox (unread) → triaged,
+            // c/screener added, \Inbox never removed.
+            let r = ingest(c, &cfg, &fetched(2, 12, 100, "x@a.com", &["\\Inbox"]), true)?;
+            assert_eq!(r.container, Container::Screener);
+            let lc = r.labels.unwrap();
+            assert_eq!((lc.uids, lc.add), (vec![2], vec!["c/screener".to_string()]));
+            assert!(lc.remove.is_empty());
+            let t = threads::get_thread(c, 100)?.unwrap();
+            assert_eq!((t.container.as_str(), t.unread_count), ("screener", 2));
+            // Live: a new Inbox reply to a done thread resurfaces it, never archives it.
+            threads::set_container(c, 100, Container::Done)?;
+            upsert_rule(c, "x@a.com", RuleAction::Allow, Container::NeedsAnswer)?;
+            let r = ingest(
+                c,
+                &cfg,
+                &fetched(3, 13, 100, "x@a.com", &["\\Inbox"]),
+                false,
+            )?;
+            assert_eq!(r.container, Container::NeedsAnswer);
+            assert!(!r.labels.unwrap().remove.iter().any(|l| l == "\\Inbox"));
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn backfill_never_removes_inbox() {
+        let db = Db::open_in_memory().unwrap();
+        let cfg = cfg();
+        db.with_conn(|c| {
+            upsert_rule(c, "@spam.biz", RuleAction::Block, Container::Feed)?;
+            let r = ingest(
+                c,
+                &cfg,
+                &fetched(1, 11, 100, "a@spam.biz", &["\\Inbox"]),
+                true,
+            )?;
+            assert_eq!((r.container, r.labels), (Container::Done, None));
+            threads::set_container(c, 200, Container::Feed)?;
+            ingest(c, &cfg, &fetched(2, 12, 200, "x@a.com", &["c/feed"]), true)?;
+            let r = ingest(
+                c,
+                &cfg,
+                &fetched(3, 13, 200, "a@spam.biz", &["\\Inbox"]),
+                true,
+            )?;
+            assert_eq!(r.container, Container::Done);
+            assert!(!r.labels.unwrap().remove.iter().any(|l| is_inbox(l)));
             Ok(())
         })
         .unwrap();
