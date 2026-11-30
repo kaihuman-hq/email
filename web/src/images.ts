@@ -22,6 +22,7 @@ export function initImages(): void {
 // text length and block count the server put on them; the frame still scrolls if it is short.
 export function sizeFrames(root: ParentNode): void {
   root.querySelectorAll<HTMLIFrameElement>('iframe[data-chars]').forEach((f) => {
+    if (!f.clientWidth) return; // hidden (narrow list view): measure when shown
     const w = Math.max(240, f.clientWidth - 40);
     const chars = Number(f.dataset.chars) || 0;
     const blocks = Number(f.dataset.blocks) || 0;

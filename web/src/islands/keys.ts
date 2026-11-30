@@ -38,7 +38,9 @@ export function keys(): void {
       case 'o':
       case 'Enter': {
         const s = document.querySelector<HTMLElement>('#list .thread-row.selected');
-        if (s) { e.preventDefault(); s.click(); }
+        // Enter on a focused control (row, button) keeps its native action.
+        const free = e.target === document.body || e.target === s;
+        if (s && (e.key === 'o' || free)) { e.preventDefault(); s.click(); }
         break;
       }
       case 'e': archive(); break;

@@ -148,9 +148,18 @@ fn my_addrs(s: &AppState) -> Vec<String> {
 
 pub async fn container(State(s): State<AppState>, Path(name): Path<String>) -> AppResult<Markup> {
     let c = parse_container(&name)?;
+    let total: i64 =
+        s.db.call(move |c0| {
+            Ok(c0.query_row(
+                "SELECT COUNT(*) FROM threads WHERE container = ?1",
+                [c.as_str()],
+                |r| r.get(0),
+            )?)
+        })
+        .await?;
     if c == Container::Screener {
         let rows = s.db.call(|c0| threads::list_screener(c0, PAGE)).await?;
-        return Ok(templates::screener_list(&rows));
+        return Ok(templates::screener_list(&rows, total));
     }
     let me = my_addrs(&s);
     let rows =
@@ -164,7 +173,7 @@ pub async fn container(State(s): State<AppState>, Path(name): Path<String>) -> A
                 .collect::<crate::db::DbResult<Vec<_>>>()
         })
         .await?;
-    Ok(templates::thread_list(c, &rows))
+    Ok(templates::thread_list(c, &rows, total))
 }
 
 /// `GET /threads/:id`: HTMX fragment, or (direct navigation, e.g. a kaihuman

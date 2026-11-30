@@ -248,6 +248,11 @@ pub fn fmt_time(ts: i64) -> String {
     )
 }
 
+/// Unix seconds → ISO 8601 (`YYYY-MM-DDTHH:MMZ`) for `<time datetime>`.
+fn iso(ts: i64) -> String {
+    format!("{}Z", fmt_time(ts).replacen(' ', "T", 1))
+}
+
 const MONTHS: [&str; 12] = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
 ];
@@ -270,7 +275,7 @@ pub fn rel_time(ts: i64, now: i64) -> String {
 }
 
 fn time_el(ts: i64, now: i64) -> Markup {
-    html! { time datetime=(ts) data-ts=(ts) title=(fmt_time(ts)) { (rel_time(ts, now)) } }
+    html! { time datetime=(iso(ts)) data-ts=(ts) title=(fmt_time(ts)) { (rel_time(ts, now)) } }
 }
 
 /// Stable hue for an avatar from an address.
@@ -318,7 +323,7 @@ fn row_link(t: &ThreadRow, m: &RowMeta, excerpt: Option<&str>, now: i64) -> Mark
                     (time_el(t.last_message_at, now))
                 }
                 span.subject {
-                    @if t.unread_count > 0 { span.dot aria-label="Unread" {} }
+                    @if t.unread_count > 0 { span.dot {} span.sr-only { "Unread: " } }
                     (if t.subject.trim().is_empty() { "(no subject)" } else { &t.subject })
                 }
                 span.snippet { (excerpt.unwrap_or(&t.snippet)) }
@@ -327,7 +332,7 @@ fn row_link(t: &ThreadRow, m: &RowMeta, excerpt: Option<&str>, now: i64) -> Mark
     }
 }
 
-fn list_head(title: &str, sub: &str, n: usize) -> Markup {
+fn list_head(title: &str, sub: &str, n: i64) -> Markup {
     html! {
         header.list-head {
             div {
@@ -420,10 +425,10 @@ fn screener_row(r: &ScreenerRow, now: i64) -> Markup {
 }
 
 /// Screener: per-sender decisions plus a bulk form over checked rows.
-pub fn screener_list(rows: &[ScreenerRow]) -> Markup {
+pub fn screener_list(rows: &[ScreenerRow], total: i64) -> Markup {
     let now = crate::db::now_unix();
     html! {
-        (list_head(label(Container::Screener), blurb(Container::Screener), rows.len()))
+        (list_head(label(Container::Screener), blurb(Container::Screener), total))
         @if rows.is_empty() {
             @let (t, b) = empty_copy(Container::Screener);
             (empty_state("screener", t, b))
@@ -441,10 +446,10 @@ pub fn screener_list(rows: &[ScreenerRow]) -> Markup {
     }
 }
 
-pub fn thread_list(c: Container, rows: &[(ThreadRow, RowMeta)]) -> Markup {
+pub fn thread_list(c: Container, rows: &[(ThreadRow, RowMeta)], total: i64) -> Markup {
     let now = crate::db::now_unix();
     html! {
-        (list_head(label(c), blurb(c), rows.len()))
+        (list_head(label(c), blurb(c), total))
         @if rows.is_empty() {
             @let (t, b) = empty_copy(c);
             (empty_state(c.as_str(), t, b))
@@ -634,7 +639,7 @@ pub fn thread_view(
                             }
                             div.when {
                                 @if m.has_attachments { span.clip title="Has attachments" { (icon("clip")) } }
-                                time datetime=(m.received_at) data-ts=(m.received_at) data-long title=(fmt_time(m.received_at)) {
+                                time datetime=(iso(m.received_at)) data-ts=(m.received_at) data-long title=(fmt_time(m.received_at)) {
                                     (rel_time(m.received_at, now))
                                 }
                             }
@@ -756,6 +761,7 @@ mod tests {
         assert_eq!(rel_time(now - 3 * 86_400, now), "Sat");
         assert_eq!(rel_time(now - 30 * 86_400, now), "Oct 15");
         assert_eq!(rel_time(now - 400 * 86_400, now), "Oct 10, 2022");
+        assert_eq!(iso(now), "2023-11-14T22:13Z");
     }
 
     #[test]

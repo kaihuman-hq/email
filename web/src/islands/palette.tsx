@@ -112,7 +112,7 @@ function Palette() {
               {(c, i) => (
                 <>
                   <Show when={i() === 0 || items()[i() - 1]!.group !== c.group}>
-                    <li class="group" role="presentation">{c.group}</li>
+                    <li class="group" aria-hidden="true">{c.group}</li>
                   </Show>
                   <li
                     id={`palette-opt-${i()}`}
