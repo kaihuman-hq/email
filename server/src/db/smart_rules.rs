@@ -165,6 +165,47 @@ pub fn find_stack_rule(conn: &Connection, key: &str) -> DbResult<Option<(SmartRu
         .find_map(|r| stack_rule_target(&r, key).map(|c| (r, c))))
 }
 
+/// Stack keys that changed shape: `npm:@scope/pkg` became `npm:@scope`.
+fn migrated_key(key: &str) -> Option<String> {
+    let rest = key.strip_prefix("npm:@")?;
+    let (scope, _) = rest.split_once('/')?;
+    Some(format!("npm:@{scope}"))
+}
+
+/// Point stack rules on retired stack keys at the new key (once, at start). Of several
+/// rules that land on one key the first is kept. Returns the number of rules changed.
+pub fn migrate_stack_keys(conn: &Connection) -> Result<usize, RuleError> {
+    use crate::workflow::smart::{Field, Op};
+    let mut changed = 0;
+    for r in list(conn)? {
+        let ([c], [Action::Move { .. }]) =
+            (r.conditions.conditions.as_slice(), r.actions.as_slice())
+        else {
+            continue;
+        };
+        if c.field != Field::GroupKey || c.op != Op::Equals || c.negate {
+            continue;
+        }
+        let Some(new) = migrated_key(&c.value.trim().to_ascii_lowercase()) else {
+            continue;
+        };
+        if find_stack_rule(conn, &new)?.is_some() {
+            delete(conn, r.id)?;
+        } else {
+            let mut input = RuleInput {
+                name: r.name.clone(),
+                enabled: r.enabled,
+                conditions: r.conditions.clone(),
+                actions: r.actions.clone(),
+            };
+            input.conditions.conditions[0].value = new;
+            update(conn, r.id, &input)?;
+        }
+        changed += 1;
+    }
+    Ok(changed)
+}
+
 /// Result of [`upsert_stack_rule`].
 #[derive(Debug, Clone)]
 pub struct StackRule {

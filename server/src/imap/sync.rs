@@ -52,6 +52,17 @@ pub async fn run_sync(state: AppState, mut rx: mpsc::Receiver<ImapCommand>) {
         Ok(flagged) => tracing::info!(flagged, "workflow backfill done"),
         Err(e) => tracing::error!(error = %e, "workflow backfill failed"),
     }
+    let migrated = state
+        .db
+        .call(|c| {
+            Ok(smart_rules::migrate_stack_keys(c)
+                .inspect_err(|e| tracing::warn!(error = %e, "stack rule migration failed"))
+                .unwrap_or(0))
+        })
+        .await;
+    if let Ok(n @ 1..) = migrated {
+        tracing::info!(n, "stack rules moved to new keys");
+    }
     // Regroup in short batches so the web UI is not blocked on a large mailbox.
     let (mut after, mut regrouped) = (i64::MIN, 0);
     loop {

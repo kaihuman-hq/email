@@ -69,6 +69,8 @@ struct CompiledGroup {
 pub struct Engine {
     groups: Vec<CompiledGroup>,
     bulk_by_domain: bool,
+    /// Template stacks for machine senders (on with `builtin_groups`).
+    auto_templates: bool,
     reasons: Vec<String>,
     body: Vec<Regex>,
     dev: DevDetect,
@@ -123,6 +125,15 @@ pub fn builtin_group_rules() -> Vec<GroupRule> {
             Some(r"\[(?P<owner>[\w.-]+)/(?P<repo>[\w.-]+)\]"),
             "github:{owner}/{repo}",
             "{owner}/{repo}",
+        ),
+        // Scoped packages collapse per scope: `@org/a`, `@org/b@1.2.3` are one stack.
+        r(
+            "npm",
+            Some(r"@(npmjs\.com|npmjs\.org)$"),
+            None,
+            Some(r"(?:^|[\s`'\x22(\[])(?P<scope>@[a-z0-9][\w.-]*)/[\w.-]+"),
+            "npm:{scope}",
+            "npm · {scope}",
         ),
         r(
             "npm",
@@ -217,6 +228,7 @@ impl Engine {
             dev,
             groups,
             bulk_by_domain: cfg.workflow.group_bulk_by_domain,
+            auto_templates: cfg.workflow.builtin_groups,
             reasons: cfg
                 .workflow
                 .needs_action_reasons
@@ -246,6 +258,11 @@ impl Engine {
                         key: format!("dev:{d}"),
                         title: d,
                     })
+            })
+            .or_else(|| {
+                (self.auto_templates && !f.is_bulk())
+                    .then(|| auto_template(f))
+                    .flatten()
             })
             .or_else(|| {
                 (self.bulk_by_domain && f.is_bulk())
@@ -334,6 +351,80 @@ fn apply_group(g: &CompiledGroup, f: &Facts<'_>) -> Option<Group> {
     Some(Group {
         kind: g.kind.clone(),
         key,
+        title,
+    })
+}
+
+/// Local parts of machine senders (notifications, CI, receipts).
+const AUTOMATED_LOCALS: &[&str] = &[
+    "noreply",
+    "no-reply",
+    "no_reply",
+    "donotreply",
+    "do-not-reply",
+    "notifications",
+    "notification",
+    "notify",
+    "alerts",
+    "alert",
+    "builds",
+    "ci",
+    "bot",
+    "automated",
+];
+
+fn is_automated(f: &Facts<'_>) -> bool {
+    let local = f
+        .from_addr
+        .trim()
+        .rsplit_once('@')
+        .map_or("", |(l, _)| l)
+        .to_ascii_lowercase();
+    AUTOMATED_LOCALS.contains(&local.as_str())
+        || f.header("auto-submitted")
+            .is_some_and(|v| !v.trim().eq_ignore_ascii_case("no"))
+}
+
+/// Stack for machine mail whose subjects differ only in tokens (numbers, ids, versions,
+/// `a/b` paths): key `tpl:<domain>:<template>`, title the template with `…` for each
+/// variable part. Human senders and subjects with nothing constant get no stack.
+fn auto_template(f: &Facts<'_>) -> Option<Group> {
+    if !is_automated(f) {
+        return None;
+    }
+    let mut subject = f.subject.trim();
+    while let Some(rest) = ["re:", "fwd:", "fw:"].iter().find_map(|p| {
+        subject
+            .get(..p.len())
+            .filter(|h| h.eq_ignore_ascii_case(p))
+            .map(|_| subject[p.len()..].trim_start())
+    }) {
+        subject = rest;
+    }
+    let mut words: Vec<String> = Vec::new();
+    let mut literal = false;
+    for tok in subject.split_whitespace() {
+        let variable = tok
+            .chars()
+            .any(|c| c.is_ascii_digit() || c == '/' || c == '@');
+        if variable {
+            if words.last().is_none_or(|w| w != "…") {
+                words.push("…".into());
+            }
+        } else {
+            literal = true;
+            words.push(tok.to_string());
+        }
+    }
+    // Needs a constant part and a variable part, else it is just a one-off subject.
+    if !literal || !words.iter().any(|w| w == "…") {
+        return None;
+    }
+    let title = words.join(" ");
+    let domain = sender_domain(f.from_addr)?;
+    Some(Group {
+        kind: "auto".into(),
+        key: format!("tpl:{domain}:{}", title.to_lowercase()),
         title,
     })
 }
@@ -516,7 +607,7 @@ mod tests {
                 &none,
             ))
             .unwrap();
-        assert_eq!(g.key, "npm:@scope/pkg");
+        assert_eq!(g.key, "npm:@scope");
         let g = e
             .classify(&facts("support@npmjs.com", "Your account", "", &none))
             .unwrap();
@@ -537,6 +628,54 @@ mod tests {
             .classify(&facts("noreply@crates.io", "Token expiry", "", &none))
             .unwrap();
         assert_eq!(g.key, "crates");
+    }
+
+    #[test]
+    fn npm_scope_collapses_packages() {
+        let e = cfg("").engine();
+        let none = Headers::new();
+        let key = |subj: &str| {
+            e.classify(&facts("support@npmjs.com", subj, "", &none))
+                .unwrap()
+        };
+        let a = key("@keelstackhq/hoist-linux-arm64");
+        let b = key("[npm] Published @keelstackhq/berth-darwin-x64@0.27.0");
+        let c = key("@keelstackhq/bosun");
+        assert_eq!(a.key, "npm:@keelstackhq");
+        assert_eq!(
+            (a.key.as_str(), b.key.as_str()),
+            (c.key.as_str(), a.key.as_str())
+        );
+        assert_eq!(a.title, "npm · @keelstackhq");
+        assert_eq!(key("Published left-pad@1.0.0").key, "npm:left-pad");
+    }
+
+    #[test]
+    fn automated_sender_template_subjects_stack() {
+        let e = cfg("").engine();
+        let none = Headers::new();
+        let g = |from: &str, subj: &str| e.classify(&facts(from, subj, "", &none));
+        let a = g(
+            "noreply@ci.example.com",
+            "Run failed: build #1234 (abc1234)",
+        )
+        .unwrap();
+        let b = g(
+            "noreply@ci.example.com",
+            "Re: Run failed: build #99 (ffe0912)",
+        )
+        .unwrap();
+        assert_eq!(a.key, b.key);
+        assert_eq!(a.kind, "auto");
+        assert_eq!(a.title, "Run failed: build …");
+        // Another template or sender: another stack.
+        let c = g("noreply@ci.example.com", "Deploy ok #5").unwrap();
+        assert_ne!(a.key, c.key);
+        let d = g("no-reply@other.org", "Run failed: build #1 (abc1234)").unwrap();
+        assert_ne!(a.key, d.key);
+        // Humans and all-variable subjects stay unstacked.
+        assert!(g("friend@home.org", "Run failed: build #1234").is_none());
+        assert!(g("noreply@ci.example.com", "#123 4.5.6").is_none());
     }
 
     #[test]
