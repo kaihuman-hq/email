@@ -81,9 +81,38 @@ export function remindAt(d: Date): void {
   });
 }
 
+// ── Mute / set aside (toggles) ───────────────────────────────────────────────
+/** Current state of one thread, to decide which way a toggle goes. */
+async function stateOf(id: string): Promise<Record<string, unknown>> {
+  try {
+    const r = await fetch(url(id, 'state'), { headers: { Accept: 'application/json' } });
+    return r.ok ? ((await r.json()) as Record<string, unknown>) : {};
+  } catch { return {}; }
+}
+
+/** Mute / unmute the subjects (muting archives them, so the rows leave the list). */
+export async function toggleMute(): Promise<void> {
+  const { items, rows } = subjects();
+  const first = items[0];
+  if (!first) return;
+  const on = !(await stateOf(first.id)).muted;
+  const value = (v: boolean) => ({ value: String(v) });
+  if (on) {
+    closeReader();
+    removeRows(rows);
+  }
+  clearPicks();
+  void all(items, 'mute', value(on)).then(settled, settled);
+  toast(`${many(items.length)} ${on ? 'muted' : 'unmuted'}`, () => {
+    void all(items, 'mute', value(!on)).then(settled, settled);
+    toast(on ? 'Mute undone' : 'Unmute undone');
+  });
+}
+
 /** Thread-level palette commands (spread into the palette's conversation group). */
 export const stateThreadCommands: PaletteCmd[] = [
   { group: 'Conversation', label: 'Snooze…', key: 'h', run: () => open('snooze') },
+  { group: 'Conversation', label: 'Mute or unmute', key: 'M', run: () => void toggleMute() },
   { group: 'Conversation', label: 'Remind me if no reply…', key: 'H', run: () => open('remind') },
 ];
 /** "Go to" views (spread into the palette's navigation group). */

@@ -11,7 +11,7 @@ use serde::Deserialize;
 
 use super::error::{AppError, AppResult};
 use super::routes::{my_addrs, row_meta};
-use super::workflow_routes::{changed, notify, queue_ops, reply};
+use super::workflow_routes::{bool_field, changed, notify, queue_ops, reply};
 use super::{AppState, state_templates as tpl, templates};
 use crate::db::thread_state::{self, ThreadState};
 use crate::db::workflow::{GmailOp, merge_ops};
@@ -25,6 +25,7 @@ pub fn router() -> Router<AppState> {
         .route("/threads/{id}/snooze", post(snooze))
         .route("/threads/{id}/unsnooze", post(unsnooze))
         .route("/threads/{id}/remind", post(remind))
+        .route("/threads/{id}/mute", post(mute))
         .route("/view/snoozed", get(snoozed_view))
 }
 
@@ -141,6 +142,30 @@ async fn remind(
         s.db.call(move |c| thread_state::set_reminder(c, id, at, now))
             .await?;
     finish(&s, &h, id, found.then(Vec::new)).await
+}
+
+#[derive(Deserialize)]
+struct ValueForm {
+    value: String,
+}
+
+/// `POST /threads/:id/mute` (`value=true|false`): archive and silence future mail.
+async fn mute(
+    State(s): State<AppState>,
+    h: HeaderMap,
+    Path(id): Path<i64>,
+    Form(f): Form<ValueForm>,
+) -> AppResult<Response> {
+    let on = bool_field(&f.value)?;
+    let ops =
+        s.db.call(move |c| {
+            let tx = c.transaction()?;
+            let ops = thread_state::set_muted(&tx, id, on)?;
+            tx.commit()?;
+            Ok(ops)
+        })
+        .await?;
+    finish(&s, &h, id, ops).await
 }
 
 /// Rows (thread + list meta) for a view.

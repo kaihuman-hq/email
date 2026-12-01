@@ -331,3 +331,39 @@ async fn reply_form_sets_follow_up_reminder() {
     );
     assert_eq!(state_of(&c.state, 20).remind_at, None);
 }
+
+#[tokio::test]
+async fn mute_route_archives_and_labels() {
+    let mut c = ctx();
+    add(&c.state, 1, 10, "a@x.com", Container::NeedsAnswer);
+    let bad = form("/threads/10/mute", "value=maybe");
+    assert_eq!(send(&c.app, bad, false).await.0, StatusCode::BAD_REQUEST);
+    let nf = form("/threads/99/mute", "value=true");
+    assert_eq!(send(&c.app, nf, false).await.0, StatusCode::NOT_FOUND);
+
+    let (st, body) = send(&c.app, form("/threads/10/mute", "value=true"), true).await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    assert_eq!(json(&body)["muted"], true);
+    assert_eq!(container(&c.state, 10), "done");
+    let cmds = drain(&mut c.imap_rx);
+    assert!(
+        labels_added(&cmds).contains(&"Muted".to_string()),
+        "{cmds:?}"
+    );
+    assert!(
+        cmds.iter()
+            .any(|m| matches!(m, ImapCommand::SetFlags { add, .. }
+        if add.contains(&"\\Seen".to_string())))
+    );
+    let (_, chips) = send(&c.app, get("/threads/10/state"), false).await;
+    assert!(chips.contains("Muted"), "{chips}");
+
+    send(&c.app, form("/threads/10/mute", "value=false"), false).await;
+    let cmds = drain(&mut c.imap_rx);
+    assert!(
+        cmds.iter()
+            .any(|m| matches!(m, ImapCommand::SetLabels { remove, .. }
+        if remove.contains(&"Muted".to_string())))
+    );
+    assert!(!state_of(&c.state, 10).muted);
+}

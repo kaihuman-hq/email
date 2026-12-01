@@ -24,6 +24,13 @@ pub fn chips(id: i64, st: &ThreadState, now: i64) -> Markup {
                     hx-post={"/threads/" (id) "/remind"} hx-vals=r#"{"at":"0"}"# hx-target=(target) hx-swap="innerHTML" { "×" }
             }
         }
+        @if st.muted {
+            span.chip.chip-state data-state="muted" {
+                "Muted "
+                button.chip-x type="button" title="Unmute" aria-label="Unmute"
+                    hx-post={"/threads/" (id) "/mute"} hx-vals=r#"{"value":"false"}"# hx-target=(target) hx-swap="innerHTML" { "×" }
+            }
+        }
     }
 }
 

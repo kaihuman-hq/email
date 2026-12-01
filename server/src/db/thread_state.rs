@@ -14,6 +14,8 @@ use crate::workflow::smart::Effects;
 
 /// Gmail user label carried by snoozed threads.
 pub const SNOOZED_LABEL: &str = "Snoozed";
+/// Gmail user label carried by muted threads.
+pub const MUTED_LABEL: &str = "Muted";
 
 /// Per-thread state (the columns added by migration 006).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -24,12 +26,13 @@ pub struct ThreadState {
     /// Follow-up reminder time and when it was set.
     pub remind_at: Option<i64>,
     pub remind_set_at: Option<i64>,
+    pub muted: bool,
 }
 
 pub fn get(conn: &Connection, gm_thrid: i64) -> DbResult<Option<ThreadState>> {
     Ok(conn
         .query_row(
-            "SELECT snoozed_until, snooze_prev, remind_at, remind_set_at FROM threads
+            "SELECT snoozed_until, snooze_prev, remind_at, remind_set_at, muted FROM threads
              WHERE gm_thrid = ?1",
             [gm_thrid],
             |r| {
@@ -38,6 +41,7 @@ pub fn get(conn: &Connection, gm_thrid: i64) -> DbResult<Option<ThreadState>> {
                     snooze_prev: r.get(1)?,
                     remind_at: r.get(2)?,
                     remind_set_at: r.get(3)?,
+                    muted: r.get(4)?,
                 })
             },
         )
@@ -189,6 +193,35 @@ pub fn fire_reminder(
     Ok(Some(effects(conn, gm_thrid, &eff)?.ops))
 }
 
+// ---- mute ---------------------------------------------------------------------------
+
+/// Mute / unmute. Muting adds the `Muted` label and archives the thread, marked read; from
+/// then on mail from others is archived on arrival ([`on_new_message`]). `None` = no thread.
+pub fn set_muted(conn: &Connection, gm_thrid: i64, on: bool) -> DbResult<Option<Vec<GmailOp>>> {
+    if threads::get_thread(conn, gm_thrid)?.is_none() {
+        return Ok(None);
+    }
+    conn.execute(
+        "UPDATE threads SET muted = ?2 WHERE gm_thrid = ?1",
+        params![gm_thrid, on],
+    )?;
+    let eff = if on {
+        Effects {
+            container: Some(Container::Done),
+            add_labels: vec![MUTED_LABEL.into()],
+            mark_read: true,
+            needs_action: Some(false),
+            ..Effects::default()
+        }
+    } else {
+        Effects {
+            remove_labels: vec![MUTED_LABEL.into()],
+            ..Effects::default()
+        }
+    };
+    Ok(Some(effects(conn, gm_thrid, &eff)?.ops))
+}
+
 // ---- ingest hook ------------------------------------------------------------------
 
 /// A message of the thread was just ingested (live mail only). Mail from someone else ends a
@@ -212,6 +245,18 @@ pub fn on_new_message(conn: &Connection, gm_thrid: i64, own: bool) -> DbResult<N
             ..Effects::default()
         };
         out.ops.extend(effects(conn, gm_thrid, &eff)?.ops);
+    }
+    if st.muted {
+        let eff = Effects {
+            container: Some(Container::Done),
+            mark_read: true,
+            needs_action: Some(false),
+            ..Effects::default()
+        };
+        let a = effects(conn, gm_thrid, &eff)?;
+        out.ops.extend(a.ops);
+        out.container = Some(Container::Done);
+        out.container_changed = a.container_changed;
     }
     Ok(out)
 }
@@ -427,6 +472,42 @@ mod tests {
             set_reminder(c, 10, 5_000, 1)?;
             set_reminder(c, 10, 0, 2)?;
             assert_eq!(get(c, 10)?.unwrap(), ThreadState::default());
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn mute_archives_and_keeps_new_mail_out_of_the_inbox() {
+        let db = Db::open_in_memory().unwrap();
+        db.with_conn(|c| {
+            add(c, 1, 10, "a@x.com", Container::NeedsAnswer);
+            assert!(set_muted(c, 99, true)?.is_none());
+            let ops = set_muted(c, 10, true)?.unwrap();
+            assert_eq!(container(c, 10), "done");
+            assert!(has_label(c, 10, MUTED_LABEL));
+            assert!(get(c, 10)?.unwrap().muted);
+            assert_eq!(threads::get_thread(c, 10)?.unwrap().unread_count, 0);
+            assert!(ops.iter().any(|o| matches!(o, GmailOp::Flags { add, .. }
+                if add.contains(&"\\Seen".to_string()))));
+
+            // New mail from someone else lands back in needs-answer, unread; mute undoes that.
+            add(c, 2, 10, "a@x.com", Container::NeedsAnswer);
+            threads::set_container(c, 10, Container::NeedsAnswer)?; // what triage did
+            wf::set_needs_action(c, 10, true)?;
+            let out = on_new_message(c, 10, false)?;
+            assert_eq!(out.container, Some(Container::Done));
+            assert!(out.container_changed);
+            assert_eq!(container(c, 10), "done");
+            assert_eq!(threads::get_thread(c, 10)?.unwrap().unread_count, 0);
+            assert!(!needs(c, 10));
+            assert!(out.ops.iter().any(|o| matches!(o, GmailOp::Flags { .. })));
+            // Own mail: nothing.
+            assert_eq!(on_new_message(c, 10, true)?, NewMessageOutcome::default());
+
+            set_muted(c, 10, false)?.unwrap();
+            assert!(!get(c, 10)?.unwrap().muted && !has_label(c, 10, MUTED_LABEL));
+            assert_eq!(on_new_message(c, 10, false)?, NewMessageOutcome::default());
             Ok(())
         })
         .unwrap();

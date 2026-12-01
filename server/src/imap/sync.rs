@@ -1229,6 +1229,38 @@ mod tests {
     }
 
     #[test]
+    fn ingest_mutes_new_mail() {
+        let db = Db::open_in_memory().unwrap();
+        let cfg = cfg();
+        db.with_conn(|c| {
+            ingest(
+                c,
+                &cfg,
+                &fetched(1, 11, 100, "friend@home.org", &["\\Inbox"]),
+                false,
+            )?;
+            thread_state::set_muted(c, 100, true)?;
+            let out = ingest(
+                c,
+                &cfg,
+                &fetched(2, 12, 100, "friend@home.org", &["\\Inbox"]),
+                false,
+            )?;
+            assert_eq!(out.container, Container::Done);
+            assert_eq!(threads::get_thread(c, 100)?.unwrap().container, "done");
+            assert_eq!(threads::get_thread(c, 100)?.unwrap().unread_count, 0);
+            assert!(
+                out.ops
+                    .iter()
+                    .any(|o| matches!(o, GmailOp::Flags { uids, add, .. }
+                if add.iter().any(|f| f == "\\Seen") && uids.contains(&2)))
+            );
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
     fn connection_vs_tagged_errors() {
         use async_imap::error::Error as E;
         let fatal = |e: anyhow::Error| is_connection_error(&e);

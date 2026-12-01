@@ -11,3 +11,6 @@ CREATE INDEX idx_threads_snoozed ON threads(snoozed_until) WHERE snoozed_until I
 ALTER TABLE threads ADD COLUMN remind_at INTEGER;
 ALTER TABLE threads ADD COLUMN remind_set_at INTEGER;
 CREATE INDEX idx_threads_remind ON threads(remind_at) WHERE remind_at IS NOT NULL;
+
+-- Mute: new mail from others is archived and marked read (Gmail label `Muted`).
+ALTER TABLE threads ADD COLUMN muted INTEGER NOT NULL DEFAULT 0;
