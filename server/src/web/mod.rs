@@ -17,6 +17,7 @@ pub mod routes;
 pub mod rules_routes;
 pub mod rules_templates;
 pub mod sse;
+pub mod stack_routes;
 pub mod state_routes;
 pub mod state_templates;
 pub mod templates;
@@ -93,6 +94,7 @@ pub fn router(state: AppState) -> Router {
         .merge(state_routes::router())
         .merge(compose_extra::router())
         .merge(trash_routes::router())
+        .merge(stack_routes::router())
         .merge(bulk_routes::router())
         .merge(ai_routes::routes())
         .fallback(routes::static_asset)

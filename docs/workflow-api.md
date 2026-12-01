@@ -60,6 +60,7 @@ logic: `server/src/workflow/`.
 | GET | `/groups` | `?container=` (default: every container except `done`) | `[GroupSummary]`, newest activity first |
 | GET | `/groups/threads` | `?key=&container=` | `[ThreadInfo]` of the stack |
 | POST | `/groups/action` | `key`, `action` = `archive` \| `read` \| `label` \| `unlabel`, `label` (for label actions), `container` (scope, optional) | `BulkResult` |
+| POST | `/groups/move`, `/groups/trash`, `/groups/rule` | whole-stack move / delete, stack rule: see "Stack move / delete" | |
 | POST | `/groups/recompute` | none | `{"changed": n}`; regroup stored mail (after config edits) |
 
 Kinds and keys:
@@ -427,3 +428,36 @@ Notes:
     site-local, benchmarking and `192.0.0.0/24` addresses count as non-public.
   - mailto: queued through the outbox from the identity the thread was addressed to (immediate).
   - link: the URL is returned; the client opens it in a new tab (`noopener`).
+
+## Stack move / delete
+
+A stack head acts on the WHOLE stack: every thread with that `group_key` (not only the rows the
+list rendered). `from` (optional) limits it to one container (the list the head is shown in);
+without it, every container but `done` is covered.
+
+| Method | Path | Fields | Result |
+|---|---|---|---|
+| POST | `/groups/move` | `key`, `to` (container), `from` (optional) | `{key, title, to, threads, moved: [{gm_thrid, previous}], rule}`; `rule` is `{id, name, created, previous}` or `null`. `400` bad container, `404` no such stack |
+| POST | `/groups/trash` | `key`, `from` (optional) | `{key, title, threads, ids}`; `404` no such stack |
+| POST | `/groups/rule` | `key`, `to` (needs-answer, feed or paper-trail) | the `rule` object above (undo of a changed stack rule) |
+
+- Move mirrors to Gmail like `POST /threads/{id}/container` (same `Effects` / `thread_move_delta`
+  via `apply_bulk`: `c/*` labels, `\Inbox`). Undo = `POST /threads/{id}/container` per `moved` entry
+  with its `previous`.
+- Rule (sorting targets only: needs-answer, feed, paper-trail, as `always_allowed`): the move also
+  upserts ONE smart rule per stack key, `Stack: <title> → <Container>`, condition `group_key equals
+  <key>`, action `move`. A second move updates its target (`previous` returned); it is found by that
+  shape, so renaming it keeps it. It appears in `/smart-rules` and can be edited, disabled or deleted
+  there. No migration: it is an ordinary smart rule. Undo: `created` -> `DELETE /smart-rules/{id}`;
+  `previous` -> `POST /groups/rule` with it. Moves to done / waiting / screener create no rule (done
+  would hide new mail, waiting is per conversation, screener is the absence of a rule) and leave an
+  existing stack rule alone.
+- Precedence at ingest: the sender rule / screener decides the container first, then smart rules run in
+  position order (live mail only, never backfill); a container set by a later rule wins. So a stack
+  rule overrides a sender rule (also an allow or block rule) for mail that lands in that stack; the
+  stack is the more specific, later choice. Put it earlier in the list to let other smart rules win.
+- Delete uses the `/threads/{id}/trash` mechanism per thread (hidden now, Gmail Trash after
+  `trash_delay_secs`; undo = `POST /threads/{id}/untrash` per id, `409` once committed). It creates NO
+  rule and leaves any stack rule untouched: deleting is a one-off clean-up, silently trashing future
+  mail would be destructive, and blocking a sender already exists as an explicit action. Mail that
+  arrives later revives a deleted thread, as for single threads.

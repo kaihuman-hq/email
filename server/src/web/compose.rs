@@ -60,7 +60,11 @@ pub async fn compose_form(
             subject: "",
             thread: None,
         };
-        return Ok(templates::compose(&s.cfg.identities, &init));
+        return Ok(templates::compose(
+            &s.cfg.identities,
+            &s.cfg.providers,
+            &init,
+        ));
     };
     let (t, msgs) =
         s.db.call(move |c| {
@@ -90,7 +94,11 @@ pub async fn compose_form(
         subject: &subject,
         thread: Some(id),
     };
-    Ok(templates::compose(&s.cfg.identities, &init))
+    Ok(templates::compose(
+        &s.cfg.identities,
+        &s.cfg.providers,
+        &init,
+    ))
 }
 
 #[derive(Deserialize)]

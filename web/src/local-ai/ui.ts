@@ -174,7 +174,7 @@ async function enhanceRules(page: HTMLElement): Promise<void> {
   if (!host || !(await supported('prompt'))) return;
   const form = el('form', 'rule-words');
   form.setAttribute('aria-label', 'Describe a rule in plain words');
-  const input = el('input');
+  const input = el('input', 'input');
   input.type = 'text';
   input.name = 'words';
   input.placeholder = 'Describe a rule in plain words, e.g. “archive newsletters from @news.com and label them News”';

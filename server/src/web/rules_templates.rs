@@ -100,7 +100,7 @@ pub fn rules_page(q: &ViewQuery, shown: Vec<SenderRule>, all: &[SenderRule]) -> 
             @if !all.is_empty() {
                 form.rules-filter hx-get="/rules" hx-target="#rules-body" hx-swap="innerHTML"
                     hx-trigger="input changed delay:250ms from:#rules-q, change" role="search" {
-                    input #rules-q type="search" name="q" value=(q.q) placeholder="Search address or name ( / )"
+                    input #rules-q.input type="search" name="q" value=(q.q) placeholder="Search address or name ( / )"
                         aria-label="Search rules" autocomplete="off";
                     select name="domain" aria-label="Domain" {
                         option value="" { "All domains" }

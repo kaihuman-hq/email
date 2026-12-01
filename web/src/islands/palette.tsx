@@ -1,7 +1,7 @@
 import { For, createMemo, createSignal, onCleanup, onMount, Show } from 'solid-js';
 import { defineIsland } from '@cascivo/solid';
 import htmx from 'htmx.org';
-import { applyLabel, archive, closeReader, compose, currentThread, devEnabled, fetchLabels, goDev, hasLabel, kaihuman, moveContext, moveTo, moveToDev, reply, sendersRules, subjectCount, toggleNeeds, trash, undo } from './actions';
+import { applyLabel, archive, closeReader, compose, currentThread, devEnabled, fetchLabels, goDev, hasLabel, kaihuman, moveContext, moveTo, moveToDev, reply, sendersRules, stackContext, subjectCount, toggleNeeds, trash, undo } from './actions';
 import { ALWAYS_TARGETS, MOVE_TARGETS } from './move-targets';
 import { pickAll, targets } from '../list';
 import { exportSelected, markRead, reportSpam } from './bulk';
@@ -80,7 +80,7 @@ function movePicker(current: string, canAlways: boolean): Cmd[] {
   }));
 }
 // Applies to the same targets as the move commands (open thread, picked rows, cursor, stack).
-const deleteCommand: Cmd = { group: 'Conversation', label: 'Delete', key: '#', run: () => trash() };
+const deleteCommand: Cmd = { group: 'Conversation', label: 'Delete', key: '#', run: () => trash() }; // a stack head: the whole stack
 const bulkCommands: Cmd[] = [
   deleteCommand,
   { group: 'Conversation', label: 'Report spam', key: '!', run: () => reportSpam() },
@@ -153,10 +153,11 @@ function Palette() {
       setHint(whenHint(m));
     } else if (m === 'move') {
       if (!n) return;
-      const ctx = moveContext();
+      const stack = stackContext();
+      const ctx = stack ? { current: stack.current, senders: [] as string[] } : moveContext();
       setAlwaysWho(ctx.senders.length === 1 ? ctx.senders[0]! : ctx.senders.length ? `${ctx.senders.length} senders` : '');
       setAll(movePicker(ctx.current, ctx.senders.length > 0));
-      setHint(n === 1 ? 'Move conversation to…' : `Move ${n} conversations to…`);
+      setHint(stack ? `Move ${stack.name} to…` : n === 1 ? 'Move conversation to…' : `Move ${n} conversations to…`);
     } else {
       const dev = devEnabled();
       setAll([...(currentThread() ? threadCommands : []), ...(n ? [...bulkCommands, ...moveCommands] : []), ...commands].filter((c) => dev || !c.dev));

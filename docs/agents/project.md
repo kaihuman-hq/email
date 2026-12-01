@@ -24,6 +24,9 @@ freely, template updates never touch it.
   7. One-click unsubscribe (`Shift O`; `Shift U` is mark unread): RFC 8058 POST > mailto via outbox > link; then Done.
   Code: `db/thread_state.rs`, `web/state_*.rs`, `workflow/timers.rs` (30 s tick; snooze wake, reminders), `web/compose_extra*.rs`, `db/snippets.rs`, `unsubscribe.rs`; browser: `islands/state.ts`, `islands/compose-extra.ts`, `when.ts` (all times are computed in the browser, the server has no time zone). Migrations 007 (thread state) and 008 (snippets); v4-b has 006 (dev), v4-a 009-011 (sender index, trash).
   Skipped: thread notes, VIP senders, bundles digest (lower value here, or overlap with stacks / "needs you"). Gaps: a star set in Gmail does not pin locally; Snoozed / Set aside / Scheduled are reached through the palette (no sidebar entries; the `Snoozed` Gmail label does show under Labels); a reminder undo clears rather than restores an earlier one.
+- UX v5-a (From / Gmail identity): `Config::apply_gmail_defaults` always prepends the Gmail account as an identity (provider `gmail`; an explicit identity with that address is kept, not duplicated) and makes it the default; `[gmail] default_identity = false` opts out (explicit `default = true`, else first custom identity). Compose From options read `Name <addr> · via Gmail|Resend|Cloudflare|SES` (`ProviderConfig::label`) with a muted hint line (`data-from-hint`, updated by `fromHint` in `islands/compose-extra.ts`); replies still pick the identity the original was addressed to.
+
+- UX v5-a: stack move/delete: stack head buttons Move (`m`) / Delete (`#`) call `POST /groups/move|trash|rule` (`web/stack_routes.rs`, client `moveStack`/`trashStack` in `islands/actions.ts`) for ALL threads of the stack; moving to needs-answer/feed/paper-trail upserts one smart rule per stack key (`db/smart_rules.rs::upsert_stack_rule`, no migration), delete makes no rule. Details and precedence: `docs/workflow-api.md`, "Stack move / delete".
 
 ## Blocked
 

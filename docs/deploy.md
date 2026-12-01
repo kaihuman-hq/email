@@ -17,7 +17,7 @@ Three targets: backend on Fly.io, app and landing on Cloudflare Pages. CI deploy
 2. Fly app secrets (dashboard → `kaihuman-email` → Secrets, or `fly secrets set -a kaihuman-email ...`):
    - `GMAIL_APP_PASSWORD`: Google app password (needs 2-Step Verification): https://myaccount.google.com/apppasswords
    - `APP_TOKEN`: your login token for the app; generate one, e.g. `openssl rand -hex 32`.
-   - `EMAIL_CONFIG_TOML`: contents of your edited `config.example.toml` (Gmail username; identities and providers are optional: with none, mail is sent from your Gmail address via Gmail SMTP).
+   - `EMAIL_CONFIG_TOML`: contents of your edited `config.example.toml` (Gmail username; identities and providers are optional: your Gmail address is always an identity and the default From, sent via Gmail SMTP; custom identities are added next to it, `[gmail] default_identity = false` keeps your own default).
    - Other provider keys (only if you configure them), named by `*_env` in that TOML (e.g. `RESEND_API_KEY`, `CF_EMAIL_TOKEN`, `SES_SMTP_USER`/`SES_SMTP_PASS`).
 3. Gmail: enable IMAP (Gmail settings → Forwarding and POP/IMAP).
 4. Re-run the deploy workflows (Actions → deploy-server / deploy-web / deploy-landing → Run workflow) or push to `main`.

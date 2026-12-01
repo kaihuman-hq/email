@@ -8,12 +8,13 @@ use devmail::{DevInfo, Kind, Status};
 
 use super::filter_templates::{self, FilterBar};
 use super::help;
-use crate::config::Identity;
+use crate::config::{Identity, ProviderConfig};
 use crate::db::Container;
 use crate::db::rules::SenderRule;
 use crate::db::threads::{MessageRow, ScreenerRow, SearchHit, ThreadRow};
 use crate::db::workflow::LabelSummary;
 use crate::workflow::Group;
+use std::collections::BTreeMap;
 
 fn head(title: &str) -> Markup {
     html! {
@@ -710,7 +711,9 @@ fn stack_item(
                 span.row-actions {
                     button.act type="button" data-act="label" title="Label stack (l)" aria-label="Label stack" { (icon("tag")) }
                     button.act type="button" data-act="read" title="Mark stack read (Shift+I)" aria-label="Mark stack read" { (icon("mail-open")) }
+                    button.act type="button" data-act="move" title="Move stack (m)" aria-label="Move stack" { (icon("move")) }
                     button.act type="button" data-act="done" title="Done: whole stack (e)" aria-label="Mark whole stack done" { (icon("done")) }
+                    button.act type="button" data-act="trash" title="Delete stack (#)" aria-label="Delete stack" { (icon("trash")) }
                     button.act type="button" data-act="toggle" title="Expand (→)" aria-label="Expand stack" { (icon("chevron")) }
                 }
             }
@@ -1307,7 +1310,30 @@ pub struct ComposeInit<'a> {
     pub thread: Option<i64>,
 }
 
-pub fn compose(identities: &[Identity], init: &ComposeInit<'_>) -> Markup {
+/// "Sends via Gmail SMTP as x; lands in Gmail Sent" for one identity.
+fn from_hint(i: &Identity, providers: &BTreeMap<String, ProviderConfig>) -> String {
+    match providers.get(&i.provider) {
+        Some(ProviderConfig::GmailSmtp { .. }) => {
+            format!("Sends via Gmail SMTP as {}; lands in Gmail Sent", i.email)
+        }
+        Some(p) => format!(
+            "Sends via {} as {}; a copy is added to Gmail Sent",
+            p.label(),
+            i.email
+        ),
+        None => format!("Sends as {}", i.email),
+    }
+}
+
+pub fn compose(
+    identities: &[Identity],
+    providers: &BTreeMap<String, ProviderConfig>,
+    init: &ComposeInit<'_>,
+) -> Markup {
+    let current = identities
+        .iter()
+        .find(|i| i.email.eq_ignore_ascii_case(init.from))
+        .or(identities.first());
     let title = if init.thread.is_some() {
         "Reply"
     } else {
@@ -1324,11 +1350,16 @@ pub fn compose(identities: &[Identity], init: &ComposeInit<'_>) -> Markup {
                 label.row { span { "From" }
                     select name="from" {
                         @for i in identities {
-                            option value=(i.email) selected[i.email.eq_ignore_ascii_case(init.from)] {
-                                (i.name) " <" (i.email) ">"
+                            option value=(i.email) selected[i.email.eq_ignore_ascii_case(init.from)] data-hint=(from_hint(i, providers)) {
+                                @if !i.name.is_empty() { (i.name) " " }
+                                "<" (i.email) ">"
+                                @if let Some(p) = providers.get(&i.provider) { " · via " (p.label()) }
                             }
                         }
                     }
+                }
+                @if let Some(i) = current {
+                    p.muted.small data-from-hint { (from_hint(i, providers)) }
                 }
                 label.row { span { "To" } input name="to" type="text" value=(init.to) autocomplete="off" data-recipients required; }
                 label.row { span { "Cc" } input name="cc" type="text" autocomplete="off" data-recipients; }
@@ -1378,6 +1409,34 @@ mod tests {
         if super::super::Assets::get("assets/app.css").is_some() {
             assert!(h.contains("/assets/app.css?v="), "{h}");
         }
+    }
+
+    #[test]
+    fn compose_from_shows_provider_and_selected_default() {
+        let cfg = crate::config::Config::from_toml_str(
+            "[gmail]\nusername=\"me@gmail.com\"\n[providers.r]\ntype=\"resend\"\napi_key_env=\"K\"\n\
+             [[identities]]\nemail=\"a@b.com\"\nname=\"Ann\"\nprovider=\"r\"\n",
+        )
+        .unwrap();
+        let init = ComposeInit {
+            from: &cfg.default_identity().unwrap().email,
+            to: "",
+            subject: "",
+            thread: None,
+        };
+        let h = compose(&cfg.identities, &cfg.providers, &init).into_string();
+        assert!(h.contains("me@gmail.com&gt; · via Gmail"), "{h}");
+        assert!(h.contains("Ann &lt;a@b.com&gt; · via Resend"), "{h}");
+        assert!(
+            h.contains(r#"value="me@gmail.com" selected data-hint"#),
+            "{h}"
+        );
+        assert!(!h.contains(r#"value="a@b.com" selected"#), "{h}");
+        assert!(
+            h.contains("Sends via Gmail SMTP as me@gmail.com; lands in Gmail Sent"),
+            "{h}"
+        );
+        assert!(h.contains("data-from-hint"), "{h}");
     }
 
     #[test]
@@ -1518,6 +1577,11 @@ mod tests {
             "{h}"
         );
         assert!(h.contains("thread-row stack-head unread needs"), "{h}");
+        assert!(
+            h.contains(r#"data-act="move" title="Move stack (m)""#)
+                && h.contains(r#"data-act="trash" title="Delete stack (#)""#),
+            "{h}"
+        );
         assert!(h.contains("1 need you") && h.contains("1 new"), "{h}");
         assert!(
             h.contains(r#"GitHub <span class="sep">·</span> a/b"#),

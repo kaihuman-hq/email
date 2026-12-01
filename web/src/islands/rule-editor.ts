@@ -41,17 +41,17 @@ const select = (name: string, opts: [string, string][], value: string, label: st
   for (const [v, t] of opts) s.append(h('option', { value: v, selected: v === value, text: t }));
   return s;
 };
-const removeBtn = () => h('button', { type: 'button', class: 'act', 'data-remove': true, 'aria-label': 'Remove', title: 'Remove', text: '×' });
+const removeBtn = () => h('button', { type: 'button', class: 'btn btn-ghost btn-icon btn-sm act', 'data-remove': true, 'aria-label': 'Remove', title: 'Remove', text: '×' });
 
 function condRow(c: Cond): HTMLElement {
   const row = h('div', { class: 'rule-row cond-row' });
   const field = select('field', FIELDS, c.field, 'Field');
-  const header = h('input', { name: 'header', type: 'text', placeholder: 'X-Header-Name', 'aria-label': 'Header name', value: c.header ?? '' });
+  const header = h('input', { class: 'input', name: 'header', type: 'text', placeholder: 'X-Header-Name', 'aria-label': 'Header name', value: c.header ?? '' });
   const sync = () => { header.hidden = field.value !== 'header'; };
   field.addEventListener('change', sync);
   sync();
   row.append(field, header, select('op', OPS, (c.negate ? '!' : '') + (c.op ?? 'contains'), 'Comparison'),
-    h('input', { name: 'value', type: 'text', placeholder: 'text to match', 'aria-label': 'Value', value: c.value }), removeBtn());
+    h('input', { class: 'input', name: 'value', type: 'text', placeholder: 'text to match', 'aria-label': 'Value', value: c.value }), removeBtn());
   return row;
 }
 
@@ -59,7 +59,7 @@ function actRow(a: Act): HTMLElement {
   const row = h('div', { class: 'rule-row act-row' });
   const kind = a.type === 'set_needs_action' ? (a.value === false ? 'unflag' : 'flag') : a.type;
   const type = select('type', ACTIONS, kind, 'Action');
-  const label = h('input', { name: 'label', type: 'text', placeholder: 'label name', list: 'rule-labels', 'aria-label': 'Label', value: a.label ?? '' });
+  const label = h('input', { class: 'input', name: 'label', type: 'text', placeholder: 'label name', list: 'rule-labels', 'aria-label': 'Label', value: a.label ?? '' });
   const cont = select('container', CONTAINERS, a.container ?? 'feed', 'Container');
   const sync = () => {
     label.hidden = !/label/.test(type.value);
