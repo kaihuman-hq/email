@@ -43,6 +43,8 @@ pub struct Config {
     pub ai: AiConfig,
     #[serde(default)]
     pub kaihuman: KaihumanConfig,
+    #[serde(default)]
+    pub calendar: CalendarConfig,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -145,21 +147,150 @@ pub struct Identity {
     pub default: bool,
 }
 
+/// Optional LLM features (spec §9 Phase 3). Active only when `enabled` and the
+/// key in `api_key_env` resolves; every feature degrades to "off" otherwise.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AiConfig {
     #[serde(default)]
     pub enabled: bool,
+    /// `anthropic` (Messages API, default) or `openai_compatible` (chat completions).
     #[serde(default)]
     pub provider: String,
+    /// API root; empty = provider default (`https://api.anthropic.com` /
+    /// `https://api.openai.com/v1`).
     #[serde(default)]
     pub base_url: String,
     #[serde(default)]
     pub api_key_env: String,
+    /// Screener suggestions + extraction; empty = `claude-haiku-5-5`.
     #[serde(default)]
     pub triage_model: String,
+    /// Reply drafts; empty = `claude-opus-5-5`.
     #[serde(default)]
     pub draft_model: String,
+    /// Per-request timeout; 0 = 60 s.
+    #[serde(default)]
+    pub timeout_secs: u64,
+}
+
+pub const DEFAULT_TRIAGE_MODEL: &str = "claude-haiku-5-5";
+pub const DEFAULT_DRAFT_MODEL: &str = "claude-opus-5-5";
+
+/// LLM wire protocol.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AiProvider {
+    Anthropic,
+    OpenAiCompatible,
+}
+
+impl AiConfig {
+    pub fn provider_kind(&self) -> AiProvider {
+        match self.provider.trim().to_ascii_lowercase().as_str() {
+            "openai" | "openai_compatible" | "openai-compatible" => AiProvider::OpenAiCompatible,
+            _ => AiProvider::Anthropic,
+        }
+    }
+
+    pub fn base_url(&self) -> String {
+        let b = self.base_url.trim().trim_end_matches('/');
+        if !b.is_empty() {
+            return b.to_string();
+        }
+        match self.provider_kind() {
+            AiProvider::Anthropic => "https://api.anthropic.com".into(),
+            AiProvider::OpenAiCompatible => "https://api.openai.com/v1".into(),
+        }
+    }
+
+    pub fn triage_model(&self) -> &str {
+        non_blank(&self.triage_model).unwrap_or(DEFAULT_TRIAGE_MODEL)
+    }
+
+    pub fn draft_model(&self) -> &str {
+        non_blank(&self.draft_model).unwrap_or(DEFAULT_DRAFT_MODEL)
+    }
+
+    pub fn timeout(&self) -> std::time::Duration {
+        std::time::Duration::from_secs(if self.timeout_secs == 0 {
+            60
+        } else {
+            self.timeout_secs
+        })
+    }
+
+    /// API key when AI is enabled and configured; `None` = AI off.
+    pub fn api_key(&self) -> Option<String> {
+        if !self.enabled {
+            return None;
+        }
+        resolve_secret(&self.api_key_env).ok()
+    }
+}
+
+fn non_blank(s: &str) -> Option<&str> {
+    Some(s.trim()).filter(|s| !s.is_empty())
+}
+
+/// Optional read-only Google Calendar agenda strip (spec §7.6 v2). Uses a
+/// personal OAuth client's long-lived refresh token.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CalendarConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "default_gcal_client_id_env")]
+    pub client_id_env: String,
+    #[serde(default = "default_gcal_client_secret_env")]
+    pub client_secret_env: String,
+    #[serde(default = "default_gcal_refresh_token_env")]
+    pub refresh_token_env: String,
+    #[serde(default = "default_calendar_id")]
+    pub calendar_id: String,
+    #[serde(default = "default_agenda_days")]
+    pub days: u32,
+    /// Overrides for tests / proxies.
+    #[serde(default = "default_gcal_token_url")]
+    pub token_url: String,
+    #[serde(default = "default_gcal_api_base")]
+    pub api_base: String,
+}
+
+impl Default for CalendarConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            client_id_env: default_gcal_client_id_env(),
+            client_secret_env: default_gcal_client_secret_env(),
+            refresh_token_env: default_gcal_refresh_token_env(),
+            calendar_id: default_calendar_id(),
+            days: default_agenda_days(),
+            token_url: default_gcal_token_url(),
+            api_base: default_gcal_api_base(),
+        }
+    }
+}
+
+fn default_gcal_client_id_env() -> String {
+    "GOOGLE_CLIENT_ID".into()
+}
+fn default_gcal_client_secret_env() -> String {
+    "GOOGLE_CLIENT_SECRET".into()
+}
+fn default_gcal_refresh_token_env() -> String {
+    "GOOGLE_REFRESH_TOKEN".into()
+}
+fn default_calendar_id() -> String {
+    "primary".into()
+}
+fn default_agenda_days() -> u32 {
+    7
+}
+fn default_gcal_token_url() -> String {
+    "https://oauth2.googleapis.com/token".into()
+}
+fn default_gcal_api_base() -> String {
+    "https://www.googleapis.com/calendar/v3".into()
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -340,6 +471,14 @@ mod tests {
         assert_eq!(cfg.server.bind, "127.0.0.1:8080");
         assert_eq!(cfg.gmail.app_password_env, "GMAIL_APP_PASSWORD");
         assert!(!cfg.ai.enabled);
+        assert!(cfg.ai.api_key().is_none());
+        assert_eq!(cfg.ai.provider_kind(), AiProvider::Anthropic);
+        assert_eq!(cfg.ai.base_url(), "https://api.anthropic.com");
+        assert_eq!(cfg.ai.triage_model(), DEFAULT_TRIAGE_MODEL);
+        assert_eq!(cfg.ai.draft_model(), DEFAULT_DRAFT_MODEL);
+        assert!(!cfg.calendar.enabled);
+        assert_eq!(cfg.calendar.days, 7);
+        assert_eq!(cfg.calendar.calendar_id, "primary");
         assert!(cfg.default_identity().is_none());
     }
 

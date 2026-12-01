@@ -20,6 +20,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (1, include_str!("../../migrations/001_init.sql")),
     (2, include_str!("../../migrations/002_suggest_feed.sql")),
     (3, include_str!("../../migrations/003_pending_repairs.sql")),
+    (4, include_str!("../../migrations/004_ai_calendar.sql")),
 ];
 
 #[derive(Debug, thiserror::Error)]

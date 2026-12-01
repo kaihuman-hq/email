@@ -1,7 +1,9 @@
 //! Personal web email client: Gmail IMAP as store, transactional providers for sending.
 
+pub mod calendar;
 pub mod config;
 pub mod db;
+pub mod ics;
 pub mod imap;
 pub mod kaihuman;
 pub mod sender;
