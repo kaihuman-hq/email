@@ -16,6 +16,7 @@ import { archive, closeReader, markStackRead, openThread, waiting } from './isla
 import { clearPicks, isHead, restore, setCursor, stackOf, toggleStack, togglePick } from './list';
 import { initView } from './view';
 import { initShellGuard } from './guard';
+import { initScreener } from './screener';
 import { initMotion, refresh, wasMorph } from './motion';
 
 (window as unknown as { htmx: typeof htmx }).htmx = htmx;
@@ -155,6 +156,7 @@ document.addEventListener('click', (e) => {
 });
 
 initShellGuard();
+initScreener();
 initTheme();
 initView();
 initLiveUpdates();
