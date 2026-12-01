@@ -184,3 +184,38 @@ labels), `ListLabels`, `FetchSpam`, `Spam` (`not-spam` / `delete`).
 ## Contacts
 
 `GET /contacts/suggest?q=<text>` (auth as other routes) → `[{"name","email"}]`, up to 8, best first: substring match on name/address from cached messages; addresses you sent to weigh 5x over mere appearances, recency breaks ties; your own identities are excluded. Empty `q` returns `[]`.
+
+## Thread state (snooze, reminders, mute, set aside)
+
+Handlers: `server/src/web/state_routes.rs`; storage: `server/src/db/thread_state.rs` (migration
+006 adds `threads.snoozed_until`, `snooze_prev`, `remind_at`, `remind_set_at`, `muted`,
+`pinned`); timers: `server/src/workflow/timers.rs`. Same conventions as above. Every mutation
+answers with the thread's state (`ThreadState` JSON, or the chips fragment) and
+`HX-Trigger: mail-changed`. Times are absolute unix seconds (the browser turns "tomorrow 8:00"
+into one); `0` clears. Unknown thread: `404`; bad time or boolean: `400`.
+
+| Method | Path | Input | Effect |
+|---|---|---|---|
+| GET | `/threads/{id}/state` | none | `{"snoozed_until","snooze_prev","remind_at","remind_set_at","muted","pinned"}`; fragment = chips (empty when nothing is set) |
+| POST | `/threads/{id}/snooze` | `until` (future; `0` = unsnooze) | remembers the container (`needs-answer` when already `done`), moves to `done`, adds label `Snoozed` |
+| POST | `/threads/{id}/unsnooze` | none | wakes now: label removed, back to the old container (only if still in `done`), not flagged |
+| POST | `/threads/{id}/remind` | `at` (future; `0` clears) | local follow-up reminder, no Gmail change |
+| POST | `/threads/{id}/mute` | `value` = `true` \| `false` | label `Muted`; muting also moves to `done` and marks read |
+| POST | `/threads/{id}/pin` | `value` = `true` \| `false` | set aside; mirrors Gmail's star: `\Flagged` on the newest message |
+| GET | `/view/snoozed` | none | threads with a snooze, soonest wake first |
+| GET | `/view/set-aside` | none | pinned threads from every container, newest first |
+
+Reply form (`POST /send`): optional `remind_days` (1 to 365; the form offers 1, 3, 7) sets a
+reminder at now + days when `thread` is set.
+
+Rules:
+
+- Timer (every 30 s, `workflow::timers::tick`): a snooze that ended behaves like `unsnooze`
+  and also sets `needs_action`, so the thread shows under "Needs you". A due reminder moves the
+  thread to `needs-answer` and flags it, unless a message from a non-own address arrived after
+  the reminder was set; the reminder is cleared either way.
+- Ingest (`thread_state::on_new_message`, live mail only): a message from someone else clears
+  the reminder and the snooze (label `Snoozed` removed; triage reopens the thread). On a muted
+  thread it is archived again and marked read, with no needs-action. Own messages change nothing.
+- Gmail mirror: container moves and the `Snoozed` / `Muted` labels go through
+  `ImapCommand::SetLabels`, the star and `\Seen` through `SetFlags`.

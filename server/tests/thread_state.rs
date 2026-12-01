@@ -367,3 +367,58 @@ async fn mute_route_archives_and_labels() {
     );
     assert!(!state_of(&c.state, 10).muted);
 }
+
+#[tokio::test]
+async fn set_aside_route_flags_and_lists() {
+    let mut c = ctx();
+    add(&c.state, 1, 10, "a@x.com", Container::Feed);
+    add(&c.state, 2, 20, "a@x.com", Container::Done);
+    let bad = form("/threads/10/pin", "value=maybe");
+    assert_eq!(send(&c.app, bad, false).await.0, StatusCode::BAD_REQUEST);
+    let nf = form("/threads/99/pin", "value=true");
+    assert_eq!(send(&c.app, nf, false).await.0, StatusCode::NOT_FOUND);
+
+    let (_, html) = send(&c.app, get("/view/set-aside"), false).await;
+    assert!(html.contains("Nothing set aside"), "{html}");
+    for id in [10, 20] {
+        let (st, body) = send(
+            &c.app,
+            form(&format!("/threads/{id}/pin"), "value=true"),
+            true,
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{body}");
+        assert_eq!(json(&body)["pinned"], true);
+    }
+    // Containers are untouched; the star goes to the newest message.
+    assert_eq!(container(&c.state, 10), "feed");
+    let cmds = drain(&mut c.imap_rx);
+    for uid in [1u32, 2] {
+        assert!(
+            cmds.iter()
+                .any(|m| matches!(m, ImapCommand::SetFlags { uids, add, .. }
+                if uids == &[uid] && add.contains(&"\\Flagged".to_string()))),
+            "{cmds:?}"
+        );
+    }
+    let (_, html) = send(&c.app, get("/view/set-aside"), false).await;
+    assert!(
+        html.contains("subject 1") && html.contains("subject 2"),
+        "{html}"
+    );
+    let (_, chips) = send(&c.app, get("/threads/10/state"), false).await;
+    assert!(chips.contains("Set aside"), "{chips}");
+
+    send(&c.app, form("/threads/10/pin", "value=false"), false).await;
+    let cmds = drain(&mut c.imap_rx);
+    assert!(
+        cmds.iter()
+            .any(|m| matches!(m, ImapCommand::SetFlags { remove, .. }
+        if remove.contains(&"\\Flagged".to_string())))
+    );
+    let (_, html) = send(&c.app, get("/view/set-aside"), false).await;
+    assert!(
+        !html.contains("subject 1") && html.contains("subject 2"),
+        "{html}"
+    );
+}

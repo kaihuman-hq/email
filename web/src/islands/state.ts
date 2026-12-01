@@ -109,14 +109,31 @@ export async function toggleMute(): Promise<void> {
   });
 }
 
+/** Set aside / put back the subjects (they stay in the list). */
+export async function togglePin(): Promise<void> {
+  const { items } = subjects();
+  const first = items[0];
+  if (!first) return;
+  const on = !(await stateOf(first.id)).pinned;
+  const value = (v: boolean) => ({ value: String(v) });
+  clearPicks();
+  void all(items, 'pin', value(on)).then(settled, settled);
+  toast(`${many(items.length)} ${on ? 'set aside' : 'put back'}`, () => {
+    void all(items, 'pin', value(!on)).then(settled, settled);
+    toast(on ? 'Set aside undone' : 'Put back undone');
+  });
+}
+
 /** Thread-level palette commands (spread into the palette's conversation group). */
 export const stateThreadCommands: PaletteCmd[] = [
   { group: 'Conversation', label: 'Snooze…', key: 'h', run: () => open('snooze') },
+  { group: 'Conversation', label: 'Set aside or put back', key: 's', run: () => void togglePin() },
   { group: 'Conversation', label: 'Mute or unmute', key: 'M', run: () => void toggleMute() },
   { group: 'Conversation', label: 'Remind me if no reply…', key: 'H', run: () => open('remind') },
 ];
 /** "Go to" views (spread into the palette's navigation group). */
 export const stateViews: PaletteCmd[] = [
+  { group: 'Go to', label: 'Set aside', run: () => { closeReader(); void htmx.ajax('get', '/view/set-aside', '#list'); } },
   { group: 'Go to', label: 'Snoozed', run: () => { closeReader(); void htmx.ajax('get', '/view/snoozed', '#list'); } },
 ];
 export const snoozePicker = (): void => open('snooze');

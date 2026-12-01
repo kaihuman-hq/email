@@ -26,6 +26,8 @@ pub fn router() -> Router<AppState> {
         .route("/threads/{id}/unsnooze", post(unsnooze))
         .route("/threads/{id}/remind", post(remind))
         .route("/threads/{id}/mute", post(mute))
+        .route("/threads/{id}/pin", post(pin))
+        .route("/view/set-aside", get(set_aside_view))
         .route("/view/snoozed", get(snoozed_view))
 }
 
@@ -34,7 +36,7 @@ fn load(c: &rusqlite::Connection, id: i64) -> DbResult<Option<ThreadState>> {
 }
 
 fn chips_of(id: i64, st: &ThreadState) -> maud::Markup {
-    tpl::chips(id, st, now_unix())
+    tpl::chips(id, st)
 }
 
 /// `GET /threads/:id/state`: the thread's state chips (empty when nothing is set).
@@ -168,6 +170,25 @@ async fn mute(
     finish(&s, &h, id, ops).await
 }
 
+/// `POST /threads/:id/pin` (`value=true|false`): set aside (starred in Gmail) or put back.
+async fn pin(
+    State(s): State<AppState>,
+    h: HeaderMap,
+    Path(id): Path<i64>,
+    Form(f): Form<ValueForm>,
+) -> AppResult<Response> {
+    let on = bool_field(&f.value)?;
+    let ops =
+        s.db.call(move |c| {
+            let tx = c.transaction()?;
+            let ops = thread_state::set_pinned(&tx, id, on)?;
+            tx.commit()?;
+            Ok(ops)
+        })
+        .await?;
+    finish(&s, &h, id, ops).await
+}
+
 /// Rows (thread + list meta) for a view.
 async fn rows(
     s: &AppState,
@@ -198,6 +219,21 @@ async fn snoozed_view(State(s): State<AppState>) -> AppResult<maud::Markup> {
             "clock",
             "Nothing snoozed",
             "Press h on a conversation to bring it back later.",
+        ),
+    ))
+}
+
+/// `GET /view/set-aside`: pinned threads from every container, newest first.
+async fn set_aside_view(State(s): State<AppState>) -> AppResult<maud::Markup> {
+    let list = rows(&s, |c| thread_state::pinned_threads(c, PAGE)).await?;
+    Ok(templates::view_list(
+        "Set aside",
+        tpl::set_aside_blurb(),
+        &list,
+        (
+            "flag",
+            "Nothing set aside",
+            "Press s on a conversation to keep it within reach.",
         ),
     ))
 }

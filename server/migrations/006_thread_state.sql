@@ -14,3 +14,7 @@ CREATE INDEX idx_threads_remind ON threads(remind_at) WHERE remind_at IS NOT NUL
 
 -- Mute: new mail from others is archived and marked read (Gmail label `Muted`).
 ALTER TABLE threads ADD COLUMN muted INTEGER NOT NULL DEFAULT 0;
+
+-- Set aside: pinned threads list in /view/set-aside from every container; the newest message
+-- carries Gmail's star (\Flagged).
+ALTER TABLE threads ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;

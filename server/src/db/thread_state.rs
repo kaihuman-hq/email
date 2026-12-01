@@ -27,12 +27,14 @@ pub struct ThreadState {
     pub remind_at: Option<i64>,
     pub remind_set_at: Option<i64>,
     pub muted: bool,
+    /// Set aside (pinned).
+    pub pinned: bool,
 }
 
 pub fn get(conn: &Connection, gm_thrid: i64) -> DbResult<Option<ThreadState>> {
     Ok(conn
         .query_row(
-            "SELECT snoozed_until, snooze_prev, remind_at, remind_set_at, muted FROM threads
+            "SELECT snoozed_until, snooze_prev, remind_at, remind_set_at, muted, pinned FROM threads
              WHERE gm_thrid = ?1",
             [gm_thrid],
             |r| {
@@ -42,6 +44,7 @@ pub fn get(conn: &Connection, gm_thrid: i64) -> DbResult<Option<ThreadState>> {
                     remind_at: r.get(2)?,
                     remind_set_at: r.get(3)?,
                     muted: r.get(4)?,
+                    pinned: r.get(5)?,
                 })
             },
         )
@@ -220,6 +223,42 @@ pub fn set_muted(conn: &Connection, gm_thrid: i64, on: bool) -> DbResult<Option<
         }
     };
     Ok(Some(effects(conn, gm_thrid, &eff)?.ops))
+}
+
+// ---- set aside ----------------------------------------------------------------------
+
+/// Set aside / put back. Mirrors Gmail's star on the newest message (`\Flagged`).
+/// `None` = no such thread.
+pub fn set_pinned(conn: &Connection, gm_thrid: i64, on: bool) -> DbResult<Option<Vec<GmailOp>>> {
+    if threads::get_thread(conn, gm_thrid)?.is_none() {
+        return Ok(None);
+    }
+    conn.execute(
+        "UPDATE threads SET pinned = ?2 WHERE gm_thrid = ?1",
+        params![gm_thrid, on],
+    )?;
+    let flag = vec!["\\Flagged".to_string()];
+    let (add, remove) = if on { (flag, vec![]) } else { (vec![], flag) };
+    Ok(Some(
+        threads::latest_message(conn, gm_thrid)?
+            .map(|m| GmailOp::Flags {
+                uids: vec![m.imap_uid],
+                add,
+                remove,
+            })
+            .into_iter()
+            .collect(),
+    ))
+}
+
+/// Set-aside threads of every container, newest first.
+pub fn pinned_threads(conn: &Connection, limit: i64) -> DbResult<Vec<ThreadRow>> {
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT {THREAD_COLS} FROM threads t WHERE t.pinned = 1
+         ORDER BY t.last_message_at DESC, t.gm_thrid DESC LIMIT ?1"
+    ))?;
+    let rows = stmt.query_map([limit], ThreadRow::from_row)?;
+    Ok(rows.collect::<Result<_, _>>()?)
 }
 
 // ---- ingest hook ------------------------------------------------------------------
@@ -508,6 +547,37 @@ mod tests {
             set_muted(c, 10, false)?.unwrap();
             assert!(!get(c, 10)?.unwrap().muted && !has_label(c, 10, MUTED_LABEL));
             assert_eq!(on_new_message(c, 10, false)?, NewMessageOutcome::default());
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn set_aside_flags_newest_message_and_lists_across_containers() {
+        let db = Db::open_in_memory().unwrap();
+        db.with_conn(|c| {
+            add(c, 1, 10, "a@x.com", Container::Feed);
+            add(c, 2, 10, "a@x.com", Container::Feed);
+            add(c, 3, 20, "a@x.com", Container::Done);
+            add(c, 4, 30, "a@x.com", Container::Waiting);
+            assert!(set_pinned(c, 99, true)?.is_none());
+            let ops = set_pinned(c, 10, true)?.unwrap();
+            assert_eq!(
+                ops,
+                vec![GmailOp::Flags {
+                    uids: vec![2],
+                    add: vec!["\\Flagged".into()],
+                    remove: vec![]
+                }]
+            );
+            set_pinned(c, 20, true)?;
+            assert!(get(c, 10)?.unwrap().pinned);
+            let ids: Vec<i64> = pinned_threads(c, 10)?.iter().map(|t| t.gm_thrid).collect();
+            assert_eq!(ids, vec![20, 10]); // newest first, any container
+            let ops = set_pinned(c, 10, false)?.unwrap();
+            assert!(matches!(&ops[0], GmailOp::Flags { remove, .. } if remove == &["\\Flagged"]));
+            assert!(!get(c, 10)?.unwrap().pinned);
+            assert_eq!(pinned_threads(c, 10)?.len(), 1);
             Ok(())
         })
         .unwrap();
