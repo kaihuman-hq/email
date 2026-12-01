@@ -26,7 +26,7 @@ pub fn ai_panel(
             @if screener {
                 @match suggestion {
                     Some(s) => (triage_hint(gm_thrid, s)),
-                    None => button.btn.btn-ghost.ai-action type="button"
+                    None => button.btn.btn-sm.btn-ghost.ai-action type="button"
                         hx-post={"/threads/" (gm_thrid) "/ai/triage"} hx-swap="outerHTML" {
                         "Suggest where this goes"
                     },
@@ -34,13 +34,13 @@ pub fn ai_panel(
             }
             @match extraction {
                 Some(v) => (extraction_view(v)),
-                None => button.btn.btn-ghost.ai-action type="button"
+                None => button.btn.btn-sm.btn-ghost.ai-action type="button"
                     hx-post={"/threads/" (gm_thrid) "/ai/extract"} hx-swap="outerHTML" {
                     "Summarize"
                 },
             }
             div.ai-draft-slot {
-                button.btn.btn-ghost.ai-action type="button"
+                button.btn.btn-sm.btn-ghost.ai-action type="button"
                     hx-post={"/threads/" (gm_thrid) "/ai/draft"} hx-swap="outerHTML" {
                     "Draft a reply"
                 }
@@ -162,7 +162,7 @@ pub fn invite_card(gm_msgid: i64, inv: &Invite, rsvp: Option<&str>) -> Markup {
                 form.invite-actions hx-post={"/invites/" (gm_msgid) "/rsvp"}
                     hx-target="closest article" hx-swap="outerHTML" {
                     @for (v, l) in [("accepted", "Accept"), ("tentative", "Maybe"), ("declined", "Decline")] {
-                        button.btn name="answer" value=(v) aria-pressed=(rsvp == Some(v)) { (l) }
+                        button.btn.btn-sm name="answer" value=(v) aria-pressed=(rsvp == Some(v)) { (l) }
                     }
                 }
             }

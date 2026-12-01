@@ -3,11 +3,12 @@
 
 use maud::{Markup, html};
 
-use super::templates::{fmt_time, url_escape};
+use super::templates::{avatar, back_button, empty_state, fmt_time, label, time_el, url_escape};
 use super::workflow_routes::ApplyResult;
 use crate::db::Container;
 use crate::db::smart_rules::SmartRule;
 use crate::db::workflow::{GroupSummary, LabelSummary, SpamRow, ThreadInfo};
+use crate::workflow::smart::{Action, Condition, Field, MatchMode, Op};
 
 fn subject(s: &str) -> &str {
     if s.trim().is_empty() {
@@ -179,20 +180,34 @@ pub fn thread_labels(gm_thrid: i64, labels: &[String], available: &[String]) -> 
 
 /// `GET /spam` and spam actions.
 pub fn spam(rows: &[SpamRow]) -> Markup {
+    let now = crate::db::now_unix();
     html! {
         section.wf-spam {
-            h2 { "Spam" " " span.wf-count { (rows.len()) } }
-            button hx-post="/spam/refresh" hx-target="closest section" hx-swap="outerHTML" { "Fetch from Gmail" }
-            @if rows.is_empty() { p.wf-empty { "No spam fetched." } }
-            ol {
+            header.list-head {
+                div {
+                    h2 { "Spam " span.list-n { (rows.len()) } }
+                    p.muted { "Gmail's spam folder, newest first. Fetch to update." }
+                }
+                button.btn.btn-sm hx-post="/spam/refresh" hx-target="closest section" hx-swap="outerHTML" { "Fetch from Gmail" }
+            }
+            @if rows.is_empty() {
+                (empty_state("spam", "No spam fetched", "Fetch from Gmail to see what was caught."))
+            }
+            ol.spam-list {
                 @for r in rows {
-                    li.wf-spam-message data-gm-msgid=(r.gm_msgid) {
-                        span.wf-from { (if r.from_name.is_empty() { &r.from_addr } else { &r.from_name }) }
-                        span.wf-subject { (subject(&r.subject)) }
-                        span.wf-snippet { (r.snippet) }
-                        time datetime=(r.received_at) { (fmt_time(r.received_at)) }
-                        button hx-post={"/spam/" (r.gm_msgid) "/not-spam"} hx-target="closest section" hx-swap="outerHTML" { "Not spam" }
-                        button hx-post={"/spam/" (r.gm_msgid) "/delete"} hx-target="closest section" hx-swap="outerHTML" { "Delete" }
+                    @let who = if r.from_name.is_empty() { &r.from_addr } else { &r.from_name };
+                    li.wf-spam-message.spam-row data-gm-msgid=(r.gm_msgid) {
+                        span.lead { (avatar(who, &r.from_addr)) }
+                        span.sender { (who) }
+                        span.line {
+                            span.subject { (subject(&r.subject)) }
+                            span.snippet { (r.snippet) }
+                        }
+                        (time_el(r.received_at, now))
+                        span.spam-actions {
+                            button.btn.btn-sm hx-post={"/spam/" (r.gm_msgid) "/not-spam"} hx-target="closest section" hx-swap="outerHTML" { "Not spam" }
+                            button.btn.btn-sm.btn-ghost.btn-danger hx-post={"/spam/" (r.gm_msgid) "/delete"} hx-target="closest section" hx-swap="outerHTML" { "Delete" }
+                        }
                     }
                 }
             }
@@ -200,41 +215,114 @@ pub fn spam(rows: &[SpamRow]) -> Markup {
     }
 }
 
-/// One smart rule (definition shown as JSON for now).
-pub fn smart_rule(r: &SmartRule) -> Markup {
-    let conditions = serde_json::to_string(&r.conditions).unwrap_or_default();
-    let actions = serde_json::to_string(&r.actions).unwrap_or_default();
+fn field_name(c: &Condition) -> String {
+    match c.field {
+        Field::From => "From".into(),
+        Field::To => "To".into(),
+        Field::Subject => "Subject".into(),
+        Field::ListId => "List-ID".into(),
+        Field::Header => format!("Header {}", c.header.as_deref().unwrap_or("")),
+        Field::GroupKey => "Stack".into(),
+        Field::HasLabel => "Label".into(),
+    }
+}
+
+fn op_text(op: Op, negate: bool) -> &'static str {
+    match (op, negate) {
+        (Op::Contains, false) => "contains",
+        (Op::Contains, true) => "does not contain",
+        (Op::Equals, false) => "is",
+        (Op::Equals, true) => "is not",
+        (Op::Regex, false) => "matches",
+        (Op::Regex, true) => "does not match",
+    }
+}
+
+fn action_chip(a: &Action) -> Markup {
     html! {
-        li.wf-rule data-id=(r.id) data-enabled=(r.enabled) data-position=(r.position) {
-            h3 { (r.name) }
-            dl {
-                dt { "Conditions" } dd { code { (conditions) } }
-                dt { "Actions" } dd { code { (actions) } }
-            }
-            form hx-post={"/smart-rules/" (r.id) "/enabled"} hx-target="closest li" hx-swap="outerHTML" {
-                input type="hidden" name="value" value=(if r.enabled { "false" } else { "true" });
-                button type="submit" { (if r.enabled { "Disable" } else { "Enable" }) }
-            }
-            form hx-post={"/smart-rules/" (r.id) "/apply"} hx-target="next .wf-apply-result" {
-                input type="hidden" name="dry_run" value="true";
-                button type="submit" { "Dry run" }
-            }
-            form hx-post={"/smart-rules/" (r.id) "/apply"} hx-target="next .wf-apply-result" {
-                button type="submit" { "Apply to existing mail" }
-            }
-            div.wf-apply-result {}
-            button hx-delete={"/smart-rules/" (r.id)} hx-target="closest .wf-rules" hx-swap="outerHTML" { "Delete" }
+        @match a {
+            Action::AddLabel { label } => span.chip.chip-label { "Label " (label) },
+            Action::RemoveLabel { label } => span.chip.chip-info { "Remove label " (label) },
+            Action::Archive => span.chip { "Archive" },
+            Action::Move { container } => span.chip { "Move to " (label(*container)) },
+            Action::MarkRead => span.chip { "Mark read" },
+            Action::SetNeedsAction { value: true } => span.chip.chip-needs { "Flag needs you" },
+            Action::SetNeedsAction { value: false } => span.chip { "Clear flag" },
         }
     }
 }
 
-/// `GET /smart-rules`.
+/// One smart rule: readable summary plus the `data-rule` JSON the editor island reads.
+pub fn smart_rule(r: &SmartRule) -> Markup {
+    let data = serde_json::json!({
+        "id": r.id, "name": r.name, "enabled": r.enabled,
+        "conditions": r.conditions, "actions": r.actions,
+    })
+    .to_string();
+    let (kw, join) = match r.conditions.mode {
+        MatchMode::All => ("If all of", "and"),
+        MatchMode::Any => ("If any of", "or"),
+    };
+    let btn = "btn btn-sm btn-ghost";
+    html! {
+        li.wf-rule.rule data-id=(r.id) data-enabled=(r.enabled) data-position=(r.position) data-rule=(data) {
+            div.rule-main {
+                h3 { (r.name) @if !r.enabled { " " span.chip.chip-info { "Off" } } }
+                p.rule-if {
+                    span.rule-kw { (kw) }
+                    @for (i, c) in r.conditions.conditions.iter().enumerate() {
+                        " "
+                        @if i > 0 { span.rule-kw { (join) } " " }
+                        span.cond { b { (field_name(c)) } " " (op_text(c.op, c.negate)) " " q { (c.value) } }
+                    }
+                }
+                p.rule-then {
+                    span.rule-kw { "Then" }
+                    @for a in &r.actions { " " (action_chip(a)) }
+                }
+            }
+            div.rule-actions {
+                form hx-post={"/smart-rules/" (r.id) "/enabled"} hx-target="closest li" hx-swap="outerHTML" {
+                    input type="hidden" name="value" value=(if r.enabled { "false" } else { "true" });
+                    button class=(btn) type="submit" { (if r.enabled { "Disable" } else { "Enable" }) }
+                }
+                form hx-post={"/smart-rules/" (r.id) "/apply"} hx-target="next .wf-apply-result" hx-swap="outerHTML" {
+                    input type="hidden" name="dry_run" value="true";
+                    button class=(btn) type="submit" { "Dry run" }
+                }
+                form hx-post={"/smart-rules/" (r.id) "/apply"} hx-target="next .wf-apply-result" hx-swap="outerHTML" {
+                    button class=(btn) type="submit" { "Apply to existing mail" }
+                }
+                button class=(btn) type="button" data-rule-edit { "Edit" }
+                button class=(btn) hx-delete={"/smart-rules/" (r.id)} hx-target="closest .wf-rules"
+                    hx-swap="outerHTML" hx-confirm={"Delete rule " (r.name) "?"} { "Delete" }
+            }
+            div.wf-apply-result {}
+        }
+    }
+}
+
+/// `GET /smart-rules`: the Rules page (smart rules tab).
 pub fn smart_rules(list: &[SmartRule]) -> Markup {
     html! {
-        section.wf-rules {
-            h2 { "Smart rules" }
-            @if list.is_empty() { p.wf-empty { "No smart rules." } }
-            ol { @for r in list { (smart_rule(r)) } }
+        section #smart-rules.wf-rules.pane-page {
+            header.pane-head {
+                (back_button())
+                div.pane-title {
+                    h1 { "Rules" }
+                    p.muted { "Smart rules run on new mail, top to bottom. Every matching rule applies." }
+                }
+                button.btn.btn-primary type="button" data-rule-new { "New rule" }
+            }
+            nav.tabs {
+                a.tab aria-current="page" { "Smart rules" }
+                a.tab href="#sender-rules" hx-get="/rules" hx-target="#pane" { "Sender rules" }
+            }
+            div.rule-editor data-island="rule-editor" hidden {}
+            @if list.is_empty() {
+                (empty_state("rules", "No smart rules yet", "Create one: conditions on the left, actions on the right, and a dry run before you save."))
+            }
+            ol.rule-list { @for r in list { (smart_rule(r)) } }
         }
     }
 }
@@ -242,12 +330,19 @@ pub fn smart_rules(list: &[SmartRule]) -> Markup {
 /// Dry-run / apply outcome.
 pub fn apply_result(r: &ApplyResult) -> Markup {
     html! {
-        div.wf-apply-result data-dry-run=(r.dry_run) data-matched=(r.matched) data-changed=(r.changed) {
+        div.wf-apply-result.rule-result data-dry-run=(r.dry_run) data-matched=(r.matched) data-changed=(r.changed) {
             p {
-                @if r.dry_run { (r.matched) " thread(s) match." }
-                @else { (r.matched) " thread(s) match, " (r.changed) " changed." }
+                strong { (r.matched) } @if r.matched == 1 { " conversation matches" } @else { " conversations match" }
+                @if !r.dry_run { ", " strong { (r.changed) } " changed" }
+                "."
             }
-            @if !r.sample.is_empty() { ol.wf-threads { @for t in &r.sample { (thread_row(t)) } } }
+            @if !r.sample.is_empty() {
+                ol.rule-sample {
+                    @for t in &r.sample {
+                        li { span.subject { (subject(&t.thread.subject)) } span.snippet { (t.thread.snippet) } }
+                    }
+                }
+            }
         }
     }
 }

@@ -15,6 +15,7 @@ use tokio::sync::broadcast::error::RecvError;
 use super::error::{AppError, AppResult};
 use super::{AppState, Assets, UiEvent, templates};
 use crate::db::rules::{self, RuleAction};
+use crate::db::workflow as wf;
 use crate::db::{Container, threads};
 use crate::imap::ImapCommand;
 
@@ -89,7 +90,7 @@ fn parse_container(s: &str) -> AppResult<Container> {
 }
 
 pub async fn sidebar(State(s): State<AppState>) -> AppResult<Markup> {
-    let counts =
+    let (counts, needs, labels) =
         s.db.call(|c| {
             let mut out = Vec::new();
             for (container, total) in threads::container_counts(c)? {
@@ -104,13 +105,18 @@ pub async fn sidebar(State(s): State<AppState>) -> AppResult<Markup> {
                     total,
                 });
             }
-            Ok(out)
+            let needs: i64 = c.query_row(
+                "SELECT COUNT(*) FROM threads WHERE needs_action = 1 AND container != 'done'",
+                [],
+                |r| r.get(0),
+            )?;
+            Ok((out, needs, wf::list_labels(c)?))
         })
         .await?;
-    Ok(templates::sidebar(&counts, None))
+    Ok(templates::sidebar(&counts, None, needs, &labels))
 }
 
-/// List-row extras: the latest sender who is not one of my identities (else
+/// List-row extras: stack, flag and labels from the workflow tables; the latest sender who is not one of my identities (else
 /// the latest sender), message count and whether any message has attachments.
 fn row_meta(
     c: &rusqlite::Connection,
@@ -134,11 +140,15 @@ fn row_meta(
         .iter()
         .find(|(_, a, _)| !me.iter().any(|m| m.eq_ignore_ascii_case(a)))
         .or(rows.first());
+    let info = wf::thread_info(c, gm_thrid)?;
     Ok(templates::RowMeta {
         from_name: pick.map(|p| p.0.clone()).unwrap_or_default(),
         from_addr: pick.map(|p| p.1.clone()).unwrap_or_default(),
         messages: rows.len() as i64,
         attachments: rows.iter().any(|r| r.2),
+        group: info.as_ref().and_then(|i| i.group.clone()),
+        needs_action: info.as_ref().is_some_and(|i| i.needs_action),
+        labels: info.map(|i| i.labels).unwrap_or_default(),
     })
 }
 
@@ -174,6 +184,49 @@ pub async fn container(State(s): State<AppState>, Path(name): Path<String>) -> A
         })
         .await?;
     Ok(templates::thread_list(c, &rows, total))
+}
+
+/// `GET /view/needs-action`: flagged threads across containers.
+pub async fn needs_action_view(State(s): State<AppState>) -> AppResult<Markup> {
+    let me = my_addrs(&s);
+    let rows =
+        s.db.call(move |c| {
+            wf::needs_action_threads(c, PAGE)?
+                .into_iter()
+                .map(|i| {
+                    let m = row_meta(c, &me, i.thread.gm_thrid)?;
+                    Ok((i.thread, m))
+                })
+                .collect::<crate::db::DbResult<Vec<_>>>()
+        })
+        .await?;
+    Ok(templates::needs_action_list(&rows))
+}
+
+#[derive(Deserialize)]
+pub struct LabelViewQuery {
+    label: String,
+}
+
+/// `GET /view/label?label=X`: threads carrying a label.
+pub async fn label_view(
+    State(s): State<AppState>,
+    Query(q): Query<LabelViewQuery>,
+) -> AppResult<Markup> {
+    let me = my_addrs(&s);
+    let name = q.label.clone();
+    let rows =
+        s.db.call(move |c| {
+            wf::label_threads(c, &name, PAGE)?
+                .into_iter()
+                .map(|i| {
+                    let m = row_meta(c, &me, i.thread.gm_thrid)?;
+                    Ok((i.thread, m))
+                })
+                .collect::<crate::db::DbResult<Vec<_>>>()
+        })
+        .await?;
+    Ok(templates::label_list(&q.label, &rows))
 }
 
 /// `GET /threads/:id`: HTMX fragment, or (direct navigation, e.g. a kaihuman
@@ -216,7 +269,7 @@ pub async fn thread(
             templates::thread_preview(&t, &msgs).into_response(),
         ));
     }
-    let (t, msgs, read_uids) =
+    let (t, msgs, read_uids, info) =
         s.db.call(move |c| {
             let t = threads::get_thread(c, id)?;
             let read_uids = if t.is_some() {
@@ -225,7 +278,12 @@ pub async fn thread(
                 Vec::new()
             };
             let t = threads::get_thread(c, id)?;
-            Ok((t, threads::thread_messages(c, id)?, read_uids))
+            Ok((
+                t,
+                threads::thread_messages(c, id)?,
+                read_uids,
+                wf::thread_info(c, id)?,
+            ))
         })
         .await?;
     let t = t.ok_or_else(|| AppError::not_found("thread not found"))?;
@@ -242,7 +300,15 @@ pub async fn thread(
     }
     let from = super::compose::reply_identity(&s, &msgs);
     Ok(vary_hx(
-        templates::thread_view(&t, &msgs, &from, &s.cfg.kaihuman.entity_url).into_response(),
+        templates::thread_view(
+            &t,
+            &msgs,
+            &from,
+            &s.cfg.kaihuman.entity_url,
+            info.as_ref().map_or(&[], |i| i.labels.as_slice()),
+            info.as_ref().is_some_and(|i| i.needs_action),
+        )
+        .into_response(),
     ))
 }
 

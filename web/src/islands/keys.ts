@@ -66,8 +66,8 @@ export function keys(): void {
       case 'u': closeReader(); break;
       case 'e': archive(); break;
       case 'w': waiting(); break;
-      case 'm': palette('move'); break;
-      case 'l': palette('label'); break;
+      case 'm': e.preventDefault(); palette('move'); break;
+      case 'l': e.preventDefault(); palette('label'); break;
       case 'n': toggleNeeds(); break;
       case 'I': markStackRead(); break;
       case 'z': undo(); break;

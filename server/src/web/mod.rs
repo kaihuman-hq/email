@@ -51,6 +51,8 @@ pub fn router(state: AppState) -> Router {
         .route("/threads/{id}", get(routes::thread))
         .route("/threads/{id}/container", post(routes::move_thread))
         .route("/threads/{id}/kaihuman", post(routes::promote))
+        .route("/view/needs-action", get(routes::needs_action_view))
+        .route("/view/label", get(routes::label_view))
         .route("/search", get(routes::search))
         .route("/screener/decide", post(routes::screener_decide))
         .route("/rules", get(routes::rules_view))

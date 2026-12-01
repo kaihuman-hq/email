@@ -557,6 +557,14 @@ async fn smart_rules_crud_dry_run_and_apply() {
         html.contains("News") && html.contains("data-enabled=\"false\""),
         "{html}"
     );
+    assert!(
+        html.contains("rule-if") && html.contains("rule-then") && html.contains("data-rule="),
+        "{html}"
+    );
+    assert!(
+        html.contains("chip-info\">Off") && html.contains("data-rule-edit"),
+        "{html}"
+    );
     let v = json(
         &send(
             &c.app,

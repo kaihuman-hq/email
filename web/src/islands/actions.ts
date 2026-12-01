@@ -37,7 +37,18 @@ export function openThread(id: string): void {
   void htmx.ajax('get', `/threads/${encodeURIComponent(id)}`, '#pane');
 }
 
-const send = (url: string, values: Record<string, string>) => htmx.ajax('post', url, { target: '#toast-root', swap: 'none', values });
+// Plain fetch, not htmx.ajax: htmx queues requests per element and would drop all but the
+// first and last of a parallel batch.
+async function send(url: string, values: Record<string, string>): Promise<void> {
+  let ok = false;
+  try {
+    ok = (await fetch(url, { method: 'POST', headers: { 'HX-Request': 'true' }, body: new URLSearchParams(values) })).ok;
+  } catch { /* offline: reported below */ }
+  if (!ok) {
+    toast('That change could not be saved.');
+    throw new Error(`POST ${url} failed`);
+  }
+}
 const post = (id: string, container: string) => send(`/threads/${encodeURIComponent(id)}/container`, { container });
 const reading = () => !!app()?.classList.contains('has-pane');
 /** The stack head an action applies to as a whole (cursor on a head, nothing picked, no thread open). */
@@ -52,7 +63,10 @@ const stackScope = (head: HTMLElement): Record<string, string> => {
   if (st?.dataset.container) scope.container = st.dataset.container;
   return scope;
 };
-const refresh = () => htmx.trigger(document.body, 'list-stale');
+const refresh = () => {
+  htmx.trigger(document.body, 'list-stale');
+  htmx.trigger(document.body, 'mail-changed');
+};
 const count = (n: number) => (n === 1 ? 'Conversation' : `${n} conversations`);
 
 /** Move the open thread, the picked rows, the cursor row or a whole stack; offers undo. */
@@ -71,15 +85,11 @@ export function moveTo(container: string, row?: HTMLElement | null): void {
   }
   items = items.filter((t) => t.id && t.from !== container);
   if (!items.length) return;
-  const head0 = headTarget(row); // read before rows leave the DOM
   closeReader();
   removeRows(rs.filter((r) => items.some((t) => t.id === r.dataset.thrid)));
   clearPicks();
-  const head = head0;
-  // A whole stack going to Done is one request (it also covers members beyond this page).
-  const sent = head && container === 'done' && stackScope(head).key
-    ? send('/groups/action', { ...stackScope(head), action: 'archive' })
-    : Promise.all(items.map((t) => post(t.id, container)));
+  // Per thread, also for a stack: undo then restores exactly what moved.
+  const sent = Promise.all(items.map((t) => post(t.id, container)));
   void sent.then(refresh, refresh);
   const msg = `${count(items.length)} moved to ${NAMES[container] ?? container}`;
   if (items.some((t) => !t.from)) return toast(msg); // origin unknown: no undo to offer
@@ -142,11 +152,10 @@ export const hasLabel = (label: string): boolean => {
 export function applyLabel(label: string, op: 'add' | 'remove', quiet = false): void {
   const s = subjects();
   if (!s.length || !label.trim()) return;
-  const head = headTarget();
-  const ids = s.map((el) => el.dataset.thrid!).filter(Boolean);
-  const sent = head && stackScope(head).key
-    ? send('/groups/action', { ...stackScope(head), action: op === 'add' ? 'label' : 'unlabel', label })
-    : Promise.all(ids.map((id) => send(`/threads/${encodeURIComponent(id)}/labels`, { label, op })));
+  // Only threads whose state really changes, so undo restores exactly those.
+  const ids = s.filter((el) => labelsOf(el).includes(label) !== (op === 'add')).map((el) => el.dataset.thrid!).filter(Boolean);
+  if (!ids.length) return;
+  const sent = Promise.all(ids.map((id) => send(`/threads/${encodeURIComponent(id)}/labels`, { label, op })));
   const done = () => { refresh(); reopen(); };
   void sent.then(done, done);
   if (quiet) return;

@@ -5,10 +5,14 @@
 use std::sync::Arc;
 
 use email_server::config::Config;
+use email_server::db::smart_rules::{self, RuleInput};
 use email_server::db::threads::{NewMessage, set_suggest_feed, upsert_message};
+use email_server::db::workflow::{self as wf, SpamRow};
 use email_server::db::{Container, Db, now_unix};
 use email_server::sender::SenderRegistry;
 use email_server::web::{AppState, serve};
+use email_server::workflow::Headers;
+use email_server::workflow::smart::{Action, Condition, Conditions, Field, MatchMode, Op};
 use tokio::sync::{broadcast, mpsc};
 
 const CFG: &str = r#"
@@ -497,6 +501,178 @@ fn samples() -> Vec<Sample> {
     ]
 }
 
+/// User labels on a few sample threads.
+fn labels_for(thrid: i64) -> Vec<String> {
+    let l = match thrid {
+        10 | 72 => "Work",
+        14 | 41 => "Finance",
+        20 | 21 | 40 => "Travel",
+        60 | 74 => "OSS",
+        66 => "agent/todo",
+        63 => "agent/fyi",
+        _ => return Vec::new(),
+    };
+    vec![l.to_string()]
+}
+
+/// Threads flagged "needs you": review requested, mention, security, changes
+/// requested, invitation.
+const NEEDS_YOU: [i64; 5] = [60, 61, 70, 82, 92];
+
+/// Headers a real ingest would store (GitHub list ids, bulk markers).
+fn headers_for(x: &Sample) -> Headers {
+    let mut h = Headers::new();
+    if x.from.1 == "notifications@github.com" {
+        let repo = x.subject.strip_prefix('[').and_then(|r| r.split_once(']'));
+        if let Some((full, _)) = repo.and_then(|(r, rest)| r.split_once('/').map(|o| (o, rest))) {
+            let (owner, name) = full;
+            h.insert(
+                "list-id".into(),
+                format!("{owner}/{name} <{name}.{owner}.github.com>"),
+            );
+        }
+        let reason = match x.thrid {
+            60 => "review_requested",
+            61 => "mention",
+            _ => "subscribed",
+        };
+        h.insert("x-github-reason".into(), reason.into());
+    } else if x.c == Container::Feed {
+        let domain = x.from.1.rsplit('@').next().unwrap_or_default();
+        h.insert("list-id".into(), format!("<news.{domain}>"));
+        h.insert(
+            "list-unsubscribe".into(),
+            format!("<mailto:unsub@{domain}>"),
+        );
+    }
+    h
+}
+
+fn cond(field: Field, value: &str) -> Condition {
+    Condition {
+        field,
+        header: None,
+        op: Op::Contains,
+        value: value.into(),
+        negate: false,
+    }
+}
+
+fn seed_workflow(db: &Db, cfg: &Config) -> anyhow::Result<()> {
+    let now = now_unix();
+    db.with_conn(|conn| {
+        // Stacks as the app computes them at startup.
+        wf::recompute_groups(conn, cfg)?;
+        for id in NEEDS_YOU {
+            wf::set_needs_action(conn, id, true)?;
+        }
+        let names: Vec<String> = [
+            "Work",
+            "Finance",
+            "Travel",
+            "OSS",
+            "agent/todo",
+            "agent/fyi",
+        ]
+        .map(String::from)
+        .into();
+        wf::replace_gmail_labels(conn, &names)?;
+        let spam: Vec<SpamRow> = [
+            (
+                "Prize Desk",
+                "win@prizes-now.example",
+                "You won a free cruise",
+                "Claim your reward before midnight.",
+            ),
+            (
+                "",
+                "ceo@invoice-pay.example",
+                "Urgent: wire transfer needed",
+                "Please process the attached invoice today.",
+            ),
+            (
+                "Pharma Deals",
+                "sales@cheap-meds.example",
+                "80% off, no prescription",
+                "Limited stock, order now.",
+            ),
+            (
+                "Crypto Alpha",
+                "alpha@moon.example",
+                "10x your coins this week",
+                "Join our private signal group.",
+            ),
+            (
+                "Account Team",
+                "security@bank-verify.example",
+                "Verify your account now",
+                "Your access will be suspended.",
+            ),
+        ]
+        .iter()
+        .enumerate()
+        .map(|(i, (name, addr, subject, snippet))| SpamRow {
+            gm_msgid: 9000 + i as i64,
+            gm_thrid: 9000 + i as i64,
+            uid: 1 + i as u32,
+            uid_validity: 1,
+            from_addr: (*addr).into(),
+            from_name: (*name).into(),
+            subject: (*subject).into(),
+            snippet: (*snippet).into(),
+            received_at: now - (i as i64 + 1) * 3 * 3600,
+        })
+        .collect();
+        wf::replace_spam(conn, &spam)?;
+        Ok(())
+    })?;
+    let rules = [
+        RuleInput {
+            name: "Newsletters \u{2192} Feed".into(),
+            enabled: true,
+            conditions: Conditions {
+                mode: MatchMode::Any,
+                conditions: vec![
+                    cond(Field::ListId, "news."),
+                    cond(Field::From, "@rtw.example"),
+                ],
+            },
+            actions: vec![
+                Action::Move {
+                    container: Container::Feed,
+                },
+                Action::AddLabel {
+                    label: "Newsletters".into(),
+                },
+            ],
+        },
+        RuleInput {
+            name: "Receipts".into(),
+            enabled: true,
+            conditions: Conditions {
+                mode: MatchMode::Any,
+                conditions: vec![
+                    cond(Field::Subject, "invoice"),
+                    cond(Field::Subject, "receipt"),
+                ],
+            },
+            actions: vec![
+                Action::AddLabel {
+                    label: "Finance".into(),
+                },
+                Action::Move {
+                    container: Container::PaperTrail,
+                },
+            ],
+        },
+    ];
+    for r in &rules {
+        db.with_conn(|conn| Ok(smart_rules::create(conn, r)))?
+            .map_err(|e| anyhow::anyhow!("demo rule `{}`: {e}", r.name))?;
+    }
+    Ok(())
+}
+
 fn seed(db: &Db) -> anyhow::Result<()> {
     let now = now_unix();
     db.with_conn(|conn| {
@@ -541,6 +717,8 @@ fn seed(db: &Db) -> anyhow::Result<()> {
                     body_html_clean: html,
                     is_read: x.read,
                     has_attachments: x.attach,
+                    labels: labels_for(x.thrid),
+                    headers: headers_for(&x),
                     received_at: now - ago * 60,
                     ..Default::default()
                 };
@@ -563,6 +741,7 @@ async fn main() -> anyhow::Result<()> {
     tokio::spawn(async move { while imap_rx.recv().await.is_some() {} });
     let db = Db::open_in_memory()?;
     seed(&db)?;
+    seed_workflow(&db, &cfg)?;
     let state = AppState {
         senders: Arc::new(SenderRegistry::new(cfg.identities.clone())),
         cfg,

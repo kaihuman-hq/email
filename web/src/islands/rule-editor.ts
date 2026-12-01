@@ -169,6 +169,7 @@ export function ruleEditor(host: HTMLElement): void {
       const r = read(form);
       const fail = (m: string) => { error.textContent = m; error.hidden = false; };
       if (!r.name) return fail('Give the rule a name.');
+      if ([...form.querySelectorAll('.cond-row')].some((row) => !val(row, 'value'))) return fail('Fill in or remove the empty condition.');
       if (!r.conditions.conditions.length) return fail('Add at least one condition with a value.');
       if (!r.actions.length) return fail('Add at least one action.');
       void fetch(rule.id ? `/smart-rules/${rule.id}` : '/smart-rules', {
