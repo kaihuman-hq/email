@@ -8,12 +8,14 @@ pub mod compose;
 pub mod compose_extra;
 pub mod compose_extra_templates;
 pub mod dev_routes;
+pub mod empty;
 pub mod error;
 pub mod export_routes;
 pub mod filter_templates;
 pub mod github_routes;
 pub mod help;
 pub mod move_routes;
+pub mod overview;
 pub mod routes;
 pub mod rules_routes;
 pub mod rules_templates;
@@ -98,6 +100,8 @@ pub fn router(state: AppState) -> Router {
         .merge(trash_routes::router())
         .merge(stack_routes::router())
         .merge(bulk_routes::router())
+        .merge(empty::router())
+        .merge(overview::router())
         .merge(ai_routes::routes())
         .fallback(routes::static_asset)
         .layer(middleware::from_fn_with_state(

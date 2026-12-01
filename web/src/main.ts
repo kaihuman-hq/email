@@ -29,6 +29,7 @@ import { initLocalAI } from './local-ai';
 import { initExport } from './export';
 import { initGithubExport } from './github-export';
 import { initRules } from './rules';
+import { initOverview, overviewFirst } from './overview';
 
 (window as unknown as { htmx: typeof htmx }).htmx = htmx;
 installCascivoHtmx();
@@ -49,6 +50,8 @@ if (hashList) {
   const sq = hashList.startsWith('/search') ? new URL(hashList, location.origin).searchParams.get('q') : null;
   if (sq) (document.getElementById('q') as HTMLInputElement | null)?.setAttribute('value', sq);
 }
+// Wide screen and the overview chosen as the start view (toggle in its header).
+else if (overviewFirst()) document.getElementById('list')?.setAttribute('hx-get', '/overview');
 const initialList = document.getElementById('list')?.getAttribute('hx-get') ?? '/containers/needs-answer';
 // Last list URL (with query) so stale lists can be re-fetched; last container for leaving search.
 const state = { listUrl: initialList, containerUrl: initialList.startsWith('/search') ? '/containers/needs-answer' : initialList };
@@ -203,6 +206,7 @@ document.addEventListener('click', (e) => {
 
 initShellGuard();
 initFilters();
+initOverview();
 initScreener();
 initSent();
 initTheme();

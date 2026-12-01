@@ -1,7 +1,7 @@
 import { For, createMemo, createSignal, onCleanup, onMount, Show } from 'solid-js';
 import { defineIsland } from '@cascivo/solid';
 import htmx from 'htmx.org';
-import { applyLabel, archive, closeReader, compose, currentThread, devEnabled, fetchLabels, goDev, hasLabel, kaihuman, moveContext, moveTo, moveToDev, reply, sendersRules, stackContext, subjectCount, toggleNeeds, trash, undo } from './actions';
+import { GOTO, applyLabel, archive, closeReader, compose, currentThread, devEnabled, fetchLabels, goDev, goList, hasLabel, kaihuman, moveContext, moveTo, moveToDev, reply, sendersRules, stackContext, subjectCount, toggleNeeds, trash, undo } from './actions';
 import { ALWAYS_TARGETS, MOVE_TARGETS } from './move-targets';
 import { pickAll, targets } from '../list';
 import { exportSelected, exportSelectedToGithub, markRead, reportSpam } from './bulk';
@@ -35,12 +35,14 @@ const CONTAINERS: [string, string][] = [
   ['paper-trail', 'Records'],
   ['done', 'Done'],
 ];
+const GO_KEYS: Record<string, string> = Object.fromEntries(Object.entries(GOTO).map(([k, url]) => [url, `g ${k}`]));
 const commands: Cmd[] = [
   { group: 'Actions', label: 'Compose new message', key: 'c', run: compose },
   { group: 'Actions', label: 'Search mail', key: '/', run: () => document.getElementById('q')?.focus() },
   { group: 'Actions', label: 'Rules', run: sendersRules },
   { group: 'Actions', label: 'Snippets', run: openSnippets },
-  { group: 'Go to', label: 'Needs you', run: () => { closeReader(); void htmx.ajax('get', '/view/needs-action', '#list'); } },
+  { group: 'Go to', label: 'Overview (four lists at once)', key: 'g o', run: () => goList('/overview') },
+  { group: 'Go to', label: 'Needs you', key: 'g n', run: () => goList('/view/needs-action') },
   { group: 'Go to', label: 'Dev', key: 'g d', dev: true, run: goDev },
   { group: 'Go to', label: 'Spam', run: () => { closeReader(); void htmx.ajax('get', '/spam', '#list'); } },
   { group: 'Actions', label: 'Undo last move', key: 'z', run: undo },
@@ -59,10 +61,8 @@ const commands: Cmd[] = [
   ...CONTAINERS.map(([c, name]) => ({
     group: 'Go to',
     label: name,
-    run: () => {
-      closeReader();
-      void htmx.ajax('get', `/containers/${c}`, '#list');
-    },
+    key: GO_KEYS[`/containers/${c}`],
+    run: () => goList(`/containers/${c}`),
   })),
 ];
 // Move targets in the command palette (the `m` picker builds its own list: digits, helper

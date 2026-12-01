@@ -5,7 +5,44 @@ const list = () => document.getElementById('list');
 
 /** Rows the cursor can land on: visible thread rows and stack heads (not rows on their way out). */
 export const rows = (): HTMLElement[] =>
-  [...document.querySelectorAll<HTMLElement>('#list .thread-row')].filter((r) => r.offsetParent !== null && !r.closest('.leaving'));
+  [...(focusedQuad() ?? list() ?? document).querySelectorAll<HTMLElement>('.thread-row')].filter((r) => r.offsetParent !== null && !r.closest('.leaving'));
+
+// Overview grid (`/overview`): four lists on one page. The cursor lives in the focused quadrant;
+// each quadrant remembers its own row.
+let quadKey = '';
+const quadCursor: Record<string, string> = {};
+export const quads = (): HTMLElement[] => [...document.querySelectorAll<HTMLElement>('#list .quad')];
+export const focusedQuad = (): HTMLElement | null => document.querySelector<HTMLElement>('#list .quad.focus');
+function markQuad(q: HTMLElement): void {
+  for (const x of quads()) x.classList.toggle('focus', x === q);
+  // Picks belong to one list: actions must not reach rows of a quadrant the cursor left.
+  if (quadKey && q.dataset.quad !== quadKey) clearPicks();
+  quadKey = q.dataset.quad ?? '';
+}
+/** Focus a quadrant: the cursor goes to the row it had there, else its first row. */
+export function focusQuad(q: HTMLElement | null | undefined): boolean {
+  if (!q) return false;
+  markQuad(q);
+  const r = rows();
+  setCursor(r.find((x) => keyOf(x) === quadCursor[quadKey]) ?? r[0] ?? null);
+  q.scrollIntoView({ block: 'nearest' });
+  return true;
+}
+/** Step through the quadrants in reading order (wraps). */
+export function stepQuad(d: number): boolean {
+  const q = quads();
+  if (!q.length) return false;
+  const i = q.indexOf(focusedQuad() as HTMLElement);
+  return focusQuad(i < 0 ? q[d > 0 ? 0 : q.length - 1] : q[(i + d + q.length) % q.length]);
+}
+/** Ctrl+arrow in the 2x2 grid: left/right within the row, up/down between rows. */
+export function moveQuad(key: string): boolean {
+  const q = quads();
+  const i = q.indexOf(focusedQuad() as HTMLElement);
+  if (q.length < 4 || i < 0) return stepQuad(key === 'ArrowLeft' || key === 'ArrowUp' ? -1 : 1);
+  const to = key === 'ArrowLeft' || key === 'ArrowRight' ? i ^ 1 : (i + 2) % 4;
+  return focusQuad(q[to]);
+}
 export const cursor = (): HTMLElement | null => document.querySelector<HTMLElement>('#list .thread-row.selected');
 export const isHead = (r: Element | null): boolean => !!r?.classList.contains('stack-head');
 export const stackOf = (r: Element | null): HTMLElement | null => r?.closest<HTMLElement>('li.stack') ?? null;
@@ -24,6 +61,11 @@ export function setCursor(row: HTMLElement | null, scroll = true): void {
   if (!row) return;
   row.classList.add('selected');
   cursorKey = keyOf(row);
+  const quad = row.closest<HTMLElement>('.quad');
+  if (quad) {
+    if (!quad.classList.contains('focus')) markQuad(quad);
+    quadCursor[quadKey] = cursorKey;
+  }
   cursorIndex = Math.max(0, rows().indexOf(row));
   if (scroll) row.scrollIntoView({ block: 'nearest' });
   document.dispatchEvent(new CustomEvent('cursor-change', { detail: row }));
@@ -120,7 +162,7 @@ export function extendPick(d: number): void {
   paintPicks();
 }
 
-const pickable = (): HTMLElement[] => [...document.querySelectorAll<HTMLElement>('#list #threads:not(.screener) .thread-row[data-thrid]')];
+const pickable = (): HTMLElement[] => [...document.querySelectorAll<HTMLElement>('#list :is(#threads:not(.screener), .quad.focus .quad-list) .thread-row[data-thrid]')];
 
 /** Select every row of the list (Ctrl/⌘+A, `*`); when all already are, clear instead. */
 export function pickAll(): void {
@@ -201,6 +243,13 @@ export function restore(fresh: boolean): void {
     cursorKey = '';
     cursorIndex = 0;
     l.scrollTop = 0;
+  }
+  // Overview: back in the quadrant that had the cursor, else the first one with mail.
+  const q = quads();
+  if (q.length && !focusedQuad()) {
+    const first = q.find((x) => x.dataset.quad === quadKey) ?? q.find((x) => x.querySelector('.thread-row')) ?? q[0]!;
+    markQuad(first);
+    if (fresh) cursorKey = quadCursor[quadKey] ?? '';
   }
   l.querySelectorAll<HTMLElement>('li.stack').forEach((s) => {
     if (s.dataset.stack && openStacks.has(s.dataset.stack)) toggleStack(s, true);

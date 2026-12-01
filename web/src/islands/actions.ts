@@ -361,6 +361,18 @@ export function toggleNeeds(): void {
 /** Dev view enabled (the sidebar only links it then). */
 export const devEnabled = (): boolean => !!document.querySelector('#sidebar a[href="#dev"]');
 
+/** `g` then a key (also shown on empty states and in the palette). */
+export const GOTO: Record<string, string> = {
+  s: '/containers/screener', a: '/containers/needs-answer', w: '/containers/waiting', f: '/containers/feed',
+  r: '/containers/paper-trail', e: '/containers/done', n: '/view/needs-action', o: '/overview',
+};
+
+/** Show a list view (container, cross-container view, overview). */
+export function goList(url: string): void {
+  closeReader();
+  void htmx.ajax('get', url, '#list');
+}
+
 export function goDev(): void {
   if (!devEnabled()) return;
   closeReader();

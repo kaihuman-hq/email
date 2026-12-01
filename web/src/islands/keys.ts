@@ -1,5 +1,5 @@
-import { archive, closeReader, compose, goDev, kaihuman, markStackRead, openCursor, reply, toggleNeeds, trash, undo, waiting } from './actions';
-import { clearPicks, cursor, extendPick, isHead, move, pickAll, rows, setCursor, stackOf, toggleStack, togglePick } from '../list';
+import { GOTO, archive, closeReader, compose, goDev, goList, kaihuman, markStackRead, openCursor, reply, toggleNeeds, trash, undo, waiting } from './actions';
+import { clearPicks, cursor, extendPick, isHead, move, moveQuad, pickAll, quads, rows, setCursor, stackOf, stepQuad, toggleStack, togglePick } from '../list';
 import { remindPicker, snoozePicker, toggleMute, togglePin } from './state';
 import { unsubscribe } from './compose-extra';
 import { markRead, reportSpam } from './bulk';
@@ -57,11 +57,15 @@ export function keys(): void {
     if (typing(e.target) || e.altKey) return;
     if (mod) {
       if (e.key.toLowerCase() === 'a' && !reading()) { e.preventDefault(); pickAll(); }
+      // Overview grid: Ctrl/⌘ + arrows move between the quadrants.
+      else if (e.key.startsWith('Arrow') && !reading() && quads().length && moveQuad(e.key)) e.preventDefault();
       return;
     }
     if (goto && Date.now() - goto < 1500) {
       goto = 0;
       if (e.key === 'd') { e.preventDefault(); goDev(); return; }
+      const url = GOTO[e.key];
+      if (url) { e.preventDefault(); goList(url); return; }
     }
     goto = 0;
     // Shift+↓/↑ and Shift+J/K extend the selection from the cursor.
@@ -72,6 +76,7 @@ export function keys(): void {
     }
     switch (e.key) {
       case 'g': goto = Date.now(); break;
+      case '[': case ']': if (!reading() && stepQuad(e.key === ']' ? 1 : -1)) e.preventDefault(); break;
       // Arrow keys scroll an open thread; j/k still step to the next one.
       case 'ArrowDown': case 'ArrowUp': if (reading()) return; // falls through
       case 'j': case 'k': e.preventDefault(); step(e.key === 'j' || e.key === 'ArrowDown' ? 1 : -1); break;
