@@ -198,6 +198,10 @@ pub fn is_public_ip(ip: IpAddr) -> bool {
             }
             let s = v.segments();
             !(v.is_loopback()
+                || (s[..6] == [0, 0, 0, 0, 0, 0]) // IPv4-compatible ::/96
+                || (s[..6] == [0x64, 0xff9b, 0, 0, 0, 0]) // NAT64 64:ff9b::/96
+                || s[0] == 0x2002 // 6to4
+                || s[0] & 0xffc0 == 0xfec0 // site local
                 || v.is_unspecified()
                 || v.is_multicast()
                 || s[0] & 0xfe00 == 0xfc00 // unique local
@@ -217,6 +221,8 @@ fn public_v4(v: Ipv4Addr) -> bool {
         || v.is_multicast()
         || v.is_documentation()
         || (o[0] == 100 && (64..128).contains(&o[1])) // CGNAT
+        || (o[0] == 198 && (o[1] & 0xfe) == 18) // benchmarking 198.18.0.0/15
+        || (o[0] == 192 && o[1] == 0 && o[2] == 0) // IETF protocol 192.0.0.0/24
         || o[0] == 0
         || o[0] >= 240)
 }
@@ -241,7 +247,14 @@ pub fn check_target(url: &str) -> Result<(String, u16), &'static str> {
         Some((h, p)) => (h, p.parse::<u16>().map_err(|_| "bad port")?),
         None => (authority, 443),
     };
-    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    if port != 443 {
+        return Err("only port 443 is used");
+    }
+    // A trailing dot (absolute name) is resolved by the HTTP client on its own: refuse.
+    if host.ends_with('.') {
+        return Err("bad host name");
+    }
+    let host = host.to_ascii_lowercase();
     if host.is_empty()
         || host.len() > 253
         || !host
@@ -309,6 +322,7 @@ pub async fn post_one_click(req: &OneClickRequest) -> Result<u16, String> {
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(std::time::Duration::from_secs(10))
+        .no_proxy() // the resolve pin means nothing through a proxy
         .resolve_to_addrs(&req.host, &addrs)
         .user_agent("email-client-unsubscribe")
         .build()
@@ -481,14 +495,14 @@ mod tests {
             Ok(("list.example.com".into(), 443))
         );
         assert_eq!(
-            ok("https://List.Example.com:8443/u"),
-            Ok(("list.example.com".into(), 8443))
-        );
-        assert_eq!(
-            ok("https://example.com./u"),
-            Ok(("example.com".into(), 443))
+            ok("https://List.Example.com:443/u"),
+            Ok(("list.example.com".into(), 443))
         );
         for bad in [
+            "https://List.Example.com:8443/u",
+            "https://example.com./u",
+            "https://example.com.:443/u",
+            "https://example.com../u",
             "http://example.com/u",
             "ftp://example.com/u",
             "https://127.0.0.1/u",
@@ -545,6 +559,13 @@ mod tests {
             "ff02::1",
             "2001:db8::1",
             "::ffff:10.0.0.1",
+            "64:ff9b::7f00:1",
+            "2002:7f00:1::1",
+            "::7f00:1",
+            "fec0::1",
+            "198.18.0.1",
+            "198.19.255.254",
+            "192.0.0.8",
         ] {
             assert!(!p(private), "{private} should not be public");
         }

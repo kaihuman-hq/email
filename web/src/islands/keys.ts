@@ -88,8 +88,8 @@ export function keys(): void {
       case 'l': e.preventDefault(); palette('label'); break;
       case 'n': toggleNeeds(); break;
       case 'h': e.preventDefault(); snoozePicker(); break;
-      case 'H': e.preventDefault(); remindPicker(); break;
-      case 'M': void toggleMute(); break;
+      case 'H': if (!e.shiftKey) return; e.preventDefault(); remindPicker(); break;
+      case 'M': if (!e.shiftKey) return; void toggleMute(); break;
       case 's': void togglePin(); break;
       case 'I': markStackRead(); break;
       case 'z': undo(); break;
@@ -99,7 +99,7 @@ export function keys(): void {
       case 'i': loadVisibleImages(); break;
       case 'v': togglePreview(); break;
       case 'c': compose(); break;
-      case 'U': void unsubscribe(); break;
+      case 'U': if (!e.shiftKey) return; void unsubscribe(); break;
       case '?': toggleHelp(); break;
       case '/': e.preventDefault(); document.getElementById('q')?.focus(); break;
       case '1': case '2': case '3': case '4': case '5': case '6':

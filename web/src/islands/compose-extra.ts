@@ -201,10 +201,26 @@ export function composeExtra(el: HTMLElement): void {
 }
 
 // ── One-click unsubscribe (key U, thread button, palette) ──────────────────────────────────────
-/** Unsubscribe from the open thread or the cursor row (or `id`), then it is in Done. */
+const CONFIRM_MS = 8000;
+let pendingUnsub: { thrid: string; until: number } | undefined;
+
+/**
+ * Unsubscribe from the open thread or the cursor row (or `id`), then it is in Done.
+ * Two steps: the first call asks in a toast; U again or the toast button confirms.
+ */
 export async function unsubscribe(id?: string): Promise<void> {
   const thrid = id ?? currentThread()?.id;
   if (!thrid) return;
+  if (!(pendingUnsub && pendingUnsub.thrid === thrid && Date.now() < pendingUnsub.until)) {
+    // Ask only when there is something to do.
+    const m = await fetch(`/threads/${encodeURIComponent(thrid)}/unsubscribe`, { headers: { Accept: 'application/json' } })
+      .then((x) => (x.ok ? (x.json() as Promise<{ method?: string | null }>) : null), () => null);
+    if (!m?.method) return toast('No unsubscribe link in this conversation');
+    pendingUnsub = { thrid, until: Date.now() + CONFIRM_MS };
+    const who = document.querySelector(`#list .thread-row[data-thrid="${CSS.escape(thrid)}"] .sender`)?.textContent?.trim() || 'this sender';
+    return toast(`Unsubscribe from ${who}?`, () => { void unsubscribe(thrid); }, { label: 'Confirm', key: 'U' });
+  }
+  pendingUnsub = undefined;
   let r: Response;
   try {
     r = await fetch(`/threads/${encodeURIComponent(thrid)}/unsubscribe`, { method: 'POST', headers: { Accept: 'application/json', 'HX-Request': 'true' } });

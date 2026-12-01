@@ -109,9 +109,9 @@ pub fn wake(conn: &Connection, gm_thrid: i64, timer: bool) -> DbResult<Option<Ve
         .then(|| st.snooze_prev.and_then(|p| p.parse::<Container>().ok()))
         .flatten();
     let eff = Effects {
+        needs_action: (timer && back.is_some()).then_some(true),
         container: back,
         remove_labels: vec![SNOOZED_LABEL.into()],
-        needs_action: timer.then_some(true),
         ..Effects::default()
     };
     Ok(Some(effects(conn, gm_thrid, &eff)?.ops))
@@ -188,12 +188,15 @@ pub fn fire_reminder(
     if replied {
         return Ok(None);
     }
+    // A snoozed thread wakes first, so it is not in both lists.
+    let mut ops = wake(conn, gm_thrid, false)?.unwrap_or_default();
     let eff = Effects {
         container: Some(Container::NeedsAnswer),
         needs_action: Some(true),
         ..Effects::default()
     };
-    Ok(Some(effects(conn, gm_thrid, &eff)?.ops))
+    ops.extend(effects(conn, gm_thrid, &eff)?.ops);
+    Ok(Some(ops))
 }
 
 // ---- mute ---------------------------------------------------------------------------
@@ -239,16 +242,19 @@ pub fn set_pinned(conn: &Connection, gm_thrid: i64, on: bool) -> DbResult<Option
     )?;
     let flag = vec!["\\Flagged".to_string()];
     let (add, remove) = if on { (flag, vec![]) } else { (vec![], flag) };
-    Ok(Some(
+    // Set: the newest message. Clear: every message (an older one may carry the star too).
+    let uids = if on {
         threads::latest_message(conn, gm_thrid)?
-            .map(|m| GmailOp::Flags {
-                uids: vec![m.imap_uid],
-                add,
-                remove,
-            })
-            .into_iter()
-            .collect(),
-    ))
+            .map(|m| vec![m.imap_uid])
+            .unwrap_or_default()
+    } else {
+        threads::thread_uids(conn, gm_thrid)?
+    };
+    Ok(Some(if uids.is_empty() {
+        Vec::new()
+    } else {
+        vec![GmailOp::Flags { uids, add, remove }]
+    }))
 }
 
 /// Set-aside threads of every container, newest first.
@@ -264,7 +270,8 @@ pub fn pinned_threads(conn: &Connection, limit: i64) -> DbResult<Vec<ThreadRow>>
 // ---- ingest hook ------------------------------------------------------------------
 
 /// A message of the thread was just ingested (live mail only). Mail from someone else ends a
-/// snooze (the normal triage already reopened the thread).
+/// snooze when triage left the thread outside `done` (blocked sender / archiving rule: the
+/// snooze stays and still wakes). Reads the thread's container after triage.
 pub fn on_new_message(conn: &Connection, gm_thrid: i64, own: bool) -> DbResult<NewMessageOutcome> {
     let mut out = NewMessageOutcome::default();
     if own {
@@ -274,7 +281,9 @@ pub fn on_new_message(conn: &Connection, gm_thrid: i64, own: bool) -> DbResult<N
     if st.remind_at.is_some() {
         set_reminder(conn, gm_thrid, 0, 0)?; // a reply arrived
     }
-    if st.snoozed_until.is_some() {
+    let still_done = threads::get_thread(conn, gm_thrid)?
+        .is_some_and(|t| t.container == Container::Done.as_str());
+    if st.snoozed_until.is_some() && !still_done {
         conn.execute(
             "UPDATE threads SET snoozed_until = NULL, snooze_prev = NULL WHERE gm_thrid = ?1",
             [gm_thrid],
@@ -415,6 +424,7 @@ mod tests {
             threads::set_container(c, 11, Container::Waiting)?;
             wake(c, 11, true)?;
             assert_eq!(container(c, 11), "waiting");
+            assert!(!needs(c, 11), "moved away: timer wake does not flag");
             // Not snoozed: nothing to do.
             assert!(wake(c, 11, false)?.unwrap().is_empty());
             assert!(wake(c, 99, false)?.is_none());
@@ -447,6 +457,11 @@ mod tests {
             snooze(c, 10, 5_000)?;
             assert!(on_new_message(c, 10, true)?.ops.is_empty());
             assert!(get(c, 10)?.unwrap().snoozed_until.is_some());
+            // Triage left it in done (blocked sender, archive rule): the snooze stays.
+            assert!(on_new_message(c, 10, false)?.ops.is_empty());
+            assert!(get(c, 10)?.unwrap().snoozed_until.is_some());
+            // Triage reopened it: the snooze ends.
+            threads::set_container(c, 10, Container::NeedsAnswer)?;
             let out = on_new_message(c, 10, false)?;
             assert!(!out.ops.is_empty());
             assert_eq!(get(c, 10)?.unwrap(), ThreadState::default());
@@ -477,6 +492,22 @@ mod tests {
             assert!(needs(c, 10));
             assert_eq!(get(c, 10)?.unwrap(), ThreadState::default());
             assert!(fire_reminder(c, &cfg(), 10)?.is_none());
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn reminder_on_snoozed_thread_wakes_the_snooze() {
+        let db = Db::open_in_memory().unwrap();
+        db.with_conn(|c| {
+            add(c, 1, 10, "a@x.com", Container::Waiting);
+            snooze(c, 10, 9_000)?;
+            set_reminder(c, 10, 5_000, 1_700_000_100)?;
+            fire_reminder(c, &cfg(), 10)?.unwrap();
+            assert_eq!(get(c, 10)?.unwrap(), ThreadState::default());
+            assert!(!has_label(c, 10, SNOOZED_LABEL));
+            assert_eq!(container(c, 10), "needs-answer");
             Ok(())
         })
         .unwrap();
@@ -575,7 +606,8 @@ mod tests {
             let ids: Vec<i64> = pinned_threads(c, 10)?.iter().map(|t| t.gm_thrid).collect();
             assert_eq!(ids, vec![20, 10]); // newest first, any container
             let ops = set_pinned(c, 10, false)?.unwrap();
-            assert!(matches!(&ops[0], GmailOp::Flags { remove, .. } if remove == &["\\Flagged"]));
+            assert!(matches!(&ops[0], GmailOp::Flags { uids, remove, .. }
+                if remove == &["\\Flagged"] && uids.len() == 2));
             assert!(!get(c, 10)?.unwrap().pinned);
             assert_eq!(pinned_threads(c, 10)?.len(), 1);
             Ok(())

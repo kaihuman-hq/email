@@ -104,7 +104,11 @@ export async function toggleMute(): Promise<void> {
   clearPicks();
   void all(items, 'mute', value(on)).then(settled, settled);
   toast(`${many(items.length)} ${on ? 'muted' : 'unmuted'}`, () => {
-    void all(items, 'mute', value(!on)).then(settled, settled);
+    // Muting archived the threads: undo also moves them back to where they came from.
+    const back = on ? items.filter((t) => t.from && t.from !== 'done') : [];
+    void all(items, 'mute', value(!on))
+      .then(() => Promise.all(back.map((t) => send(url(t.id, 'container'), { container: t.from }))))
+      .then(settled, settled);
     toast(on ? 'Mute undone' : 'Unmute undone');
   });
 }

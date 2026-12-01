@@ -115,7 +115,8 @@ pub fn enqueue(
 /// Undo Send: delete if still `queued` and not yet due. Returns `true` if cancelled.
 pub fn cancel(conn: &Connection, id: &str, now: i64) -> DbResult<bool> {
     Ok(conn.execute(
-        "DELETE FROM outbox WHERE id = ?1 AND status = 'queued' AND send_at > ?2",
+        "DELETE FROM outbox WHERE id = ?1 AND status = 'queued' AND attempts = 0
+         AND send_at > ?2",
         params![id, now],
     )? > 0)
 }
@@ -220,7 +221,7 @@ pub fn list_sent_unarchived(conn: &Connection) -> DbResult<Vec<OutboxRow>> {
 /// Queued rows scheduled beyond the Undo window (send later), soonest first.
 pub fn list_scheduled(conn: &Connection, now: i64) -> DbResult<Vec<OutboxRow>> {
     let mut stmt = conn.prepare_cached(
-        "SELECT * FROM outbox WHERE status = 'queued' AND send_at > ?1 ORDER BY send_at, id",
+        "SELECT * FROM outbox WHERE status = 'queued' AND attempts = 0 AND send_at > ?1 ORDER BY send_at, id",
     )?;
     let rows = stmt.query_map([now + UNDO_DELAY_SECS], OutboxRow::from_row)?;
     Ok(rows.collect::<Result<_, _>>()?)
@@ -229,7 +230,8 @@ pub fn list_scheduled(conn: &Connection, now: i64) -> DbResult<Vec<OutboxRow>> {
 /// Send a scheduled row now: `send_at = now` while it is still `queued` and in the future.
 pub fn send_now(conn: &Connection, id: &str, now: i64) -> DbResult<bool> {
     Ok(conn.execute(
-        "UPDATE outbox SET send_at = ?2 WHERE id = ?1 AND status = 'queued' AND send_at > ?2",
+        "UPDATE outbox SET send_at = ?2 WHERE id = ?1 AND status = 'queued' AND attempts = 0
+         AND send_at > ?2",
         params![id, now],
     )? > 0)
 }
@@ -383,6 +385,12 @@ mod tests {
                 "only the sent-now row is due"
             );
             assert!(get(c, &undo)?.is_some());
+
+            // A row that already failed an attempt (retrying) is not "scheduled".
+            let retry = enqueue(c, "me@a.com", "{}", now + 9_000)?;
+            c.execute("UPDATE outbox SET attempts = 1 WHERE id = ?1", [&retry])?;
+            assert!(list_scheduled(c, now)?.iter().all(|r| r.id != retry));
+            assert!(!send_now(c, &retry, now)?);
             Ok(())
         })
         .unwrap();

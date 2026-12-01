@@ -211,11 +211,13 @@ reminder at now + days when `thread` is set.
 Rules:
 
 - Timer (every 30 s, `workflow::timers::tick`): a snooze that ended behaves like `unsnooze`
-  and also sets `needs_action`, so the thread shows under "Needs you". A due reminder moves the
-  thread to `needs-answer` and flags it, unless a message from a non-own address arrived after
+  and also sets `needs_action` (only when the thread is still in `done` and so comes back; if
+  it was moved meanwhile only the snooze is cleared). A due reminder first wakes a snooze on the
+  thread, then moves it to `needs-answer` and flags it, unless a message from a non-own address arrived after
   the reminder was set; the reminder is cleared either way.
 - Ingest (`thread_state::on_new_message`, live mail only): a message from someone else clears
-  the reminder and the snooze (label `Snoozed` removed; triage reopens the thread). On a muted
+  the reminder, and the snooze when triage left the thread outside `done` (label `Snoozed`
+  removed); a thread that stays in `done` (blocked sender, archive rule) keeps its snooze. On a muted
   thread it is archived again and marked read, with no needs-action. Own messages change nothing.
 - Gmail mirror: container moves and the `Snoozed` / `Muted` labels go through
   `ImapCommand::SetLabels`, the star and `\Seen` through `SetFlags`.
@@ -229,7 +231,7 @@ Handlers: `server/src/web/compose_extra.rs` (markup in `compose_extra_templates.
 | Method | Path | Input | Output |
 |---|---|---|---|
 | POST | `/send` | existing fields plus optional `send_at` (unix seconds) | Within the 10 s undo window or past: the usual undo toast. Later: a "Scheduled for" toast (no undo); more than 365 days ahead is `400` |
-| GET | `/outbox/scheduled` | none | Pane page; JSON `[{"id","to":[…],"subject","send_at"}]` of queued rows beyond the undo window, soonest first |
+| GET | `/outbox/scheduled` | none | Pane page; JSON `[{"id","to":[…],"subject","send_at"}]` of queued rows beyond the undo window with no failed attempt yet, soonest first |
 | POST | `/outbox/{id}/send-now` | none | Sets `send_at = now`; the refreshed list (`{"sent":true}` as JSON); `404` when not queued and in the future |
 | DELETE | `/outbox/{id}` | none | Existing cancel; works for scheduled rows until they are due |
 | GET | `/snippets` | none | Pane page, or JSON `[{"name","body"}]` sorted by name |
@@ -250,7 +252,8 @@ Notes:
   > plain https link; `http:` is ignored.
   - one-click: the server POSTs `List-Unsubscribe=One-Click` (form content type), https only,
     no redirects, 10 s timeout. The host must be a public DNS name (no IP literals,
-    `localhost`, `.local`, `.internal`, …) and every resolved address must be public; the
-    connection is pinned to the vetted addresses.
+    trailing dot, user info, port other than 443, `localhost`, `.local`, `.internal`, …) and every resolved address must be public; the
+    connection is pinned to the vetted addresses (no proxy). NAT64, 6to4, IPv4-compatible,
+    site-local, benchmarking and `192.0.0.0/24` addresses count as non-public.
   - mailto: queued through the outbox from the identity the thread was addressed to (immediate).
   - link: the URL is returned; the client opens it in a new tab (`noopener`).
