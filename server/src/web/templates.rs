@@ -2,10 +2,16 @@
 
 use maud::{DOCTYPE, Markup, PreEscaped, html};
 
+mod devmail;
+mod services;
+use devmail::{DevInfo, Kind, Status};
+
 use crate::config::Identity;
 use crate::db::Container;
 use crate::db::rules::SenderRule;
 use crate::db::threads::{MessageRow, ScreenerRow, SearchHit, ThreadRow};
+use crate::db::workflow::LabelSummary;
+use crate::workflow::Group;
 
 fn head(title: &str) -> Markup {
     html! {
@@ -179,6 +185,35 @@ pub fn icon(name: &str) -> Markup {
         "command" => {
             r#"<path d="M9 6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3z"/>"#
         }
+        "pr" => {
+            r#"<circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M6 8.5v7M18 15.5V10a3 3 0 0 0-3-3h-2"/><path d="M14 4l-3 3 3 3"/>"#
+        }
+        "issue" => r#"<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="1.5"/>"#,
+        "x-circle" => r#"<circle cx="12" cy="12" r="9"/><path d="M9 9l6 6M15 9l-6 6"/>"#,
+        "check-circle" => r#"<circle cx="12" cy="12" r="9"/><path d="M8 12l3 3 5-6"/>"#,
+        "tag" => r#"<path d="M3 4h8l10 10-8 8L3 12z"/><circle cx="7.5" cy="8.5" r="1.2"/>"#,
+        "shield" => {
+            r#"<path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z"/><path d="M12 8v4M12 15v.5"/>"#
+        }
+        "package" => r#"<path d="M12 3l8 4v10l-8 4-8-4V7z"/><path d="M4 7l8 4 8-4M12 11v10"/>"#,
+        "crate" => {
+            r#"<rect x="3" y="6" width="18" height="14" rx="1.5"/><path d="M3 11h18M9 6v5M15 6v5"/>"#
+        }
+        "github" => {
+            r#"<circle cx="6" cy="5" r="2.5"/><circle cx="6" cy="19" r="2.5"/><circle cx="18" cy="9" r="2.5"/><path d="M6 7.5v9M18 11.5c0 3.5-3 5-9.5 6.5"/>"#
+        }
+        "chevron" => r#"<path d="M9 6l6 6-6 6"/>"#,
+        "eye" => {
+            r#"<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>"#
+        }
+        "undo" => r#"<path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-4"/>"#,
+        "mail-open" => r#"<path d="M3 10l9-6 9 6v10H3z"/><path d="M3 10l9 6 9-6"/>"#,
+        "spam" => r#"<path d="M8 3h8l5 5v8l-5 5H8l-5-5V8z"/><path d="M12 8v5M12 16v.5"/>"#,
+        "keyboard" => {
+            r#"<rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/>"#
+        }
+        "x" => r#"<path d="M6 6l12 12M18 6L6 18"/>"#,
+        "flag" => r#"<path d="M5 21V4M5 4h11l-2 4 2 4H5"/>"#,
         _ => "",
     };
     html! { svg.icon viewBox="0 0 24 24" aria-hidden="true" focusable="false" { (PreEscaped(d)) } }
@@ -191,7 +226,12 @@ pub struct SidebarCount {
     pub total: i64,
 }
 
-pub fn sidebar(counts: &[SidebarCount], active: Option<Container>) -> Markup {
+pub fn sidebar(
+    counts: &[SidebarCount],
+    active: Option<Container>,
+    needs: i64,
+    labels: &[LabelSummary],
+) -> Markup {
     html! {
         nav.containers aria-label="Containers" {
             @for s in counts {
@@ -210,12 +250,38 @@ pub fn sidebar(counts: &[SidebarCount], active: Option<Container>) -> Markup {
                 }
             }
         }
+        nav.side-section aria-label="Views" {
+            a.container-link href="#needs-you" hx-get="/view/needs-action" hx-target="#list"
+                hx-push-url="false" title="Needs you" {
+                (icon("flag"))
+                span.label { "Needs you" }
+                @if needs > 0 { span.count.count-needs aria-label={(needs) " need you"} { (needs) } }
+            }
+        }
+        @if !labels.is_empty() {
+            nav.side-section.labels aria-label="Labels" {
+                h3.side-h { "Labels" }
+                @for l in labels {
+                    a.container-link.label-link href="#label"
+                        hx-get={"/view/label?label=" (url_escape(&l.name))} hx-target="#list"
+                        hx-push-url="false" title=(l.name) {
+                        span.label-dot style={"--h:" (hue(&l.name))} aria-hidden="true" {}
+                        span.label { (l.name) }
+                        @if l.threads > 0 { span.count { (l.threads) } }
+                    }
+                }
+            }
+        }
+        div #agenda hx-preserve="true" hx-get="/agenda" hx-trigger="load" {}
         div.sidebar-foot {
             button.btn.btn-primary.compose-link type="button" hx-get="/compose" hx-target="#pane" title="Compose (c)" {
                 (icon("compose")) span.label { "Compose" } kbd { "c" }
             }
-            a.side-link.rules-link href="#rules" hx-get="/rules" hx-target="#pane" title="Sender rules" {
-                (icon("rules")) span.label { "Sender rules" }
+            a.side-link href="#spam" hx-get="/spam" hx-target="#list" hx-push-url="false" title="Spam" {
+                (icon("spam")) span.label { "Spam" }
+            }
+            a.side-link.rules-link href="#rules" hx-get="/smart-rules" hx-target="#pane" title="Rules" {
+                (icon("rules")) span.label { "Rules" }
             }
             button.side-link type="button" data-theme-toggle title="Toggle light/dark" {
                 (icon("moon")) span.label { "Theme" }
@@ -258,28 +324,43 @@ const MONTHS: [&str; 12] = [
 ];
 const WEEKDAYS: [&str; 7] = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"];
 
-/// Compact list date relative to `now` (UTC; the client re-renders it in local time):
-/// `14:05` today, `Yesterday`, weekday within a week, `Nov 3` this year, else `Mar 2, 2024`.
+/// `2am`, `2:30pm`.
+fn clock(secs: i64) -> String {
+    let (h, m) = (secs / 3600, secs % 3600 / 60);
+    let (h12, half) = ((h + 11) % 12 + 1, if h < 12 { "am" } else { "pm" });
+    if m == 0 {
+        format!("{h12}{half}")
+    } else {
+        format!("{h12}:{m:02}{half}")
+    }
+}
+
+/// List time relative to `now` (UTC; the client re-renders it in local time, the exact
+/// time is in `title`): `now`, `10min ago`, `~ 3h ago`, `yesterday 2am`, `Sat 2pm`,
+/// `Nov 3` this year, else `Mar 2, 2024`.
 pub fn rel_time(ts: i64, now: i64) -> String {
     let (day, today) = (ts.div_euclid(86_400), now.div_euclid(86_400));
     let (y, m, d) = civil(day);
-    let secs = ts.rem_euclid(86_400);
+    let at = clock(ts.rem_euclid(86_400));
     let mon = MONTHS[(m - 1).clamp(0, 11) as usize];
-    match today - day {
-        0 => format!("{:02}:{:02}", secs / 3600, secs % 3600 / 60),
-        1 => "Yesterday".into(),
-        2..=6 => WEEKDAYS[day.rem_euclid(7) as usize].into(),
+    match (now - ts, today - day) {
+        (0..60, _) => "now".into(),
+        (s @ 60..3600, _) => format!("{}min ago", s / 60),
+        (s @ 3600..43_200, _) | (s @ 3600.., 0) => format!("~ {}h ago", (s + 1800) / 3600),
+        (_, 0) => at,
+        (_, 1) => format!("yesterday {at}"),
+        (_, 2..=6) => format!("{} {at}", WEEKDAYS[day.rem_euclid(7) as usize]),
         _ if civil(today).0 == y => format!("{mon} {d}"),
         _ => format!("{mon} {d}, {y}"),
     }
 }
 
-fn time_el(ts: i64, now: i64) -> Markup {
+pub(super) fn time_el(ts: i64, now: i64) -> Markup {
     html! { time datetime=(iso(ts)) data-ts=(ts) title=(fmt_time(ts)) { (rel_time(ts, now)) } }
 }
 
 /// Stable hue for an avatar from an address.
-fn hue(s: &str) -> u32 {
+pub(super) fn hue(s: &str) -> u32 {
     s.bytes()
         .fold(7u32, |h, b| h.wrapping_mul(31).wrapping_add(u32::from(b)))
         % 360
@@ -292,8 +373,42 @@ fn initial(name: &str) -> String {
         .unwrap_or_else(|| "?".into())
 }
 
-fn avatar(name: &str, addr: &str) -> Markup {
-    html! { span.avatar style={"--h:" (hue(addr))} aria-hidden="true" { (initial(name)) } }
+/// Sender avatar: a brand tile for a well-known service, else a tinted initial.
+pub(super) fn avatar(name: &str, addr: &str) -> Markup {
+    html! {
+        @if let Some(s) = services::by_addr(addr) {
+            span.avatar.svc data-svc=(s.slug) style={"--svc:" (s.bg) ";--svc-fg:" (s.fg)} title=(s.name) aria-hidden="true" { (s.glyph) }
+        } @else {
+            span.avatar style={"--h:" (hue(addr))} aria-hidden="true" { (initial(name)) }
+        }
+    }
+}
+
+/// "Double-check" note for a message that claims a known service but points elsewhere.
+fn link_warning(m: &MessageRow) -> Markup {
+    let w = services::check(
+        &m.from_name,
+        &m.from_addr,
+        m.body_html_clean.as_deref(),
+        &m.body_text,
+    );
+    html! {
+        @if let Some(w) = w {
+            div.link-warn role="note" {
+                (icon("shield"))
+                div {
+                    p { strong { "Double-check this message. " } (w.reason) }
+                    @if !w.hosts.is_empty() {
+                        p.link-hosts {
+                            span.muted { "Links go to" }
+                            @for h in w.hosts.iter().take(6) { code { (h) } }
+                            @if w.hosts.len() > 6 { span.muted { "+" (w.hosts.len() - 6) " more" } }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 fn display_name<'a>(name: &'a str, addr: &'a str) -> &'a str {
@@ -307,26 +422,316 @@ pub struct RowMeta {
     pub from_addr: String,
     pub messages: i64,
     pub attachments: bool,
+    /// The thread's stack (backend `group_key`), if any.
+    pub group: Option<Group>,
+    pub needs_action: bool,
+    /// User labels, sorted.
+    pub labels: Vec<String>,
+    /// Link check: why this sender deserves a second look (see [`sender_warning`]).
+    pub warn: Option<String>,
 }
 
-fn row_link(t: &ThreadRow, m: &RowMeta, excerpt: Option<&str>, now: i64) -> Markup {
-    let who = display_name(&m.from_name, &m.from_addr);
+/// True when the sender's address or display name matches a well-known service.
+pub fn looks_like_service(from_name: &str, from_addr: &str) -> bool {
+    services::by_addr(from_addr).is_some() || services::claimed(from_name).is_some()
+}
+
+/// Link check for a list row: one sentence when the newest message claims a known
+/// service but its address or links point elsewhere.
+pub fn sender_warning(
+    from_name: &str,
+    from_addr: &str,
+    html: Option<&str>,
+    text: &str,
+) -> Option<String> {
+    services::check(from_name, from_addr, html, text).map(|w| w.reason)
+}
+
+fn subject_or_default(subject: &str) -> &str {
+    if subject.trim().is_empty() {
+        "(no subject)"
+    } else {
+        subject
+    }
+}
+
+fn kind_label(k: Kind) -> &'static str {
+    match k {
+        Kind::Pr => "Pull request",
+        Kind::Issue => "Issue",
+        Kind::Ci => "CI run",
+        Kind::Release => "Release",
+        Kind::Security => "Security alert",
+        Kind::Package => "Package",
+        Kind::Account => "Account",
+        Kind::Other => "Notification",
+    }
+}
+
+fn kind_icon(d: &DevInfo) -> &'static str {
+    match d.kind {
+        Kind::Pr => "pr",
+        Kind::Issue => "issue",
+        Kind::Ci if d.status == Status::Failed => "x-circle",
+        Kind::Ci => "check-circle",
+        Kind::Release => "tag",
+        Kind::Security => "shield",
+        Kind::Package => "package",
+        _ => "feed",
+    }
+}
+
+fn source_label(s: devmail::Source) -> &'static str {
+    match s {
+        devmail::Source::GitHub => "GitHub",
+        devmail::Source::Npm => "npm",
+        devmail::Source::Crates => "crates.io",
+    }
+}
+
+fn dev_sender(d: &DevInfo) -> String {
+    match &d.repo {
+        Some(r) => format!("{} · {r}", source_label(d.source)),
+        None => source_label(d.source).to_string(),
+    }
+}
+
+/// Attention chip (when flagged; devmail wording if known) or status chip.
+fn dev_chip(d: Option<&DevInfo>, needs: bool) -> Markup {
     html! {
-        a.thread-row.unread[t.unread_count > 0] href={"/threads/" (t.gm_thrid)} data-thrid=(t.gm_thrid)
-            hx-get={"/threads/" (t.gm_thrid)} hx-target="#pane" hx-push-url="false" {
-            (avatar(who, &m.from_addr))
-            span.row-main {
-                span.row-top {
-                    span.sender { (who) }
-                    @if m.messages > 1 { span.msg-count title="Messages in thread" { (m.messages) } }
-                    @if m.attachments { span.clip title="Has attachments" { (icon("clip")) } }
-                    (time_el(t.last_message_at, now))
+        @if needs {
+            span.chip.chip-needs { (d.and_then(|d| d.needs).unwrap_or("Needs you")) }
+        } @else if let Some(d) = d {
+            @if let Some(l) = d.status_label {
+                span class={"chip chip-" (d.status.as_str())} { (l) }
+            }
+        }
+    }
+}
+
+fn parse_row(t: &ThreadRow, m: &RowMeta) -> Option<DevInfo> {
+    devmail::parse(&m.from_addr, &t.subject, &t.snippet)
+}
+
+fn labels_json(labels: &[String]) -> String {
+    serde_json::to_string(labels).unwrap_or_else(|_| "[]".into())
+}
+
+/// First two label chips, then `+N`.
+fn label_chips(labels: &[String]) -> Markup {
+    html! {
+        @for l in labels.iter().take(2) { span.chip.chip-label { (l) } }
+        @if labels.len() > 2 { span.chip.chip-label { "+" (labels.len() - 2) } }
+    }
+}
+
+/// One thread row. `actions` adds the pick box and hover actions (not in the Screener).
+fn thread_row(
+    t: &ThreadRow,
+    m: &RowMeta,
+    excerpt: Option<&str>,
+    now: i64,
+    actions: bool,
+) -> Markup {
+    let who = display_name(&m.from_name, &m.from_addr);
+    let dev = parse_row(t, m);
+    let unread = t.unread_count > 0;
+    let needs = m.needs_action;
+    let subject = match &dev {
+        Some(d) if !d.title.is_empty() => d.title.as_str(),
+        _ => subject_or_default(&t.subject),
+    };
+    html! {
+        div class={"thread-row" @if unread { " unread" } @if needs { " needs" } @if dev.is_some() { " dev" }}
+            data-thrid=(t.gm_thrid) data-container=(t.container) data-status=[dev.as_ref().map(|d| d.status.as_str())]
+            data-needs=[needs.then_some("1")] data-labels=(labels_json(&m.labels)) {
+            span.lead {
+                @if let Some(d) = &dev {
+                    span class={"ev ev-" (d.status.as_str())} title={(kind_label(d.kind)) " · " (d.status.as_str())} {
+                        (icon(kind_icon(d)))
+                    }
+                } @else {
+                    (avatar(who, &m.from_addr))
                 }
+                @if actions { span.pick-box aria-hidden="true" { (icon("check")) } }
+            }
+            span.sender { @if let Some(d) = &dev { (dev_sender(d)) } @else { (who) } }
+            a.line href={"/threads/" (t.gm_thrid)} tabindex="-1" {
+                @if let Some(r) = dev.as_ref().and_then(|d| d.reference.as_deref()) { span.ref { (r) } }
                 span.subject {
-                    @if t.unread_count > 0 { span.dot {} span.sr-only { "Unread: " } }
-                    (if t.subject.trim().is_empty() { "(no subject)" } else { &t.subject })
+                    @if unread { span.sr-only { "Unread: " } }
+                    (subject)
                 }
                 span.snippet { (excerpt.unwrap_or(&t.snippet)) }
+            }
+            span.meta {
+                @if let Some(w) = &m.warn {
+                    span.chip.chip-warn title=(w) { (icon("shield")) "Double-check" }
+                }
+                (dev_chip(dev.as_ref(), needs))
+                (label_chips(&m.labels))
+                @if m.messages > 1 { span.msg-count title="Messages in thread" { (m.messages) } }
+                @if m.attachments { span.clip title="Has attachments" { (icon("clip")) } }
+            }
+            (time_el(t.last_message_at, now))
+            @if actions {
+                span.row-actions {
+                    button.act type="button" data-act="label" title="Label (l)" aria-label="Label" { (icon("tag")) }
+                    button.act type="button" data-act="done" title="Done (e)" aria-label="Mark done" { (icon("done")) }
+                    button.act type="button" data-act="waiting" title="Waiting (w)" aria-label="Move to Waiting" { (icon("waiting")) }
+                }
+            }
+        }
+    }
+}
+
+/// Input for [`group`]: what the stacking rules need to know about one row.
+#[derive(Debug, Clone)]
+struct Cand {
+    /// The thread's stack key (`group.key`).
+    key: Option<String>,
+    needs: bool,
+    ts: i64,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Slot {
+    One(usize),
+    /// Group key and member indices: needs-attention first, then newest first.
+    Stack(String, Vec<usize>),
+}
+
+/// Stacks rows by key (two or more); a stack sits at its newest member.
+fn group(c: &[Cand]) -> Vec<Slot> {
+    use std::collections::HashMap;
+    let mut by_key: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (i, x) in c.iter().enumerate() {
+        if let Some(k) = &x.key {
+            by_key.entry(k).or_default().push(i);
+        }
+    }
+    let mut out = Vec::new();
+    let mut done: Vec<bool> = vec![false; c.len()];
+    for i in 0..c.len() {
+        if done[i] {
+            continue;
+        }
+        let Some(k) = c[i].key.as_deref() else {
+            out.push(Slot::One(i));
+            continue;
+        };
+        let members = &by_key[k];
+        if members.len() < 2 {
+            out.push(Slot::One(i));
+            continue;
+        }
+        let newest = members
+            .iter()
+            .copied()
+            .min_by_key(|&j| (std::cmp::Reverse(c[j].ts), j))
+            .unwrap_or(i);
+        if newest != i {
+            continue; // emitted at its newest member's position
+        }
+        let mut ms = members.clone();
+        ms.sort_by_key(|&j| (!c[j].needs, std::cmp::Reverse(c[j].ts), j));
+        for &j in &ms {
+            done[j] = true;
+        }
+        out.push(Slot::Stack(k.to_string(), ms));
+    }
+    out
+}
+
+/// Stack icon by group kind.
+fn src_icon(kind: &str) -> &'static str {
+    match kind {
+        "github" => "github",
+        "npm" => "package",
+        "crates" => "crate",
+        "bulk" => "feed",
+        _ => "tag",
+    }
+}
+
+/// Head label by kind. Backend titles for npm / crates already read `npm · pkg`.
+fn stack_label(g: &Group) -> Markup {
+    let strip = |prefix: &str| {
+        g.title
+            .strip_prefix(prefix)
+            .map(|r| r.trim_start_matches([' ', '·']).trim())
+            .unwrap_or(g.title.as_str())
+            .to_string()
+    };
+    html! {
+        @match g.kind.as_str() {
+            "github" => { "GitHub " span.sep { "·" } " " (g.title) }
+            "npm" if g.key == "npm" => { "npm" }
+            "npm" => { "npm " span.sep { "·" } " " (strip("npm")) }
+            "crates" if g.key == "crates" => { "crates.io" }
+            "crates" => { "crates.io " span.sep { "·" } " " (strip("crates.io")) }
+            _ => { (g.title) }
+        }
+    }
+}
+
+fn stack_item(
+    g: &Group,
+    members: &[usize],
+    rows: &[(ThreadRow, RowMeta)],
+    devs: &[Option<DevInfo>],
+    container: &str,
+    now: i64,
+) -> Markup {
+    let n_needs = members.iter().filter(|&&i| rows[i].1.needs_action).count();
+    let n_unread = members
+        .iter()
+        .filter(|&&i| rows[i].0.unread_count > 0)
+        .count();
+    let mut newest: Vec<usize> = members.to_vec();
+    newest.sort_by_key(|&j| (std::cmp::Reverse(rows[j].0.last_message_at), j));
+    let title_of = |i: usize| -> String {
+        match &devs[i] {
+            Some(d) if !d.title.is_empty() => d.title.clone(),
+            _ => subject_or_default(&rows[i].0.subject).to_string(),
+        }
+    };
+    let snippet = newest
+        .iter()
+        .take(3)
+        .map(|&i| title_of(i))
+        .collect::<Vec<_>>()
+        .join(" · ");
+    let ts = rows[newest[0]].0.last_message_at;
+    html! {
+        li.stack data-stack=(g.key) data-source=(g.kind) data-container=(container) {
+            div class={"thread-row stack-head" @if n_unread > 0 { " unread" } @if n_needs > 0 { " needs" }}
+                role="button" tabindex="-1" aria-expanded="false" {
+                span.lead {
+                    span.src { (icon(src_icon(&g.kind))) }
+                    span.pick-box aria-hidden="true" { (icon("check")) }
+                }
+                span.sender { (stack_label(g)) }
+                span.line {
+                    span.stack-n title="Conversations in stack" { (members.len()) }
+                    span.snippet { (snippet) }
+                }
+                span.meta {
+                    @if n_needs > 0 { span.chip.chip-needs { (n_needs) " need you" } }
+                    @if n_unread > 0 { span.chip.chip-new { (n_unread) " new" } }
+                }
+                (time_el(ts, now))
+                span.row-actions {
+                    button.act type="button" data-act="label" title="Label stack (l)" aria-label="Label stack" { (icon("tag")) }
+                    button.act type="button" data-act="read" title="Mark stack read (Shift+I)" aria-label="Mark stack read" { (icon("mail-open")) }
+                    button.act type="button" data-act="done" title="Done: whole stack (e)" aria-label="Mark whole stack done" { (icon("done")) }
+                    button.act type="button" data-act="toggle" title="Expand (→)" aria-label="Expand stack" { (icon("chevron")) }
+                }
+            }
+            ul.stack-items {
+                @for &i in members {
+                    li class=[rows[i].1.needs_action.then_some("needs")] { (thread_row(&rows[i].0, &rows[i].1, None, now, true)) }
+                }
             }
         }
     }
@@ -343,7 +748,7 @@ fn list_head(title: &str, sub: &str, n: i64) -> Markup {
     }
 }
 
-fn empty_state(icon_name: &str, title: &str, body: &str) -> Markup {
+pub(super) fn empty_state(icon_name: &str, title: &str, body: &str) -> Markup {
     html! {
         div.empty {
             span.empty-icon { (icon(icon_name)) }
@@ -396,6 +801,8 @@ fn screener_row(r: &ScreenerRow, now: i64) -> Markup {
     let meta = RowMeta {
         from_name: r.from_name.clone(),
         from_addr: r.from_addr.clone(),
+        // No body here: the name/address mismatch is the part that matters for new senders.
+        warn: sender_warning(&r.from_name, &r.from_addr, None, &t.snippet),
         ..RowMeta::default()
     };
     html! {
@@ -412,7 +819,7 @@ fn screener_row(r: &ScreenerRow, now: i64) -> Markup {
                     span.hint title="Has a List-Unsubscribe header" { "Looks like a newsletter: suggest Feed" }
                 }
             }
-            (row_link(t, &meta, None, now))
+            (thread_row(t, &meta, None, now, false))
             form.decide hx-post="/screener/decide" hx-swap="none" {
                 input type="hidden" name="gm_thrid" value=(t.gm_thrid);
                 span.decide-label { "Allow into" }
@@ -446,6 +853,34 @@ pub fn screener_list(rows: &[ScreenerRow], total: i64) -> Markup {
     }
 }
 
+fn list_items(rows: &[(ThreadRow, RowMeta)], container: &str, stacked: bool, now: i64) -> Markup {
+    let devs: Vec<Option<DevInfo>> = rows.iter().map(|(t, m)| parse_row(t, m)).collect();
+    let cands: Vec<Cand> = rows
+        .iter()
+        .map(|(t, m)| Cand {
+            key: if stacked {
+                m.group.as_ref().map(|g| g.key.clone())
+            } else {
+                None
+            },
+            needs: m.needs_action,
+            ts: t.last_message_at,
+        })
+        .collect();
+    html! {
+        @for slot in group(&cands) {
+            @match slot {
+                Slot::One(i) => { li { (thread_row(&rows[i].0, &rows[i].1, None, now, true)) } }
+                Slot::Stack(_, ms) => {
+                    @if let Some(g) = rows[ms[0]].1.group.as_ref() {
+                        (stack_item(g, &ms, rows, &devs, container, now))
+                    }
+                }
+            }
+        }
+    }
+}
+
 pub fn thread_list(c: Container, rows: &[(ThreadRow, RowMeta)], total: i64) -> Markup {
     let now = crate::db::now_unix();
     html! {
@@ -454,10 +889,51 @@ pub fn thread_list(c: Container, rows: &[(ThreadRow, RowMeta)], total: i64) -> M
             @let (t, b) = empty_copy(c);
             (empty_state(c.as_str(), t, b))
         }
-        ul #threads data-container=(c.as_str()) {
-            @for (t, m) in rows { li { (row_link(t, m, None, now)) } }
-        }
+        ul #threads data-container=(c.as_str()) { (list_items(rows, c.as_str(), true, now)) }
     }
+}
+
+/// Cross-container list (Needs you, a label): not stacked, rows keep their own container.
+pub fn view_list(
+    title: &str,
+    blurb: &str,
+    rows: &[(ThreadRow, RowMeta)],
+    empty: (&str, &str, &str),
+) -> Markup {
+    let now = crate::db::now_unix();
+    html! {
+        (list_head(title, blurb, rows.len() as i64))
+        @if rows.is_empty() { (empty_state(empty.0, empty.1, empty.2)) }
+        ul #threads data-container="" { (list_items(rows, "", false, now)) }
+    }
+}
+
+/// `GET /view/needs-action`.
+pub fn needs_action_list(rows: &[(ThreadRow, RowMeta)]) -> Markup {
+    view_list(
+        "Needs you",
+        "Flagged across all containers. Press n to clear a flag.",
+        rows,
+        (
+            "flag",
+            "Nothing needs you",
+            "Flag a conversation (n) and it shows up here from every container.",
+        ),
+    )
+}
+
+/// `GET /view/label?label=`.
+pub fn label_list(name: &str, rows: &[(ThreadRow, RowMeta)]) -> Markup {
+    view_list(
+        name,
+        &format!("Conversations labeled {name}."),
+        rows,
+        (
+            "tag",
+            "No conversations",
+            "Press l on a conversation to add this label.",
+        ),
+    )
 }
 
 /// Sender rules management (list + delete).
@@ -467,9 +943,13 @@ pub fn rules_view(rules: &[SenderRule]) -> Markup {
             header.pane-head {
                 (back_button())
                 div.pane-title {
-                    h1 { "Sender rules" }
+                    h1 { "Rules" }
                     p.muted { "Decisions from the Screener. Delete a rule to screen that sender again." }
                 }
+            }
+            nav.tabs {
+                a.tab href="#smart-rules" hx-get="/smart-rules" hx-target="#pane" { "Smart rules" }
+                a.tab aria-current="page" { "Sender rules" }
             }
             @if rules.is_empty() {
                 (empty_state("rules", "No rules yet", "Allow or block senders in the Screener and they'll show up here."))
@@ -522,7 +1002,7 @@ pub fn search_results(q: &str, hits: &[(SearchHit, RowMeta)], gmail_note: bool) 
             (empty_state("search", "No local results", "Try fewer or different words, or search Gmail instead."))
         }
         ul #threads {
-            @for (h, m) in hits { li { (row_link(&h.thread, m, Some(&h.excerpt), now)) } }
+            @for (h, m) in hits { li { (thread_row(&h.thread, m, Some(&h.excerpt), now, true)) } }
         }
         @if !q.is_empty() && !gmail_note {
             div.list-foot {
@@ -570,7 +1050,7 @@ fn frame_hints(h: &str) -> (usize, usize, bool) {
     (chars, blocks, rich)
 }
 
-fn back_button() -> Markup {
+pub(super) fn back_button() -> Markup {
     html! {
         button.btn.btn-ghost.btn-icon.back type="button" data-back aria-label="Back to list" { (icon("back")) }
     }
@@ -585,18 +1065,26 @@ pub fn thread_view(
     messages: &[MessageRow],
     reply_from: &str,
     kaihuman_url: &str,
+    labels: &[String],
+    needs: bool,
 ) -> Markup {
     let now = crate::db::now_unix();
     let cont = t.container.parse::<Container>().ok();
     let last = messages.len().saturating_sub(1);
+    let dev = messages
+        .first()
+        .and_then(|m| devmail::parse(&m.from_addr, &m.subject, &t.snippet));
     html! {
-        article.thread data-thrid=(t.gm_thrid) data-container=(t.container) data-from=(reply_from) {
+        article.thread data-thrid=(t.gm_thrid) data-container=(t.container) data-from=(reply_from)
+            data-labels=(labels_json(labels)) data-needs=[needs.then_some("1")] {
             header.pane-head {
                 (back_button())
                 div.pane-title {
-                    h1 { (if t.subject.trim().is_empty() { "(no subject)" } else { &t.subject }) }
+                    h1 { (subject_or_default(&t.subject)) }
                     p.muted {
                         @if let Some(c) = cont { span.chip { (icon(c.as_str())) (label(c)) } }
+                        (dev_chip(dev.as_ref(), needs))
+                        @for l in labels { span.chip.chip-label { (l) } }
                         span { (messages.len()) @if messages.len() == 1 { " message" } @else { " messages" } }
                         span #kaihuman-badge {
                             @if let Some(r) = &t.kaihuman_ref { (kaihuman_badge(r, kaihuman_url)) }
@@ -608,13 +1096,14 @@ pub fn thread_view(
                 button.btn.btn-primary data-action="reply" hx-get={"/compose?thread=" (t.gm_thrid)} hx-target="#pane" title="Reply (r)" {
                     (tool("reply", "Reply", "r"))
                 }
-                button.btn data-action="archive" hx-post={"/threads/" (t.gm_thrid) "/container"}
-                    hx-vals=r#"{"container":"done"}"# hx-target="#pane" title="Mark done (e)" {
+                button.btn type="button" data-action="archive" data-act="done" title="Mark done (e)" {
                     (tool("done", "Done", "e"))
                 }
-                button.btn data-action="waiting" hx-post={"/threads/" (t.gm_thrid) "/container"}
-                    hx-vals=r#"{"container":"waiting"}"# hx-target="#pane" title="Move to Waiting (w)" {
+                button.btn type="button" data-action="waiting" data-act="waiting" title="Move to Waiting (w)" {
                     (tool("waiting", "Waiting", "w"))
+                }
+                button.btn type="button" data-act="label" title="Label (l)" {
+                    (tool("tag", "Label", "l"))
                 }
                 button.btn data-action="promote" hx-post={"/threads/" (t.gm_thrid) "/kaihuman"}
                     hx-target="#kaihuman-badge" title="Send to kaihuman (p)" {
@@ -624,6 +1113,7 @@ pub fn thread_view(
                     (icon("command")) span.label { "More" }
                 }
             }
+            div.invites hx-get={"/threads/" (t.gm_thrid) "/invites"} hx-trigger="load" {}
             ol.messages {
                 @for (i, m) in messages.iter().enumerate() {
                     @let who = display_name(&m.from_name, &m.from_addr);
@@ -644,6 +1134,7 @@ pub fn thread_view(
                                 }
                             }
                         }
+                        (link_warning(m))
                         @match m.body_html_clean.as_deref() {
                             Some(h) if !h.trim().is_empty() => {
                                 @let (chars, blocks, rich) = frame_hints(h);
@@ -659,6 +1150,39 @@ pub fn thread_view(
                         }
                     }
                 }
+            }
+            div.ai-slot hx-get={"/threads/" (t.gm_thrid) "/ai"} hx-trigger="load" {}
+        }
+    }
+}
+
+/// Read-only preview of a thread (latest message, plain text); does not mark it read.
+pub fn thread_preview(t: &ThreadRow, messages: &[MessageRow]) -> Markup {
+    let now = crate::db::now_unix();
+    let latest = messages.last();
+    let body: String = latest
+        .map(|m| m.body_text.as_str())
+        .unwrap_or("")
+        .to_string();
+    let cut = body.chars().count() > 2000;
+    let body: String = body.chars().take(2000).collect();
+    html! {
+        article.preview data-thrid=(t.gm_thrid) {
+            header.preview-head {
+                h2 { (subject_or_default(&t.subject)) }
+                p.muted {
+                    @if let Some(m) = latest {
+                        @let who = display_name(&m.from_name, &m.from_addr);
+                        (avatar(who, &m.from_addr)) " " strong { (who) } " · "
+                        (time_el(m.received_at, now)) " · "
+                    }
+                    (messages.len()) @if messages.len() == 1 { " message" } @else { " messages" }
+                }
+            }
+            @if let Some(m) = latest { (link_warning(m)) }
+            div.preview-body { (body) @if cut { "…" } }
+            footer.preview-foot.muted.small {
+                kbd { "↵" } " open · " kbd { "e" } " done · " kbd { "v" } " hide preview"
             }
         }
     }
@@ -756,9 +1280,18 @@ mod tests {
     #[test]
     fn relative_time() {
         let now = 1_700_000_000; // Tue 2023-11-14 22:13 UTC
-        assert_eq!(rel_time(now - 60, now), "22:12");
-        assert_eq!(rel_time(now - 86_400, now), "Yesterday");
-        assert_eq!(rel_time(now - 3 * 86_400, now), "Sat");
+        assert_eq!(rel_time(now - 5, now), "now");
+        assert_eq!(rel_time(now - 600, now), "10min ago");
+        assert_eq!(rel_time(now - 3600, now), "~ 1h ago");
+        assert_eq!(rel_time(now - 5 * 3600 - 2400, now), "~ 6h ago");
+        assert_eq!(rel_time(now - 20 * 3600, now), "~ 20h ago"); // 02:13 the same day
+        assert_eq!(rel_time(now - 86_400, now), "yesterday 10:13pm");
+        assert_eq!(
+            rel_time(now - 86_400 - 20 * 3600 - 780, now),
+            "yesterday 2am"
+        );
+        assert_eq!(rel_time(now - 2 * 86_400 - 20 * 3600 - 780, now), "Sun 2am");
+        assert_eq!(rel_time(now - 3 * 86_400, now), "Sat 10:13pm");
         assert_eq!(rel_time(now - 30 * 86_400, now), "Oct 15");
         assert_eq!(rel_time(now - 400 * 86_400, now), "Oct 10, 2022");
         assert_eq!(iso(now), "2023-11-14T22:13Z");
@@ -776,6 +1309,213 @@ mod tests {
         assert_eq!(url_escape("@a.b+c"), "%40a.b%2Bc");
         let l = list_shell(&s, Container::Screener);
         assert!(l.contains(r#"hx-get="/containers/screener""#), "{l}");
+    }
+
+    fn cand(key: Option<&str>, needs: bool, ts: i64) -> Cand {
+        Cand {
+            key: key.map(Into::into),
+            needs,
+            ts,
+        }
+    }
+
+    #[test]
+    fn grouping_threshold_order_and_needs_first() {
+        let c = [
+            cand(None, false, 90),
+            cand(Some("github:a/b"), false, 80),
+            cand(Some("domain:x.y"), false, 70),
+            cand(Some("github:a/b"), true, 60),
+            cand(Some("domain:x.y"), false, 50),
+            cand(Some("github:a/b"), false, 40),
+            cand(Some("npm"), false, 30),
+        ];
+        // Stacks sit at their newest member; single-member keys stay plain rows.
+        assert_eq!(
+            group(&c),
+            vec![
+                Slot::One(0),
+                Slot::Stack("github:a/b".into(), vec![3, 1, 5]),
+                Slot::Stack("domain:x.y".into(), vec![2, 4]),
+                Slot::One(6),
+            ]
+        );
+        // Stack position follows the newest member even when the list is unsorted.
+        let u = [
+            cand(None, false, 5),
+            cand(Some("npm"), false, 1),
+            cand(Some("npm"), false, 9),
+        ];
+        assert_eq!(
+            group(&u),
+            vec![Slot::One(0), Slot::Stack("npm".into(), vec![2, 1])]
+        );
+    }
+
+    fn row(id: i64, subject: &str, snippet: &str, unread: i64) -> ThreadRow {
+        ThreadRow {
+            gm_thrid: id,
+            subject: subject.into(),
+            snippet: snippet.into(),
+            last_message_at: 1_700_000_000 - id,
+            unread_count: unread,
+            container: "needs-answer".into(),
+            kaihuman_ref: None,
+            suggest_feed: false,
+        }
+    }
+
+    fn meta(name: &str, addr: &str) -> RowMeta {
+        RowMeta {
+            from_name: name.into(),
+            from_addr: addr.into(),
+            messages: 1,
+            ..RowMeta::default()
+        }
+    }
+
+    fn grp(kind: &str, key: &str, title: &str) -> Option<Group> {
+        Some(Group {
+            kind: kind.into(),
+            key: key.into(),
+            title: title.into(),
+        })
+    }
+
+    #[test]
+    fn list_renders_rows_and_stacks() {
+        let gh = "notifications@github.com";
+        let g = grp("github", "github:a/b", "a/b");
+        let mut m1 = meta("Dana", gh);
+        m1.group = g.clone();
+        m1.needs_action = true;
+        m1.labels = vec!["Work".into(), "OSS".into(), "Later".into()];
+        let mut m2 = meta("Eve", gh);
+        m2.group = g;
+        let rows = vec![
+            (
+                row(1, "[a/b] Fix (PR #1)", "Dana requested your review", 1),
+                m1,
+            ),
+            (row(2, "[a/b] Other (PR #2)", "merged", 0), m2),
+            (
+                row(3, "Hello", "hi there", 1),
+                meta("Maya Chen", "maya@x.com"),
+            ),
+        ];
+        let h = thread_list(Container::NeedsAnswer, &rows, 3).into_string();
+        assert!(
+            h.contains(r#"<li class="stack" data-stack="github:a/b" data-source="github" data-container="needs-answer">"#),
+            "{h}"
+        );
+        assert!(h.contains("thread-row stack-head unread needs"), "{h}");
+        assert!(h.contains("1 need you") && h.contains("1 new"), "{h}");
+        assert!(
+            h.contains(r#"GitHub <span class="sep">·</span> a/b"#),
+            "{h}"
+        );
+        assert!(h.contains(r#"<li class="needs">"#), "{h}");
+        assert!(h.contains(r#"class="thread-row unread needs dev""#), "{h}");
+        assert!(h.contains(r#"data-needs="1""#), "{h}");
+        assert!(
+            h.contains("data-labels=\"[&quot;Work&quot;,&quot;OSS&quot;,&quot;Later&quot;]\""),
+            "{h}"
+        );
+        assert!(
+            h.contains(r#"<span class="chip chip-label">Work</span><span class="chip chip-label">OSS</span><span class="chip chip-label">+1</span>"#),
+            "{h}"
+        );
+        assert!(h.contains(r#"<span class="ref">#1</span>"#), "{h}");
+        assert!(
+            h.contains("chip chip-needs") && h.contains("Review requested"),
+            "{h}"
+        );
+        assert!(h.contains(r#"data-status="merged""#), "{h}");
+        assert!(
+            h.contains(r#"<span class="sender">Maya Chen</span>"#),
+            "{h}"
+        );
+        assert!(
+            h.contains(r#"class="avatar""#) && h.contains(r#"data-act="done""#),
+            "{h}"
+        );
+        assert!(h.contains(r#"data-act="label""#), "{h}");
+        assert!(h.contains(r#"data-act="read""#), "{h}");
+        assert!(
+            h.contains(r#"<a class="line" href="/threads/3" tabindex="-1">"#),
+            "{h}"
+        );
+        assert!(!h.contains("hx-get=\"/threads/"), "{h}");
+    }
+
+    #[test]
+    fn stack_labels_and_plain_rows() {
+        let npm = Group {
+            kind: "npm".into(),
+            key: "npm:left-pad".into(),
+            title: "npm · left-pad".into(),
+        };
+        let h = stack_label(&npm).into_string();
+        assert_eq!(h, r#"npm <span class="sep">·</span> left-pad"#);
+        let bare = Group {
+            kind: "crates".into(),
+            key: "crates".into(),
+            title: "crates.io".into(),
+        };
+        assert_eq!(stack_label(&bare).into_string(), "crates.io");
+        let bulk = Group {
+            kind: "bulk".into(),
+            key: "domain:x.y".into(),
+            title: "x.y".into(),
+        };
+        assert_eq!(stack_label(&bulk).into_string(), "x.y");
+        // Same sender without a backend group never stacks; flagged rows without a
+        // dev parse say "Needs you".
+        let mut m = meta("Ann", "ann@x.com");
+        m.needs_action = true;
+        let rows = vec![(row(1, "A", "a", 0), m.clone()), (row(2, "B", "b", 0), m)];
+        let h = thread_list(Container::NeedsAnswer, &rows, 2).into_string();
+        assert!(
+            !h.contains("class=\"stack\"") && h.contains("Needs you"),
+            "{h}"
+        );
+        let v = needs_action_list(&rows).into_string();
+        assert!(v.contains(r#"<ul id="threads" data-container="">"#), "{v}");
+        assert!(!needs_action_list(&[]).into_string().contains("<li"));
+    }
+
+    #[test]
+    fn preview_truncates_and_is_char_safe() {
+        let mut m = MessageRow {
+            id: 1,
+            gm_msgid: 1,
+            gm_thrid: 1,
+            imap_uid: 1,
+            message_id_header: String::new(),
+            in_reply_to: None,
+            references_header: None,
+            from_addr: "a@x.com".into(),
+            from_name: "Ann".into(),
+            to_addrs: Vec::new(),
+            cc_addrs: Vec::new(),
+            subject: "S".into(),
+            body_text: "é".repeat(2500),
+            body_html_clean: None,
+            labels: Vec::new(),
+            is_read: true,
+            has_attachments: false,
+            has_ics: false,
+            received_at: 0,
+        };
+        let t = row(1, "S", "", 0);
+        let h = thread_preview(&t, &[m.clone()]).into_string();
+        assert!(
+            h.contains(&"é".repeat(2000)) && !h.contains(&"é".repeat(2001)),
+            "len"
+        );
+        assert!(h.contains("…") && h.contains("<kbd>v</kbd>"));
+        m.body_text = "short".into();
+        assert!(!thread_preview(&t, &[m]).into_string().contains('…'));
     }
 
     #[test]
@@ -818,7 +1558,7 @@ mod tests {
             has_ics: false,
             received_at: 0,
         };
-        let v = thread_view(&t, &[m], "me@x.com", "").into_string();
+        let v = thread_view(&t, &[m], "me@x.com", "", &[], false).into_string();
         assert!(
             v.contains("&lt;b&gt;x&lt;/b&gt;") && !v.contains("<iframe"),
             "{v}"

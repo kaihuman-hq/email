@@ -19,6 +19,93 @@ pub fn normalize(raw: &str) -> String {
     decode_utf7(&unescape(raw))
 }
 
+/// True for a user label worth listing: not a system label (`\\Important`), not
+/// INBOX, not under `[Gmail]` / `[Google Mail]`, and not a container label (`c`, `c/*`).
+pub fn is_user_label(label: &str) -> bool {
+    !(label.is_empty()
+        || label.starts_with('\\')
+        || label.eq_ignore_ascii_case("INBOX")
+        || label.starts_with("[Gmail]")
+        || label.starts_with("[Google Mail]")
+        || label == "c"
+        || label.starts_with("c/"))
+}
+
+/// User labels from LIST results (raw name, attributes): decoded, sorted, deduplicated.
+/// `\Noselect` entries and special-use mailboxes (`\Junk`, `\Trash`, ...) are skipped.
+pub fn user_labels(list: &[(String, Vec<String>)]) -> Vec<String> {
+    const SKIP: [&str; 9] = [
+        "\\Noselect",
+        "\\All",
+        "\\Archive",
+        "\\Drafts",
+        "\\Flagged",
+        "\\Junk",
+        "\\Sent",
+        "\\Trash",
+        "\\Important",
+    ];
+    let mut out: Vec<String> = list
+        .iter()
+        .filter(|(_, attrs)| {
+            !attrs
+                .iter()
+                .any(|a| SKIP.iter().any(|s| s.eq_ignore_ascii_case(a)))
+        })
+        .map(|(name, _)| normalize(name))
+        .filter(|l| is_user_label(l))
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// UTF-8 → modified UTF-7 (RFC 3501 §5.1.3), the wire form of mailbox names and
+/// `X-GM-LABELS` values. Inverse of the decoding in [`normalize`].
+pub fn encode(label: &str) -> String {
+    let mut out = String::with_capacity(label.len());
+    let mut pending: Vec<u16> = Vec::new();
+    for c in label.chars() {
+        if (' '..='~').contains(&c) {
+            flush_utf7(&mut out, &mut pending);
+            if c == '&' {
+                out.push_str("&-");
+            } else {
+                out.push(c);
+            }
+        } else {
+            let mut buf = [0u16; 2];
+            pending.extend_from_slice(c.encode_utf16(&mut buf));
+        }
+    }
+    flush_utf7(&mut out, &mut pending);
+    out
+}
+
+fn flush_utf7(out: &mut String, units: &mut Vec<u16>) {
+    if units.is_empty() {
+        return;
+    }
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+,";
+    let bytes: Vec<u8> = units.iter().flat_map(|u| u.to_be_bytes()).collect();
+    out.push('&');
+    let (mut acc, mut bits) = (0u32, 0u32);
+    for b in bytes {
+        acc = (acc << 8) | u32::from(b);
+        bits += 8;
+        while bits >= 6 {
+            bits -= 6;
+            out.push(ALPHABET[((acc >> bits) & 63) as usize] as char);
+        }
+        acc &= (1 << bits) - 1;
+    }
+    if bits > 0 {
+        out.push(ALPHABET[((acc << (6 - bits)) & 63) as usize] as char);
+    }
+    out.push('-');
+    units.clear();
+}
+
 fn unescape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut chars = s.chars().peekable();
@@ -118,5 +205,38 @@ mod tests {
         assert_eq!(normalize("&AOR-"), "&AOR-"); // non-zero padding bits
         assert_eq!(normalize("c/feed"), "c/feed");
         assert!(is_inbox("\\INBOX") && !is_inbox("Inbox"));
+    }
+
+    #[test]
+    fn encodes_modified_utf7_roundtrip() {
+        assert_eq!(encode("Gesch\u{e4}ft"), "Gesch&AOQ-ft");
+        assert_eq!(encode("\u{65e5}\u{672c}\u{8a9e}"), "&ZeVnLIqe-");
+        assert_eq!(encode("Tom & Jerry"), "Tom &- Jerry");
+        assert_eq!(encode("plain/Work"), "plain/Work");
+        for s in ["Gesch\u{e4}ft", "a\u{1f600}b", "R&D", "\u{e9}t\u{e9}", "x"] {
+            assert_eq!(normalize(&encode(s)), s);
+        }
+    }
+
+    #[test]
+    fn filters_user_labels() {
+        let e = |n: &str, a: &[&str]| (n.to_string(), a.iter().map(|s| s.to_string()).collect());
+        let list = vec![
+            e("INBOX", &[]),
+            e("[Gmail]", &["\\Noselect"]),
+            e("[Gmail]/Spam", &["\\Junk"]),
+            e("[Gmail]/All Mail", &["\\All"]),
+            e("c/feed", &[]),
+            e("c", &[]),
+            e("Work", &["\\HasNoChildren"]),
+            e("Gesch&AOQ-ft", &[]),
+            e("Work/Project", &[]),
+            e("Junk", &["\\Junk"]),
+        ];
+        assert_eq!(
+            user_labels(&list),
+            vec!["Gesch\u{e4}ft", "Work", "Work/Project"]
+        );
+        assert!(!is_user_label("\\Starred") && is_user_label("Receipts"));
     }
 }

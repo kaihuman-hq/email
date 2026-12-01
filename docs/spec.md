@@ -393,6 +393,6 @@ When a new message arrives in `[Gmail]/All Mail`:
 - [x] Add SSE live updates (`GET /events`) so new mail appears without page reload.
 
 ### Phase 3: AI & Calendar
-- [ ] Add `triage/ai.rs` for optional auto-triage suggestions, context-aware reply drafting, and structured extraction for `kaihuman`.
-- [ ] Implement inline `.ics` parsing and RSVP reply generation.
-- [ ] Add lightweight 7-day Google Calendar agenda strip.
+- [x] Add `triage/ai.rs` for optional auto-triage suggestions, context-aware reply drafting, and structured extraction for `kaihuman`.
+- [x] Implement inline `.ics` parsing and RSVP reply generation.
+- [x] Add lightweight 7-day Google Calendar agenda strip.

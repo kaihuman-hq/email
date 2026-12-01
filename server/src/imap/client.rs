@@ -213,6 +213,17 @@ pub fn uid_set(uids: &[u32]) -> String {
     out.join(",")
 }
 
+/// UIDs per STORE: keeps command lines short for scattered bulk sets.
+pub const STORE_CHUNK: usize = 500;
+
+/// [`uid_set`]s of at most [`STORE_CHUNK`] UIDs each (sorted, deduplicated).
+pub fn uid_sets(uids: &[u32]) -> Vec<String> {
+    let mut v = uids.to_vec();
+    v.sort_unstable();
+    v.dedup();
+    v.chunks(STORE_CHUNK).map(uid_set).collect()
+}
+
 /// A command the server answered with a tagged NO/BAD (or that was refused
 /// locally before sending): the session is still usable.
 #[derive(Debug, thiserror::Error)]
@@ -224,7 +235,8 @@ pub fn quote(s: &str) -> String {
     format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
-/// Parenthesized X-GM-LABELS list. System labels (`\Inbox`) go bare, others quoted.
+/// Parenthesized X-GM-LABELS list. System labels (`\Inbox`) go bare, others are
+/// modified-UTF-7 encoded and quoted.
 pub fn label_list(labels: &[String]) -> String {
     let items: Vec<String> = labels
         .iter()
@@ -232,7 +244,7 @@ pub fn label_list(labels: &[String]) -> String {
             if l.starts_with('\\') && l[1..].chars().all(|c| c.is_ascii_alphanumeric()) {
                 l.clone()
             } else {
-                quote(l)
+                quote(&super::labels::encode(l))
             }
         })
         .collect();
@@ -294,14 +306,15 @@ pub async fn store_labels(
     if uids.is_empty() {
         return Ok(());
     }
-    let set = uid_set(uids);
-    for (op, labels) in [("+", add), ("-", remove)] {
-        if labels.is_empty() {
-            continue;
+    for set in uid_sets(uids) {
+        for (op, labels) in [("+", add), ("-", remove)] {
+            if labels.is_empty() {
+                continue;
+            }
+            let q = format!("{op}X-GM-LABELS {}", label_list(labels));
+            let stream = session.uid_store(&set, &q).await?;
+            let _: Vec<_> = stream.try_collect().await?;
         }
-        let q = format!("{op}X-GM-LABELS {}", label_list(labels));
-        let stream = session.uid_store(&set, &q).await?;
-        let _: Vec<_> = stream.try_collect().await?;
     }
     Ok(())
 }
@@ -316,20 +329,21 @@ pub async fn store_flags(
     if uids.is_empty() {
         return Ok(());
     }
-    let set = uid_set(uids);
-    for (op, flags) in [("+", add), ("-", remove)] {
-        if flags.is_empty() {
-            continue;
+    for set in uid_sets(uids) {
+        for (op, flags) in [("+", add), ("-", remove)] {
+            if flags.is_empty() {
+                continue;
+            }
+            if flags
+                .iter()
+                .any(|f| !f.starts_with('\\') || !f[1..].chars().all(|c| c.is_ascii_alphanumeric()))
+            {
+                return Err(Rejected(format!("invalid flag list {flags:?}")).into());
+            }
+            let q = format!("{op}FLAGS.SILENT ({})", flags.join(" "));
+            let stream = session.uid_store(&set, &q).await?;
+            let _: Vec<_> = stream.try_collect().await?;
         }
-        if flags
-            .iter()
-            .any(|f| !f.starts_with('\\') || !f[1..].chars().all(|c| c.is_ascii_alphanumeric()))
-        {
-            return Err(Rejected(format!("invalid flag list {flags:?}")).into());
-        }
-        let q = format!("{op}FLAGS.SILENT ({})", flags.join(" "));
-        let stream = session.uid_store(&set, &q).await?;
-        let _: Vec<_> = stream.try_collect().await?;
     }
     Ok(())
 }
@@ -341,8 +355,10 @@ pub async fn uid_search(session: &mut ImapSession, query: &str) -> anyhow::Resul
     Ok(uids)
 }
 
-/// `LIST "" "*"` and resolve the localized `\All` / `\Sent` mailbox names.
-pub async fn resolve_mailboxes(session: &mut ImapSession) -> anyhow::Result<super::Mailboxes> {
+/// `LIST "" "*"`: raw (wire-form) mailbox names with their attributes as strings.
+pub async fn list_mailboxes(
+    session: &mut ImapSession,
+) -> anyhow::Result<Vec<(String, Vec<String>)>> {
     use async_imap::types::NameAttribute as N;
     let names: Vec<_> = session
         .list(Some(""), Some("*"))
@@ -358,6 +374,12 @@ pub async fn resolve_mailboxes(session: &mut ImapSession) -> anyhow::Result<supe
                 .map(|a| match a {
                     N::All => "\\All".to_string(),
                     N::Sent => "\\Sent".to_string(),
+                    N::Junk => "\\Junk".to_string(),
+                    N::Trash => "\\Trash".to_string(),
+                    N::Drafts => "\\Drafts".to_string(),
+                    N::Flagged => "\\Flagged".to_string(),
+                    N::Archive => "\\Archive".to_string(),
+                    N::NoSelect => "\\Noselect".to_string(),
                     N::Extension(s) => s.to_string(),
                     _ => String::new(),
                 })
@@ -365,7 +387,21 @@ pub async fn resolve_mailboxes(session: &mut ImapSession) -> anyhow::Result<supe
             (n.name().to_string(), attrs)
         })
         .collect();
-    Ok(super::resolve_mailboxes(&list))
+    Ok(list)
+}
+
+/// `CREATE <label>` (modified UTF-7). A tagged NO (label exists) is [`Rejected`].
+pub async fn create_label(session: &mut ImapSession, label: &str) -> anyhow::Result<()> {
+    if label.contains(['\r', '\n']) {
+        return Err(Rejected("label must be a single line".into()).into());
+    }
+    match session.create(super::labels::encode(label)).await {
+        Ok(()) => Ok(()),
+        Err(e @ (async_imap::error::Error::No(_) | async_imap::error::Error::Bad(_))) => {
+            Err(Rejected(format!("CREATE failed: {e}")).into())
+        }
+        Err(e) => Err(e.into()),
+    }
 }
 
 /// `APPEND <sent mailbox> (\Seen) {raw}`.
@@ -474,9 +510,17 @@ mod tests {
     fn sets_and_quoting() {
         assert_eq!(uid_set(&[10, 9, 7, 1, 2, 3, 3]), "1:3,7,9:10");
         assert_eq!(uid_set(&[5]), "5");
+        let many: Vec<u32> = (0..1200).map(|i| i * 2).collect();
+        let sets = uid_sets(&many);
+        assert_eq!(sets.len(), 3);
+        assert!(sets[0].starts_with("0,2,") && sets[2].ends_with(",2398"));
         assert_eq!(
             label_list(&["\\Inbox".into(), "c/feed".into(), "a\"b".into()]),
             r#"(\Inbox "c/feed" "a\"b")"#
+        );
+        assert_eq!(
+            label_list(&["Gesch\u{e4}ft".into(), "R&D".into()]),
+            r#"("Gesch&AOQ-ft" "R&-D")"#
         );
         assert_eq!(quote(r"a\b"), r#""a\\b""#);
     }

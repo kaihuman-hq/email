@@ -1,55 +1,86 @@
-import htmx from 'htmx.org';
-import { archive, kaihuman, reply, waiting } from './actions';
+import { archive, closeReader, compose, kaihuman, markStackRead, openCursor, reply, toggleNeeds, undo, waiting } from './actions';
+import { clearPicks, cursor, isHead, move, pickAll, setCursor, stackOf, toggleStack, togglePick } from '../list';
+import { toggleHelp, togglePreview } from '../view';
 
 const typing = (t: EventTarget | null): boolean => {
   const el = t as HTMLElement | null;
   return !!el && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable);
 };
+const reading = () => !!document.getElementById('app')?.classList.contains('has-pane');
+const palette = (mode?: string) => window.dispatchEvent(new CustomEvent('open-palette', { detail: { mode } }));
 
 export function keys(): void {
-  const rows = () => [...document.querySelectorAll<HTMLElement>('#list .thread-row')];
-  const move = (d: number) => {
-    const r = rows();
-    if (!r.length) return;
-    const i = r.findIndex((x) => x.classList.contains('selected'));
-    const n = r[Math.min(r.length - 1, Math.max(0, i < 0 ? (d > 0 ? 0 : r.length - 1) : i + d))]!;
-    r.forEach((x) => x.classList.remove('selected'));
-    n.classList.add('selected');
-    n.scrollIntoView({ block: 'nearest' });
+  const step = (d: number) => {
+    if (reading()) {
+      if (!document.querySelector('#pane article[data-thrid]')) return;
+      if (move(d, true)) openCursor();
+    } else move(d);
   };
-  const pick = () =>
-    document.querySelector<HTMLInputElement>('#list .thread-row.selected')?.closest('li')?.querySelector<HTMLInputElement>('input.pick')?.click();
+  const open = () => {
+    const c = cursor();
+    if (!c) return;
+    if (isHead(c)) toggleStack(stackOf(c));
+    else c.querySelector<HTMLElement>('.line')?.click();
+  };
+  const expand = (on: boolean) => {
+    const c = cursor();
+    const st = stackOf(c);
+    if (!c || !st) return;
+    if (!on && !isHead(c)) setCursor(st.querySelector<HTMLElement>('.stack-head'));
+    toggleStack(st, on);
+  };
 
   document.addEventListener('keydown', (e) => {
-    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+    const mod = e.metaKey || e.ctrlKey;
+    if (mod && e.key.toLowerCase() === 'k') {
       e.preventDefault();
-      window.dispatchEvent(new CustomEvent('open-palette'));
+      palette();
       return;
     }
+    if (document.querySelector('dialog[open], .palette')) return;
     if (e.key === 'Escape') {
       if (typing(e.target)) (e.target as HTMLElement).blur();
-      else document.querySelector<HTMLElement>('#pane [data-back]')?.click();
+      else if (!clearPicks()) closeReader();
       return;
     }
-    if (typing(e.target) || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (typing(e.target) || e.altKey) return;
+    if (mod) {
+      if (e.key.toLowerCase() === 'a' && !reading()) { e.preventDefault(); pickAll(); }
+      return;
+    }
     switch (e.key) {
-      case 'j': move(1); break;
-      case 'k': move(-1); break;
+      // Arrow keys scroll an open thread; j/k still step to the next one.
+      case 'ArrowDown': case 'ArrowUp': if (reading()) return; // falls through
+      case 'j': case 'k': e.preventDefault(); step(e.key === 'j' || e.key === 'ArrowDown' ? 1 : -1); break;
       case 'o':
       case 'Enter': {
-        const s = document.querySelector<HTMLElement>('#list .thread-row.selected');
-        // Enter on a focused control (row, button) keeps its native action.
-        const free = e.target === document.body || e.target === s;
-        if (s && (e.key === 'o' || free)) { e.preventDefault(); s.click(); }
+        // Enter on a focused control (button, link) keeps its native action.
+        if (e.key === 'Enter' && e.target !== document.body) return;
+        if (reading()) return;
+        e.preventDefault();
+        open();
         break;
       }
+      case 'ArrowRight': if (!reading()) expand(true); break;
+      case 'ArrowLeft': if (!reading()) expand(false); break;
+      case 'u': closeReader(); break;
       case 'e': archive(); break;
-      case 'r': reply(); break;
       case 'w': waiting(); break;
+      case 'm': e.preventDefault(); palette('move'); break;
+      case 'l': e.preventDefault(); palette('label'); break;
+      case 'n': toggleNeeds(); break;
+      case 'I': markStackRead(); break;
+      case 'z': undo(); break;
+      case 'r': reply(); break;
       case 'p': kaihuman(); break;
-      case 'x': pick(); break;
-      case 'c': void htmx.ajax('get', '/compose', '#pane'); break;
+      case 'x': { const c = cursor(); if (c && !reading()) togglePick(c); break; }
+      case 'v': togglePreview(); break;
+      case 'c': compose(); break;
+      case '?': toggleHelp(); break;
       case '/': e.preventDefault(); document.getElementById('q')?.focus(); break;
+      case '1': case '2': case '3': case '4': case '5': case '6':
+        document.querySelectorAll<HTMLElement>('#sidebar .container-link')[Number(e.key) - 1]?.click();
+        break;
       default: return;
     }
   });

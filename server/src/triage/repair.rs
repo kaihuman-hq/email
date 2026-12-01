@@ -148,6 +148,7 @@ mod tests {
             body_html_clean: None,
             labels: labels.iter().map(|s| s.to_string()).collect(),
             is_read: read,
+            headers: Default::default(),
             has_attachments: false,
             has_ics: false,
             received_at: 1000 + msgid,

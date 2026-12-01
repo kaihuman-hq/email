@@ -5,10 +5,14 @@
 use std::sync::Arc;
 
 use email_server::config::Config;
+use email_server::db::smart_rules::{self, RuleInput};
 use email_server::db::threads::{NewMessage, set_suggest_feed, upsert_message};
+use email_server::db::workflow::{self as wf, SpamRow};
 use email_server::db::{Container, Db, now_unix};
 use email_server::sender::SenderRegistry;
 use email_server::web::{AppState, serve};
+use email_server::workflow::Headers;
+use email_server::workflow::smart::{Action, Condition, Conditions, Field, MatchMode, Op};
 use tokio::sync::{broadcast, mpsc};
 
 const CFG: &str = r#"
@@ -135,6 +139,46 @@ fn samples() -> Vec<Sample> {
             true,
         ),
         s(
+            15,
+            NeedsAnswer,
+            ("Amazon.de", "versandbestaetigung@amazon.de"),
+            "Your order has shipped: USB-C dock",
+            "Arriving Thursday. Track your package: https://www.amazon.de/gp/your-account/order-details?orderID=302-1234567",
+            48,
+            false,
+            false,
+        ),
+        s(
+            16,
+            NeedsAnswer,
+            ("Amazon", "order-update@amazon.com"),
+            "Action required: payment declined for your order",
+            "We could not charge your card. Update your payment details within 24 hours: https://secure-pay-update.example/amazon/login",
+            70,
+            false,
+            false,
+        ),
+        s(
+            17,
+            NeedsAnswer,
+            ("PayPal", "service@paypal.com"),
+            "Receipt for your payment to Acme Hosting",
+            "You sent 12,00 EUR to Acme Hosting. View the transaction: https://www.paypal.com/activity/payment/8AB12345",
+            60 * 9,
+            true,
+            false,
+        ),
+        s(
+            4,
+            Screener,
+            ("PayPal Security", "alerts@paypa1-support.example"),
+            "Your account has been limited",
+            "Unusual activity was detected. Confirm your identity now: https://paypal.com@paypa1-support.example/verify",
+            40,
+            false,
+            false,
+        ),
+        s(
             14,
             NeedsAnswer,
             ("Accounting", "ap@vendor.example"),
@@ -215,6 +259,266 @@ fn samples() -> Vec<Sample> {
             true,
         ),
         s(
+            60,
+            NeedsAnswer,
+            ("Dana Kim", "notifications@github.com"),
+            "[acme/api] Add retry budget to HTTP client (PR #482)",
+            "Dana Kim requested your review on this pull request. Adds a per-request retry budget.",
+            8,
+            false,
+            false,
+        ),
+        s(
+            61,
+            NeedsAnswer,
+            ("Priya Raman", "notifications@github.com"),
+            "[acme/api] Flaky test in session store (Issue #479)",
+            "Priya Raman mentioned you in a comment: can you take a look at the timeout?",
+            35,
+            false,
+            false,
+        ),
+        s(
+            62,
+            NeedsAnswer,
+            ("github-actions[bot]", "notifications@github.com"),
+            "[acme/api] Run failed: CI - main (a1b2c3d)",
+            "CI workflow run failed for main branch at a1b2c3d. 2 failing tests.",
+            70,
+            false,
+            false,
+        ),
+        s(
+            63,
+            NeedsAnswer,
+            ("Leo Martins", "notifications@github.com"),
+            "[acme/api] Bump tokio to 1.40 (PR #476)",
+            "Pull request merged by Leo Martins into main.",
+            300,
+            true,
+            false,
+        ),
+        s(
+            64,
+            NeedsAnswer,
+            ("Dana Kim", "notifications@github.com"),
+            "[acme/api] Fix pagination off-by-one (PR #471)",
+            "Dana Kim merged this pull request into main.",
+            1200,
+            true,
+            false,
+        ),
+        s(
+            65,
+            NeedsAnswer,
+            ("Maya Chen", "notifications@github.com"),
+            "[acme/api] Document rate limits (PR #468)",
+            "Maya Chen approved this pull request. Looks good to me.",
+            1560,
+            true,
+            false,
+        ),
+        s(
+            66,
+            NeedsAnswer,
+            ("Jonas Weber", "notifications@github.com"),
+            "[acme/api] Support custom CA bundles (Issue #465)",
+            "Jonas Weber opened this issue: we need to trust an internal CA.",
+            1800,
+            true,
+            false,
+        ),
+        s(
+            67,
+            NeedsAnswer,
+            ("dependabot[bot]", "notifications@github.com"),
+            "[acme/api] Bump serde from 1.0.200 to 1.0.210 (PR #460)",
+            "Bumps serde from 1.0.200 to 1.0.210. Dependabot will resolve conflicts automatically.",
+            3000,
+            true,
+            false,
+        ),
+        s(
+            68,
+            NeedsAnswer,
+            ("github-actions[bot]", "notifications@github.com"),
+            "[acme/api] Release v2.3.0 - Retry budgets",
+            "v2.3.0 is out: retry budgets, CA bundle support and fixes.",
+            4320,
+            true,
+            false,
+        ),
+        s(
+            70,
+            NeedsAnswer,
+            ("Nora Lindqvist", "notifications@github.com"),
+            "[acme/web] Redesign settings page (PR #212)",
+            "Nora Lindqvist requested changes on this pull request: the focus order is wrong.",
+            45,
+            false,
+            false,
+        ),
+        s(
+            71,
+            NeedsAnswer,
+            ("github-actions[bot]", "notifications@github.com"),
+            "[acme/web] Run failed: CI - feature/settings (9f8e7d6)",
+            "CI workflow run failed for feature/settings at 9f8e7d6. Lint step failed.",
+            110,
+            true,
+            false,
+        ),
+        s(
+            72,
+            NeedsAnswer,
+            ("Tomás Ruiz", "notifications@github.com"),
+            "[acme/web] Dark mode contrast (Issue #208)",
+            "Tomás Ruiz commented: the muted text is hard to read on the sidebar.",
+            540,
+            true,
+            false,
+        ),
+        s(
+            73,
+            NeedsAnswer,
+            ("Leo Martins", "notifications@github.com"),
+            "[acme/web] Update icons (PR #205)",
+            "Leo Martins commented on this pull request: swapped the set, see screenshots.",
+            1800,
+            true,
+            false,
+        ),
+        s(
+            74,
+            NeedsAnswer,
+            ("Ferris Crab", "notifications@github.com"),
+            "[rust-lang/cargo] Resolver ignores yanked pins (Issue #14012)",
+            "Ferris Crab commented on this issue: reproduced on nightly.",
+            2880,
+            true,
+            false,
+        ),
+        s(
+            80,
+            NeedsAnswer,
+            ("npm", "support@npmjs.com"),
+            "Successfully published @acme/ui@2.4.0",
+            "Your package @acme/ui@2.4.0 was published to the npm registry.",
+            150,
+            true,
+            false,
+        ),
+        s(
+            81,
+            NeedsAnswer,
+            ("npm", "support@npmjs.com"),
+            "Successfully published acme-cli@0.9.3",
+            "Your package acme-cli@0.9.3 was published to the npm registry.",
+            1620,
+            true,
+            false,
+        ),
+        s(
+            82,
+            NeedsAnswer,
+            ("npm", "support@npmjs.com"),
+            "Security advisory for left-pad-ng",
+            "A security advisory affects a dependency of acme-cli. Please upgrade.",
+            360,
+            false,
+            false,
+        ),
+        s(
+            83,
+            NeedsAnswer,
+            ("npm", "support@npmjs.com"),
+            "A new access token was created",
+            "A new access token was created on your account. If this was not you, revoke it.",
+            4320,
+            true,
+            false,
+        ),
+        s(
+            90,
+            NeedsAnswer,
+            ("crates.io", "no-reply@crates.io"),
+            "crates.io: Successfully published acme-core@0.5.1",
+            "Your crate acme-core@0.5.1 was published successfully.",
+            240,
+            true,
+            false,
+        ),
+        s(
+            91,
+            NeedsAnswer,
+            ("crates.io", "no-reply@crates.io"),
+            "crates.io: Successfully published acme-macros@0.5.1",
+            "Your crate acme-macros@0.5.1 was published successfully.",
+            243,
+            true,
+            false,
+        ),
+        s(
+            92,
+            NeedsAnswer,
+            ("crates.io", "no-reply@crates.io"),
+            "crates.io: Ownership invitation for acme-core",
+            "Ferris Crab invited you to become an owner of acme-core. Accept the ownership invitation.",
+            780,
+            false,
+            false,
+        ),
+        s(
+            33,
+            Feed,
+            ("The Weekly Byte", "news@weeklybyte.example"),
+            "Issue #210: Compilers you can read in an evening",
+            "Three small compilers, one parser combinator trick and a reading list.",
+            2880,
+            true,
+            false,
+        ),
+        s(
+            34,
+            Feed,
+            ("The Weekly Byte", "news@weeklybyte.example"),
+            "Issue #209: The state of local-first",
+            "Sync engines compared, plus a CRDT explainer.",
+            12960,
+            true,
+            false,
+        ),
+        s(
+            35,
+            Feed,
+            ("The Weekly Byte", "news@weeklybyte.example"),
+            "Issue #208: Shipping a single binary",
+            "Static linking, embedded assets and why deploys got boring.",
+            23040,
+            true,
+            false,
+        ),
+        s(
+            36,
+            Feed,
+            ("Rust This Week", "editor@rtw.example"),
+            "Rust This Week 590",
+            "Crate of the week, call for participation and upcoming events.",
+            360,
+            false,
+            false,
+        ),
+        s(
+            37,
+            Feed,
+            ("Console Dev", "hello@console.example"),
+            "New dev tools: October roundup",
+            "Fifteen new open-source tools worth a look this month.",
+            5760,
+            true,
+            false,
+        ),
+        s(
             50,
             Done,
             ("Maya Chen", "maya@acme.example"),
@@ -235,6 +539,178 @@ fn samples() -> Vec<Sample> {
             false,
         ),
     ]
+}
+
+/// User labels on a few sample threads.
+fn labels_for(thrid: i64) -> Vec<String> {
+    let l = match thrid {
+        10 | 72 => "Work",
+        14 | 41 => "Finance",
+        20 | 21 | 40 => "Travel",
+        60 | 74 => "OSS",
+        66 => "agent/todo",
+        63 => "agent/fyi",
+        _ => return Vec::new(),
+    };
+    vec![l.to_string()]
+}
+
+/// Threads flagged "needs you": review requested, mention, security, changes
+/// requested, invitation.
+const NEEDS_YOU: [i64; 5] = [60, 61, 70, 82, 92];
+
+/// Headers a real ingest would store (GitHub list ids, bulk markers).
+fn headers_for(x: &Sample) -> Headers {
+    let mut h = Headers::new();
+    if x.from.1 == "notifications@github.com" {
+        let repo = x.subject.strip_prefix('[').and_then(|r| r.split_once(']'));
+        if let Some((full, _)) = repo.and_then(|(r, rest)| r.split_once('/').map(|o| (o, rest))) {
+            let (owner, name) = full;
+            h.insert(
+                "list-id".into(),
+                format!("{owner}/{name} <{name}.{owner}.github.com>"),
+            );
+        }
+        let reason = match x.thrid {
+            60 => "review_requested",
+            61 => "mention",
+            _ => "subscribed",
+        };
+        h.insert("x-github-reason".into(), reason.into());
+    } else if x.c == Container::Feed {
+        let domain = x.from.1.rsplit('@').next().unwrap_or_default();
+        h.insert("list-id".into(), format!("<news.{domain}>"));
+        h.insert(
+            "list-unsubscribe".into(),
+            format!("<mailto:unsub@{domain}>"),
+        );
+    }
+    h
+}
+
+fn cond(field: Field, value: &str) -> Condition {
+    Condition {
+        field,
+        header: None,
+        op: Op::Contains,
+        value: value.into(),
+        negate: false,
+    }
+}
+
+fn seed_workflow(db: &Db, cfg: &Config) -> anyhow::Result<()> {
+    let now = now_unix();
+    db.with_conn(|conn| {
+        // Stacks as the app computes them at startup.
+        wf::recompute_groups(conn, cfg)?;
+        for id in NEEDS_YOU {
+            wf::set_needs_action(conn, id, true)?;
+        }
+        let names: Vec<String> = [
+            "Work",
+            "Finance",
+            "Travel",
+            "OSS",
+            "agent/todo",
+            "agent/fyi",
+        ]
+        .map(String::from)
+        .into();
+        wf::replace_gmail_labels(conn, &names)?;
+        let spam: Vec<SpamRow> = [
+            (
+                "Prize Desk",
+                "win@prizes-now.example",
+                "You won a free cruise",
+                "Claim your reward before midnight.",
+            ),
+            (
+                "",
+                "ceo@invoice-pay.example",
+                "Urgent: wire transfer needed",
+                "Please process the attached invoice today.",
+            ),
+            (
+                "Pharma Deals",
+                "sales@cheap-meds.example",
+                "80% off, no prescription",
+                "Limited stock, order now.",
+            ),
+            (
+                "Crypto Alpha",
+                "alpha@moon.example",
+                "10x your coins this week",
+                "Join our private signal group.",
+            ),
+            (
+                "Account Team",
+                "security@bank-verify.example",
+                "Verify your account now",
+                "Your access will be suspended.",
+            ),
+        ]
+        .iter()
+        .enumerate()
+        .map(|(i, (name, addr, subject, snippet))| SpamRow {
+            gm_msgid: 9000 + i as i64,
+            gm_thrid: 9000 + i as i64,
+            uid: 1 + i as u32,
+            uid_validity: 1,
+            from_addr: (*addr).into(),
+            from_name: (*name).into(),
+            subject: (*subject).into(),
+            snippet: (*snippet).into(),
+            received_at: now - (i as i64 + 1) * 3 * 3600,
+        })
+        .collect();
+        wf::replace_spam(conn, &spam)?;
+        Ok(())
+    })?;
+    let rules = [
+        RuleInput {
+            name: "Newsletters \u{2192} Feed".into(),
+            enabled: true,
+            conditions: Conditions {
+                mode: MatchMode::Any,
+                conditions: vec![
+                    cond(Field::ListId, "news."),
+                    cond(Field::From, "@rtw.example"),
+                ],
+            },
+            actions: vec![
+                Action::Move {
+                    container: Container::Feed,
+                },
+                Action::AddLabel {
+                    label: "Newsletters".into(),
+                },
+            ],
+        },
+        RuleInput {
+            name: "Receipts".into(),
+            enabled: true,
+            conditions: Conditions {
+                mode: MatchMode::Any,
+                conditions: vec![
+                    cond(Field::Subject, "invoice"),
+                    cond(Field::Subject, "receipt"),
+                ],
+            },
+            actions: vec![
+                Action::AddLabel {
+                    label: "Finance".into(),
+                },
+                Action::Move {
+                    container: Container::PaperTrail,
+                },
+            ],
+        },
+    ];
+    for r in &rules {
+        db.with_conn(|conn| Ok(smart_rules::create(conn, r)))?
+            .map_err(|e| anyhow::anyhow!("demo rule `{}`: {e}", r.name))?;
+    }
+    Ok(())
 }
 
 fn seed(db: &Db) -> anyhow::Result<()> {
@@ -281,6 +757,8 @@ fn seed(db: &Db) -> anyhow::Result<()> {
                     body_html_clean: html,
                     is_read: x.read,
                     has_attachments: x.attach,
+                    labels: labels_for(x.thrid),
+                    headers: headers_for(&x),
                     received_at: now - ago * 60,
                     ..Default::default()
                 };
@@ -303,6 +781,7 @@ async fn main() -> anyhow::Result<()> {
     tokio::spawn(async move { while imap_rx.recv().await.is_some() {} });
     let db = Db::open_in_memory()?;
     seed(&db)?;
+    seed_workflow(&db, &cfg)?;
     let state = AppState {
         senders: Arc::new(SenderRegistry::new(cfg.identities.clone())),
         cfg,

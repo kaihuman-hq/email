@@ -6,7 +6,8 @@ const parse = (e: Event): Ev => {
   try { return JSON.parse((e as MessageEvent).data) as Ev; } catch { return {}; }
 };
 
-export function initLiveUpdates(state: { listUrl: string }): void {
+/** Server events → debounced `list-stale` (main re-fetches the list and keeps its state). */
+export function initLiveUpdates(): void {
   const es = new EventSource('/events');
   const updated = new Set<string>();
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -16,25 +17,7 @@ export function initLiveUpdates(state: { listUrl: string }): void {
     const ids = new Set(updated);
     updated.clear();
     htmx.trigger(document.body, 'mail-changed');
-    const list = document.getElementById('list');
-    const sel = document.querySelector<HTMLElement>('#list .thread-row.selected')?.dataset.thrid;
-    const top = list?.scrollTop ?? 0;
-    const picked = new Set(
-      [...document.querySelectorAll<HTMLInputElement>('#list input.pick:checked')].map((i) => i.value),
-    );
-    void htmx.ajax('get', state.listUrl, '#list').then(() => {
-      const l = document.getElementById('list');
-      if (!l) return;
-      if (sel) {
-        for (const r of l.querySelectorAll<HTMLElement>('.thread-row')) {
-          if (r.dataset.thrid === sel) r.classList.add('selected');
-        }
-      }
-      for (const i of l.querySelectorAll<HTMLInputElement>('input.pick')) {
-        if (picked.has(i.value)) i.checked = true;
-      }
-      l.scrollTop = top;
-    });
+    htmx.trigger(document.body, 'list-stale');
     const open = document.querySelector<HTMLElement>('#pane article[data-thrid]')?.dataset.thrid;
     if (open && ids.has(open) && !document.querySelector('#pane #compose')) {
       void htmx.ajax('get', `/threads/${encodeURIComponent(open)}`, '#pane');

@@ -1,11 +1,15 @@
 //! Axum router, shared `AppState`, embedded static assets.
 
+pub mod ai_routes;
+pub mod ai_templates;
 pub mod auth;
 pub mod compose;
 pub mod error;
 pub mod routes;
 pub mod sse;
 pub mod templates;
+pub mod workflow_routes;
+pub mod workflow_templates;
 
 use std::sync::Arc;
 
@@ -47,6 +51,8 @@ pub fn router(state: AppState) -> Router {
         .route("/threads/{id}", get(routes::thread))
         .route("/threads/{id}/container", post(routes::move_thread))
         .route("/threads/{id}/kaihuman", post(routes::promote))
+        .route("/view/needs-action", get(routes::needs_action_view))
+        .route("/view/label", get(routes::label_view))
         .route("/search", get(routes::search))
         .route("/screener/decide", post(routes::screener_decide))
         .route("/rules", get(routes::rules_view))
@@ -55,6 +61,8 @@ pub fn router(state: AppState) -> Router {
         .route("/send", post(compose::send))
         .route("/outbox/{id}", delete(compose::cancel))
         .route("/events", get(routes::events))
+        .merge(workflow_routes::router())
+        .merge(ai_routes::routes())
         .fallback(routes::static_asset)
         .layer(middleware::from_fn_with_state(
             state.clone(),

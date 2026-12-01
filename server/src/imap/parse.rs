@@ -42,6 +42,8 @@ pub struct ParsedMessage {
     pub attachments: Vec<AttachmentMeta>,
     /// First `text/calendar` part (Phase 3 calendar handling).
     pub ics: Option<String>,
+    /// Top-level headers for grouping / rules (see `workflow::collect_headers`).
+    pub headers: crate::workflow::Headers,
 }
 
 /// Parse raw message bytes. `None` if unparseable.
@@ -70,7 +72,13 @@ pub fn parse(raw: &[u8]) -> Option<ParsedMessage> {
     let attachments: Vec<AttachmentMeta> = msg.attachments().map(attachment_meta).collect();
     let ics_part = msg.parts.iter().find(|p| is_ics(p));
     let html = msg.body_html(0);
+    let raw_msg = msg.raw_message();
+    let headers = crate::workflow::collect_headers(msg.headers().iter().filter_map(|h| {
+        let bytes = raw_msg.get(h.offset_start as usize..h.offset_end as usize)?;
+        Some((h.name.as_str(), std::str::from_utf8(bytes).ok()?))
+    }));
     Some(ParsedMessage {
+        headers,
         message_id: msg
             .message_id()
             .map(|m| format!("<{m}>"))
@@ -281,6 +289,22 @@ mod tests {
         assert!(p.list_unsubscribe);
         assert_eq!(p.date, Some(1_751_364_000));
         assert!(!p.has_attachments && !p.has_ics);
+        assert_eq!(p.headers.get("subject").map(String::as_str), Some("Hi"));
+        assert_eq!(
+            p.headers.get("list-unsubscribe").map(String::as_str),
+            Some("<mailto:u@x.com>")
+        );
+    }
+
+    #[test]
+    fn keeps_github_headers() {
+        let raw = b"From: GitHub <notifications@github.com>\r\nTo: me@y.com\r\nSubject: [o/r] PR (#1)\r\n\
+List-ID: o/r <r.o.github.com>\r\nX-GitHub-Reason: review_requested\r\n\
+Received: from x\r\n by y\r\n\r\nbody\r\n";
+        let p = parse(raw).unwrap();
+        assert_eq!(p.headers["list-id"], "o/r <r.o.github.com>");
+        assert_eq!(p.headers["x-github-reason"], "review_requested");
+        assert!(!p.headers.contains_key("received"));
     }
 
     const MULTIPART: &[u8] = b"From: Bob <bob@corp.com>\r\n\

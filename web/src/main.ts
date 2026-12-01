@@ -11,6 +11,9 @@ import { initImages } from './images';
 import { initTheme } from './theme';
 import { localizeTimes } from './time';
 import { sizeFrames } from './images';
+import { archive, closeReader, markStackRead, openThread, waiting } from './islands/actions';
+import { clearPicks, isHead, restore, setCursor, stackOf, toggleStack, togglePick } from './list';
+import { initView } from './view';
 
 (window as unknown as { htmx: typeof htmx }).htmx = htmx;
 installCascivoHtmx();
@@ -21,12 +24,15 @@ document.body.addEventListener('htmx:responseError', (e) => {
 });
 
 const initialList = document.getElementById('list')?.getAttribute('hx-get') ?? '/containers/needs-answer';
-// Last list URL (with query) so live events can re-fetch it; last container for leaving search.
-export const state = { listUrl: initialList, containerUrl: initialList };
+// Last list URL (with query) so stale lists can be re-fetched; last container for leaving search.
+const state = { listUrl: initialList, containerUrl: initialList };
 
 const app = document.getElementById('app');
+const list = document.getElementById('list');
 const q = document.getElementById('q') as HTMLInputElement | null;
 const backToContainer = () => void htmx.ajax('get', state.containerUrl, '#list');
+let fresh = true; // next list swap shows another view (not a refresh of the same one)
+let top = 0;
 
 document.body.addEventListener('htmx:beforeRequest', (e) => {
   const d = (e as CustomEvent).detail as {
@@ -41,10 +47,15 @@ document.body.addEventListener('htmx:beforeRequest', (e) => {
     return;
   }
   if (d.target?.id === 'list' && d.pathInfo) {
-    state.listUrl = d.pathInfo.finalRequestPath ?? d.pathInfo.requestPath;
-    if (state.listUrl.startsWith('/containers/')) state.containerUrl = state.listUrl;
+    const url = d.pathInfo.finalRequestPath ?? d.pathInfo.requestPath;
+    if (url !== state.listUrl) fresh = true;
+    state.listUrl = url;
+    if (!url.startsWith('/search')) state.containerUrl = url;
   }
 });
+
+// Moves, live events: re-fetch the current list; cursor, picks and open stacks are restored.
+document.body.addEventListener('list-stale', () => void htmx.ajax('get', state.listUrl, '#list'));
 
 q?.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && q.value) {
@@ -53,53 +64,97 @@ q?.addEventListener('keydown', (e) => {
   }
 });
 
-// cascivo's htmx glue moves focus into swapped content when nothing had focus. For the
-// sidebar and list that steals j/k into a control, so give focus back to the page there.
+// cascivo's htmx glue moves focus into swapped content when nothing had focus. That steals the
+// single-key shortcuts into a control, so give focus back to the page.
 let focusWasIdle = false;
-document.addEventListener('htmx:beforeSwap', () => {
+document.addEventListener('htmx:beforeSwap', (e) => {
   focusWasIdle = !document.activeElement || document.activeElement === document.body;
+  if (((e as CustomEvent).detail?.target as Element | undefined)?.id === 'list') top = list?.scrollTop ?? 0;
 });
 document.addEventListener('htmx:afterSettle', (e) => {
   const t = (e as CustomEvent).detail?.target as Element | undefined;
   const a = document.activeElement as HTMLElement | null;
-  if (focusWasIdle && t && (t.id === 'list' || t.id === 'sidebar') && a && t.contains(a)) a.blur();
+  if (focusWasIdle && t && /^(list|sidebar|preview|toast-root)$/.test(t.id) && a && t.contains(a)) a.blur();
+  if (focusWasIdle && t?.id === 'pane' && a && t.contains(a) && t.querySelector('article[data-thrid]')) a.blur();
 });
 
 document.body.addEventListener('htmx:afterSwap', (e) => {
   const target = (e as CustomEvent).detail?.target as Element | undefined;
-  // Mark active container.
-  const m = state.listUrl.match(/^\/containers\/([\w-]+)/);
-  document.querySelectorAll('.container-link').forEach((a) => {
-    const on = !!m && (a as HTMLElement).dataset.container === m[1];
-    if (on) a.setAttribute('aria-current', 'true');
+  // Mark the sidebar link of the current list (container, view, label or spam).
+  document.querySelectorAll<HTMLElement>('#sidebar [hx-target="#list"]').forEach((a) => {
+    if (a.getAttribute('hx-get') === state.listUrl) a.setAttribute('aria-current', 'true');
     else a.removeAttribute('aria-current');
   });
-  // Narrow screens show either the list or the pane.
-  if (target?.id === 'pane') app?.classList.add('has-pane');
+  if (target?.id === 'list') {
+    restore(fresh);
+    if (!fresh && list) list.scrollTop = top;
+    fresh = false;
+  }
+  // A thread, compose or rules page opens in place, over the list.
+  if (target?.id === 'pane') {
+    app?.classList.add('has-pane');
+    list?.setAttribute('inert', '');
+    target.scrollTop = 0;
+  }
   localizeTimes(target ?? document);
   sizeFrames(target ?? document);
 });
 
+const palette = (mode?: string) => window.dispatchEvent(new CustomEvent('open-palette', { detail: { mode } }));
+
 document.addEventListener('click', (e) => {
   const el = e.target as Element;
+  const act = el.closest<HTMLElement>('[data-act]');
   const row = el.closest<HTMLElement>('#list .thread-row');
-  if (row) {
+  if (act) {
     e.preventDefault();
-    document.querySelectorAll('#list .thread-row.selected').forEach((r) => r.classList.remove('selected'));
-    row.classList.add('selected');
-    row.classList.remove('unread');
-    row.querySelector('.dot')?.remove();
+    if (row) setCursor(row, false);
+    switch (act.dataset.act) {
+      case 'toggle': toggleStack(stackOf(row)); break;
+      case 'done': archive(row); break;
+      case 'waiting': waiting(row); break;
+      case 'move': palette('move'); break;
+      case 'label': palette('label'); break;
+      case 'read': markStackRead(row); break;
+      case 'clear': clearPicks(); break;
+    }
+    return;
   }
-  if (el.closest('[data-back]')) app?.classList.remove('has-pane');
-  if (el.closest('[data-palette]')) window.dispatchEvent(new CustomEvent('open-palette'));
-  if (el.closest('a.container-link')) app?.classList.remove('has-pane');
-  if (el.closest('a.container-link, a.rules-link')) e.preventDefault();
+  if (row) {
+    // Ctrl/Cmd-click on the subject keeps the browser's "open in new tab".
+    if ((e.metaKey || e.ctrlKey) && el.closest('a.line')) return;
+    e.preventDefault();
+    const screener = !!row.closest('.screener');
+    if (!screener && (e.shiftKey || el.closest('.lead'))) {
+      setCursor(row, false);
+      togglePick(row, e.shiftKey);
+    } else {
+      setCursor(row, false);
+      if (isHead(row)) toggleStack(stackOf(row));
+      else if (row.dataset.thrid) {
+        row.classList.remove('unread');
+        openThread(row.dataset.thrid);
+      }
+    }
+    return;
+  }
+  if (el.closest('[data-back]')) closeReader();
+  if (el.closest('[data-palette]')) palette();
+  const nav = el.closest<HTMLElement>('#sidebar a[hx-get]');
+  if (nav) {
+    e.preventDefault();
+    nav.blur();
+    if (nav.getAttribute('hx-target') === '#list') closeReader();
+  }
 });
 
 initTheme();
-initLiveUpdates(state);
+initView();
+initLiveUpdates();
 initImages();
 mountIslands();
 localizeTimes(document);
 sizeFrames(document);
 addEventListener('resize', () => sizeFrames(document));
+// Relative times ("10min ago") age while the page stays open.
+setInterval(() => localizeTimes(document), 60_000);

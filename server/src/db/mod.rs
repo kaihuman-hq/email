@@ -6,7 +6,9 @@
 
 pub mod outbox;
 pub mod rules;
+pub mod smart_rules;
 pub mod threads;
+pub mod workflow;
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -20,6 +22,8 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (1, include_str!("../../migrations/001_init.sql")),
     (2, include_str!("../../migrations/002_suggest_feed.sql")),
     (3, include_str!("../../migrations/003_pending_repairs.sql")),
+    (4, include_str!("../../migrations/004_workflow.sql")),
+    (5, include_str!("../../migrations/005_ai_calendar.sql")),
 ];
 
 #[derive(Debug, thiserror::Error)]

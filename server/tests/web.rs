@@ -248,13 +248,13 @@ async fn move_and_screener_decide() {
     assert_eq!(st, StatusCode::OK);
     assert_eq!(h["hx-trigger"], "mail-changed");
     match c.imap_rx.try_recv().unwrap() {
-        ImapCommand::SetContainer {
+        ImapCommand::SetLabels {
             gm_thrid,
             uids,
             add,
             remove,
         } => {
-            assert_eq!((gm_thrid, uids), (100, vec![7]));
+            assert_eq!((gm_thrid, uids), (Some(100), vec![7]));
             assert_eq!(add, vec!["c/waiting"]);
             for l in ["c/screener", "c/needs-answer", "c/feed", "c/paper-trail"] {
                 assert!(remove.contains(&l.to_string()), "{remove:?}");
@@ -272,7 +272,7 @@ async fn move_and_screener_decide() {
     )
     .await;
     match c.imap_rx.try_recv().unwrap() {
-        ImapCommand::SetContainer { add, remove, .. } => {
+        ImapCommand::SetLabels { add, remove, .. } => {
             assert!(add.is_empty(), "{add:?}");
             assert!(remove.contains(&"\\Inbox".to_string()) && remove.len() == 6);
         }
@@ -286,7 +286,7 @@ async fn move_and_screener_decide() {
     )
     .await;
     match c.imap_rx.try_recv().unwrap() {
-        ImapCommand::SetContainer { add, remove, .. } => {
+        ImapCommand::SetLabels { add, remove, .. } => {
             assert_eq!(add, vec!["c/waiting", "\\Inbox"]);
             assert_eq!(remove.len(), 4);
         }
@@ -681,7 +681,7 @@ async fn rules_view_lists_and_deletes() {
     .await;
     assert_eq!(st, StatusCode::NOT_FOUND);
     let (_, body, _) = call(&c.app, hx(get("/sidebar")), true).await;
-    assert!(body.contains("hx-get=\"/rules\""), "{body}");
+    assert!(body.contains("hx-get=\"/smart-rules\""), "{body}");
 }
 
 #[tokio::test]
@@ -735,4 +735,153 @@ async fn default_view_counts_and_row_meta() {
         .unwrap();
     let (_, body, _) = call(&c.app, get("/"), true).await;
     assert!(!body.contains("/containers/screener\""), "{body}");
+}
+
+#[tokio::test]
+async fn preview_does_not_mark_read_or_sync() {
+    let mut c = ctx("");
+    let unread = |c: &Ctx| {
+        c.state
+            .db
+            .with_conn(|conn| email_server::db::threads::get_thread(conn, 100))
+            .unwrap()
+            .unwrap()
+            .unread_count
+    };
+    assert!(unread(&c) > 0);
+    let (st, body, _) = call(&c.app, hx(get("/threads/100?preview=1")), true).await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(
+        body.contains("class=\"preview\"")
+            && body.contains("preview-body")
+            && !body.contains("<iframe"),
+        "{body}"
+    );
+    assert!(unread(&c) > 0, "preview must not mark read");
+    assert!(c.imap_rx.try_recv().is_err(), "preview must not queue IMAP");
+    // A normal open still marks it read.
+    call(&c.app, hx(get("/threads/100")), true).await;
+    assert_eq!(unread(&c), 0);
+    // Unknown thread.
+    assert_eq!(
+        call(&c.app, hx(get("/threads/999?preview=1")), true)
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
+async fn workflow_lists_sidebar_and_thread_hooks() {
+    use email_server::db::workflow as wf;
+    use email_server::workflow::Group;
+    let c = ctx("");
+    for (msgid, thrid) in [(30, 300), (31, 301)] {
+        c.state
+            .db
+            .with_conn(|conn| {
+                let m = NewMessage {
+                    gm_msgid: msgid,
+                    gm_thrid: thrid,
+                    imap_uid: msgid as u32,
+                    message_id_header: format!("<m{msgid}@x.com>"),
+                    from_addr: "notifications@github.com".into(),
+                    subject: format!("[o/r] Thing (PR #{thrid})"),
+                    body_text: "hello".into(),
+                    labels: vec!["Work".into()],
+                    received_at: 1_700_000_000 + msgid,
+                    ..Default::default()
+                };
+                upsert_message(conn, &m, Container::NeedsAnswer)?;
+                let g = Group {
+                    kind: "github".into(),
+                    key: "github:o/r".into(),
+                    title: "o/r".into(),
+                };
+                wf::set_group(conn, thrid, Some(&g))?;
+                Ok(())
+            })
+            .unwrap();
+    }
+    c.state
+        .db
+        .with_conn(|conn| wf::set_needs_action(conn, 300, true))
+        .unwrap();
+
+    let (_, body, _) = call(&c.app, hx(get("/containers/needs-answer")), true).await;
+    assert!(
+        body.contains(r#"<li class="stack" data-stack="github:o/r" data-source="github" data-container="needs-answer">"#),
+        "{body}"
+    );
+    assert!(
+        body.contains(r#"data-needs="1""#) && body.contains("1 need you"),
+        "{body}"
+    );
+    assert!(
+        body.contains("chip chip-label") && body.contains(r#"data-act="label""#),
+        "{body}"
+    );
+
+    let (_, body, _) = call(&c.app, hx(get("/view/needs-action")), true).await;
+    assert!(
+        body.contains("Needs you") && body.contains(r#"data-container="""#),
+        "{body}"
+    );
+    assert!(
+        body.contains(r#"data-thrid="300""#) && !body.contains(r#"data-thrid="301""#),
+        "{body}"
+    );
+    assert!(!body.contains(r#"class="stack""#), "{body}");
+
+    let (_, body, _) = call(&c.app, hx(get("/view/label?label=Work")), true).await;
+    assert!(body.contains("Conversations labeled Work."), "{body}");
+    assert!(
+        body.contains(r#"data-thrid="300""#) && body.contains(r#"data-thrid="301""#),
+        "{body}"
+    );
+    let (st, body, _) = call(&c.app, hx(get("/view/label?label=Nope")), true).await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(body.contains("class=\"empty\""), "{body}");
+
+    let (_, body, _) = call(&c.app, hx(get("/sidebar")), true).await;
+    for want in [
+        "label-link",
+        r#"hx-get="/view/needs-action""#,
+        "count-needs",
+        r#"hx-get="/view/label?label=Work""#,
+        r#"hx-get="/spam""#,
+        r#"hx-get="/smart-rules""#,
+        r#"id="agenda""#,
+        "label-dot",
+    ] {
+        assert!(body.contains(want), "missing {want}: {body}");
+    }
+
+    let (_, body, _) = call(&c.app, hx(get("/threads/300")), true).await;
+    for want in [
+        "data-needs=\"1\"",
+        "data-labels=\"[&quot;Work&quot;]\"",
+        "chip chip-label",
+        r#"data-act="label""#,
+        r#"hx-get="/threads/300/invites""#,
+        r#"hx-get="/threads/300/ai""#,
+    ] {
+        assert!(body.contains(want), "missing {want}: {body}");
+    }
+    // Both slots answer with an empty body when their feature is off.
+    for u in ["/threads/300/ai", "/threads/300/invites"] {
+        let (st, body, _) = call(&c.app, hx(get(u)), true).await;
+        assert!(st == StatusCode::OK && body.is_empty(), "{u}: {st} {body}");
+    }
+
+    let (_, body, _) = call(&c.app, hx(get("/smart-rules")), true).await;
+    assert!(
+        body.contains("rule-editor") && body.contains("No smart rules yet"),
+        "{body}"
+    );
+    let (_, body, _) = call(&c.app, hx(get("/rules")), true).await;
+    assert!(
+        body.contains("nav class=\"tabs\"") && body.contains("hx-get=\"/smart-rules\""),
+        "{body}"
+    );
 }
