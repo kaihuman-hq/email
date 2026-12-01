@@ -214,7 +214,7 @@ fn display_time(p: &Prop<'_>) -> String {
         return v.to_string();
     }
     let date = format!("{}-{}-{}", &v[..4], &v[4..6], &v[6..8]);
-    if v.len() < 13 || b[8] != b'T' {
+    if v.len() < 13 || b[8] != b'T' || !b[9..13].iter().all(u8::is_ascii_digit) {
         return date;
     }
     let time = format!("{}:{}", &v[9..11], &v[11..13]);
@@ -235,6 +235,8 @@ pub fn parse(text: &str) -> Option<Invite> {
     };
     let mut depth_event = false;
     let mut seen_event = false;
+    // Nesting inside the VEVENT (VALARM, …): their properties are not the event's.
+    let mut sub = 0usize;
     let mut tz: Option<Vec<String>> = None;
     for line in unfold(text) {
         let Some(p) = parse_line(&line) else { continue };
@@ -246,6 +248,20 @@ pub fn parse(text: &str) -> Option<Invite> {
                 tz = None;
             }
             continue;
+        }
+        if depth_event {
+            match p.name.as_str() {
+                "BEGIN" => {
+                    sub += 1;
+                    continue;
+                }
+                "END" if sub > 0 => {
+                    sub -= 1;
+                    continue;
+                }
+                _ if sub > 0 => continue,
+                _ => {}
+            }
         }
         match (p.name.as_str(), depth_event) {
             ("BEGIN", false) if value_up == "VTIMEZONE" => tz = Some(vec![line.clone()]),
@@ -458,8 +474,10 @@ pub fn store(conn: &Connection, gm_msgid: i64, ics: &str) -> DbResult<()> {
 pub fn get(conn: &Connection, gm_msgid: i64) -> DbResult<Option<(i64, String, Option<String>)>> {
     Ok(conn
         .query_row(
-            "SELECT m.gm_thrid, i.ics, i.rsvp FROM message_ics i
-             JOIN messages m ON m.gm_msgid = i.gm_msgid WHERE i.gm_msgid = ?1",
+            &format!(
+                "SELECT m.gm_thrid, i.ics, {RSVP_COL} FROM message_ics i
+                 JOIN messages m ON m.gm_msgid = i.gm_msgid WHERE i.gm_msgid = ?1"
+            ),
             [gm_msgid],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
@@ -471,23 +489,33 @@ pub fn for_thread(
     conn: &Connection,
     gm_thrid: i64,
 ) -> DbResult<Vec<(i64, String, Option<String>)>> {
-    let mut st = conn.prepare(
-        "SELECT i.gm_msgid, i.ics, i.rsvp FROM message_ics i
+    let mut st = conn.prepare(&format!(
+        "SELECT i.gm_msgid, i.ics, {RSVP_COL} FROM message_ics i
          JOIN messages m ON m.gm_msgid = i.gm_msgid
-         WHERE m.gm_thrid = ?1 ORDER BY m.received_at ASC",
-    )?;
+         WHERE m.gm_thrid = ?1 ORDER BY m.received_at ASC"
+    ))?;
     let rows = st
         .query_map([gm_thrid], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
         .collect::<Result<Vec<_>, _>>()?;
     Ok(rows)
 }
 
-pub fn set_rsvp(conn: &Connection, gm_msgid: i64, answer: PartStat) -> DbResult<bool> {
+/// Record an answer queued as outbox row `outbox_id` (undoing the send voids it).
+pub fn set_rsvp(
+    conn: &Connection,
+    gm_msgid: i64,
+    answer: PartStat,
+    outbox_id: &str,
+) -> DbResult<bool> {
     Ok(conn.execute(
-        "UPDATE message_ics SET rsvp = ?2, rsvp_at = ?3 WHERE gm_msgid = ?1",
-        params![gm_msgid, answer.as_str(), now_unix()],
+        "UPDATE message_ics SET rsvp = ?2, rsvp_at = ?3, rsvp_outbox_id = ?4 WHERE gm_msgid = ?1",
+        params![gm_msgid, answer.as_str(), now_unix(), outbox_id],
     )? > 0)
 }
+
+/// `rsvp` unless its outbox row was cancelled (Undo Send deletes it).
+const RSVP_COL: &str = "CASE WHEN i.rsvp_outbox_id IS NULL
+    OR EXISTS (SELECT 1 FROM outbox o WHERE o.id = i.rsvp_outbox_id) THEN i.rsvp END";
 
 #[cfg(test)]
 mod tests {
@@ -500,7 +528,8 @@ BEGIN:VEVENT\r\nDTSTART;TZID=Europe/Prague:20261215T100000\r\nDTEND;TZID=Europe/
 DTSTAMP:20261201T090000Z\r\nORGANIZER;CN=Boss Person:mailto:boss@co.com\r\nUID:abc123@google.com\r\n\
 ATTENDEE;CUTYPE=INDIVIDUAL;ROLE=REQ-PARTICIPANT;PARTSTAT=NEEDS-ACTION;RSVP=TRUE;CN=\"Me: Myself\";X-NUM-GUESTS=0:mailto:You@Domain-A.com\r\n\
 ATTENDEE;PARTSTAT=ACCEPTED;CN=Boss Person:mailto:boss@co.com\r\nSEQUENCE:2\r\n\
-SUMMARY:Quarterly review\\, Q4\r\nLOCATION:Room 1\r\nDESCRIPTION:Line one\\nline two that is long enough to be\r\n  folded by the sender\r\n\
+SUMMARY:Quarterly review\\, Q4\r\nBEGIN:VALARM\r\nACTION:EMAIL\r\n\
+DESCRIPTION:This is an event reminder\r\nATTENDEE:mailto:alarm@x.com\r\nEND:VALARM\r\nLOCATION:Room 1\r\nDESCRIPTION:Line one\\nline two that is long enough to be\r\n  folded by the sender\r\n\
 END:VEVENT\r\nEND:VCALENDAR\r\n";
 
     #[test]
@@ -525,6 +554,13 @@ END:VEVENT\r\nEND:VCALENDAR\r\n";
         assert_eq!(inv.attendees[0].name, "Me: Myself");
         assert_eq!(inv.attendees[0].partstat, "NEEDS-ACTION");
         assert_eq!(inv.raw_timezones.len(), 1);
+    }
+
+    #[test]
+    fn non_ascii_time_does_not_panic() {
+        let inv =
+            parse("BEGIN:VEVENT\nUID:x\nDTSTART:20261215T\u{e9}\u{e9}\nEND:VEVENT\n").unwrap();
+        assert_eq!(inv.start, "2026-12-15");
     }
 
     #[test]
@@ -635,9 +671,14 @@ END:VEVENT\r\nEND:VCALENDAR\r\n";
             store(c, 7, REQ)?;
             store(c, 7, REQ)?;
             assert_eq!(for_thread(c, 70)?.len(), 1);
-            assert!(set_rsvp(c, 7, PartStat::Declined)?);
+            let ob = crate::db::outbox::enqueue(c, "me@a.com", "{}", i64::MAX)?;
+            assert!(set_rsvp(c, 7, PartStat::Declined, &ob)?);
             let (thr, ics, rsvp) = get(c, 7)?.unwrap();
             assert_eq!((thr, rsvp.as_deref()), (70, Some("declined")));
+            // Undo Send voids the answer.
+            assert!(crate::db::outbox::cancel(c, &ob, 0)?);
+            assert_eq!(get(c, 7)?.unwrap().2, None);
+            assert_eq!(for_thread(c, 70)?[0].2, None);
             assert!(ics.contains("VEVENT"));
             assert!(get(c, 8)?.is_none());
             Ok(())

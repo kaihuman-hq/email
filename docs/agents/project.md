@@ -7,6 +7,7 @@ freely, template updates never touch it.
 - Commands beyond the CI steps in `AGENTS.md`: `pnpm install && pnpm build` in `web/` (embedded via rust-embed); `cascivo-web build landing --out landing/dist`; run server with `EMAIL_CONFIG=config.toml cargo run -p email-server`.
 - Conventions and decisions: crate `server/` (binary `email`); backend on Fly.io (`deploy/`), `web/` + `landing/` on Cloudflare Pages; outbox never re-sends after provider success (`sent_unarchived` = APPEND pending).
 - Phase 3: AI (`triage/ai.rs`) is optional and never on the sync path (worker `run_worker` + on-demand routes, cache `ai_cache` keyed by latest gm_msgid); `.ics` text stored in `message_ics` at ingest (`ics.rs`), RSVP goes through the outbox; agenda in `calendar/`. Phase 3 routes/markup live in `web/ai_routes.rs` + `web/ai_templates.rs` (fragments render empty when the feature is off).
+  Known gaps: RSVP `.ics` goes out as an attachment (Gmail applies it; Outlook wants an inline `text/calendar` alternative part, needs a `build_mime`/provider change); agenda "Today" uses the UTC date and events keep their own offsets.
 
 ## Blocked
 

@@ -36,7 +36,7 @@ fn ai_err(e: AiError) -> AppError {
             StatusCode::UNPROCESSABLE_ENTITY,
             "The model declined this thread".into(),
         ),
-        e @ (AiError::Http(_) | AiError::BadOutput(_)) => {
+        e @ (AiError::Http(_) | AiError::Rejected(_) | AiError::BadOutput(_)) => {
             tracing::warn!(error = %e, "AI request failed");
             AppError(StatusCode::BAD_GATEWAY, "AI request failed".into())
         }
@@ -178,7 +178,7 @@ async fn rsvp(
     let id =
         s.db.call(move |c| {
             let id = outbox::enqueue(c, &from, &payload, send_at)?;
-            ics::set_rsvp(c, msgid, answer)?;
+            ics::set_rsvp(c, msgid, answer, &id)?;
             Ok(id)
         })
         .await?;

@@ -16,5 +16,6 @@ CREATE TABLE message_ics (
     gm_msgid INTEGER PRIMARY KEY REFERENCES messages(gm_msgid) ON DELETE CASCADE,
     ics TEXT NOT NULL,
     rsvp TEXT,                   -- 'accepted' | 'tentative' | 'declined'
-    rsvp_at INTEGER
+    rsvp_at INTEGER,
+    rsvp_outbox_id TEXT          -- outbox row; an undone (deleted) row voids `rsvp`
 );
