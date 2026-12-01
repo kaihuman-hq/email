@@ -63,14 +63,14 @@ pub fn router() -> Router<AppState> {
 
 // ---- response helpers ------------------------------------------------------------
 
-pub(super) fn wants_json(h: &HeaderMap) -> bool {
+pub(crate) fn wants_json(h: &HeaderMap) -> bool {
     h.get(header::ACCEPT)
         .and_then(|v| v.to_str().ok())
         .is_some_and(|v| v.contains("application/json"))
 }
 
 /// JSON (on `Accept: application/json`) or the HTML fragment.
-pub(super) fn reply<T: Serialize>(
+pub(crate) fn reply<T: Serialize>(
     h: &HeaderMap,
     data: &T,
     html: impl FnOnce(&T) -> Markup,
@@ -83,7 +83,7 @@ pub(super) fn reply<T: Serialize>(
 }
 
 /// [`reply`] plus `HX-Trigger: mail-changed` (lists refresh after a mutation).
-pub(super) fn changed<T: Serialize>(
+pub(crate) fn changed<T: Serialize>(
     h: &HeaderMap,
     data: &T,
     html: impl FnOnce(&T) -> Markup,
@@ -101,7 +101,7 @@ fn parse_container_opt(s: &Option<String>) -> AppResult<Option<Container>> {
     }
 }
 
-fn bool_field(v: &str) -> AppResult<bool> {
+pub(crate) fn bool_field(v: &str) -> AppResult<bool> {
     match v.trim() {
         "1" | "true" | "on" | "yes" => Ok(true),
         "0" | "false" | "off" | "no" | "" => Ok(false),
@@ -119,7 +119,7 @@ fn check_label(label: &str) -> AppResult<String> {
 
 /// Queue Gmail ops, waiting for channel capacity (the IMAP worker drains it
 /// between fetch chunks), so no change is dropped while it is busy.
-async fn queue_ops(s: &AppState, ops: Vec<GmailOp>) {
+pub(crate) async fn queue_ops(s: &AppState, ops: Vec<GmailOp>) {
     for op in ops {
         if s.imap_tx.send(op.into()).await.is_err() {
             tracing::warn!("imap worker gone; change not synced to Gmail");
@@ -128,7 +128,7 @@ async fn queue_ops(s: &AppState, ops: Vec<GmailOp>) {
     }
 }
 
-fn notify(s: &AppState, ids: &[i64]) {
+pub(crate) fn notify(s: &AppState, ids: &[i64]) {
     for &gm_thrid in ids {
         let _ = s.ui_tx.send(UiEvent::ThreadUpdated { gm_thrid });
     }

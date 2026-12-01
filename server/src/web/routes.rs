@@ -130,7 +130,7 @@ pub async fn sidebar(State(s): State<AppState>) -> AppResult<Markup> {
 
 /// List-row extras: stack, flag and labels from the workflow tables; the latest sender who is not one of my identities (else
 /// the latest sender), message count and whether any message has attachments.
-pub(super) fn row_meta(
+pub(crate) fn row_meta(
     c: &rusqlite::Connection,
     me: &[String],
     gm_thrid: i64,
@@ -182,7 +182,7 @@ pub(super) fn row_meta(
     })
 }
 
-pub(super) fn my_addrs(s: &AppState) -> Vec<String> {
+pub(crate) fn my_addrs(s: &AppState) -> Vec<String> {
     s.cfg.identities.iter().map(|i| i.email.clone()).collect()
 }
 

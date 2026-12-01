@@ -1,5 +1,7 @@
 import { archive, closeReader, compose, goDev, kaihuman, markStackRead, openCursor, reply, toggleNeeds, undo, waiting } from './actions';
 import { clearPicks, cursor, isHead, move, pickAll, rows, setCursor, stackOf, toggleStack, togglePick } from '../list';
+import { remindPicker, snoozePicker, toggleMute, togglePin } from './state';
+import { unsubscribe } from './compose-extra';
 import { loadVisibleImages } from '../images';
 import { toggleHelp, togglePreview } from '../view';
 
@@ -92,6 +94,10 @@ export function keys(): void {
       case 'm': e.preventDefault(); palette('move'); break;
       case 'l': e.preventDefault(); palette('label'); break;
       case 'n': toggleNeeds(); break;
+      case 'h': e.preventDefault(); snoozePicker(); break;
+      case 'H': if (!e.shiftKey) return; e.preventDefault(); remindPicker(); break;
+      case 'M': if (!e.shiftKey) return; void toggleMute(); break;
+      case 's': void togglePin(); break;
       case 'I': markStackRead(); break;
       case 'z': undo(); break;
       case 'r': reply(); break;
@@ -100,6 +106,7 @@ export function keys(): void {
       case 'i': loadVisibleImages(); break;
       case 'v': togglePreview(); break;
       case 'c': compose(); break;
+      case 'U': if (!e.shiftKey) return; void unsubscribe(); break;
       case '?': toggleHelp(); break;
       case '/': e.preventDefault(); (document.getElementById('rules-q') ?? document.getElementById('q'))?.focus(); break;
       case '1': case '2': case '3': case '4': case '5': case '6':

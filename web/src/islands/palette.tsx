@@ -3,10 +3,12 @@ import { defineIsland } from '@cascivo/solid';
 import htmx from 'htmx.org';
 import { applyLabel, archive, closeReader, compose, currentThread, devEnabled, fetchLabels, goDev, hasLabel, kaihuman, moveTo, moveToDev, reply, sendersRules, subjectCount, toggleNeeds, undo } from './actions';
 import { targets } from '../list';
+import { stateCount, stateThreadCommands, stateViews, whenHint, whenItems } from './state';
 import { loadVisibleImages } from '../images';
 import { toggleHelp, togglePreview } from '../view';
 import { toggleTheme } from '../theme';
 import { exportContacts, exportThreads, exportView } from '../export';
+import { openScheduled, openSnippets, unsubscribe } from './compose-extra';
 
 interface Cmd { group: string; label: string; key?: string; run: () => void; dev?: boolean }
 
@@ -22,6 +24,7 @@ const commands: Cmd[] = [
   { group: 'Actions', label: 'Compose new message', key: 'c', run: compose },
   { group: 'Actions', label: 'Search mail', key: '/', run: () => document.getElementById('q')?.focus() },
   { group: 'Actions', label: 'Rules', run: sendersRules },
+  { group: 'Actions', label: 'Snippets', run: openSnippets },
   { group: 'Go to', label: 'Needs you', run: () => { closeReader(); void htmx.ajax('get', '/view/needs-action', '#list'); } },
   { group: 'Go to', label: 'Dev', key: 'g d', dev: true, run: goDev },
   { group: 'Go to', label: 'Spam', run: () => { closeReader(); void htmx.ajax('get', '/spam', '#list'); } },
@@ -31,6 +34,8 @@ const commands: Cmd[] = [
   { group: 'Export', label: 'Export senders CSV', run: () => exportContacts('senders') },
   { group: 'Export', label: 'Export recipients CSV', run: () => exportContacts('recipients') },
   { group: 'Export', label: 'Export all contacts CSV', run: () => exportContacts('all') },
+  { group: 'Go to', label: 'Scheduled', run: openScheduled },
+  ...stateViews,
   { group: 'View', label: 'Load remote images', key: 'i', run: loadVisibleImages },
   { group: 'View', label: 'Toggle preview pane', key: 'v', run: togglePreview },
   { group: 'View', label: 'Toggle light / dark theme', run: toggleTheme },
@@ -59,6 +64,8 @@ const threadCommands: Cmd[] = [
   { group: 'Conversation', label: 'Move to Dev', dev: true, run: moveToDev },
   { group: 'Conversation', label: 'Send to kaihuman', key: 'p', run: kaihuman },
   { group: 'Export', label: 'Export this conversation (Markdown)', run: () => { const t = currentThread(); if (t) exportThreads([t.id], 'combined'); } },
+  ...stateThreadCommands,
+  { group: 'Conversation', label: 'Unsubscribe', key: 'U', run: () => void unsubscribe() },
 ];
 
 function fuzzy(q: string, s: string): boolean {
@@ -84,6 +91,7 @@ function Palette() {
   const [hint, setHint] = createSignal('');
   const [mode, setMode] = createSignal('');
   const items = createMemo(() => {
+    if (mode() === 'snooze' || mode() === 'remind') return whenItems(mode(), q());
     if (mode() !== 'label') return all().filter((c) => fuzzy(q(), `${c.group} ${c.label}`));
     const name = q().trim();
     const hits = all().filter((c) => fuzzy(name, c.label));
@@ -106,6 +114,10 @@ function Palette() {
         const on = hasLabel(name);
         return { group: 'Labels', label: name, key: on ? '✓' : undefined, run: () => applyLabel(name, on ? 'remove' : 'add') };
       })));
+    } else if (m === 'snooze' || m === 'remind') {
+      if (!stateCount()) return;
+      setAll([]);
+      setHint(whenHint(m));
     } else if (m === 'move') {
       if (!n) return;
       setAll(moveCommands);

@@ -1202,6 +1202,8 @@ pub fn thread_view(
                 }
             }
             div.ai-slot hx-get={"/threads/" (t.gm_thrid) "/ai"} hx-trigger="load" {}
+            div.state-slot hx-get={"/threads/" (t.gm_thrid) "/state"} hx-trigger="load" {}
+            div.unsub-slot hx-get={"/threads/" (t.gm_thrid) "/unsubscribe"} hx-trigger="load" {}
         }
     }
 }
@@ -1295,9 +1297,11 @@ pub fn compose(identities: &[Identity], init: &ComposeInit<'_>) -> Markup {
                 label.row { span { "Cc" } input name="cc" type="text" autocomplete="off" data-recipients; }
                 label.row { span { "Bcc" } input name="bcc" type="text" autocomplete="off" data-recipients; }
                 label.row { span { "Subject" } input name="subject" type="text" value=(init.subject); }
+                @if init.thread.is_some() { (super::state_templates::remind_row()) }
                 textarea name="body" rows="14" placeholder="Write your message. Markdown works." aria-label="Message" data-island="composer" {}
                 footer.sheet-foot {
                     button.btn.btn-primary type="submit" { (icon("send")) "Send" }
+                    (super::compose_extra_templates::send_later())
                     span.muted.small { kbd { "Ctrl/⌘ ↵" } " send · " kbd { "Esc" } " discard · undo for a few seconds after sending" }
                 }
             }

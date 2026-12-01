@@ -250,3 +250,75 @@ At most 500 threads per export, else `400`; unknown ids are skipped; none found 
 CSV: own identities excluded, RFC 4180 quoting, cells starting with `= + - @` get a leading `'`.
 UI: `web/src/export.ts`, palette "Export …" entries, and a `bulk-export` CustomEvent
 (`detail: {ids, format?}`, default zip) on `window` or `document`.
+## Thread state (snooze, reminders, mute, set aside)
+
+Handlers: `server/src/web/state_routes.rs`; storage: `server/src/db/thread_state.rs` (migration
+007 adds `threads.snoozed_until`, `snooze_prev`, `remind_at`, `remind_set_at`, `muted`,
+`pinned`); timers: `server/src/workflow/timers.rs`. Same conventions as above. Every mutation
+answers with the thread's state (`ThreadState` JSON, or the chips fragment) and
+`HX-Trigger: mail-changed`. Times are absolute unix seconds (the browser turns "tomorrow 8:00"
+into one); `0` clears. Unknown thread: `404`; bad time or boolean: `400`.
+
+| Method | Path | Input | Effect |
+|---|---|---|---|
+| GET | `/threads/{id}/state` | none | `{"snoozed_until","snooze_prev","remind_at","remind_set_at","muted","pinned"}`; fragment = chips (empty when nothing is set) |
+| POST | `/threads/{id}/snooze` | `until` (future; `0` = unsnooze) | remembers the container (`needs-answer` when already `done`), moves to `done`, adds label `Snoozed` |
+| POST | `/threads/{id}/unsnooze` | none | wakes now: label removed, back to the old container (only if still in `done`), not flagged |
+| POST | `/threads/{id}/remind` | `at` (future; `0` clears) | local follow-up reminder, no Gmail change |
+| POST | `/threads/{id}/mute` | `value` = `true` \| `false` | label `Muted`; muting also moves to `done` and marks read |
+| POST | `/threads/{id}/pin` | `value` = `true` \| `false` | set aside; mirrors Gmail's star: `\Flagged` on the newest message |
+| GET | `/view/snoozed` | none | threads with a snooze, soonest wake first |
+| GET | `/view/set-aside` | none | pinned threads from every container, newest first |
+
+Reply form (`POST /send`): optional `remind_days` (1 to 365; the form offers 1, 3, 7) sets a
+reminder at now + days when `thread` is set.
+
+Rules:
+
+- Timer (every 30 s, `workflow::timers::tick`): a snooze that ended behaves like `unsnooze`
+  and also sets `needs_action` (only when the thread is still in `done` and so comes back; if
+  it was moved meanwhile only the snooze is cleared). A due reminder first wakes a snooze on the
+  thread, then moves it to `needs-answer` and flags it, unless a message from a non-own address arrived after
+  the reminder was set; the reminder is cleared either way.
+- Ingest (`thread_state::on_new_message`, live mail only): a message from someone else clears
+  the reminder, and the snooze when triage left the thread outside `done` (label `Snoozed`
+  removed); a thread that stays in `done` (blocked sender, archive rule) keeps its snooze. On a muted
+  thread it is archived again and marked read, with no needs-action. Own messages change nothing.
+- Gmail mirror: container moves and the `Snoozed` / `Muted` labels go through
+  `ImapCommand::SetLabels`, the star and `\Seen` through `SetFlags`.
+
+## Compose extras and unsubscribe
+
+Handlers: `server/src/web/compose_extra.rs` (markup in `compose_extra_templates.rs`); storage
+`db/snippets.rs` (migration 008, table `snippets`), `db/outbox.rs`; unsubscribe logic in
+`server/src/unsubscribe.rs`. Browser side: `web/src/islands/compose-extra.ts`, `web/src/when.ts`.
+
+| Method | Path | Input | Output |
+|---|---|---|---|
+| POST | `/send` | existing fields plus optional `send_at` (unix seconds) | Within the 10 s undo window or past: the usual undo toast. Later: a "Scheduled for" toast (no undo); more than 365 days ahead is `400` |
+| GET | `/outbox/scheduled` | none | Pane page; JSON `[{"id","to":[…],"subject","send_at"}]` of queued rows beyond the undo window with no failed attempt yet, soonest first |
+| POST | `/outbox/{id}/send-now` | none | Sets `send_at = now`; the refreshed list (`{"sent":true}` as JSON); `404` when not queued and in the future |
+| DELETE | `/outbox/{id}` | none | Existing cancel; works for scheduled rows until they are due |
+| GET | `/snippets` | none | Pane page, or JSON `[{"name","body"}]` sorted by name |
+| POST | `/snippets` | `name` (`[a-z0-9_-]{1,32}`, lowercased), `body` (1 byte to 8 KiB) | Upsert; refreshed list; `400` on bad input |
+| DELETE | `/snippets/{name}` | none | Refreshed list; `404` unknown |
+| GET | `/threads/{id}/unsubscribe` | none | Button fragment, empty when unavailable; JSON `{"method": "one_click" \| "mailto" \| "link" \| null}` |
+| POST | `/threads/{id}/unsubscribe` | none | Acts, then moves the thread to Done. JSON `{"method","url"?}` (`url` only for `link`). `400` no usable header, `404` unknown thread, `502` the sender's server refused or the host is not public |
+
+Notes:
+
+- Send later: `send_at` is computed in the browser (the server does not know the time zone).
+  Scheduled rows are ordinary `queued` outbox rows with a far `send_at`; the worker claims them when
+  due, and stale-`sending` recovery never touches them. Snippet and scheduled changes answer with
+  `HX-Trigger: snippets-changed` / `mail-changed`.
+- Unsubscribe reads the newest message not sent by me. Only complete `<…>` entries of
+  `List-Unsubscribe` count (stored values are cut at 512 characters). Preference: https
+  one-click (needs `List-Unsubscribe-Post: List-Unsubscribe=One-Click`, RFC 8058) > `mailto:`
+  > plain https link; `http:` is ignored.
+  - one-click: the server POSTs `List-Unsubscribe=One-Click` (form content type), https only,
+    no redirects, 10 s timeout. The host must be a public DNS name (no IP literals,
+    trailing dot, user info, port other than 443, `localhost`, `.local`, `.internal`, …) and every resolved address must be public; the
+    connection is pinned to the vetted addresses (no proxy). NAT64, 6to4, IPv4-compatible,
+    site-local, benchmarking and `192.0.0.0/24` addresses count as non-public.
+  - mailto: queued through the outbox from the identity the thread was addressed to (immediate).
+  - link: the URL is returned; the client opens it in a new tab (`noopener`).

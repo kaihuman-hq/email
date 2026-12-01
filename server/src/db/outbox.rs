@@ -115,7 +115,8 @@ pub fn enqueue(
 /// Undo Send: delete if still `queued` and not yet due. Returns `true` if cancelled.
 pub fn cancel(conn: &Connection, id: &str, now: i64) -> DbResult<bool> {
     Ok(conn.execute(
-        "DELETE FROM outbox WHERE id = ?1 AND status = 'queued' AND send_at > ?2",
+        "DELETE FROM outbox WHERE id = ?1 AND status = 'queued' AND attempts = 0
+         AND send_at > ?2",
         params![id, now],
     )? > 0)
 }
@@ -215,6 +216,24 @@ pub fn list_sent_unarchived(conn: &Connection) -> DbResult<Vec<OutboxRow>> {
     )?;
     let rows = stmt.query_map([], OutboxRow::from_row)?;
     Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// Queued rows scheduled beyond the Undo window (send later), soonest first.
+pub fn list_scheduled(conn: &Connection, now: i64) -> DbResult<Vec<OutboxRow>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT * FROM outbox WHERE status = 'queued' AND attempts = 0 AND send_at > ?1 ORDER BY send_at, id",
+    )?;
+    let rows = stmt.query_map([now + UNDO_DELAY_SECS], OutboxRow::from_row)?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// Send a scheduled row now: `send_at = now` while it is still `queued` and in the future.
+pub fn send_now(conn: &Connection, id: &str, now: i64) -> DbResult<bool> {
+    Ok(conn.execute(
+        "UPDATE outbox SET send_at = ?2 WHERE id = ?1 AND status = 'queued' AND attempts = 0
+         AND send_at > ?2",
+        params![id, now],
+    )? > 0)
 }
 
 /// Startup recovery: rows stuck in `sending` after a crash go back to `queued`.
@@ -334,6 +353,57 @@ mod tests {
             assert_eq!(backoff_secs(1), 30);
             assert_eq!(backoff_secs(3), 120);
             assert_eq!(backoff_secs(50), 3600);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn scheduled_list_and_send_now() {
+        let db = Db::open_in_memory().unwrap();
+        db.with_conn(|c| {
+            let now = 1_000;
+            let undo = enqueue(c, "me@a.com", "{}", now + UNDO_DELAY_SECS)?;
+            let later = enqueue(c, "me@a.com", "{}", now + 7_200)?;
+            let sooner = enqueue(c, "me@a.com", "{}", now + 3_600)?;
+            let ids: Vec<String> = list_scheduled(c, now)?.into_iter().map(|r| r.id).collect();
+            assert_eq!(
+                ids,
+                vec![sooner.clone(), later.clone()],
+                "undo-window rows excluded"
+            );
+
+            assert!(send_now(c, &later, now)?);
+            assert_eq!(get(c, &later)?.unwrap().send_at, now);
+            assert!(!send_now(c, &later, now)?, "no longer in the future");
+            assert!(!cancel(c, &later, now)?, "due: undo refused");
+            assert!(cancel(c, &sooner, now)?, "far-future rows cancel");
+            assert!(!send_now(c, "nope", now)?);
+            assert_eq!(
+                claim_due(c, now, 10)?.len(),
+                1,
+                "only the sent-now row is due"
+            );
+            assert!(get(c, &undo)?.is_some());
+
+            // A row that already failed an attempt (retrying) is not "scheduled".
+            let retry = enqueue(c, "me@a.com", "{}", now + 9_000)?;
+            c.execute("UPDATE outbox SET attempts = 1 WHERE id = ?1", [&retry])?;
+            assert!(list_scheduled(c, now)?.iter().all(|r| r.id != retry));
+            assert!(!send_now(c, &retry, now)?);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn far_future_row_survives_recovery() {
+        let db = Db::open_in_memory().unwrap();
+        db.with_conn(|c| {
+            let id = enqueue(c, "me@a.com", "{}", 1_000 + 86_400 * 300)?;
+            assert_eq!(recover_stale_sending(c)?, 0);
+            assert!(claim_due(c, 1_000, 10)?.is_empty());
+            assert_eq!(get(c, &id)?.unwrap().status, OutboxStatus::Queued);
             Ok(())
         })
         .unwrap();

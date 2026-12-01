@@ -8,6 +8,8 @@ pub mod contacts;
 pub mod outbox;
 pub mod rules;
 pub mod smart_rules;
+pub mod snippets;
+pub mod thread_state;
 pub mod threads;
 pub mod workflow;
 
@@ -26,6 +28,8 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (4, include_str!("../../migrations/004_workflow.sql")),
     (5, include_str!("../../migrations/005_ai_calendar.sql")),
     (6, include_str!("../../migrations/006_dev.sql")),
+    (7, include_str!("../../migrations/007_thread_state.sql")),
+    (8, include_str!("../../migrations/008_snippets.sql")),
 ];
 
 #[derive(Debug, thiserror::Error)]

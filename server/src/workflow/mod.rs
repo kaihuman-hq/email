@@ -3,6 +3,7 @@
 
 pub mod dev;
 pub mod smart;
+pub mod timers;
 
 use std::collections::BTreeMap;
 

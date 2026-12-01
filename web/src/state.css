@@ -1,0 +1,7 @@
+/* Thread state chips under an open thread (snoozed, reminder, muted, set aside). */
+.state-slot { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.state-slot:empty { display: none; }
+.chip-state { color: var(--fg); background: var(--hover); }
+.chip-state time { font-weight: 650; }
+.chip-x { all: unset; cursor: pointer; font-size: 14px; line-height: 1; padding: 0 2px; border-radius: 4px; color: var(--mut); }
+.chip-x:hover, .chip-x:focus-visible { color: var(--fg); background: var(--hover); }

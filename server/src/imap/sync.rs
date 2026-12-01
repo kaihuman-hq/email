@@ -19,7 +19,7 @@ use super::{ImapCommand, Mailboxes, SpamAction, parse};
 use crate::config::Config;
 use crate::db::threads::{self, NewMessage, SyncState};
 use crate::db::workflow::{self as wf, GmailOp};
-use crate::db::{Container, DbResult, now_unix, smart_rules};
+use crate::db::{Container, DbResult, now_unix, smart_rules, thread_state};
 use crate::triage::rules::decide;
 use crate::web::{AppState, UiEvent};
 use crate::workflow::Facts;
@@ -1079,6 +1079,14 @@ pub fn ingest(
             }
         }
     }
+    if inserted && !backfill {
+        let st = thread_state::on_new_message(conn, gm_thrid, own)?;
+        ops.extend(st.ops);
+        if let Some(c) = st.container {
+            container = c;
+        }
+        container_changed |= st.container_changed;
+    }
     Ok(Ingested {
         gm_thrid,
         inserted,
@@ -1201,6 +1209,73 @@ mod tests {
         let (add, remove) = thread_move_delta(Some(Container::Waiting), Container::Feed);
         assert_eq!(add, l(&["c/feed"]));
         assert!(!remove.contains(&"\\Inbox".to_string()) && remove.len() == 4);
+    }
+
+    #[test]
+    fn ingest_new_mail_ends_snooze() {
+        let db = Db::open_in_memory().unwrap();
+        let cfg = cfg();
+        db.with_conn(|c| {
+            ingest(
+                c,
+                &cfg,
+                &fetched(1, 11, 100, "friend@home.org", &["\\Inbox"]),
+                false,
+            )?;
+            thread_state::snooze(c, 100, 9_999_999_999)?;
+            assert!(thread_state::get(c, 100)?.unwrap().snoozed_until.is_some());
+            // Own mail (a reply sent from here) keeps the snooze.
+            ingest(c, &cfg, &fetched(2, 12, 100, "me@gmail.com", &[]), false)?;
+            assert!(thread_state::get(c, 100)?.unwrap().snoozed_until.is_some());
+            let out = ingest(
+                c,
+                &cfg,
+                &fetched(3, 13, 100, "friend@home.org", &["\\Inbox"]),
+                false,
+            )?;
+            assert_eq!(thread_state::get(c, 100)?.unwrap(), Default::default());
+            assert!(
+                out.ops
+                    .iter()
+                    .any(|o| matches!(o, GmailOp::Labels { remove, .. }
+                if remove.iter().any(|l| l == thread_state::SNOOZED_LABEL)))
+            );
+            assert!(!wf::thread_labels(c, 100)?.iter().any(|l| l == "Snoozed"));
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn ingest_mutes_new_mail() {
+        let db = Db::open_in_memory().unwrap();
+        let cfg = cfg();
+        db.with_conn(|c| {
+            ingest(
+                c,
+                &cfg,
+                &fetched(1, 11, 100, "friend@home.org", &["\\Inbox"]),
+                false,
+            )?;
+            thread_state::set_muted(c, 100, true)?;
+            let out = ingest(
+                c,
+                &cfg,
+                &fetched(2, 12, 100, "friend@home.org", &["\\Inbox"]),
+                false,
+            )?;
+            assert_eq!(out.container, Container::Done);
+            assert_eq!(threads::get_thread(c, 100)?.unwrap().container, "done");
+            assert_eq!(threads::get_thread(c, 100)?.unwrap().unread_count, 0);
+            assert!(
+                out.ops
+                    .iter()
+                    .any(|o| matches!(o, GmailOp::Flags { uids, add, .. }
+                if add.iter().any(|f| f == "\\Seen") && uids.contains(&2)))
+            );
+            Ok(())
+        })
+        .unwrap();
     }
 
     #[test]

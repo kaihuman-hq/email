@@ -1,0 +1,617 @@
+//! Thread state: snooze, follow-up reminders, mute, set aside (docs/workflow-api.md).
+//!
+//! Plain sync functions over a `&Connection`. Each mutation changes SQLite first and returns
+//! the [`GmailOp`]s that mirror it (the caller queues them), like `db::workflow`.
+
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::Serialize;
+
+use super::threads::{self, THREAD_COLS, ThreadRow};
+use super::workflow::{self as wf, GmailOp};
+use super::{Container, DbResult};
+use crate::config::Config;
+use crate::workflow::smart::Effects;
+
+/// Gmail user label carried by snoozed threads.
+pub const SNOOZED_LABEL: &str = "Snoozed";
+/// Gmail user label carried by muted threads.
+pub const MUTED_LABEL: &str = "Muted";
+
+/// Per-thread state (the columns added by migration 007).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct ThreadState {
+    pub snoozed_until: Option<i64>,
+    /// Container a snoozed thread returns to.
+    pub snooze_prev: Option<String>,
+    /// Follow-up reminder time and when it was set.
+    pub remind_at: Option<i64>,
+    pub remind_set_at: Option<i64>,
+    pub muted: bool,
+    /// Set aside (pinned).
+    pub pinned: bool,
+}
+
+pub fn get(conn: &Connection, gm_thrid: i64) -> DbResult<Option<ThreadState>> {
+    Ok(conn
+        .query_row(
+            "SELECT snoozed_until, snooze_prev, remind_at, remind_set_at, muted, pinned FROM threads
+             WHERE gm_thrid = ?1",
+            [gm_thrid],
+            |r| {
+                Ok(ThreadState {
+                    snoozed_until: r.get(0)?,
+                    snooze_prev: r.get(1)?,
+                    remind_at: r.get(2)?,
+                    remind_set_at: r.get(3)?,
+                    muted: r.get(4)?,
+                    pinned: r.get(5)?,
+                })
+            },
+        )
+        .optional()?)
+}
+
+/// Result of [`on_new_message`]: Gmail ops plus a container the caller must adopt.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NewMessageOutcome {
+    pub ops: Vec<GmailOp>,
+    pub container: Option<Container>,
+    pub container_changed: bool,
+}
+
+fn effects(conn: &Connection, gm_thrid: i64, e: &Effects) -> DbResult<wf::Applied> {
+    Ok(wf::apply_effects(conn, gm_thrid, e)?.unwrap_or_default())
+}
+
+// ---- snooze -------------------------------------------------------------------
+
+/// Snooze until `until` (unix seconds): remember the container, move to `done` and add the
+/// `Snoozed` label. `None` when the thread does not exist.
+pub fn snooze(conn: &Connection, gm_thrid: i64, until: i64) -> DbResult<Option<Vec<GmailOp>>> {
+    let Some(t) = threads::get_thread(conn, gm_thrid)? else {
+        return Ok(None);
+    };
+    let st = get(conn, gm_thrid)?.unwrap_or_default();
+    // Snoozing again keeps the original destination.
+    let prev = match (st.snoozed_until, st.snooze_prev) {
+        (Some(_), Some(p)) => p,
+        _ if t.container == Container::Done.as_str() => Container::NeedsAnswer.as_str().into(),
+        _ => t.container,
+    };
+    conn.execute(
+        "UPDATE threads SET snoozed_until = ?2, snooze_prev = ?3 WHERE gm_thrid = ?1",
+        params![gm_thrid, until, prev],
+    )?;
+    let eff = Effects {
+        container: Some(Container::Done),
+        add_labels: vec![SNOOZED_LABEL.into()],
+        ..Effects::default()
+    };
+    Ok(Some(effects(conn, gm_thrid, &eff)?.ops))
+}
+
+/// End a snooze: clear the state, drop the label, move back to `snooze_prev` (only while the
+/// thread is still in `done`). `timer` = the wake time came: also flag it "needs you".
+/// A thread that is not snoozed yields no ops.
+pub fn wake(conn: &Connection, gm_thrid: i64, timer: bool) -> DbResult<Option<Vec<GmailOp>>> {
+    let Some(t) = threads::get_thread(conn, gm_thrid)? else {
+        return Ok(None);
+    };
+    let st = get(conn, gm_thrid)?.unwrap_or_default();
+    if st.snoozed_until.is_none() {
+        return Ok(Some(Vec::new()));
+    }
+    conn.execute(
+        "UPDATE threads SET snoozed_until = NULL, snooze_prev = NULL WHERE gm_thrid = ?1",
+        [gm_thrid],
+    )?;
+    let back = (t.container == Container::Done.as_str())
+        .then(|| st.snooze_prev.and_then(|p| p.parse::<Container>().ok()))
+        .flatten();
+    let eff = Effects {
+        needs_action: (timer && back.is_some()).then_some(true),
+        container: back,
+        remove_labels: vec![SNOOZED_LABEL.into()],
+        ..Effects::default()
+    };
+    Ok(Some(effects(conn, gm_thrid, &eff)?.ops))
+}
+
+/// Threads whose snooze ended.
+pub fn due_snoozes(conn: &Connection, now: i64) -> DbResult<Vec<i64>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT gm_thrid FROM threads WHERE snoozed_until IS NOT NULL AND snoozed_until <= ?1
+         ORDER BY snoozed_until",
+    )?;
+    let rows = stmt.query_map([now], |r| r.get(0))?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// Snoozed threads, soonest wake first.
+pub fn snoozed_threads(conn: &Connection, limit: i64) -> DbResult<Vec<ThreadRow>> {
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT {THREAD_COLS} FROM threads t WHERE t.snoozed_until IS NOT NULL
+         ORDER BY t.snoozed_until, t.gm_thrid LIMIT ?1"
+    ))?;
+    let rows = stmt.query_map([limit], ThreadRow::from_row)?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+// ---- follow-up reminder -----------------------------------------------------------
+
+/// Set the reminder to fire at `at` (unix seconds; `0` clears it). `false` = no such thread.
+pub fn set_reminder(conn: &Connection, gm_thrid: i64, at: i64, now: i64) -> DbResult<bool> {
+    let (at, set_at) = if at == 0 {
+        (None, None)
+    } else {
+        (Some(at), Some(now))
+    };
+    Ok(conn.execute(
+        "UPDATE threads SET remind_at = ?2, remind_set_at = ?3 WHERE gm_thrid = ?1",
+        params![gm_thrid, at, set_at],
+    )? > 0)
+}
+
+/// Threads whose reminder is due.
+pub fn due_reminders(conn: &Connection, now: i64) -> DbResult<Vec<i64>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT gm_thrid FROM threads WHERE remind_at IS NOT NULL AND remind_at <= ?1
+         ORDER BY remind_at",
+    )?;
+    let rows = stmt.query_map([now], |r| r.get(0))?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// A reminder came due: when nobody else wrote since it was set, bring the thread back to
+/// `needs-answer` flagged "needs you". Always clears the reminder. `Some(ops)` = it fired.
+pub fn fire_reminder(
+    conn: &Connection,
+    cfg: &Config,
+    gm_thrid: i64,
+) -> DbResult<Option<Vec<GmailOp>>> {
+    let st = get(conn, gm_thrid)?.unwrap_or_default();
+    let Some(set_at) = st.remind_set_at.filter(|_| st.remind_at.is_some()) else {
+        return Ok(None);
+    };
+    conn.execute(
+        "UPDATE threads SET remind_at = NULL, remind_set_at = NULL WHERE gm_thrid = ?1",
+        [gm_thrid],
+    )?;
+    let mut stmt = conn.prepare_cached(
+        "SELECT from_addr FROM messages WHERE gm_thrid = ?1 AND received_at > ?2",
+    )?;
+    let replied = stmt
+        .query_map(params![gm_thrid, set_at], |r| r.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?
+        .iter()
+        .any(|a| !cfg.is_own_address(a));
+    if replied {
+        return Ok(None);
+    }
+    // A snoozed thread wakes first, so it is not in both lists.
+    let mut ops = wake(conn, gm_thrid, false)?.unwrap_or_default();
+    let eff = Effects {
+        container: Some(Container::NeedsAnswer),
+        needs_action: Some(true),
+        ..Effects::default()
+    };
+    ops.extend(effects(conn, gm_thrid, &eff)?.ops);
+    Ok(Some(ops))
+}
+
+// ---- mute ---------------------------------------------------------------------------
+
+/// Mute / unmute. Muting adds the `Muted` label and archives the thread, marked read; from
+/// then on mail from others is archived on arrival ([`on_new_message`]). `None` = no thread.
+pub fn set_muted(conn: &Connection, gm_thrid: i64, on: bool) -> DbResult<Option<Vec<GmailOp>>> {
+    if threads::get_thread(conn, gm_thrid)?.is_none() {
+        return Ok(None);
+    }
+    conn.execute(
+        "UPDATE threads SET muted = ?2 WHERE gm_thrid = ?1",
+        params![gm_thrid, on],
+    )?;
+    let eff = if on {
+        Effects {
+            container: Some(Container::Done),
+            add_labels: vec![MUTED_LABEL.into()],
+            mark_read: true,
+            needs_action: Some(false),
+            ..Effects::default()
+        }
+    } else {
+        Effects {
+            remove_labels: vec![MUTED_LABEL.into()],
+            ..Effects::default()
+        }
+    };
+    Ok(Some(effects(conn, gm_thrid, &eff)?.ops))
+}
+
+// ---- set aside ----------------------------------------------------------------------
+
+/// Set aside / put back. Mirrors Gmail's star on the newest message (`\Flagged`).
+/// `None` = no such thread.
+pub fn set_pinned(conn: &Connection, gm_thrid: i64, on: bool) -> DbResult<Option<Vec<GmailOp>>> {
+    if threads::get_thread(conn, gm_thrid)?.is_none() {
+        return Ok(None);
+    }
+    conn.execute(
+        "UPDATE threads SET pinned = ?2 WHERE gm_thrid = ?1",
+        params![gm_thrid, on],
+    )?;
+    let flag = vec!["\\Flagged".to_string()];
+    let (add, remove) = if on { (flag, vec![]) } else { (vec![], flag) };
+    // Set: the newest message. Clear: every message (an older one may carry the star too).
+    let uids = if on {
+        threads::latest_message(conn, gm_thrid)?
+            .map(|m| vec![m.imap_uid])
+            .unwrap_or_default()
+    } else {
+        threads::thread_uids(conn, gm_thrid)?
+    };
+    Ok(Some(if uids.is_empty() {
+        Vec::new()
+    } else {
+        vec![GmailOp::Flags { uids, add, remove }]
+    }))
+}
+
+/// Set-aside threads of every container, newest first.
+pub fn pinned_threads(conn: &Connection, limit: i64) -> DbResult<Vec<ThreadRow>> {
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT {THREAD_COLS} FROM threads t WHERE t.pinned = 1
+         ORDER BY t.last_message_at DESC, t.gm_thrid DESC LIMIT ?1"
+    ))?;
+    let rows = stmt.query_map([limit], ThreadRow::from_row)?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+// ---- ingest hook ------------------------------------------------------------------
+
+/// A message of the thread was just ingested (live mail only). Mail from someone else ends a
+/// snooze when triage left the thread outside `done` (blocked sender / archiving rule: the
+/// snooze stays and still wakes). Reads the thread's container after triage.
+pub fn on_new_message(conn: &Connection, gm_thrid: i64, own: bool) -> DbResult<NewMessageOutcome> {
+    let mut out = NewMessageOutcome::default();
+    if own {
+        return Ok(out);
+    }
+    let st = get(conn, gm_thrid)?.unwrap_or_default();
+    if st.remind_at.is_some() {
+        set_reminder(conn, gm_thrid, 0, 0)?; // a reply arrived
+    }
+    let still_done = threads::get_thread(conn, gm_thrid)?
+        .is_some_and(|t| t.container == Container::Done.as_str());
+    if st.snoozed_until.is_some() && !still_done {
+        conn.execute(
+            "UPDATE threads SET snoozed_until = NULL, snooze_prev = NULL WHERE gm_thrid = ?1",
+            [gm_thrid],
+        )?;
+        let eff = Effects {
+            remove_labels: vec![SNOOZED_LABEL.into()],
+            ..Effects::default()
+        };
+        out.ops.extend(effects(conn, gm_thrid, &eff)?.ops);
+    }
+    if st.muted {
+        let eff = Effects {
+            container: Some(Container::Done),
+            mark_read: true,
+            needs_action: Some(false),
+            ..Effects::default()
+        };
+        let a = effects(conn, gm_thrid, &eff)?;
+        out.ops.extend(a.ops);
+        out.container = Some(Container::Done);
+        out.container_changed = a.container_changed;
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::Db;
+    use crate::db::threads::{NewMessage, upsert_message};
+
+    fn add(c: &mut Connection, msgid: i64, thrid: i64, from: &str, cont: Container) {
+        let m = NewMessage {
+            gm_msgid: msgid,
+            gm_thrid: thrid,
+            imap_uid: msgid as u32,
+            message_id_header: format!("<m{msgid}@x>"),
+            from_addr: from.into(),
+            subject: format!("subject {msgid}"),
+            body_text: "hello".into(),
+            received_at: 1_700_000_000 + msgid,
+            ..Default::default()
+        };
+        upsert_message(c, &m, cont).unwrap();
+    }
+
+    fn container(c: &Connection, thrid: i64) -> String {
+        threads::get_thread(c, thrid).unwrap().unwrap().container
+    }
+
+    fn has_label(c: &Connection, thrid: i64, l: &str) -> bool {
+        wf::thread_labels(c, thrid).unwrap().iter().any(|x| x == l)
+    }
+
+    fn needs(c: &Connection, thrid: i64) -> bool {
+        wf::thread_info(c, thrid).unwrap().unwrap().needs_action
+    }
+
+    #[test]
+    fn snooze_moves_to_done_and_labels() {
+        let db = Db::open_in_memory().unwrap();
+        db.with_conn(|c| {
+            add(c, 1, 10, "a@x.com", Container::Waiting);
+            let ops = snooze(c, 10, 5_000)?.unwrap();
+            assert_eq!(container(c, 10), "done");
+            assert!(has_label(c, 10, SNOOZED_LABEL));
+            let st = get(c, 10)?.unwrap();
+            assert_eq!(st.snoozed_until, Some(5_000));
+            assert_eq!(st.snooze_prev.as_deref(), Some("waiting"));
+            // Label op and container move (drops \Inbox / c/*).
+            assert!(ops.iter().any(|o| matches!(o, GmailOp::Labels { add, .. }
+                if add.contains(&SNOOZED_LABEL.to_string()))));
+            assert!(
+                ops.iter()
+                    .any(|o| matches!(o, GmailOp::Labels { remove, .. }
+                if remove.iter().any(|l| l == "\\Inbox")))
+            );
+            assert!(snooze(c, 99, 5_000)?.is_none());
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn snooze_from_done_returns_to_needs_answer() {
+        let db = Db::open_in_memory().unwrap();
+        db.with_conn(|c| {
+            add(c, 1, 10, "a@x.com", Container::Done);
+            snooze(c, 10, 5_000)?;
+            assert_eq!(
+                get(c, 10)?.unwrap().snooze_prev.as_deref(),
+                Some("needs-answer")
+            );
+            // Re-snoozing keeps the first destination.
+            add(c, 2, 11, "a@x.com", Container::Feed);
+            snooze(c, 11, 5_000)?;
+            snooze(c, 11, 9_000)?;
+            let st = get(c, 11)?.unwrap();
+            assert_eq!(
+                (st.snoozed_until, st.snooze_prev.as_deref()),
+                (Some(9_000), Some("feed"))
+            );
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn timer_wake_restores_and_flags() {
+        let db = Db::open_in_memory().unwrap();
+        db.with_conn(|c| {
+            add(c, 1, 10, "a@x.com", Container::Feed);
+            snooze(c, 10, 5_000)?;
+            assert!(due_snoozes(c, 4_999)?.is_empty());
+            assert_eq!(due_snoozes(c, 5_000)?, vec![10]);
+            wake(c, 10, true)?.unwrap();
+            assert_eq!(container(c, 10), "feed");
+            assert!(!has_label(c, 10, SNOOZED_LABEL));
+            assert!(needs(c, 10));
+            assert_eq!(get(c, 10)?.unwrap(), ThreadState::default());
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn manual_unsnooze_does_not_flag_and_respects_moves() {
+        let db = Db::open_in_memory().unwrap();
+        db.with_conn(|c| {
+            add(c, 1, 10, "a@x.com", Container::Feed);
+            snooze(c, 10, 5_000)?;
+            wake(c, 10, false)?.unwrap();
+            assert_eq!(container(c, 10), "feed");
+            assert!(!needs(c, 10));
+            // Moved away from done meanwhile: stays where the user put it.
+            add(c, 2, 11, "a@x.com", Container::Feed);
+            snooze(c, 11, 5_000)?;
+            threads::set_container(c, 11, Container::Waiting)?;
+            wake(c, 11, true)?;
+            assert_eq!(container(c, 11), "waiting");
+            assert!(!needs(c, 11), "moved away: timer wake does not flag");
+            // Not snoozed: nothing to do.
+            assert!(wake(c, 11, false)?.unwrap().is_empty());
+            assert!(wake(c, 99, false)?.is_none());
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn snoozed_list_orders_by_wake_time() {
+        let db = Db::open_in_memory().unwrap();
+        db.with_conn(|c| {
+            add(c, 1, 10, "a@x.com", Container::Feed);
+            add(c, 2, 11, "a@x.com", Container::Feed);
+            add(c, 3, 12, "a@x.com", Container::Feed);
+            snooze(c, 10, 9_000)?;
+            snooze(c, 11, 3_000)?;
+            let ids: Vec<i64> = snoozed_threads(c, 10)?.iter().map(|t| t.gm_thrid).collect();
+            assert_eq!(ids, vec![11, 10]);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn new_foreign_message_ends_snooze() {
+        let db = Db::open_in_memory().unwrap();
+        db.with_conn(|c| {
+            add(c, 1, 10, "a@x.com", Container::Feed);
+            snooze(c, 10, 5_000)?;
+            assert!(on_new_message(c, 10, true)?.ops.is_empty());
+            assert!(get(c, 10)?.unwrap().snoozed_until.is_some());
+            // Triage left it in done (blocked sender, archive rule): the snooze stays.
+            assert!(on_new_message(c, 10, false)?.ops.is_empty());
+            assert!(get(c, 10)?.unwrap().snoozed_until.is_some());
+            // Triage reopened it: the snooze ends.
+            threads::set_container(c, 10, Container::NeedsAnswer)?;
+            let out = on_new_message(c, 10, false)?;
+            assert!(!out.ops.is_empty());
+            assert_eq!(get(c, 10)?.unwrap(), ThreadState::default());
+            assert!(!has_label(c, 10, SNOOZED_LABEL));
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    fn cfg() -> Config {
+        Config::from_toml_str("[gmail]\nusername = \"me@gmail.com\"\n").unwrap()
+    }
+
+    #[test]
+    fn reminder_fires_without_reply() {
+        let db = Db::open_in_memory().unwrap();
+        db.with_conn(|c| {
+            add(c, 1, 10, "a@x.com", Container::Waiting);
+            // Own message after the reminder was set does not count as a reply.
+            assert!(set_reminder(c, 10, 5_000, 1_700_000_100)?);
+            assert!(!set_reminder(c, 99, 5_000, 1)?);
+            add(c, 2, 10, "me@gmail.com", Container::Waiting);
+            assert!(due_reminders(c, 4_999)?.is_empty());
+            assert_eq!(due_reminders(c, 5_000)?, vec![10]);
+            let ops = fire_reminder(c, &cfg(), 10)?.unwrap();
+            assert!(!ops.is_empty());
+            assert_eq!(container(c, 10), "needs-answer");
+            assert!(needs(c, 10));
+            assert_eq!(get(c, 10)?.unwrap(), ThreadState::default());
+            assert!(fire_reminder(c, &cfg(), 10)?.is_none());
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn reminder_on_snoozed_thread_wakes_the_snooze() {
+        let db = Db::open_in_memory().unwrap();
+        db.with_conn(|c| {
+            add(c, 1, 10, "a@x.com", Container::Waiting);
+            snooze(c, 10, 9_000)?;
+            set_reminder(c, 10, 5_000, 1_700_000_100)?;
+            fire_reminder(c, &cfg(), 10)?.unwrap();
+            assert_eq!(get(c, 10)?.unwrap(), ThreadState::default());
+            assert!(!has_label(c, 10, SNOOZED_LABEL));
+            assert_eq!(container(c, 10), "needs-answer");
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn reminder_is_dropped_when_someone_replied() {
+        let db = Db::open_in_memory().unwrap();
+        db.with_conn(|c| {
+            add(c, 1, 10, "a@x.com", Container::Waiting);
+            set_reminder(c, 10, 5_000, 1_700_000_000)?;
+            add(c, 2, 10, "a@x.com", Container::Waiting); // received after set_at
+            assert!(fire_reminder(c, &cfg(), 10)?.is_none());
+            assert_eq!(container(c, 10), "waiting");
+            assert!(!needs(c, 10));
+            assert_eq!(get(c, 10)?.unwrap().remind_at, None);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn foreign_mail_clears_reminder_but_own_does_not() {
+        let db = Db::open_in_memory().unwrap();
+        db.with_conn(|c| {
+            add(c, 1, 10, "a@x.com", Container::Waiting);
+            set_reminder(c, 10, 5_000, 1)?;
+            on_new_message(c, 10, true)?;
+            assert_eq!(get(c, 10)?.unwrap().remind_at, Some(5_000));
+            on_new_message(c, 10, false)?;
+            assert_eq!(get(c, 10)?.unwrap().remind_at, None);
+            set_reminder(c, 10, 5_000, 1)?;
+            set_reminder(c, 10, 0, 2)?;
+            assert_eq!(get(c, 10)?.unwrap(), ThreadState::default());
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn mute_archives_and_keeps_new_mail_out_of_the_inbox() {
+        let db = Db::open_in_memory().unwrap();
+        db.with_conn(|c| {
+            add(c, 1, 10, "a@x.com", Container::NeedsAnswer);
+            assert!(set_muted(c, 99, true)?.is_none());
+            let ops = set_muted(c, 10, true)?.unwrap();
+            assert_eq!(container(c, 10), "done");
+            assert!(has_label(c, 10, MUTED_LABEL));
+            assert!(get(c, 10)?.unwrap().muted);
+            assert_eq!(threads::get_thread(c, 10)?.unwrap().unread_count, 0);
+            assert!(ops.iter().any(|o| matches!(o, GmailOp::Flags { add, .. }
+                if add.contains(&"\\Seen".to_string()))));
+
+            // New mail from someone else lands back in needs-answer, unread; mute undoes that.
+            add(c, 2, 10, "a@x.com", Container::NeedsAnswer);
+            threads::set_container(c, 10, Container::NeedsAnswer)?; // what triage did
+            wf::set_needs_action(c, 10, true)?;
+            let out = on_new_message(c, 10, false)?;
+            assert_eq!(out.container, Some(Container::Done));
+            assert!(out.container_changed);
+            assert_eq!(container(c, 10), "done");
+            assert_eq!(threads::get_thread(c, 10)?.unwrap().unread_count, 0);
+            assert!(!needs(c, 10));
+            assert!(out.ops.iter().any(|o| matches!(o, GmailOp::Flags { .. })));
+            // Own mail: nothing.
+            assert_eq!(on_new_message(c, 10, true)?, NewMessageOutcome::default());
+
+            set_muted(c, 10, false)?.unwrap();
+            assert!(!get(c, 10)?.unwrap().muted && !has_label(c, 10, MUTED_LABEL));
+            assert_eq!(on_new_message(c, 10, false)?, NewMessageOutcome::default());
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn set_aside_flags_newest_message_and_lists_across_containers() {
+        let db = Db::open_in_memory().unwrap();
+        db.with_conn(|c| {
+            add(c, 1, 10, "a@x.com", Container::Feed);
+            add(c, 2, 10, "a@x.com", Container::Feed);
+            add(c, 3, 20, "a@x.com", Container::Done);
+            add(c, 4, 30, "a@x.com", Container::Waiting);
+            assert!(set_pinned(c, 99, true)?.is_none());
+            let ops = set_pinned(c, 10, true)?.unwrap();
+            assert_eq!(
+                ops,
+                vec![GmailOp::Flags {
+                    uids: vec![2],
+                    add: vec!["\\Flagged".into()],
+                    remove: vec![]
+                }]
+            );
+            set_pinned(c, 20, true)?;
+            assert!(get(c, 10)?.unwrap().pinned);
+            let ids: Vec<i64> = pinned_threads(c, 10)?.iter().map(|t| t.gm_thrid).collect();
+            assert_eq!(ids, vec![20, 10]); // newest first, any container
+            let ops = set_pinned(c, 10, false)?.unwrap();
+            assert!(matches!(&ops[0], GmailOp::Flags { uids, remove, .. }
+                if remove == &["\\Flagged"] && uids.len() == 2));
+            assert!(!get(c, 10)?.unwrap().pinned);
+            assert_eq!(pinned_threads(c, 10)?.len(), 1);
+            Ok(())
+        })
+        .unwrap();
+    }
+}

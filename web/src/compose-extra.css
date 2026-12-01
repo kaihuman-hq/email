@@ -1,0 +1,19 @@
+/* Compose extras: send later, scheduled list, snippets, unsubscribe. */
+.send-later { display: inline-flex; align-items: center; gap: 8px; margin-left: 8px; font-size: 12.5px; color: var(--mut); }
+.send-later select { width: auto; height: 30px; padding: 0 24px 0 6px; }
+.send-later [data-when-input] { width: 170px; height: 30px; border: 1px solid var(--line2); border-radius: 6px; padding: 0 8px; }
+.send-later .bad { color: var(--danger, #c0392b); }
+.sched-list { list-style: none; margin: 0; padding: 0 14px; }
+.sched-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 12px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.sched-main { display: flex; flex-direction: column; min-width: 0; }
+.sched-to, .sched-subject { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sched-subject, .sched-when { color: var(--mut); font-size: 12.5px; }
+.sched-actions { display: inline-flex; gap: 6px; }
+.snip-hint { padding: 4px 14px 8px; font-size: 12.5px; color: var(--mut); border-top: 1px solid var(--line); }
+.snip-hint code, .snip-row code { color: var(--acc); }
+.snip-form { display: grid; gap: 8px; padding: 0 14px 12px; }
+.snip-form input, .snip-form textarea { border: 1px solid var(--line2); border-radius: 6px; padding: 6px 8px; background: transparent; }
+.snip-form button { justify-self: start; }
+.snip-list { list-style: none; margin: 0; padding: 0 14px; }
+.snip-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.snip-body { margin: 4px 0 0; white-space: pre-wrap; font: inherit; color: var(--mut); font-size: 12.5px; max-height: 6em; overflow: hidden; }
