@@ -17,7 +17,7 @@
 #app.zen #list { padding: 4px 24px 48px; }
 #app.zen #list > * { max-width: 880px; margin-inline: auto; }
 #app.zen #list :is(.list-head, nav.filters, .empty) { display: none; }
-#app.zen #list :is(#threads:not(.screener), .zen-group) .thread-row { height: 52px; font-size: 14.5px; border-radius: 10px; }
+#app.zen #list :is(#threads:not(.screener), .zen-group) .thread-row { height: 66px; font-size: 14.5px; border-radius: 10px; }
 #app.zen.zen-peek #list > *, #app.zen #list:has(.screener) > * { max-width: none; }
 .zen-group-head { display: flex; align-items: center; gap: 8px; margin: 18px 0 6px; padding: 0 20px; color: var(--mut); font-size: 11.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; }
 .zen-group-head .icon { width: 14px; height: 14px; }
