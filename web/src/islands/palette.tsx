@@ -8,6 +8,7 @@ import { exportSelected, exportSelectedToGithub, markRead, reportSpam } from './
 import { stateCount, stateThreadCommands, stateViews, whenHint, whenItems } from './state';
 import { loadVisibleImages } from '../images';
 import { toggleHelp, togglePreview } from '../view';
+import { enterZen, toggleZen } from '../zen';
 import { toggleTheme } from '../theme';
 import { toggleNotifications } from '../notify';
 import { exportContacts, exportThreads, exportView } from '../export';
@@ -57,6 +58,8 @@ const commands: Cmd[] = [
   { group: 'Actions', label: 'Select all in list', key: '*', run: pickAll },
   { group: 'View', label: 'Load remote images', key: 'i', run: loadVisibleImages },
   { group: 'View', label: 'Toggle preview pane', key: 'v', run: togglePreview },
+  { group: 'View', label: 'Zen mode: this list', key: 'Shift Z', run: toggleZen },
+  { group: 'View', label: 'Zen mode: everything but Done', key: 'g z', run: () => enterZen(true) },
   { group: 'View', label: 'Toggle light / dark theme', run: toggleTheme },
   { group: 'View', label: 'Toggle desktop notifications', run: () => void toggleNotifications() },
   { group: 'View', label: 'Keyboard shortcuts', key: '?', run: toggleHelp },

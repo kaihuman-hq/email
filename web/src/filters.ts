@@ -36,7 +36,7 @@ export function remember(url: string): void {
 
 // List URL ↔ address-bar hash. `#feed`, `#needs-you`, `#label?label=Work`, `#search?q=x`, `#spam`;
 // any query (`f`, `label`, `q`) rides along.
-const NAMED: Record<string, string> = { '/overview': 'overview', '/view/needs-action': 'needs-you', '/view/label': 'label', '/search': 'search', '/spam': 'spam' };
+const NAMED: Record<string, string> = { '/overview': 'overview', '/zen': 'zen', '/view/needs-action': 'needs-you', '/view/label': 'label', '/search': 'search', '/spam': 'spam' };
 
 export function toHash(url: string): string | null {
   const u = parse(url);

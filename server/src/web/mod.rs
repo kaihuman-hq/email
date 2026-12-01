@@ -28,6 +28,7 @@ pub mod templates;
 pub mod trash_routes;
 pub mod workflow_routes;
 pub mod workflow_templates;
+pub mod zen;
 
 use std::sync::Arc;
 
@@ -104,6 +105,7 @@ pub fn router(state: AppState) -> Router {
         .merge(bulk_routes::router())
         .merge(empty::router())
         .merge(overview::router())
+        .merge(zen::router())
         .merge(ai_routes::routes())
         .fallback(routes::static_asset)
         .layer(middleware::from_fn_with_state(

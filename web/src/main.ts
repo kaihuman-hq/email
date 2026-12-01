@@ -8,6 +8,7 @@ import './brand.css';
 import './state.css';
 import './compose-extra.css';
 import './github-export.css';
+import './zen.css';
 import htmx from 'htmx.org';
 import { install as installCascivoHtmx } from '@cascivo/elements/htmx';
 import { mountIslands } from './islands/mount';
@@ -31,6 +32,7 @@ import { initGithubExport } from './github-export';
 import { initRules } from './rules';
 import { initNotify } from './notify';
 import { initOverview, overviewFirst } from './overview';
+import { initZen, zenFromHash, zenHash } from './zen';
 
 (window as unknown as { htmx: typeof htmx }).htmx = htmx;
 installCascivoHtmx();
@@ -46,7 +48,7 @@ document.body.addEventListener('htmx:responseError', (e) => {
 });
 
 // The address bar names the list view and its filters (`#feed?f=unread`): restore it on load.
-const hashList = fromHash(location.hash);
+const hashList = fromHash(zenFromHash(location.hash));
 if (hashList) {
   document.getElementById('list')?.setAttribute('hx-get', hashList);
   const sq = hashList.startsWith('/search') ? new URL(hashList, location.origin).searchParams.get('q') : null;
@@ -87,7 +89,7 @@ document.body.addEventListener('htmx:beforeRequest', (e) => {
 
 // A list URL typed or pasted into the address bar (hash only: no reload) opens that view.
 addEventListener('hashchange', () => {
-  const url = fromHash(location.hash);
+  const url = fromHash(zenFromHash(location.hash));
   if (url && url !== state.listUrl) {
     closeReader();
     if (q && !url.startsWith('/search')) q.value = '';
@@ -131,7 +133,7 @@ document.body.addEventListener('htmx:afterSwap', (e) => {
   });
   if (target?.id === 'list') {
     remember(state.listUrl);
-    const hash = toHash(state.listUrl);
+    const hash = zenHash(toHash(state.listUrl));
     if (hash && hash !== location.hash) history.replaceState(history.state, '', location.pathname + location.search + hash);
     // A morph is a refresh of the same view; it must not use up the `fresh` of a view change in flight.
     const refreshed = wasMorph(target);
@@ -209,6 +211,7 @@ document.addEventListener('click', (e) => {
 initShellGuard();
 initFilters();
 initOverview();
+initZen();
 initScreener();
 initSent();
 initTheme();
