@@ -180,7 +180,36 @@ thread (in parallel, like move and delete); undo sends the inverse for exactly t
   `l` Label, `Shift+I` read (a stack head with nothing picked: whole stack), `Shift+U`
   unread, `#` delete, `!` spam.
 
-### Smart rules
+### Quick filters
+
+Every thread list takes `?f=` with comma-separated tokens: `/containers/{name}` (not the
+Screener), `/view/needs-action`, `/view/label?label=`, `/search?q=`. Parsing and SQL live in
+`server/src/db/filters.rs` (`Filters::parse`, `ListFilter::sql`); the fragment is ANDed into
+the list query before `LIMIT`, so a filter never misses rows beyond the first page.
+
+| Token | Meaning |
+|---|---|
+| `unread` | `unread_count > 0` |
+| `read` | `unread_count = 0` |
+| `attach` | a message of the thread has an attachment |
+| `known` | a sender of the thread is someone I have sent mail to (To / Cc of my messages) or matches an allow sender rule (`a@b.c` or `@domain`) |
+| `old` | last message older than 14 days |
+| `day` | last message within 24 hours |
+| `needs` | flagged "needs you" |
+
+- Tokens combine with AND. Unknown tokens are ignored. `unread`/`read` and `old`/`day`
+  exclude each other: the later token wins, and turning one chip on turns its partner off.
+- The fragment renders a chip row under the list header (`server/src/web/filter_templates.rs`,
+  `nav.filters[data-filters][data-base]`, chips `button.fchip[data-f][aria-pressed]` whose
+  `hx-get` is the list URL with that token switched, plus a Clear chip when any is on). The
+  header count reads `12 of 240` while filtered; an empty filtered list says "Nothing
+  matches these filters" with a clear button. Search counts are capped at one page.
+- Client (`web/src/filters.ts`): chord `f` then `u`/`r`/`a`/`k`/`o`/`t`/`n` (`x` or `0`
+  clears); the address bar mirrors the list (`#feed?f=unread,attach`, `#needs-you?f=day`,
+  `#label?label=Work&f=known`, `#search?q=x&f=attach`) and a reload restores it; the last
+  filters per view are kept in `sessionStorage` and re-applied when the view is opened again
+  without `f`. Live refreshes reuse the current list URL, filters included.
+
 
 | Method | Path | Input | Output |
 |---|---|---|---|

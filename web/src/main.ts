@@ -18,6 +18,7 @@ import { exportSelected, markRead, reportSpam } from './islands/bulk';
 import { clearPicks, isHead, pickAll, restore, setCursor, stackOf, toggleStack, togglePick } from './list';
 import { initView } from './view';
 import { initShellGuard } from './guard';
+import { fromHash, initFilters, remember, toHash, withoutF } from './filters';
 import { initScreener } from './screener';
 import { initSent } from './sent';
 import { initMotion, refresh, wasMorph } from './motion';
@@ -32,9 +33,16 @@ document.body.addEventListener('htmx:responseError', (e) => {
   if (xhr?.status === 401) location.href = '/login';
 });
 
+// The address bar names the list view and its filters (`#feed?f=unread`): restore it on load.
+const hashList = fromHash(location.hash);
+if (hashList) {
+  document.getElementById('list')?.setAttribute('hx-get', hashList);
+  const sq = hashList.startsWith('/search') ? new URL(hashList, location.origin).searchParams.get('q') : null;
+  if (sq) (document.getElementById('q') as HTMLInputElement | null)?.setAttribute('value', sq);
+}
 const initialList = document.getElementById('list')?.getAttribute('hx-get') ?? '/containers/needs-answer';
 // Last list URL (with query) so stale lists can be re-fetched; last container for leaving search.
-const state = { listUrl: initialList, containerUrl: initialList };
+const state = { listUrl: initialList, containerUrl: initialList.startsWith('/search') ? '/containers/needs-answer' : initialList };
 
 const app = document.getElementById('app');
 const list = document.getElementById('list');
@@ -60,6 +68,16 @@ document.body.addEventListener('htmx:beforeRequest', (e) => {
     if (url !== state.listUrl) fresh = true;
     state.listUrl = url;
     if (!url.startsWith('/search')) state.containerUrl = url;
+  }
+});
+
+// A list URL typed or pasted into the address bar (hash only: no reload) opens that view.
+addEventListener('hashchange', () => {
+  const url = fromHash(location.hash);
+  if (url && url !== state.listUrl) {
+    closeReader();
+    if (q && !url.startsWith('/search')) q.value = '';
+    void htmx.ajax('get', url, '#list');
   }
 });
 
@@ -91,11 +109,16 @@ document.addEventListener('htmx:afterSettle', (e) => {
 document.body.addEventListener('htmx:afterSwap', (e) => {
   const target = (e as CustomEvent).detail?.target as Element | undefined;
   // Mark the sidebar link of the current list (container, view, label or spam).
+  // Filters (`f`) do not change which view is current.
+  const current = withoutF(state.listUrl);
   document.querySelectorAll<HTMLElement>('#sidebar [hx-target="#list"]').forEach((a) => {
-    if (a.getAttribute('hx-get') === state.listUrl) a.setAttribute('aria-current', 'true');
+    if (a.getAttribute('hx-get') === current) a.setAttribute('aria-current', 'true');
     else a.removeAttribute('aria-current');
   });
   if (target?.id === 'list') {
+    remember(state.listUrl);
+    const hash = toHash(state.listUrl);
+    if (hash && hash !== location.hash) history.replaceState(history.state, '', location.pathname + location.search + hash);
     // A morph is a refresh of the same view; it must not use up the `fresh` of a view change in flight.
     const refreshed = wasMorph(target);
     const isNew = fresh && !refreshed;
@@ -169,6 +192,7 @@ document.addEventListener('click', (e) => {
 });
 
 initShellGuard();
+initFilters();
 initScreener();
 initSent();
 initTheme();

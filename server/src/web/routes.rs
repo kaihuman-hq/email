@@ -14,7 +14,9 @@ use serde::Deserialize;
 use tokio::sync::broadcast::error::RecvError;
 
 use super::error::{AppError, AppResult};
+use super::filter_templates::FilterBar;
 use super::{AppState, Assets, UiEvent, templates};
+use crate::db::filters::{Filters, ListFilter};
 use crate::db::rules::{self, RuleAction};
 use crate::db::sender_counts;
 use crate::db::workflow as wf;
@@ -200,7 +202,36 @@ fn my_addrs(s: &AppState) -> Vec<String> {
     s.cfg.identities.iter().map(|i| i.email.clone()).collect()
 }
 
-pub async fn container(State(s): State<AppState>, Path(name): Path<String>) -> AppResult<Markup> {
+/// `?f=` quick filters of a list view (docs/workflow-api.md, "Quick filters").
+#[derive(Deserialize, Default)]
+pub struct FilterQuery {
+    #[serde(default)]
+    f: String,
+}
+
+/// Load the filter context (known senders only when needed) inside a db call.
+fn list_filter(
+    c: &rusqlite::Connection,
+    f: &str,
+    me: &[String],
+) -> crate::db::DbResult<ListFilter> {
+    ListFilter::load(c, Filters::parse(f), me, crate::db::now_unix())
+}
+
+fn bar(base: String, lf: &ListFilter, shown: i64, total: i64) -> FilterBar {
+    FilterBar {
+        base,
+        filters: lf.filters.clone(),
+        shown,
+        total,
+    }
+}
+
+pub async fn container(
+    State(s): State<AppState>,
+    Path(name): Path<String>,
+    Query(fq): Query<FilterQuery>,
+) -> AppResult<Markup> {
     let c = parse_container(&name)?;
     let total: i64 =
         s.db.call(move |c0| {
@@ -229,9 +260,15 @@ pub async fn container(State(s): State<AppState>, Path(name): Path<String>) -> A
         return Ok(templates::screener_list(&rows, total));
     }
     let me = my_addrs(&s);
-    let rows =
+    let (rows, lf, shown) =
         s.db.call(move |c0| {
-            threads::list_container(c0, c, PAGE, 0)?
+            let lf = list_filter(c0, &fq.f, &me)?;
+            let shown = if lf.is_empty() {
+                total
+            } else {
+                threads::count_container_filtered(c0, c, &lf)?
+            };
+            let rows = threads::list_container_filtered(c0, c, &lf, PAGE, 0)?
                 .into_iter()
                 .map(|t| {
                     let m = row_meta(c0, &me, t.gm_thrid)?;
@@ -241,18 +278,30 @@ pub async fn container(State(s): State<AppState>, Path(name): Path<String>) -> A
                 .and_then(|mut rows| {
                     fill_sender_counts(c0, &mut rows)?;
                     Ok(rows)
-                })
+                })?;
+            Ok((rows, lf, shown))
         })
         .await?;
-    Ok(templates::thread_list(c, &rows, total))
+    let b = bar(format!("/containers/{}", c.as_str()), &lf, shown, total);
+    Ok(templates::thread_list_filtered(c, &rows, &b))
 }
 
 /// `GET /view/needs-action`: flagged threads across containers.
-pub async fn needs_action_view(State(s): State<AppState>) -> AppResult<Markup> {
+pub async fn needs_action_view(
+    State(s): State<AppState>,
+    Query(fq): Query<FilterQuery>,
+) -> AppResult<Markup> {
     let me = my_addrs(&s);
-    let rows =
+    let (rows, lf, shown, total) =
         s.db.call(move |c| {
-            wf::needs_action_threads(c, PAGE)?
+            let lf = list_filter(c, &fq.f, &me)?;
+            let total = wf::count_needs_action(c, &ListFilter::none())?;
+            let shown = if lf.is_empty() {
+                total
+            } else {
+                wf::count_needs_action(c, &lf)?
+            };
+            let rows = wf::needs_action_threads_filtered(c, &lf, PAGE)?
                 .into_iter()
                 .map(|i| {
                     let m = row_meta(c, &me, i.thread.gm_thrid)?;
@@ -262,15 +311,19 @@ pub async fn needs_action_view(State(s): State<AppState>) -> AppResult<Markup> {
                 .and_then(|mut rows| {
                     fill_sender_counts(c, &mut rows)?;
                     Ok(rows)
-                })
+                })?;
+            Ok((rows, lf, shown, total))
         })
         .await?;
-    Ok(templates::needs_action_list(&rows))
+    let b = bar("/view/needs-action".into(), &lf, shown, total);
+    Ok(templates::needs_action_list_filtered(&rows, &b))
 }
 
 #[derive(Deserialize)]
 pub struct LabelViewQuery {
     label: String,
+    #[serde(default)]
+    f: String,
 }
 
 /// `GET /view/label?label=X`: threads carrying a label.
@@ -280,9 +333,17 @@ pub async fn label_view(
 ) -> AppResult<Markup> {
     let me = my_addrs(&s);
     let name = q.label.clone();
-    let rows =
+    let f = q.f.clone();
+    let (rows, lf, shown, total) =
         s.db.call(move |c| {
-            wf::label_threads(c, &name, PAGE)?
+            let lf = list_filter(c, &f, &me)?;
+            let total = wf::count_label_threads(c, &name, &ListFilter::none())?;
+            let shown = if lf.is_empty() {
+                total
+            } else {
+                wf::count_label_threads(c, &name, &lf)?
+            };
+            let rows = wf::label_threads_filtered(c, &name, &lf, PAGE)?
                 .into_iter()
                 .map(|i| {
                     let m = row_meta(c, &me, i.thread.gm_thrid)?;
@@ -292,10 +353,13 @@ pub async fn label_view(
                 .and_then(|mut rows| {
                     fill_sender_counts(c, &mut rows)?;
                     Ok(rows)
-                })
+                })?;
+            Ok((rows, lf, shown, total))
         })
         .await?;
-    Ok(templates::label_list(&q.label, &rows))
+    let base = format!("/view/label?label={}", templates::url_escape(&q.label));
+    let b = bar(base, &lf, shown, total);
+    Ok(templates::label_list_filtered(&q.label, &rows, &b))
 }
 
 /// `GET /threads/:id`: HTMX fragment, or (direct navigation, e.g. a kaihuman
@@ -387,6 +451,8 @@ pub struct SearchQuery {
     q: String,
     #[serde(default)]
     gmail: String,
+    #[serde(default)]
+    f: String,
 }
 
 pub async fn search(State(s): State<AppState>, Query(p): Query<SearchQuery>) -> AppResult<Markup> {
@@ -397,10 +463,19 @@ pub async fn search(State(s): State<AppState>, Query(p): Query<SearchQuery>) -> 
         return Ok(templates::search_prompt());
     }
     let q = p.q.clone();
+    let f = p.f.clone();
     let me = my_addrs(&s);
-    let hits =
+    let (hits, lf, total) =
         s.db.call(move |c| {
-            threads::search(c, &q, PAGE)?
+            let lf = list_filter(c, &f, &me)?;
+            let hits = threads::search_filtered(c, &q, &lf, PAGE)?;
+            // Unfiltered hit count (capped at a page) for "2 of 40".
+            let total = if lf.is_empty() {
+                hits.len() as i64
+            } else {
+                threads::search(c, &q, PAGE)?.len() as i64
+            };
+            let hits = hits
                 .into_iter()
                 .map(|h| {
                     let m = row_meta(c, &me, h.thread.gm_thrid)?;
@@ -410,10 +485,13 @@ pub async fn search(State(s): State<AppState>, Query(p): Query<SearchQuery>) -> 
                 .and_then(|mut rows| {
                     fill_sender_counts(c, &mut rows)?;
                     Ok(rows)
-                })
+                })?;
+            Ok((hits, lf, total))
         })
         .await?;
-    Ok(templates::search_results(&p.q, &hits, false))
+    let base = format!("/search?q={}", templates::url_escape(&p.q));
+    let b = bar(base, &lf, hits.len() as i64, total);
+    Ok(templates::search_results_filtered(&p.q, &hits, &b))
 }
 
 /// Queue a Gmail mutation without waiting: SQLite is the source of truth, so a

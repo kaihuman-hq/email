@@ -6,9 +6,11 @@
 use std::fmt;
 use std::str::FromStr;
 
-use rusqlite::{Connection, OptionalExtension, Row, params};
+use rusqlite::types::Value;
+use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter};
 use serde::{Deserialize, Serialize};
 
+use super::filters::ListFilter;
 use super::{DbResult, now_unix};
 
 /// HEY-style container; 1:1 with Gmail label `c/<name>` (except `done`).
@@ -347,15 +349,48 @@ pub fn list_container(
     limit: i64,
     offset: i64,
 ) -> DbResult<Vec<ThreadRow>> {
+    list_container_filtered(conn, container, &ListFilter::none(), limit, offset)
+}
+
+/// [`list_container`] narrowed by quick filters (applied before the limit).
+pub fn list_container_filtered(
+    conn: &Connection,
+    container: Container,
+    f: &ListFilter,
+    limit: i64,
+    offset: i64,
+) -> DbResult<Vec<ThreadRow>> {
+    let (extra, vals) = f.sql("t", 4);
     let mut stmt = conn.prepare_cached(&format!(
-        "SELECT {THREAD_COLS} FROM threads t WHERE t.container = ?1 AND t.trashed_at IS NULL
+        "SELECT {THREAD_COLS} FROM threads t WHERE t.container = ?1 AND t.trashed_at IS NULL{extra}
          ORDER BY t.last_message_at DESC LIMIT ?2 OFFSET ?3"
     ))?;
-    let rows = stmt.query_map(
-        params![container.as_str(), limit, offset],
-        ThreadRow::from_row,
-    )?;
+    let mut p: Vec<Value> = vec![
+        container.as_str().to_string().into(),
+        limit.into(),
+        offset.into(),
+    ];
+    p.extend(vals);
+    let rows = stmt.query_map(params_from_iter(p), ThreadRow::from_row)?;
     Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// Threads in a container matching the quick filters (list header "12 of 240").
+pub fn count_container_filtered(
+    conn: &Connection,
+    container: Container,
+    f: &ListFilter,
+) -> DbResult<i64> {
+    let (extra, vals) = f.sql("t", 2);
+    let mut p: Vec<Value> = vec![container.as_str().to_string().into()];
+    p.extend(vals);
+    Ok(conn.query_row(
+        &format!(
+            "SELECT COUNT(*) FROM threads t WHERE t.container = ?1 AND t.trashed_at IS NULL{extra}"
+        ),
+        params_from_iter(p),
+        |r| r.get(0),
+    )?)
 }
 
 /// Screener entry: thread + sender of its latest message.
@@ -513,9 +548,20 @@ pub fn fts_query(input: &str) -> Option<String> {
 
 /// FTS5 search across messages, one hit per thread, best rank first.
 pub fn search(conn: &Connection, input: &str, limit: i64) -> DbResult<Vec<SearchHit>> {
+    search_filtered(conn, input, &ListFilter::none(), limit)
+}
+
+/// [`search`] narrowed by quick filters (applied before the limit).
+pub fn search_filtered(
+    conn: &Connection,
+    input: &str,
+    f: &ListFilter,
+    limit: i64,
+) -> DbResult<Vec<SearchHit>> {
     let Some(q) = fts_query(input) else {
         return Ok(Vec::new());
     };
+    let (extra, vals) = f.sql("t", 3);
     let mut stmt = conn.prepare_cached(&format!(
         "WITH hits AS (
             SELECT m.gm_thrid, m.gm_msgid,
@@ -530,11 +576,13 @@ pub fn search(conn: &Connection, input: &str, limit: i64) -> DbResult<Vec<Search
         )
         SELECT {THREAD_COLS}, b.gm_msgid AS hit_msgid, b.excerpt AS excerpt
         FROM best b JOIN threads t ON t.gm_thrid = b.gm_thrid
-        WHERE b.rn = 1 AND t.trashed_at IS NULL
+        WHERE b.rn = 1 AND t.trashed_at IS NULL{extra}
         ORDER BY b.rank, t.last_message_at DESC
         LIMIT ?2"
     ))?;
-    let rows = stmt.query_map(params![q, limit], |r| {
+    let mut p: Vec<Value> = vec![q.into(), limit.into()];
+    p.extend(vals);
+    let rows = stmt.query_map(params_from_iter(p), |r| {
         Ok(SearchHit {
             thread: ThreadRow::from_row(r)?,
             gm_msgid: r.get("hit_msgid")?,

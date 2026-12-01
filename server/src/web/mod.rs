@@ -6,6 +6,7 @@ pub mod auth;
 pub mod bulk_routes;
 pub mod compose;
 pub mod error;
+pub mod filter_templates;
 pub mod help;
 pub mod move_routes;
 pub mod routes;

@@ -21,4 +21,6 @@ Static shell + islands for the htmx UI (pnpm, Vite, Node 22). Backend (axum+maud
   `rule-editor` island (live dry run via `POST /smart-rules/dry-run`). API: `docs/workflow-api.md`.
 - Refreshes (`list-stale`, sidebar) are morphed (`src/motion.ts`, idiomorph, list items keyed `t-<thrid>` / `s-<stack>`);
   view changes are plain swaps. Rows go through `leave()` (collapse + fade); `rows()` skips `.leaving`.
+- `src/filters.ts`: quick-filter chord (`f` + letter), per-view filter memory (sessionStorage) and the address-bar
+  hash (`#feed?f=unread`, restored on load); chips are server-rendered (`web/filter_templates.rs`).
 - `src/screener.ts` drops decided rows at request start; `src/sent.ts` closes compose after a send (undo restores the draft).

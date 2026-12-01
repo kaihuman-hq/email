@@ -6,6 +6,7 @@ mod devmail;
 mod services;
 use devmail::{DevInfo, Kind, Status};
 
+use super::filter_templates::{self, FilterBar};
 use super::help;
 use crate::config::Identity;
 use crate::db::Container;
@@ -723,6 +724,19 @@ fn list_head(title: &str, sub: &str, n: i64) -> Markup {
     }
 }
 
+/// [`list_head`] with the quick-filter count ("12 of 240") and chip row.
+fn list_head_filtered(title: &str, sub: &str, bar: &FilterBar) -> Markup {
+    html! {
+        header.list-head {
+            div {
+                h2 { (title) (filter_templates::count(bar)) }
+                p.muted { (sub) }
+            }
+        }
+        (filter_templates::chips(bar))
+    }
+}
+
 pub(super) fn empty_state(icon_name: &str, title: &str, body: &str) -> Markup {
     html! {
         div.empty {
@@ -858,12 +872,31 @@ fn list_items(rows: &[(ThreadRow, RowMeta)], container: &str, stacked: bool, now
 }
 
 pub fn thread_list(c: Container, rows: &[(ThreadRow, RowMeta)], total: i64) -> Markup {
+    thread_list_in(c, rows, total, None)
+}
+
+/// `GET /containers/{name}` with quick filters.
+pub fn thread_list_filtered(
+    c: Container,
+    rows: &[(ThreadRow, RowMeta)],
+    bar: &FilterBar,
+) -> Markup {
+    thread_list_in(c, rows, bar.total, Some(bar))
+}
+
+fn thread_list_in(
+    c: Container,
+    rows: &[(ThreadRow, RowMeta)],
+    total: i64,
+    bar: Option<&FilterBar>,
+) -> Markup {
     let now = crate::db::now_unix();
     html! {
         @let h = help::container(c);
-        (list_head(label(c), &h.subtitle, total))
+        @if let Some(b) = bar { (list_head_filtered(label(c), &h.subtitle, b)) } @else { (list_head(label(c), &h.subtitle, total)) }
         @if rows.is_empty() {
-            (empty_state(c.as_str(), &h.empty.0, &h.empty.1))
+            @if let Some(b) = bar.filter(|b| b.active()) { (filter_templates::empty(b)) }
+            @else { (empty_state(c.as_str(), &h.empty.0, &h.empty.1)) }
         }
         ul #threads data-container=(c.as_str()) { (list_items(rows, c.as_str(), true, now)) }
     }
@@ -875,11 +908,15 @@ fn view_list(
     icon_name: &str,
     h: &help::Help,
     rows: &[(ThreadRow, RowMeta)],
+    bar: Option<&FilterBar>,
 ) -> Markup {
     let now = crate::db::now_unix();
     html! {
-        (list_head(title, &h.subtitle, rows.len() as i64))
-        @if rows.is_empty() { (empty_state(icon_name, &h.empty.0, &h.empty.1)) }
+        @if let Some(b) = bar { (list_head_filtered(title, &h.subtitle, b)) } @else { (list_head(title, &h.subtitle, rows.len() as i64)) }
+        @if rows.is_empty() {
+            @if let Some(b) = bar.filter(|b| b.active()) { (filter_templates::empty(b)) }
+            @else { (empty_state(icon_name, &h.empty.0, &h.empty.1)) }
+        }
         ul #threads data-container="" { (list_items(rows, "", false, now)) }
     }
 }
@@ -887,12 +924,22 @@ fn view_list(
 /// `GET /view/needs-action`.
 pub fn needs_action_list(rows: &[(ThreadRow, RowMeta)]) -> Markup {
     let h = help::needs_you();
-    view_list("Needs you", "flag", &h, rows)
+    view_list("Needs you", "flag", &h, rows, None)
+}
+
+/// `GET /view/needs-action` with quick filters.
+pub fn needs_action_list_filtered(rows: &[(ThreadRow, RowMeta)], bar: &FilterBar) -> Markup {
+    view_list("Needs you", "flag", &help::needs_you(), rows, Some(bar))
 }
 
 /// `GET /view/label?label=`.
 pub fn label_list(name: &str, rows: &[(ThreadRow, RowMeta)]) -> Markup {
-    view_list(name, "tag", &help::label(name), rows)
+    view_list(name, "tag", &help::label(name), rows, None)
+}
+
+/// `GET /view/label?label=` with quick filters.
+pub fn label_list_filtered(name: &str, rows: &[(ThreadRow, RowMeta)], bar: &FilterBar) -> Markup {
+    view_list(name, "tag", &help::label(name), rows, Some(bar))
 }
 
 /// Sender rules management (list + delete).
@@ -946,19 +993,39 @@ pub fn search_prompt() -> Markup {
 }
 
 pub fn search_results(q: &str, hits: &[(SearchHit, RowMeta)], gmail_note: bool) -> Markup {
+    search_results_in(q, hits, gmail_note, None)
+}
+
+/// `GET /search?q=` with quick filters.
+pub fn search_results_filtered(q: &str, hits: &[(SearchHit, RowMeta)], bar: &FilterBar) -> Markup {
+    search_results_in(q, hits, false, Some(bar))
+}
+
+fn search_results_in(
+    q: &str,
+    hits: &[(SearchHit, RowMeta)],
+    gmail_note: bool,
+    bar: Option<&FilterBar>,
+) -> Markup {
     let now = crate::db::now_unix();
     html! {
         header.list-head {
             div {
-                h2 { "Results" @if !hits.is_empty() { " " span.list-n { (hits.len()) } } }
+                @if let Some(b) = bar {
+                    h2 { "Results" (filter_templates::count(b)) }
+                } @else {
+                    h2 { "Results" @if !hits.is_empty() { " " span.list-n { (hits.len()) } } }
+                }
                 p.muted { "for “" (q) "”" }
             }
         }
+        @if let Some(b) = bar { (filter_templates::chips(b)) }
         @if gmail_note {
             (empty_state("search", "Gmail search is not available yet", "Only mail synced to this client can be searched for now."))
         }
         @if hits.is_empty() && !gmail_note {
-            (empty_state("search", &help::search().empty.0, &help::search().empty.1))
+            @if let Some(b) = bar.filter(|b| b.active()) { (filter_templates::empty(b)) }
+            @else { (empty_state("search", &help::search().empty.0, &help::search().empty.1)) }
         }
         ul #threads {
             @for (h, m) in hits { li id=(row_id(&h.thread)) { (thread_row(&h.thread, m, Some(&h.excerpt), now, true)) } }

@@ -5,6 +5,7 @@
 //! which runs them on the blocking pool.
 
 pub mod contacts;
+pub mod filters;
 pub mod outbox;
 pub mod read_state;
 pub mod rules;
