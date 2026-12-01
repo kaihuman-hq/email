@@ -19,6 +19,8 @@ fn head(title: &str) -> Markup {
         meta name="viewport" content="width=device-width, initial-scale=1";
         meta name="color-scheme" content="light dark";
         title { (title) }
+        link rel="icon" href="/favicon.svg" type="image/svg+xml";
+        link rel="apple-touch-icon" href="/apple-touch-icon.png";
         link rel="stylesheet" href=(super::asset_url("assets/app.css"));
     }
 }
@@ -83,7 +85,7 @@ pub fn login(error: Option<&str>) -> Markup {
             head { (head("Sign in")) }
             body.login {
                 form.login-card method="post" action="/login" {
-                    div.brand { span.brand-mark { "m" } "mail" }
+                    div.brand { img.brand-mark src="/favicon.svg" alt="" width="24" height="24"; "mail" }
                     p.muted { "Enter your access token to continue." }
                     @if let Some(e) = error { p.error role="alert" { (e) } }
                     label.field {
@@ -1280,6 +1282,11 @@ mod tests {
     fn head_links_versioned_css() {
         let h = head("x").into_string();
         assert!(h.contains("/assets/app.css"), "{h}");
+        assert!(h.contains(r#"rel="icon" href="/favicon.svg""#), "{h}");
+        assert!(
+            h.contains(r#"rel="apple-touch-icon" href="/apple-touch-icon.png""#),
+            "{h}"
+        );
         if super::super::Assets::get("assets/app.css").is_some() {
             assert!(h.contains("/assets/app.css?v="), "{h}");
         }

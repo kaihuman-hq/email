@@ -4,6 +4,7 @@ import '@cascivo/themes/light-dark.css';
 import '@cascivo/elements/elements.css';
 import './app.css';
 import './motion.css';
+import './brand.css';
 import htmx from 'htmx.org';
 import { install as installCascivoHtmx } from '@cascivo/elements/htmx';
 import { mountIslands } from './islands/mount';
