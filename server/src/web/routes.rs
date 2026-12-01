@@ -178,9 +178,16 @@ pub async fn container(State(s): State<AppState>, Path(name): Path<String>) -> A
 
 /// `GET /threads/:id`: HTMX fragment, or (direct navigation, e.g. a kaihuman
 /// deep link) the full app shell that loads the thread into the pane.
+#[derive(Deserialize)]
+pub struct ThreadQuery {
+    #[serde(default)]
+    preview: String,
+}
+
 pub async fn thread(
     State(s): State<AppState>,
     Path(id): Path<i64>,
+    Query(q): Query<ThreadQuery>,
     headers: HeaderMap,
 ) -> AppResult<Response> {
     if !headers.contains_key("hx-request") {
@@ -194,6 +201,20 @@ pub async fn thread(
             c,
             id,
         ))));
+    }
+    if !q.preview.is_empty() && q.preview != "0" {
+        let (t, msgs) =
+            s.db.call(move |c| {
+                Ok((
+                    threads::get_thread(c, id)?,
+                    threads::thread_messages(c, id)?,
+                ))
+            })
+            .await?;
+        let t = t.ok_or_else(|| AppError::not_found("thread not found"))?;
+        return Ok(vary_hx(
+            templates::thread_preview(&t, &msgs).into_response(),
+        ));
     }
     let (t, msgs, read_uids) =
         s.db.call(move |c| {

@@ -1,0 +1,171 @@
+// List state that must survive fragment swaps: cursor row, picked rows, open stacks.
+const list = () => document.getElementById('list');
+
+/** Rows the cursor can land on: visible thread rows and stack heads. */
+export const rows = (): HTMLElement[] =>
+  [...document.querySelectorAll<HTMLElement>('#list .thread-row')].filter((r) => r.offsetParent !== null);
+export const cursor = (): HTMLElement | null => document.querySelector<HTMLElement>('#list .thread-row.selected');
+export const isHead = (r: Element | null): boolean => !!r?.classList.contains('stack-head');
+export const stackOf = (r: Element | null): HTMLElement | null => r?.closest<HTMLElement>('li.stack') ?? null;
+const keyOf = (r: HTMLElement): string => (isHead(r) ? `stack:${stackOf(r)?.dataset.stack ?? ''}` : (r.dataset.thrid ?? ''));
+
+const picked = new Set<string>();
+const openStacks = new Set<string>();
+let cursorKey = '';
+let cursorIndex = 0;
+let anchor: HTMLElement | null = null;
+
+export function setCursor(row: HTMLElement | null, scroll = true): void {
+  document.querySelectorAll('#list .thread-row.selected').forEach((r) => r.classList.remove('selected'));
+  if (!row) return;
+  row.classList.add('selected');
+  cursorKey = keyOf(row);
+  cursorIndex = Math.max(0, rows().indexOf(row));
+  if (scroll) row.scrollIntoView({ block: 'nearest' });
+  document.dispatchEvent(new CustomEvent('cursor-change', { detail: row }));
+}
+
+/** Move the cursor; `threadsOnly` skips stack heads (used while a thread is open). */
+export function move(d: number, threadsOnly = false): HTMLElement | null {
+  const r = threadsOnly ? rows().filter((x) => !isHead(x)) : rows();
+  if (!r.length) return null;
+  const i = r.indexOf(cursor() as HTMLElement);
+  const n = r[Math.min(r.length - 1, Math.max(0, i < 0 ? (d > 0 ? 0 : r.length - 1) : i + d))]!;
+  setCursor(n);
+  return n;
+}
+
+export function toggleStack(li: HTMLElement | null, open?: boolean): void {
+  const key = li?.dataset.stack;
+  if (!li || !key) return;
+  const on = open ?? !li.classList.contains('open');
+  li.classList.toggle('open', on);
+  if (on) openStacks.add(key);
+  else openStacks.delete(key);
+  const head = li.querySelector('.stack-head');
+  head?.setAttribute('aria-expanded', String(on));
+  const btn = head?.querySelector<HTMLElement>('[data-act=toggle]');
+  if (btn) btn.title = on ? 'Collapse (←)' : 'Expand (→)';
+  // A cursor on a row that just got hidden moves up to the stack head.
+  const c = cursor();
+  if (!on && c && c.offsetParent === null && head) setCursor(head as HTMLElement);
+}
+
+const members = (row: HTMLElement): HTMLElement[] =>
+  isHead(row) ? [...(stackOf(row)?.querySelectorAll<HTMLElement>('.stack-items .thread-row') ?? [])] : [row];
+
+function paintPicks(): void {
+  const l = list();
+  if (!l) return;
+  l.querySelectorAll<HTMLElement>('.thread-row[data-thrid]').forEach((r) => r.classList.toggle('picked', picked.has(r.dataset.thrid!)));
+  l.querySelectorAll<HTMLElement>('.stack-head').forEach((h) => {
+    const m = members(h);
+    h.classList.toggle('picked', m.length > 0 && m.every((r) => picked.has(r.dataset.thrid!)));
+  });
+  l.classList.toggle('picking', picked.size > 0);
+  const bar = document.getElementById('selbar');
+  if (bar) {
+    bar.hidden = picked.size === 0;
+    const s = bar.querySelector('strong');
+    if (s) s.textContent = `${picked.size} selected`;
+  }
+}
+
+/** Toggle a row (a stack head toggles all its members); `range` extends from the last picked row. */
+export function togglePick(row: HTMLElement, range = false): void {
+  if (row.closest('.screener')) {
+    row.closest('li')?.querySelector<HTMLInputElement>('input.pick')?.click();
+    return;
+  }
+  let set = members(row);
+  if (range && anchor && anchor.isConnected) {
+    const r = rows();
+    const [a, b] = [r.indexOf(anchor), r.indexOf(row)].sort((x, y) => x - y) as [number, number];
+    if (a >= 0) set = r.slice(a, b + 1).flatMap(members);
+  }
+  const on = range || !set.every((r) => picked.has(r.dataset.thrid!));
+  for (const r of set) {
+    const id = r.dataset.thrid;
+    if (!id) continue;
+    if (on) picked.add(id);
+    else picked.delete(id);
+  }
+  anchor = row;
+  paintPicks();
+}
+
+export function pickAll(): void {
+  document.querySelectorAll<HTMLElement>('#list #threads:not(.screener) .thread-row[data-thrid]').forEach((r) => picked.add(r.dataset.thrid!));
+  paintPicks();
+}
+
+export function clearPicks(): boolean {
+  if (!picked.size) return false;
+  picked.clear();
+  paintPicks();
+  return true;
+}
+
+export interface Target { id: string; from: string }
+
+/** What an action applies to: picked rows, else the cursor row (all members for a stack head). */
+export function targets(row?: HTMLElement | null): { items: Target[]; rows: HTMLElement[] } {
+  const l = list();
+  let rs: HTMLElement[] = [];
+  if (row) rs = members(row);
+  else if (picked.size && l) rs = [...l.querySelectorAll<HTMLElement>('.thread-row[data-thrid]')].filter((r) => picked.has(r.dataset.thrid!));
+  else {
+    const c = cursor();
+    if (c) rs = members(c);
+  }
+  const fallback = l?.querySelector<HTMLElement>('#threads')?.dataset.container ?? '';
+  return { rows: rs, items: rs.map((r) => ({ id: r.dataset.thrid!, from: r.dataset.container ?? fallback })) };
+}
+
+/** Optimistically drop rows (and stacks left empty), keeping the cursor near where it was. */
+export function removeRows(rs: HTMLElement[]): void {
+  const before = rows();
+  const c = cursor();
+  let next: HTMLElement | null = null;
+  if (c && (rs.includes(c) || (isHead(c) && members(c).every((m) => rs.includes(m))))) {
+    const gone = new Set<HTMLElement>([...rs, c]);
+    const i = before.indexOf(c);
+    next = before.slice(i + 1).find((r) => !gone.has(r)) ?? before.slice(0, i).reverse().find((r) => !gone.has(r)) ?? null;
+  }
+  for (const r of rs) {
+    if (r.dataset.thrid) picked.delete(r.dataset.thrid);
+    const st = stackOf(r);
+    r.closest('li')?.remove();
+    if (st && !st.querySelector('.stack-items .thread-row')) {
+      if (next && st.contains(next)) next = null;
+      st.remove();
+    } else if (st) {
+      const n = st.querySelector('.stack-n');
+      if (n) n.textContent = String(st.querySelectorAll('.stack-items .thread-row').length);
+    }
+  }
+  paintPicks();
+  if (next?.isConnected) setCursor(next);
+  else if (!cursor()) setCursor(rows()[Math.min(cursorIndex, rows().length - 1)] ?? null);
+}
+
+/** Re-apply state after the list fragment was swapped. `fresh` = another view: start at the top. */
+export function restore(fresh: boolean): void {
+  const l = list();
+  if (!l) return;
+  if (fresh) {
+    picked.clear();
+    cursorKey = '';
+    cursorIndex = 0;
+    l.scrollTop = 0;
+  }
+  l.querySelectorAll<HTMLElement>('li.stack').forEach((s) => {
+    if (s.dataset.stack && openStacks.has(s.dataset.stack)) toggleStack(s, true);
+  });
+  const present = new Set([...l.querySelectorAll<HTMLElement>('.thread-row[data-thrid]')].map((r) => r.dataset.thrid!));
+  for (const id of [...picked]) if (!present.has(id)) picked.delete(id);
+  paintPicks();
+  const r = rows();
+  const same = cursorKey ? r.find((x) => keyOf(x) === cursorKey) : undefined;
+  setCursor(same ?? r[Math.min(cursorIndex, r.length - 1)] ?? null, false);
+}

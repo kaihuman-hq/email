@@ -736,3 +736,37 @@ async fn default_view_counts_and_row_meta() {
     let (_, body, _) = call(&c.app, get("/"), true).await;
     assert!(!body.contains("/containers/screener\""), "{body}");
 }
+
+#[tokio::test]
+async fn preview_does_not_mark_read_or_sync() {
+    let mut c = ctx("");
+    let unread = |c: &Ctx| {
+        c.state
+            .db
+            .with_conn(|conn| email_server::db::threads::get_thread(conn, 100))
+            .unwrap()
+            .unwrap()
+            .unread_count
+    };
+    assert!(unread(&c) > 0);
+    let (st, body, _) = call(&c.app, hx(get("/threads/100?preview=1")), true).await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(
+        body.contains("class=\"preview\"")
+            && body.contains("preview-body")
+            && !body.contains("<iframe"),
+        "{body}"
+    );
+    assert!(unread(&c) > 0, "preview must not mark read");
+    assert!(c.imap_rx.try_recv().is_err(), "preview must not queue IMAP");
+    // A normal open still marks it read.
+    call(&c.app, hx(get("/threads/100")), true).await;
+    assert_eq!(unread(&c), 0);
+    // Unknown thread.
+    assert_eq!(
+        call(&c.app, hx(get("/threads/999?preview=1")), true)
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+}

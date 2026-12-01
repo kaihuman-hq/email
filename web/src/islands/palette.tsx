@@ -1,7 +1,9 @@
 import { For, createMemo, createSignal, onCleanup, onMount, Show } from 'solid-js';
 import { defineIsland } from '@cascivo/solid';
 import htmx from 'htmx.org';
-import { archive, currentThread, kaihuman, moveTo, reply, sendersRules } from './actions';
+import { archive, closeReader, compose, currentThread, kaihuman, moveTo, reply, sendersRules, undo } from './actions';
+import { targets } from '../list';
+import { toggleHelp, togglePreview } from '../view';
 import { toggleTheme } from '../theme';
 
 interface Cmd { group: string; label: string; key?: string; run: () => void }
@@ -15,26 +17,32 @@ const CONTAINERS: [string, string][] = [
   ['done', 'Done'],
 ];
 const commands: Cmd[] = [
-  { group: 'Actions', label: 'Compose new message', key: 'c', run: () => void htmx.ajax('get', '/compose', '#pane') },
+  { group: 'Actions', label: 'Compose new message', key: 'c', run: compose },
   { group: 'Actions', label: 'Search mail', key: '/', run: () => document.getElementById('q')?.focus() },
   { group: 'Actions', label: 'Sender rules', run: sendersRules },
-  { group: 'Actions', label: 'Toggle light / dark theme', run: toggleTheme },
+  { group: 'Actions', label: 'Undo last move', key: 'z', run: undo },
+  { group: 'View', label: 'Toggle preview pane', key: 'v', run: togglePreview },
+  { group: 'View', label: 'Toggle light / dark theme', run: toggleTheme },
+  { group: 'View', label: 'Keyboard shortcuts', key: '?', run: toggleHelp },
   ...CONTAINERS.map(([c, name]) => ({
     group: 'Go to',
     label: name,
     run: () => {
-      document.getElementById('app')?.classList.remove('has-pane');
+      closeReader();
       void htmx.ajax('get', `/containers/${c}`, '#list');
     },
   })),
 ];
+// Move targets: also the whole list of the `m` picker.
+const moveCommands: Cmd[] = [
+  { group: 'Move to', label: 'Done', key: 'e', run: () => archive() },
+  { group: 'Move to', label: 'Waiting', key: 'w', run: () => moveTo('waiting') },
+  { group: 'Move to', label: 'Needs answer', run: () => moveTo('needs-answer') },
+  { group: 'Move to', label: 'Feed', run: () => moveTo('feed') },
+  { group: 'Move to', label: 'Paper trail', run: () => moveTo('paper-trail') },
+];
 const threadCommands: Cmd[] = [
   { group: 'Conversation', label: 'Reply', key: 'r', run: reply },
-  { group: 'Conversation', label: 'Mark done', key: 'e', run: archive },
-  { group: 'Conversation', label: 'Move to Waiting', key: 'w', run: () => moveTo('waiting') },
-  { group: 'Conversation', label: 'Move to Needs answer', run: () => moveTo('needs-answer') },
-  { group: 'Conversation', label: 'Move to Feed', run: () => moveTo('feed') },
-  { group: 'Conversation', label: 'Move to Paper trail', run: () => moveTo('paper-trail') },
   { group: 'Conversation', label: 'Send to kaihuman', key: 'p', run: kaihuman },
 ];
 
@@ -58,10 +66,19 @@ function Palette() {
   let list: HTMLUListElement | undefined;
   let opener: Element | null = null;
   const [all, setAll] = createSignal<Cmd[]>(commands);
+  const [hint, setHint] = createSignal('');
   const items = createMemo(() => all().filter((c) => fuzzy(q(), `${c.group} ${c.label}`)));
-  const show = () => {
+  const show = (e: Event) => {
     opener = document.activeElement;
-    setAll(currentThread() ? [...threadCommands, ...commands] : commands);
+    const n = document.querySelector('#pane article[data-thrid]') ? 1 : targets().items.length;
+    if ((e as CustomEvent<{ mode?: string }>).detail?.mode === 'move') {
+      if (!n) return;
+      setAll(moveCommands);
+      setHint(n === 1 ? 'Move conversation to…' : `Move ${n} conversations to…`);
+    } else {
+      setAll([...(currentThread() ? threadCommands : []), ...(n ? moveCommands : []), ...commands]);
+      setHint('');
+    }
     setQ('');
     setSel(0);
     setOpen(true);
@@ -97,7 +114,7 @@ function Palette() {
             <input
               ref={input}
               value={q()}
-              placeholder="Type a command or container…"
+              placeholder={hint() || 'Type a command or container…'}
               role="combobox"
               aria-expanded="true"
               aria-controls="palette-list"

@@ -2,6 +2,9 @@
 
 use maud::{DOCTYPE, Markup, PreEscaped, html};
 
+mod devmail;
+use devmail::{DevInfo, Kind, Source, Status};
+
 use crate::config::Identity;
 use crate::db::Container;
 use crate::db::rules::SenderRule;
@@ -179,6 +182,34 @@ pub fn icon(name: &str) -> Markup {
         "command" => {
             r#"<path d="M9 6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3z"/>"#
         }
+        "pr" => {
+            r#"<circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M6 8.5v7M18 15.5V10a3 3 0 0 0-3-3h-2"/><path d="M14 4l-3 3 3 3"/>"#
+        }
+        "issue" => r#"<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="1.5"/>"#,
+        "x-circle" => r#"<circle cx="12" cy="12" r="9"/><path d="M9 9l6 6M15 9l-6 6"/>"#,
+        "check-circle" => r#"<circle cx="12" cy="12" r="9"/><path d="M8 12l3 3 5-6"/>"#,
+        "tag" => r#"<path d="M3 4h8l10 10-8 8L3 12z"/><circle cx="7.5" cy="8.5" r="1.2"/>"#,
+        "shield" => {
+            r#"<path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z"/><path d="M12 8v4M12 15v.5"/>"#
+        }
+        "package" => r#"<path d="M12 3l8 4v10l-8 4-8-4V7z"/><path d="M4 7l8 4 8-4M12 11v10"/>"#,
+        "crate" => {
+            r#"<rect x="3" y="6" width="18" height="14" rx="1.5"/><path d="M3 11h18M9 6v5M15 6v5"/>"#
+        }
+        "github" => {
+            r#"<circle cx="6" cy="5" r="2.5"/><circle cx="6" cy="19" r="2.5"/><circle cx="18" cy="9" r="2.5"/><path d="M6 7.5v9M18 11.5c0 3.5-3 5-9.5 6.5"/>"#
+        }
+        "chevron" => r#"<path d="M9 6l6 6-6 6"/>"#,
+        "eye" => {
+            r#"<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>"#
+        }
+        "undo" => r#"<path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-4"/>"#,
+        "mail-open" => r#"<path d="M3 10l9-6 9 6v10H3z"/><path d="M3 10l9 6 9-6"/>"#,
+        "spam" => r#"<path d="M8 3h8l5 5v8l-5 5H8l-5-5V8z"/><path d="M12 8v5M12 16v.5"/>"#,
+        "keyboard" => {
+            r#"<rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/>"#
+        }
+        "x" => r#"<path d="M6 6l12 12M18 6L6 18"/>"#,
         _ => "",
     };
     html! { svg.icon viewBox="0 0 24 24" aria-hidden="true" focusable="false" { (PreEscaped(d)) } }
@@ -309,24 +340,279 @@ pub struct RowMeta {
     pub attachments: bool,
 }
 
-fn row_link(t: &ThreadRow, m: &RowMeta, excerpt: Option<&str>, now: i64) -> Markup {
-    let who = display_name(&m.from_name, &m.from_addr);
+fn subject_or_default(subject: &str) -> &str {
+    if subject.trim().is_empty() {
+        "(no subject)"
+    } else {
+        subject
+    }
+}
+
+fn kind_label(k: Kind) -> &'static str {
+    match k {
+        Kind::Pr => "Pull request",
+        Kind::Issue => "Issue",
+        Kind::Ci => "CI run",
+        Kind::Release => "Release",
+        Kind::Security => "Security alert",
+        Kind::Package => "Package",
+        Kind::Account => "Account",
+        Kind::Other => "Notification",
+    }
+}
+
+fn kind_icon(d: &DevInfo) -> &'static str {
+    match d.kind {
+        Kind::Pr => "pr",
+        Kind::Issue => "issue",
+        Kind::Ci if d.status == Status::Failed => "x-circle",
+        Kind::Ci => "check-circle",
+        Kind::Release => "tag",
+        Kind::Security => "shield",
+        Kind::Package => "package",
+        _ => "feed",
+    }
+}
+
+fn source_label(s: Source) -> &'static str {
+    match s {
+        Source::GitHub => "GitHub",
+        Source::Npm => "npm",
+        Source::Crates => "crates.io",
+    }
+}
+
+fn dev_sender(d: &DevInfo) -> String {
+    match &d.repo {
+        Some(r) => format!("{} · {r}", source_label(d.source)),
+        None => source_label(d.source).to_string(),
+    }
+}
+
+/// Attention chip (wins) or status chip for a dev mail.
+fn dev_chip(d: &DevInfo) -> Markup {
     html! {
-        a.thread-row.unread[t.unread_count > 0] href={"/threads/" (t.gm_thrid)} data-thrid=(t.gm_thrid)
-            hx-get={"/threads/" (t.gm_thrid)} hx-target="#pane" hx-push-url="false" {
-            (avatar(who, &m.from_addr))
-            span.row-main {
-                span.row-top {
-                    span.sender { (who) }
-                    @if m.messages > 1 { span.msg-count title="Messages in thread" { (m.messages) } }
-                    @if m.attachments { span.clip title="Has attachments" { (icon("clip")) } }
-                    (time_el(t.last_message_at, now))
+        @if let Some(n) = d.needs {
+            span.chip.chip-needs { (n) }
+        } @else if let Some(l) = d.status_label {
+            span class={"chip chip-" (d.status.as_str())} { (l) }
+        }
+    }
+}
+
+fn parse_row(t: &ThreadRow, m: &RowMeta) -> Option<DevInfo> {
+    devmail::parse(&m.from_addr, &t.subject, &t.snippet)
+}
+
+fn row_flags(t: &ThreadRow, dev: Option<&DevInfo>) -> (bool, bool) {
+    (t.unread_count > 0, dev.is_some_and(|d| d.needs.is_some()))
+}
+
+/// One thread row. `actions` adds the pick box and hover actions (not in the Screener).
+fn thread_row(
+    t: &ThreadRow,
+    m: &RowMeta,
+    excerpt: Option<&str>,
+    now: i64,
+    actions: bool,
+) -> Markup {
+    let who = display_name(&m.from_name, &m.from_addr);
+    let dev = parse_row(t, m);
+    let (unread, needs) = row_flags(t, dev.as_ref());
+    let subject = match &dev {
+        Some(d) if !d.title.is_empty() => d.title.as_str(),
+        _ => subject_or_default(&t.subject),
+    };
+    html! {
+        div class={"thread-row" @if unread { " unread" } @if needs { " needs" } @if dev.is_some() { " dev" }}
+            data-thrid=(t.gm_thrid) data-container=(t.container) data-status=[dev.as_ref().map(|d| d.status.as_str())] {
+            span.lead {
+                @if let Some(d) = &dev {
+                    span class={"ev ev-" (d.status.as_str())} title={(kind_label(d.kind)) " · " (d.status.as_str())} {
+                        (icon(kind_icon(d)))
+                    }
+                } @else {
+                    (avatar(who, &m.from_addr))
                 }
+                @if actions { span.pick-box aria-hidden="true" { (icon("check")) } }
+            }
+            span.sender { @if let Some(d) = &dev { (dev_sender(d)) } @else { (who) } }
+            a.line href={"/threads/" (t.gm_thrid)} tabindex="-1" {
+                @if let Some(r) = dev.as_ref().and_then(|d| d.reference.as_deref()) { span.ref { (r) } }
                 span.subject {
-                    @if t.unread_count > 0 { span.dot {} span.sr-only { "Unread: " } }
-                    (if t.subject.trim().is_empty() { "(no subject)" } else { &t.subject })
+                    @if unread { span.sr-only { "Unread: " } }
+                    (subject)
                 }
                 span.snippet { (excerpt.unwrap_or(&t.snippet)) }
+            }
+            span.meta {
+                @if let Some(d) = &dev { (dev_chip(d)) }
+                @if m.messages > 1 { span.msg-count title="Messages in thread" { (m.messages) } }
+                @if m.attachments { span.clip title="Has attachments" { (icon("clip")) } }
+            }
+            (time_el(t.last_message_at, now))
+            @if actions {
+                span.row-actions {
+                    button.act type="button" data-act="done" title="Done (e)" aria-label="Mark done" { (icon("done")) }
+                    button.act type="button" data-act="waiting" title="Waiting (w)" aria-label="Move to Waiting" { (icon("waiting")) }
+                }
+            }
+        }
+    }
+}
+
+/// Input for [`group`]: what the stacking rules need to know about one row.
+#[derive(Debug, Clone)]
+struct Cand {
+    /// `github:owner/repo`, `npm`, `crates` or `sender:addr`.
+    key: Option<String>,
+    needs: bool,
+    ts: i64,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Slot {
+    One(usize),
+    /// Group key and member indices: needs-attention first, then newest first.
+    Stack(String, Vec<usize>),
+}
+
+fn stack_threshold(key: &str) -> usize {
+    if key.starts_with("sender:") { 3 } else { 2 }
+}
+
+/// Temporary stacking: groups rows by key; a stack sits at its newest member.
+fn group(c: &[Cand]) -> Vec<Slot> {
+    use std::collections::HashMap;
+    let mut by_key: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (i, x) in c.iter().enumerate() {
+        if let Some(k) = &x.key {
+            by_key.entry(k).or_default().push(i);
+        }
+    }
+    let mut out = Vec::new();
+    let mut done: Vec<bool> = vec![false; c.len()];
+    for i in 0..c.len() {
+        if done[i] {
+            continue;
+        }
+        let Some(k) = c[i].key.as_deref() else {
+            out.push(Slot::One(i));
+            continue;
+        };
+        let members = &by_key[k];
+        if members.len() < stack_threshold(k) {
+            out.push(Slot::One(i));
+            continue;
+        }
+        let newest = members
+            .iter()
+            .copied()
+            .min_by_key(|&j| (std::cmp::Reverse(c[j].ts), j))
+            .unwrap_or(i);
+        if newest != i {
+            continue; // emitted at its newest member's position
+        }
+        let mut ms = members.clone();
+        ms.sort_by_key(|&j| (!c[j].needs, std::cmp::Reverse(c[j].ts), j));
+        for &j in &ms {
+            done[j] = true;
+        }
+        out.push(Slot::Stack(k.to_string(), ms));
+    }
+    out
+}
+
+fn group_key(d: Option<&DevInfo>, m: &RowMeta) -> Option<String> {
+    match d {
+        Some(d) => match d.source {
+            Source::GitHub => d.repo.as_ref().map(|r| format!("github:{r}")),
+            Source::Npm => Some("npm".into()),
+            Source::Crates => Some("crates".into()),
+        },
+        None => {
+            let a = m.from_addr.trim().to_ascii_lowercase();
+            (!a.is_empty()).then(|| format!("sender:{a}"))
+        }
+    }
+}
+
+fn stack_item(
+    key: &str,
+    members: &[usize],
+    rows: &[(ThreadRow, RowMeta)],
+    devs: &[Option<DevInfo>],
+    now: i64,
+) -> Markup {
+    let n_needs = members
+        .iter()
+        .filter(|&&i| devs[i].as_ref().is_some_and(|d| d.needs.is_some()))
+        .count();
+    let n_unread = members
+        .iter()
+        .filter(|&&i| rows[i].0.unread_count > 0)
+        .count();
+    let mut newest: Vec<usize> = members.to_vec();
+    newest.sort_by_key(|&j| (std::cmp::Reverse(rows[j].0.last_message_at), j));
+    let title_of = |i: usize| -> String {
+        match &devs[i] {
+            Some(d) if !d.title.is_empty() => d.title.clone(),
+            _ => subject_or_default(&rows[i].0.subject).to_string(),
+        }
+    };
+    let snippet = newest
+        .iter()
+        .take(3)
+        .map(|&i| title_of(i))
+        .collect::<Vec<_>>()
+        .join(" · ");
+    let ts = rows[newest[0]].0.last_message_at;
+    let (kind, src_icon) = match key {
+        k if k.starts_with("github:") => ("github", "github"),
+        "npm" => ("npm", "package"),
+        "crates" => ("crates", "crate"),
+        _ => ("sender", ""),
+    };
+    let first = &rows[newest[0]].1;
+    let who = display_name(&first.from_name, &first.from_addr);
+    html! {
+        li.stack data-stack=(key) data-source=(kind) {
+            div class={"thread-row stack-head" @if n_unread > 0 { " unread" } @if n_needs > 0 { " needs" }}
+                role="button" tabindex="-1" aria-expanded="false" {
+                span.lead {
+                    @if kind == "sender" {
+                        (avatar(who, &first.from_addr))
+                    } @else {
+                        span.src { (icon(src_icon)) }
+                    }
+                    span.pick-box aria-hidden="true" { (icon("check")) }
+                }
+                span.sender {
+                    @if let Some(repo) = key.strip_prefix("github:") {
+                        "GitHub " span.sep { "·" } " " (repo)
+                    } @else if kind == "npm" { "npm" }
+                    @else if kind == "crates" { "crates.io" }
+                    @else { (who) }
+                }
+                span.line {
+                    span.stack-n title="Conversations in stack" { (members.len()) }
+                    span.snippet { (snippet) }
+                }
+                span.meta {
+                    @if n_needs > 0 { span.chip.chip-needs { (n_needs) " need you" } }
+                    @if n_unread > 0 { span.chip.chip-new { (n_unread) " new" } }
+                }
+                (time_el(ts, now))
+                span.row-actions {
+                    button.act type="button" data-act="done" title="Done: whole stack (e)" aria-label="Mark whole stack done" { (icon("done")) }
+                    button.act type="button" data-act="toggle" title="Expand (→)" aria-label="Expand stack" { (icon("chevron")) }
+                }
+            }
+            ul.stack-items {
+                @for &i in members {
+                    @let needs = devs[i].as_ref().is_some_and(|d| d.needs.is_some());
+                    li class=[needs.then_some("needs")] { (thread_row(&rows[i].0, &rows[i].1, None, now, true)) }
+                }
             }
         }
     }
@@ -412,7 +698,7 @@ fn screener_row(r: &ScreenerRow, now: i64) -> Markup {
                     span.hint title="Has a List-Unsubscribe header" { "Looks like a newsletter: suggest Feed" }
                 }
             }
-            (row_link(t, &meta, None, now))
+            (thread_row(t, &meta, None, now, false))
             form.decide hx-post="/screener/decide" hx-swap="none" {
                 input type="hidden" name="gm_thrid" value=(t.gm_thrid);
                 span.decide-label { "Allow into" }
@@ -448,6 +734,16 @@ pub fn screener_list(rows: &[ScreenerRow], total: i64) -> Markup {
 
 pub fn thread_list(c: Container, rows: &[(ThreadRow, RowMeta)], total: i64) -> Markup {
     let now = crate::db::now_unix();
+    let devs: Vec<Option<DevInfo>> = rows.iter().map(|(t, m)| parse_row(t, m)).collect();
+    let cands: Vec<Cand> = rows
+        .iter()
+        .zip(&devs)
+        .map(|((t, m), d)| Cand {
+            key: group_key(d.as_ref(), m),
+            needs: d.as_ref().is_some_and(|d| d.needs.is_some()),
+            ts: t.last_message_at,
+        })
+        .collect();
     html! {
         (list_head(label(c), blurb(c), total))
         @if rows.is_empty() {
@@ -455,7 +751,12 @@ pub fn thread_list(c: Container, rows: &[(ThreadRow, RowMeta)], total: i64) -> M
             (empty_state(c.as_str(), t, b))
         }
         ul #threads data-container=(c.as_str()) {
-            @for (t, m) in rows { li { (row_link(t, m, None, now)) } }
+            @for slot in group(&cands) {
+                @match slot {
+                    Slot::One(i) => { li { (thread_row(&rows[i].0, &rows[i].1, None, now, true)) } }
+                    Slot::Stack(k, ms) => { (stack_item(&k, &ms, rows, &devs, now)) }
+                }
+            }
         }
     }
 }
@@ -522,7 +823,7 @@ pub fn search_results(q: &str, hits: &[(SearchHit, RowMeta)], gmail_note: bool) 
             (empty_state("search", "No local results", "Try fewer or different words, or search Gmail instead."))
         }
         ul #threads {
-            @for (h, m) in hits { li { (row_link(&h.thread, m, Some(&h.excerpt), now)) } }
+            @for (h, m) in hits { li { (thread_row(&h.thread, m, Some(&h.excerpt), now, true)) } }
         }
         @if !q.is_empty() && !gmail_note {
             div.list-foot {
@@ -589,14 +890,18 @@ pub fn thread_view(
     let now = crate::db::now_unix();
     let cont = t.container.parse::<Container>().ok();
     let last = messages.len().saturating_sub(1);
+    let dev = messages
+        .first()
+        .and_then(|m| devmail::parse(&m.from_addr, &m.subject, &t.snippet));
     html! {
         article.thread data-thrid=(t.gm_thrid) data-container=(t.container) data-from=(reply_from) {
             header.pane-head {
                 (back_button())
                 div.pane-title {
-                    h1 { (if t.subject.trim().is_empty() { "(no subject)" } else { &t.subject }) }
+                    h1 { (subject_or_default(&t.subject)) }
                     p.muted {
                         @if let Some(c) = cont { span.chip { (icon(c.as_str())) (label(c)) } }
+                        @if let Some(d) = &dev { (dev_chip(d)) }
                         span { (messages.len()) @if messages.len() == 1 { " message" } @else { " messages" } }
                         span #kaihuman-badge {
                             @if let Some(r) = &t.kaihuman_ref { (kaihuman_badge(r, kaihuman_url)) }
@@ -608,12 +913,10 @@ pub fn thread_view(
                 button.btn.btn-primary data-action="reply" hx-get={"/compose?thread=" (t.gm_thrid)} hx-target="#pane" title="Reply (r)" {
                     (tool("reply", "Reply", "r"))
                 }
-                button.btn data-action="archive" hx-post={"/threads/" (t.gm_thrid) "/container"}
-                    hx-vals=r#"{"container":"done"}"# hx-target="#pane" title="Mark done (e)" {
+                button.btn type="button" data-action="archive" data-act="done" title="Mark done (e)" {
                     (tool("done", "Done", "e"))
                 }
-                button.btn data-action="waiting" hx-post={"/threads/" (t.gm_thrid) "/container"}
-                    hx-vals=r#"{"container":"waiting"}"# hx-target="#pane" title="Move to Waiting (w)" {
+                button.btn type="button" data-action="waiting" data-act="waiting" title="Move to Waiting (w)" {
                     (tool("waiting", "Waiting", "w"))
                 }
                 button.btn data-action="promote" hx-post={"/threads/" (t.gm_thrid) "/kaihuman"}
@@ -659,6 +962,37 @@ pub fn thread_view(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+/// Read-only preview of a thread (latest message, plain text); does not mark it read.
+pub fn thread_preview(t: &ThreadRow, messages: &[MessageRow]) -> Markup {
+    let now = crate::db::now_unix();
+    let latest = messages.last();
+    let body: String = latest
+        .map(|m| m.body_text.as_str())
+        .unwrap_or("")
+        .to_string();
+    let cut = body.chars().count() > 2000;
+    let body: String = body.chars().take(2000).collect();
+    html! {
+        article.preview data-thrid=(t.gm_thrid) {
+            header.preview-head {
+                h2 { (subject_or_default(&t.subject)) }
+                p.muted {
+                    @if let Some(m) = latest {
+                        @let who = display_name(&m.from_name, &m.from_addr);
+                        (avatar(who, &m.from_addr)) " " strong { (who) } " · "
+                        (time_el(m.received_at, now)) " · "
+                    }
+                    (messages.len()) @if messages.len() == 1 { " message" } @else { " messages" }
+                }
+            }
+            div.preview-body { (body) @if cut { "…" } }
+            footer.preview-foot.muted.small {
+                kbd { "↵" } " open · " kbd { "e" } " done · " kbd { "v" } " hide preview"
             }
         }
     }
@@ -776,6 +1110,157 @@ mod tests {
         assert_eq!(url_escape("@a.b+c"), "%40a.b%2Bc");
         let l = list_shell(&s, Container::Screener);
         assert!(l.contains(r#"hx-get="/containers/screener""#), "{l}");
+    }
+
+    fn cand(key: Option<&str>, needs: bool, ts: i64) -> Cand {
+        Cand {
+            key: key.map(Into::into),
+            needs,
+            ts,
+        }
+    }
+
+    #[test]
+    fn grouping_thresholds_order_and_needs_first() {
+        let c = [
+            cand(None, false, 90),
+            cand(Some("github:a/b"), false, 80),
+            cand(Some("sender:x@y"), false, 70),
+            cand(Some("github:a/b"), true, 60),
+            cand(Some("sender:x@y"), false, 50),
+            cand(Some("github:a/b"), false, 40),
+            cand(Some("npm"), false, 30),
+        ];
+        // github stack at its newest member (1); sender has 2 (<3) so stays single; npm single.
+        assert_eq!(
+            group(&c),
+            vec![
+                Slot::One(0),
+                Slot::Stack("github:a/b".into(), vec![3, 1, 5]),
+                Slot::One(2),
+                Slot::One(4),
+                Slot::One(6),
+            ]
+        );
+        let s = [
+            cand(Some("sender:x@y"), false, 3),
+            cand(Some("sender:x@y"), false, 2),
+            cand(Some("sender:x@y"), false, 1),
+        ];
+        assert_eq!(
+            group(&s),
+            vec![Slot::Stack("sender:x@y".into(), vec![0, 1, 2])]
+        );
+        // Stack position follows the newest member even when the list is unsorted.
+        let u = [
+            cand(None, false, 5),
+            cand(Some("npm"), false, 1),
+            cand(Some("npm"), false, 9),
+        ];
+        assert_eq!(
+            group(&u),
+            vec![Slot::One(0), Slot::Stack("npm".into(), vec![2, 1])]
+        );
+    }
+
+    fn row(id: i64, subject: &str, snippet: &str, unread: i64) -> ThreadRow {
+        ThreadRow {
+            gm_thrid: id,
+            subject: subject.into(),
+            snippet: snippet.into(),
+            last_message_at: 1_700_000_000 - id,
+            unread_count: unread,
+            container: "needs-answer".into(),
+            kaihuman_ref: None,
+            suggest_feed: false,
+        }
+    }
+
+    fn meta(name: &str, addr: &str) -> RowMeta {
+        RowMeta {
+            from_name: name.into(),
+            from_addr: addr.into(),
+            messages: 1,
+            attachments: false,
+        }
+    }
+
+    #[test]
+    fn list_renders_rows_and_stacks() {
+        let gh = "notifications@github.com";
+        let rows = vec![
+            (
+                row(1, "[a/b] Fix (PR #1)", "Dana requested your review", 1),
+                meta("Dana", gh),
+            ),
+            (row(2, "[a/b] Other (PR #2)", "merged", 0), meta("Eve", gh)),
+            (
+                row(3, "Hello", "hi there", 1),
+                meta("Maya Chen", "maya@x.com"),
+            ),
+        ];
+        let h = thread_list(Container::NeedsAnswer, &rows, 3).into_string();
+        assert!(
+            h.contains(r#"<li class="stack" data-stack="github:a/b" data-source="github">"#),
+            "{h}"
+        );
+        assert!(h.contains("thread-row stack-head unread needs"), "{h}");
+        assert!(h.contains("1 need you") && h.contains("1 new"), "{h}");
+        assert!(h.contains(r#"<li class="needs">"#), "{h}");
+        assert!(h.contains(r#"class="thread-row unread needs dev""#), "{h}");
+        assert!(h.contains(r#"<span class="ref">#1</span>"#), "{h}");
+        assert!(
+            h.contains("chip chip-needs") && h.contains("Review requested"),
+            "{h}"
+        );
+        assert!(h.contains(r#"data-status="merged""#), "{h}");
+        assert!(
+            h.contains(r#"<span class="sender">Maya Chen</span>"#),
+            "{h}"
+        );
+        assert!(
+            h.contains(r#"class="avatar""#) && h.contains(r#"data-act="done""#),
+            "{h}"
+        );
+        assert!(
+            h.contains(r#"<a class="line" href="/threads/3" tabindex="-1">"#),
+            "{h}"
+        );
+        assert!(!h.contains("hx-get=\"/threads/"), "{h}");
+    }
+
+    #[test]
+    fn preview_truncates_and_is_char_safe() {
+        let mut m = MessageRow {
+            id: 1,
+            gm_msgid: 1,
+            gm_thrid: 1,
+            imap_uid: 1,
+            message_id_header: String::new(),
+            in_reply_to: None,
+            references_header: None,
+            from_addr: "a@x.com".into(),
+            from_name: "Ann".into(),
+            to_addrs: Vec::new(),
+            cc_addrs: Vec::new(),
+            subject: "S".into(),
+            body_text: "é".repeat(2500),
+            body_html_clean: None,
+            labels: Vec::new(),
+            is_read: true,
+            has_attachments: false,
+            has_ics: false,
+            received_at: 0,
+        };
+        let t = row(1, "S", "", 0);
+        let h = thread_preview(&t, &[m.clone()]).into_string();
+        assert!(
+            h.contains(&"é".repeat(2000)) && !h.contains(&"é".repeat(2001)),
+            "len"
+        );
+        assert!(h.contains("…") && h.contains("<kbd>v</kbd>"));
+        m.body_text = "short".into();
+        assert!(!thread_preview(&t, &[m]).into_string().contains('…'));
     }
 
     #[test]
