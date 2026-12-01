@@ -212,6 +212,7 @@ async fn rows(
 async fn snoozed_view(State(s): State<AppState>) -> AppResult<maud::Markup> {
     let list = rows(&s, |c| thread_state::snoozed_threads(c, PAGE)).await?;
     Ok(templates::state_list(
+        "snoozed",
         "Snoozed",
         tpl::snoozed_blurb(),
         &list,
@@ -227,6 +228,7 @@ async fn snoozed_view(State(s): State<AppState>) -> AppResult<maud::Markup> {
 async fn set_aside_view(State(s): State<AppState>) -> AppResult<maud::Markup> {
     let list = rows(&s, |c| thread_state::pinned_threads(c, PAGE)).await?;
     Ok(templates::state_list(
+        "set-aside",
         "Set aside",
         tpl::set_aside_blurb(),
         &list,

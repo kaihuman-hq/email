@@ -189,7 +189,7 @@ pub(crate) fn row_meta(
 }
 
 /// Fill `sender_count` for a page of rows with one aggregate query.
-fn fill_sender_counts<T>(
+pub(crate) fn fill_sender_counts<T>(
     c: &rusqlite::Connection,
     rows: &mut [(T, templates::RowMeta)],
 ) -> crate::db::DbResult<()> {

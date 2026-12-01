@@ -841,7 +841,10 @@ async fn workflow_lists_sidebar_and_thread_hooks() {
     );
     let (st, body, _) = call(&c.app, hx(get("/view/label?label=Nope")), true).await;
     assert_eq!(st, StatusCode::OK);
-    assert!(body.contains("class=\"empty\""), "{body}");
+    assert!(
+        body.contains("class=\"empty empty-rich\" data-view=\"label\""),
+        "{body}"
+    );
 
     let (_, body, _) = call(&c.app, hx(get("/sidebar")), true).await;
     for want in [

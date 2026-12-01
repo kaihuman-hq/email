@@ -115,7 +115,10 @@ pub fn icon(name: &str) -> Markup {
         "needs-answer" | "reply" => {
             r#"<path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 6 6v4"/>"#
         }
-        "waiting" => r#"<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>"#,
+        "grid" => {
+            r#"<rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/>"#
+        }
+        "waiting" | "clock" => r#"<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>"#,
         "feed" => {
             r#"<path d="M4 5h13v14H6a2 2 0 0 1-2-2z"/><path d="M17 9h3v8a2 2 0 0 1-2 2"/><path d="M8 9h5M8 13h5"/>"#
         }
@@ -214,6 +217,11 @@ pub fn sidebar(
             }
         }
         nav.side-section aria-label="Views" {
+            a.container-link.overview-link href="#overview" hx-get="/overview" hx-target="#list"
+                hx-push-url="false" title="Overview: Needs answer, Waiting, Feed and Records at once (g o)." {
+                (icon("grid"))
+                span.label { "Overview" }
+            }
             a.container-link href="#needs-you" hx-get="/view/needs-action" hx-target="#list"
                 hx-push-url="false" title=(help::needs_you().tooltip) {
                 (icon("flag"))
@@ -754,13 +762,7 @@ fn list_head_filtered(title: &str, sub: &str, bar: &FilterBar) -> Markup {
 }
 
 pub(super) fn empty_state(icon_name: &str, title: &str, body: &str) -> Markup {
-    html! {
-        div.empty {
-            span.empty-icon { (icon(icon_name)) }
-            p.empty-title { (title) }
-            p.muted { (body) }
-        }
-    }
+    super::empty::basic(icon_name, title, body)
 }
 
 const ALLOW_TARGETS: [Container; 3] = [
@@ -844,7 +846,7 @@ pub fn screener_list(rows: &[ScreenerRow], total: i64) -> Markup {
         @let h = help::container(Container::Screener);
         (list_head(label(Container::Screener), &h.subtitle, total))
         @if rows.is_empty() {
-            (empty_state("screener", &h.empty.0, &h.empty.1))
+            (super::empty::view("screener", "screener", &h.empty.0, &h.empty.1))
         } @else {
             form #screener-bulk.decide.bulk hx-post="/screener/decide" hx-swap="none" {
                 span.decide-label { "Selected (x):" }
@@ -859,7 +861,12 @@ pub fn screener_list(rows: &[ScreenerRow], total: i64) -> Markup {
     }
 }
 
-fn list_items(rows: &[(ThreadRow, RowMeta)], container: &str, stacked: bool, now: i64) -> Markup {
+pub(super) fn list_items(
+    rows: &[(ThreadRow, RowMeta)],
+    container: &str,
+    stacked: bool,
+    now: i64,
+) -> Markup {
     let devs: Vec<Option<DevInfo>> = rows.iter().map(|(t, m)| parse_row(t, m)).collect();
     let cands: Vec<Cand> = rows
         .iter()
@@ -911,8 +918,8 @@ fn thread_list_in(
         @let h = help::container(c);
         @if let Some(b) = bar { (list_head_filtered(label(c), &h.subtitle, b)) } @else { (list_head(label(c), &h.subtitle, total)) }
         @if rows.is_empty() {
-            @if let Some(b) = bar.filter(|b| b.active()) { (filter_templates::empty(b)) }
-            @else { (empty_state(c.as_str(), &h.empty.0, &h.empty.1)) }
+            @if let Some(b) = bar.filter(|b| b.active()) { (super::empty::filtered(&b.base)) }
+            @else { (super::empty::view(c.as_str(), c.as_str(), &h.empty.0, &h.empty.1)) }
         }
         ul #threads data-container=(c.as_str()) { (list_items(rows, c.as_str(), true, now)) }
     }
@@ -921,6 +928,7 @@ fn thread_list_in(
 /// Cross-container list (Needs you, a label): not stacked, rows keep their own container.
 fn view_list(
     title: &str,
+    view: &str,
     icon_name: &str,
     h: &help::Help,
     rows: &[(ThreadRow, RowMeta)],
@@ -930,8 +938,8 @@ fn view_list(
     html! {
         @if let Some(b) = bar { (list_head_filtered(title, &h.subtitle, b)) } @else { (list_head(title, &h.subtitle, rows.len() as i64)) }
         @if rows.is_empty() {
-            @if let Some(b) = bar.filter(|b| b.active()) { (filter_templates::empty(b)) }
-            @else { (empty_state(icon_name, &h.empty.0, &h.empty.1)) }
+            @if let Some(b) = bar.filter(|b| b.active()) { (super::empty::filtered(&b.base)) }
+            @else { (super::empty::view(view, icon_name, &h.empty.0, &h.empty.1)) }
         }
         ul #threads data-container="" { (list_items(rows, "", false, now)) }
     }
@@ -939,6 +947,7 @@ fn view_list(
 
 /// Cross-container list with its own blurb and empty state (snoozed, set aside).
 pub fn state_list(
+    view: &str,
     title: &str,
     blurb: &str,
     rows: &[(ThreadRow, RowMeta)],
@@ -949,18 +958,25 @@ pub fn state_list(
         subtitle: blurb.to_string(),
         empty: (empty.1.to_string(), empty.2.to_string()),
     };
-    view_list(title, empty.0, &h, rows, None)
+    view_list(title, view, empty.0, &h, rows, None)
 }
 
 /// `GET /view/needs-action`.
 pub fn needs_action_list(rows: &[(ThreadRow, RowMeta)]) -> Markup {
     let h = help::needs_you();
-    view_list("Needs you", "flag", &h, rows, None)
+    view_list("Needs you", "needs-you", "flag", &h, rows, None)
 }
 
 /// `GET /view/needs-action` with quick filters.
 pub fn needs_action_list_filtered(rows: &[(ThreadRow, RowMeta)], bar: &FilterBar) -> Markup {
-    view_list("Needs you", "flag", &help::needs_you(), rows, Some(bar))
+    view_list(
+        "Needs you",
+        "needs-you",
+        "flag",
+        &help::needs_you(),
+        rows,
+        Some(bar),
+    )
 }
 
 /// `GET /dev`: dev threads stacked per repo / package. `rows` come stack-priority first
@@ -970,7 +986,7 @@ pub fn dev_list(rows: &[(ThreadRow, RowMeta)]) -> Markup {
     html! {
         (list_head("Dev", "Developer notifications: CI, deploys, repos and packages. Move a conversation here from the command palette (Ctrl/⌘ K).", rows.len() as i64))
         @if rows.is_empty() {
-            (empty_state("github", "No dev mail", "GitHub, CI, deploy and package notifications collect here."))
+            (super::empty::view("dev", "github", "No dev mail", "GitHub, CI, deploy and package notifications collect here."))
         }
         ul #threads data-container="" { (list_items(rows, "", true, now)) }
     }
@@ -978,12 +994,12 @@ pub fn dev_list(rows: &[(ThreadRow, RowMeta)]) -> Markup {
 
 /// `GET /view/label?label=`.
 pub fn label_list(name: &str, rows: &[(ThreadRow, RowMeta)]) -> Markup {
-    view_list(name, "tag", &help::label(name), rows, None)
+    view_list(name, "label", "tag", &help::label(name), rows, None)
 }
 
 /// `GET /view/label?label=` with quick filters.
 pub fn label_list_filtered(name: &str, rows: &[(ThreadRow, RowMeta)], bar: &FilterBar) -> Markup {
-    view_list(name, "tag", &help::label(name), rows, Some(bar))
+    view_list(name, "label", "tag", &help::label(name), rows, Some(bar))
 }
 
 /// Sender rules management (list + delete).
@@ -1068,8 +1084,8 @@ fn search_results_in(
             (empty_state("search", "Gmail search is not available yet", "Only mail synced to this client can be searched for now."))
         }
         @if hits.is_empty() && !gmail_note {
-            @if let Some(b) = bar.filter(|b| b.active()) { (filter_templates::empty(b)) }
-            @else { (empty_state("search", &help::search().empty.0, &help::search().empty.1)) }
+            @if let Some(b) = bar.filter(|b| b.active()) { (super::empty::filtered(&b.base)) }
+            @else { (super::empty::view("search", "search", &help::search().empty.0, &help::search().empty.1)) }
         }
         ul #threads {
             @for (h, m) in hits { li id=(row_id(&h.thread)) { (thread_row(&h.thread, m, Some(&h.excerpt), now, true)) } }

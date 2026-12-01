@@ -1,0 +1,185 @@
+//! Overview grid (`GET /overview`) and rich empty states (`GET /empty/facts`).
+
+use std::sync::Arc;
+
+use axum::Router;
+use axum::body::Body;
+use axum::http::{Request, StatusCode, header};
+use email_server::config::Config;
+use email_server::db::threads::{NewMessage, SyncState, set_sync_state, upsert_message};
+use email_server::db::{Container, Db, thread_state};
+use email_server::sender::SenderRegistry;
+use email_server::web::{AppState, router};
+use http_body_util::BodyExt;
+use tokio::sync::{broadcast, mpsc};
+use tower::ServiceExt;
+
+fn ctx() -> (Router, AppState) {
+    let toml = "[server]\nauth_token_env = \"PATH\"\n[gmail]\nusername = \"me@gmail.com\"\n";
+    let cfg = Arc::new(Config::from_toml_str(toml).unwrap());
+    let (ui_tx, _) = broadcast::channel(64);
+    let (imap_tx, imap_rx) = mpsc::channel(64);
+    // Keep the receiver alive: handlers may queue Gmail commands.
+    std::mem::forget(imap_rx);
+    let state = AppState {
+        senders: Arc::new(SenderRegistry::new(cfg.identities.clone())),
+        cfg,
+        db: Db::open_in_memory().unwrap(),
+        ui_tx,
+        imap_tx,
+    };
+    (router(state.clone()), state)
+}
+
+fn add(state: &AppState, id: i64, c: Container) {
+    state
+        .db
+        .with_conn(|conn| {
+            let m = NewMessage {
+                gm_msgid: id,
+                gm_thrid: id,
+                imap_uid: id as u32,
+                message_id_header: format!("<m{id}@x>"),
+                from_addr: format!("s{id}@x.com"),
+                subject: format!("zebra subject {id}"),
+                body_text: "hello zebra".into(),
+                received_at: 1_700_000_000 + id,
+                ..Default::default()
+            };
+            upsert_message(conn, &m, c)?;
+            Ok(())
+        })
+        .unwrap();
+}
+
+async fn get(app: &Router, uri: &str) -> (StatusCode, String) {
+    let hex: String = std::env::var("PATH")
+        .unwrap()
+        .bytes()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let req = Request::get(uri)
+        .header(header::COOKIE, format!("mail_session={hex}"))
+        .header("hx-request", "true")
+        .body(Body::empty())
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    let st = res.status();
+    let body = res.into_body().collect().await.unwrap().to_bytes();
+    (st, String::from_utf8_lossy(&body).into_owned())
+}
+
+#[tokio::test]
+async fn overview_shows_four_quadrants() {
+    let (app, state) = ctx();
+    add(&state, 1, Container::NeedsAnswer);
+    add(&state, 2, Container::NeedsAnswer);
+    add(&state, 3, Container::Feed);
+    add(&state, 4, Container::Screener);
+    add(&state, 5, Container::Done);
+    let (st, h) = get(&app, "/overview").await;
+    assert_eq!(st, StatusCode::OK);
+    for c in ["needs-answer", "waiting", "feed", "paper-trail"] {
+        assert!(h.contains(&format!(r#"data-quad="{c}""#)), "{c}: {h}");
+        assert!(
+            h.contains(&format!(r##"hx-get="/containers/{c}" hx-target="#list""##)),
+            "open link {c}"
+        );
+    }
+    assert_eq!(h.matches("<section class=\"quad\"").count(), 4);
+    // Rows land in their own quadrant, with the usual row markup (actions work on them).
+    let feed = h.split(r#"data-quad="feed""#).nth(1).unwrap();
+    let feed = feed.split("</section>").next().unwrap();
+    assert!(feed.contains("zebra subject 3") && !feed.contains("zebra subject 1"));
+    assert!(feed.contains(r#"data-thrid="3""#) && feed.contains(r#"data-container="feed""#));
+    assert!(h.contains(r#"<span class="list-n">2</span>"#), "{h}");
+    // Done and Screener are not quadrants; the Screener backlog is linked.
+    assert!(!h.contains("zebra subject 5") && !h.contains("zebra subject 4"));
+    assert!(h.contains("<strong>1</strong> new in Screener"), "{h}");
+    // Empty quadrants get a compact empty state; the wide-screen default is a toggle.
+    let waiting = h.split(r#"data-quad="waiting""#).nth(1).unwrap();
+    let waiting = waiting.split("</section>").next().unwrap();
+    assert!(waiting.contains("quad-empty") && waiting.contains("Nothing pending"));
+    assert!(!feed.contains("quad-empty"));
+    assert!(h.contains("data-overview-default"));
+}
+
+#[tokio::test]
+async fn overview_is_in_the_sidebar() {
+    let (app, _) = ctx();
+    let (_, h) = get(&app, "/sidebar").await;
+    assert!(h.contains(r##"href="#overview""##) && h.contains(r#"hx-get="/overview""#));
+}
+
+#[tokio::test]
+async fn empty_container_has_context_and_actions() {
+    let (app, _) = ctx();
+    let (st, h) = get(&app, "/containers/needs-answer").await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(h.contains("You're all caught up"));
+    assert!(
+        h.contains(r#"hx-get="/empty/facts?view=needs-answer""#),
+        "{h}"
+    );
+    assert!(
+        h.contains(r##"hx-get="/compose" hx-target="#pane""##),
+        "{h}"
+    );
+    assert!(h.contains(r#"hx-get="/containers/feed""#) && h.contains("<kbd>g f</kbd>"));
+    // A filtered list that matches nothing offers to clear the filters instead.
+    let (_, h) = get(&app, "/containers/feed?f=unread").await;
+    assert!(h.contains("Nothing matches these filters"));
+    assert!(h.contains(r#"hx-get="/containers/feed""#) && h.contains("<kbd>f x</kbd>"));
+    assert!(!h.contains("/empty/facts"));
+    // Every list view has the rich empty state.
+    for (uri, view) in [
+        ("/containers/screener", "screener"),
+        ("/containers/done", "done"),
+        ("/view/needs-action", "needs-you"),
+        ("/view/label?label=Work", "label"),
+        ("/view/snoozed", "snoozed"),
+    ] {
+        let (_, h) = get(&app, uri).await;
+        assert!(h.contains(&format!("/empty/facts?view={view}")), "{uri}");
+        assert!(h.contains("empty-art"), "{uri}");
+    }
+}
+
+#[tokio::test]
+async fn empty_facts_point_elsewhere() {
+    let (app, state) = ctx();
+    let (_, h) = get(&app, "/empty/facts?view=needs-answer").await;
+    assert!(h.contains("Inbox zero"), "{h}");
+    assert!(!h.contains("Synced") && !h.contains("snooze"));
+
+    add(&state, 1, Container::Feed);
+    add(&state, 2, Container::Feed);
+    add(&state, 3, Container::Screener);
+    add(&state, 4, Container::NeedsAnswer);
+    let wake = email_server::db::now_unix() + 7200;
+    state
+        .db
+        .with_conn(move |c| {
+            let st = SyncState {
+                uid_validity: 1,
+                last_uid: 4,
+                highest_modseq: 1,
+            };
+            set_sync_state(c, "[Gmail]/All Mail", st)?;
+            thread_state::snooze(c, 4, wake)?;
+            Ok(())
+        })
+        .unwrap();
+    let (st, h) = get(&app, "/empty/facts?view=waiting").await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(h.contains("<strong>2</strong> in Feed"), "{h}");
+    assert!(h.contains("<strong>1</strong> in Screener"), "{h}");
+    assert!(h.contains(r#"hx-get="/containers/feed""#));
+    assert!(!h.contains("Inbox zero"));
+    assert!(h.contains("Synced") && h.contains("data-ts="));
+    assert!(h.contains(&format!(r#"data-ts="{wake}""#)), "{h}");
+    assert!(h.contains(r#"hx-get="/view/snoozed""#));
+    // The view's own count is not repeated.
+    let (_, h) = get(&app, "/empty/facts?view=feed").await;
+    assert!(!h.contains("in Feed") && h.contains("in Screener"));
+}
