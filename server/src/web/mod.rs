@@ -5,6 +5,7 @@ pub mod ai_templates;
 pub mod auth;
 pub mod compose;
 pub mod error;
+pub mod help;
 pub mod routes;
 pub mod sse;
 pub mod templates;

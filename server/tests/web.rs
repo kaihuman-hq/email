@@ -834,7 +834,7 @@ async fn workflow_lists_sidebar_and_thread_hooks() {
     assert!(!body.contains(r#"class="stack""#), "{body}");
 
     let (_, body, _) = call(&c.app, hx(get("/view/label?label=Work")), true).await;
-    assert!(body.contains("Conversations labeled Work."), "{body}");
+    assert!(body.contains("Conversations you tagged Work."), "{body}");
     assert!(
         body.contains(r#"data-thrid="300""#) && body.contains(r#"data-thrid="301""#),
         "{body}"
@@ -853,6 +853,11 @@ async fn workflow_lists_sidebar_and_thread_hooks() {
         r#"hx-get="/smart-rules""#,
         r#"id="agenda""#,
         "label-dot",
+        r#"title="Label Work: conversations you tagged Work.""#,
+        r#"title="Needs you: conversations you flagged"#,
+        r#"title="Records: receipts, confirmations and notifications you keep but don't act on."#,
+        r#"title="Spam: "#,
+        r#"title="Rules: "#,
     ] {
         assert!(body.contains(want), "missing {want}: {body}");
     }

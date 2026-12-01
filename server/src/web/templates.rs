@@ -6,6 +6,7 @@ mod devmail;
 mod services;
 use devmail::{DevInfo, Kind, Status};
 
+use super::help;
 use crate::config::Identity;
 use crate::db::Container;
 use crate::db::rules::SenderRule;
@@ -100,56 +101,7 @@ pub fn login(error: Option<&str>) -> Markup {
 }
 
 pub fn label(c: Container) -> &'static str {
-    match c {
-        Container::Screener => "Screener",
-        Container::NeedsAnswer => "Needs answer",
-        Container::Waiting => "Waiting",
-        Container::Feed => "Feed",
-        Container::PaperTrail => "Paper trail",
-        Container::Done => "Done",
-    }
-}
-
-/// One-line purpose of a container (list header).
-fn blurb(c: Container) -> &'static str {
-    match c {
-        Container::Screener => "First-time senders wait here until you decide.",
-        Container::NeedsAnswer => "Conversations waiting on you.",
-        Container::Waiting => "Replies you're waiting on from others.",
-        Container::Feed => "Newsletters and updates to read at leisure.",
-        Container::PaperTrail => "Receipts, tickets and confirmations.",
-        Container::Done => "Finished conversations.",
-    }
-}
-
-/// Empty-state title and guidance.
-fn empty_copy(c: Container) -> (&'static str, &'static str) {
-    match c {
-        Container::Screener => (
-            "No new senders",
-            "When someone writes for the first time, you'll decide here whether they get in.",
-        ),
-        Container::NeedsAnswer => (
-            "You're all caught up",
-            "Nothing needs an answer right now. Press c to write something new.",
-        ),
-        Container::Waiting => (
-            "Nothing pending",
-            "Press w on a conversation to park it here until they reply.",
-        ),
-        Container::Feed => (
-            "Your feed is quiet",
-            "Newsletters you allow in from the Screener land here.",
-        ),
-        Container::PaperTrail => (
-            "No receipts yet",
-            "Send order confirmations and tickets here from the Screener.",
-        ),
-        Container::Done => (
-            "Nothing done yet",
-            "Press e on a conversation to mark it done and clear it away.",
-        ),
-    }
+    super::help::name(c)
 }
 
 /// Inline stroke icon (24px grid, `currentColor`).
@@ -240,7 +192,7 @@ pub fn sidebar(
                 @let c = s.container;
                 a.container-link href={"#" (c.as_str())} data-container=(c.as_str())
                     aria-current=[(active == Some(c)).then_some("true")]
-                    title=(label(c))
+                    title=(help::container(c).tooltip)
                     hx-get={"/containers/" (c.as_str())} hx-target="#list" hx-push-url="false" {
                     (icon(c.as_str()))
                     span.label { (label(c)) }
@@ -254,7 +206,7 @@ pub fn sidebar(
         }
         nav.side-section aria-label="Views" {
             a.container-link href="#needs-you" hx-get="/view/needs-action" hx-target="#list"
-                hx-push-url="false" title="Needs you" {
+                hx-push-url="false" title=(help::needs_you().tooltip) {
                 (icon("flag"))
                 span.label { "Needs you" }
                 @if needs > 0 { span.count.count-needs aria-label={(needs) " need you"} { (needs) } }
@@ -266,7 +218,7 @@ pub fn sidebar(
                 @for l in labels {
                     a.container-link.label-link href="#label"
                         hx-get={"/view/label?label=" (url_escape(&l.name))} hx-target="#list"
-                        hx-push-url="false" title=(l.name) {
+                        hx-push-url="false" title=(help::label(&l.name).tooltip) {
                         span.label-dot style={"--h:" (hue(&l.name))} aria-hidden="true" {}
                         span.label { (l.name) }
                         @if l.threads > 0 { span.count { (l.threads) } }
@@ -279,10 +231,10 @@ pub fn sidebar(
             button.btn.btn-primary.compose-link type="button" hx-get="/compose" hx-target="#pane" title="Compose (c)" {
                 (icon("compose")) span.label { "Compose" } kbd { "c" }
             }
-            a.side-link href="#spam" hx-get="/spam" hx-target="#list" hx-push-url="false" title="Spam" {
+            a.side-link href="#spam" hx-get="/spam" hx-target="#list" hx-push-url="false" title=(help::spam().tooltip) {
                 (icon("spam")) span.label { "Spam" }
             }
-            a.side-link.rules-link href="#rules" hx-get="/smart-rules" hx-target="#pane" title="Rules" {
+            a.side-link.rules-link href="#rules" hx-get="/smart-rules" hx-target="#pane" title=(help::rules().tooltip) {
                 (icon("rules")) span.label { "Rules" }
             }
             button.side-link type="button" data-theme-toggle title="Toggle light/dark" {
@@ -842,10 +794,10 @@ fn screener_row(r: &ScreenerRow, now: i64) -> Markup {
 pub fn screener_list(rows: &[ScreenerRow], total: i64) -> Markup {
     let now = crate::db::now_unix();
     html! {
-        (list_head(label(Container::Screener), blurb(Container::Screener), total))
+        @let h = help::container(Container::Screener);
+        (list_head(label(Container::Screener), &h.subtitle, total))
         @if rows.is_empty() {
-            @let (t, b) = empty_copy(Container::Screener);
-            (empty_state("screener", t, b))
+            (empty_state("screener", &h.empty.0, &h.empty.1))
         } @else {
             form #screener-bulk.decide.bulk hx-post="/screener/decide" hx-swap="none" {
                 span.decide-label { "Selected (x):" }
@@ -891,56 +843,39 @@ fn list_items(rows: &[(ThreadRow, RowMeta)], container: &str, stacked: bool, now
 pub fn thread_list(c: Container, rows: &[(ThreadRow, RowMeta)], total: i64) -> Markup {
     let now = crate::db::now_unix();
     html! {
-        (list_head(label(c), blurb(c), total))
+        @let h = help::container(c);
+        (list_head(label(c), &h.subtitle, total))
         @if rows.is_empty() {
-            @let (t, b) = empty_copy(c);
-            (empty_state(c.as_str(), t, b))
+            (empty_state(c.as_str(), &h.empty.0, &h.empty.1))
         }
         ul #threads data-container=(c.as_str()) { (list_items(rows, c.as_str(), true, now)) }
     }
 }
 
 /// Cross-container list (Needs you, a label): not stacked, rows keep their own container.
-pub fn view_list(
+fn view_list(
     title: &str,
-    blurb: &str,
+    icon_name: &str,
+    h: &help::Help,
     rows: &[(ThreadRow, RowMeta)],
-    empty: (&str, &str, &str),
 ) -> Markup {
     let now = crate::db::now_unix();
     html! {
-        (list_head(title, blurb, rows.len() as i64))
-        @if rows.is_empty() { (empty_state(empty.0, empty.1, empty.2)) }
+        (list_head(title, &h.subtitle, rows.len() as i64))
+        @if rows.is_empty() { (empty_state(icon_name, &h.empty.0, &h.empty.1)) }
         ul #threads data-container="" { (list_items(rows, "", false, now)) }
     }
 }
 
 /// `GET /view/needs-action`.
 pub fn needs_action_list(rows: &[(ThreadRow, RowMeta)]) -> Markup {
-    view_list(
-        "Needs you",
-        "Flagged across all containers. Press n to clear a flag.",
-        rows,
-        (
-            "flag",
-            "Nothing needs you",
-            "Flag a conversation (n) and it shows up here from every container.",
-        ),
-    )
+    let h = help::needs_you();
+    view_list("Needs you", "flag", &h, rows)
 }
 
 /// `GET /view/label?label=`.
 pub fn label_list(name: &str, rows: &[(ThreadRow, RowMeta)]) -> Markup {
-    view_list(
-        name,
-        &format!("Conversations labeled {name}."),
-        rows,
-        (
-            "tag",
-            "No conversations",
-            "Press l on a conversation to add this label.",
-        ),
-    )
+    view_list(name, "tag", &help::label(name), rows)
 }
 
 /// Sender rules management (list + delete).
@@ -951,7 +886,7 @@ pub fn rules_view(rules: &[SenderRule]) -> Markup {
                 (back_button())
                 div.pane-title {
                     h1 { "Rules" }
-                    p.muted { "Decisions from the Screener. Delete a rule to screen that sender again." }
+                    p.muted { (help::rules().subtitle) }
                 }
             }
             nav.tabs {
@@ -959,7 +894,7 @@ pub fn rules_view(rules: &[SenderRule]) -> Markup {
                 a.tab aria-current="page" { "Sender rules" }
             }
             @if rules.is_empty() {
-                (empty_state("rules", "No rules yet", "Allow or block senders in the Screener and they'll show up here."))
+                (empty_state("rules", &help::rules().empty.0, &help::rules().empty.1))
             } @else {
                 div.table-wrap {
                     table.rules {
@@ -1006,7 +941,7 @@ pub fn search_results(q: &str, hits: &[(SearchHit, RowMeta)], gmail_note: bool) 
             (empty_state("search", "Gmail search is not available yet", "Only mail synced to this client can be searched for now."))
         }
         @if hits.is_empty() && !gmail_note {
-            (empty_state("search", "No local results", "Try fewer or different words, or search Gmail instead."))
+            (empty_state("search", &help::search().empty.0, &help::search().empty.1))
         }
         ul #threads {
             @for (h, m) in hits { li id=(row_id(&h.thread)) { (thread_row(&h.thread, m, Some(&h.excerpt), now, true)) } }

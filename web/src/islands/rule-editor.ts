@@ -21,7 +21,7 @@ const ACTIONS: [string, string][] = [
   ['move', 'Move to'], ['mark_read', 'Mark read'], ['flag', 'Flag: needs you'], ['unflag', 'Clear flag'],
 ];
 const CONTAINERS: [string, string][] = [
-  ['needs-answer', 'Needs answer'], ['waiting', 'Waiting'], ['feed', 'Feed'], ['paper-trail', 'Paper trail'], ['done', 'Done'], ['screener', 'Screener'],
+  ['needs-answer', 'Needs answer'], ['waiting', 'Waiting'], ['feed', 'Feed'], ['paper-trail', 'Records'], ['done', 'Done'], ['screener', 'Screener'],
 ];
 
 type Props = Record<string, string | boolean | undefined>;

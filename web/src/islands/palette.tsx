@@ -14,7 +14,7 @@ const CONTAINERS: [string, string][] = [
   ['needs-answer', 'Needs answer'],
   ['waiting', 'Waiting'],
   ['feed', 'Feed'],
-  ['paper-trail', 'Paper trail'],
+  ['paper-trail', 'Records'],
   ['done', 'Done'],
 ];
 const commands: Cmd[] = [
@@ -43,7 +43,7 @@ const moveCommands: Cmd[] = [
   { group: 'Move to', label: 'Waiting', key: 'w', run: () => moveTo('waiting') },
   { group: 'Move to', label: 'Needs answer', run: () => moveTo('needs-answer') },
   { group: 'Move to', label: 'Feed', run: () => moveTo('feed') },
-  { group: 'Move to', label: 'Paper trail', run: () => moveTo('paper-trail') },
+  { group: 'Move to', label: 'Records', run: () => moveTo('paper-trail') },
 ];
 const threadCommands: Cmd[] = [
   { group: 'Conversation', label: 'Reply', key: 'r', run: reply },

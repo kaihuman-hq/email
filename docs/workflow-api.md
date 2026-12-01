@@ -155,7 +155,7 @@ An action fails with `502` when the spam mailbox changed (UIDVALIDITY); refresh 
 ```
 
 `move` takes a container name: `screener`, `needs-answer`, `waiting`, `feed`, `paper-trail`,
-`done`. `archive` is `move` to `done`.
+`done`. `archive` is `move` to `done`. The `paper-trail` container is shown to users as "Records" (copy lives in `server/src/web/help.rs`).
 
 Evaluation:
 

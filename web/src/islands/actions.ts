@@ -7,7 +7,7 @@ const NAMES: Record<string, string> = {
   'needs-answer': 'Needs answer',
   waiting: 'Waiting',
   feed: 'Feed',
-  'paper-trail': 'Paper trail',
+  'paper-trail': 'Records',
   done: 'Done',
 };
 const app = () => document.getElementById('app');
