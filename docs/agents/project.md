@@ -33,6 +33,8 @@ freely, template updates never touch it.
 
 - UX v6-b: empty states are `web/empty.rs` (`empty::view(view, icon, title, body)`: rings + icon tile, copy from `help.rs`, 1-2 action buttons with keys; facts row lazy-loaded from `GET /empty/facts?view=`: "Inbox zero", counts elsewhere, next snooze wake, last sync; `empty::filtered` offers Clear; `empty::basic` for pane pages). Overview grid `GET /overview` (`web/overview.rs`, `web/src/overview.ts`): Needs answer / Waiting / Feed / Records as `section.quad` with ordinary thread rows (40 per list, unstacked), sidebar entry, `g o`, palette; `[` `]`, Tab / Shift+Tab or Ctrl/⌘+arrows switch quadrant (`list.ts`: `rows()` is scoped to `.quad.focus`, so j/k, e, m, #, x, Enter act there); one column below 1101px or with the preview pane on. "Start here on wide screens" = localStorage `overview-first`, applied in `main.ts` when the window is 1600px or wider and the URL has no hash. New `g` chords (`GOTO` in `islands/actions.ts`, mirrored by `empty::go_key`): `g s/a/w/f/r/e` containers, `g n` Needs you, `g o` Overview; `filters.ts` skips arming on `g f`.
 
+- UX v7-c: stack keys (`workflow/mod.rs`): npm scoped packages collapse to `npm:@scope`; `auto_template` stacks machine-sender mail by subject template (`tpl:<domain>:<template>`, kind `auto`, per message, so no "3 similar" threshold; human senders and bulk mail excluded). `smart_rules::migrate_stack_keys` (start) rewrites old `npm:@scope/pkg` stack rules. Details: `docs/workflow-api.md`, "Kinds and keys". Gap: subjects whose words (not numbers/paths) vary stay separate; no CSS touched.
+
 ## Blocked
 
 Release hook: `scripts/release-pre.sh` (seed) runs in the `publish` job before `hoist release publish

@@ -372,7 +372,8 @@ mod tests {
         assert_eq!(c.dev.label, "Code");
         let (dev, key) = check(&c, "builds@circleci.com", "Failed: acme/api #12", &[]);
         assert!(!dev);
-        assert_eq!(key, None);
+        // No dev stack; the generic template stack (kind `auto`) may still apply.
+        assert!(key.is_none_or(|k| k.starts_with("tpl:")));
         assert!(!check(&c, "notifications@github.com", "[o/r] x", &[]).0);
         let bad = "[gmail]\nusername='a@b.c'\n[dev]\nlabel = '\\\\Inbox'\n";
         assert!(Config::from_toml_str(bad).is_err());

@@ -67,8 +67,15 @@ Kinds and keys:
 
 - `github`: `github:<owner>/<repo>` from `List-ID: owner/repo <repo.owner.github.com>`; for
   older rows without headers, from a `@github.com` sender and a `[owner/repo]` subject.
-- `npm`: `npm:<package>` (or `npm`) for `@npmjs.com` senders; the package comes from a
-  `name@1.2.3` in the subject.
+- `npm`: for `@npmjs.com` senders, `npm:@<scope>` (title `npm · @scope`) when the subject names
+  a scoped package (`@org/pkg`, with or without a version): all packages of a scope are one
+  stack; `npm:<package>` from an unscoped `name@1.2.3`; else `npm`. Stack rules on the old
+  `npm:@scope/pkg` key are rewritten to `npm:@scope` at start (one rule per scope kept).
+- `auto`: `tpl:<domain>:<template>` for machine senders (local part `noreply`, `no-reply`,
+  `notifications`, `ci`, `bot`, ... or `Auto-Submitted`) without bulk headers, whose subject
+  has a constant part and variable tokens (any word with a digit, `/` or `@`: numbers, ids,
+  versions, `org/repo`). Title is the template with `…`, e.g. `Run failed: build …`. Leading
+  `Re:`/`Fwd:` ignored. Needs `builtin_groups`. Human senders never match.
 - `crates`: `crates:<crate>` (or `crates`) for `@crates.io` senders.
 - `bulk`: `domain:<domain>` for other mail with `List-Id`, `List-Unsubscribe` or
   `Precedence: bulk|list|junk` (older rows: threads in `feed`).
