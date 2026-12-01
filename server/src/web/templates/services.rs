@@ -1,0 +1,348 @@
+//! Well-known senders: a brand tile for the avatar and a link sanity check.
+//!
+//! The check is a heuristic to make the reader look twice, not a verdict: mail that
+//! presents itself as a known service but whose address or links point elsewhere.
+
+/// A service recognised by sender domain or display name.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Service {
+    pub name: &'static str,
+    /// One or two characters shown on the tile.
+    pub glyph: &'static str,
+    pub bg: &'static str,
+    pub fg: &'static str,
+    /// Registrable domains the service sends from and links to (subdomains match).
+    pub domains: &'static [&'static str],
+}
+
+const fn svc(
+    name: &'static str,
+    glyph: &'static str,
+    bg: &'static str,
+    fg: &'static str,
+    domains: &'static [&'static str],
+) -> Service {
+    Service {
+        name,
+        glyph,
+        bg,
+        fg,
+        domains,
+    }
+}
+
+// Mailbox providers (gmail.com, icloud.com, outlook.com, live.com) are left out on
+// purpose: anyone can send from them, so they say nothing about the service.
+const SERVICES: &[Service] = &[
+    svc(
+        "Amazon",
+        "a",
+        "#ff9900",
+        "#111",
+        &[
+            "amazon.com",
+            "amazon.de",
+            "amazon.co.uk",
+            "amazon.fr",
+            "amazon.it",
+            "amazon.es",
+            "amazon.nl",
+            "amazon.se",
+            "amazon.pl",
+            "amazon.ca",
+            "amazon.in",
+            "amazon.co.jp",
+            "amazon.com.au",
+            "amazon.com.br",
+            "amazon.com.mx",
+            "amazonpay.com",
+            "primevideo.com",
+            "amzn.to",
+            "amzn.com",
+            "a.co",
+        ],
+    ),
+    svc(
+        "PayPal",
+        "P",
+        "#003087",
+        "#fff",
+        &["paypal.com", "paypal.me", "paypalobjects.com"],
+    ),
+    svc(
+        "Google",
+        "G",
+        "#4285f4",
+        "#fff",
+        &["google.com", "youtube.com", "goo.gl", "g.co"],
+    ),
+    svc(
+        "Apple",
+        "A",
+        "#1d1d1f",
+        "#fff",
+        &["apple.com", "itunes.com"],
+    ),
+    svc(
+        "Microsoft",
+        "M",
+        "#0078d4",
+        "#fff",
+        &[
+            "microsoft.com",
+            "office.com",
+            "microsoftonline.com",
+            "azure.com",
+            "aka.ms",
+        ],
+    ),
+    svc(
+        "GitHub",
+        "gh",
+        "#24292f",
+        "#fff",
+        &["github.com", "githubusercontent.com", "github.io"],
+    ),
+    svc("Netflix", "N", "#e50914", "#fff", &["netflix.com"]),
+    svc("Spotify", "S", "#1db954", "#111", &["spotify.com"]),
+    svc("Stripe", "S", "#635bff", "#fff", &["stripe.com"]),
+    svc(
+        "LinkedIn",
+        "in",
+        "#0a66c2",
+        "#fff",
+        &["linkedin.com", "lnkd.in"],
+    ),
+    svc(
+        "Facebook",
+        "f",
+        "#1877f2",
+        "#fff",
+        &["facebook.com", "facebookmail.com", "fb.com", "meta.com"],
+    ),
+    svc(
+        "eBay",
+        "e",
+        "#e53238",
+        "#fff",
+        &["ebay.com", "ebay.de", "ebay.co.uk"],
+    ),
+    svc("DHL", "D", "#ffcc00", "#d40511", &["dhl.com", "dhl.de"]),
+    svc("UPS", "U", "#351c15", "#ffb500", &["ups.com"]),
+    svc("FedEx", "F", "#4d148c", "#fff", &["fedex.com"]),
+    svc("Booking.com", "B", "#003580", "#fff", &["booking.com"]),
+    svc("Airbnb", "A", "#ff5a5f", "#fff", &["airbnb.com"]),
+    svc("Uber", "U", "#000", "#fff", &["uber.com"]),
+    svc("Slack", "S", "#4a154b", "#fff", &["slack.com"]),
+    svc("Dropbox", "D", "#0061ff", "#fff", &["dropbox.com"]),
+    svc("Cloudflare", "C", "#f38020", "#111", &["cloudflare.com"]),
+];
+
+fn host_in(host: &str, domains: &[&str]) -> bool {
+    domains
+        .iter()
+        .any(|d| host == *d || host.strip_suffix(d).is_some_and(|rest| rest.ends_with('.')))
+}
+
+fn addr_host(addr: &str) -> String {
+    addr.rsplit('@')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase()
+}
+
+/// Service a message is really from, by the sender's address.
+pub fn by_addr(addr: &str) -> Option<&'static Service> {
+    let host = addr_host(addr);
+    SERVICES.iter().find(|s| host_in(&host, s.domains))
+}
+
+/// Service a display name presents itself as ("Amazon.de", "PayPal Service").
+pub fn claimed(name: &str) -> Option<&'static Service> {
+    let low = name.to_ascii_lowercase();
+    let words: Vec<&str> = low
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    SERVICES.iter().find(|s| {
+        // "Booking.com" → "booking": the first word of the service name.
+        let key = s.name.to_ascii_lowercase();
+        let key = key.split('.').next().unwrap_or("");
+        words.contains(&key)
+    })
+}
+
+/// Display name says a known service, the address is not theirs.
+pub fn impostor(from_name: &str, from_addr: &str) -> Option<&'static Service> {
+    let s = claimed(from_name)?;
+    (!host_in(&addr_host(from_addr), s.domains)).then_some(s)
+}
+
+fn push_host(out: &mut Vec<String>, rest: &str) {
+    let end = rest
+        .find(|c: char| {
+            matches!(c, '/' | '?' | '#' | '"' | '\'' | '<' | '>' | ')' | '\\') || c.is_whitespace()
+        })
+        .unwrap_or(rest.len());
+    // `https://amazon.com@evil.example/` really goes to evil.example.
+    let authority = rest[..end].rsplit('@').next().unwrap_or("");
+    let host = authority
+        .split(':')
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let host = host.trim_end_matches('.');
+    let host = host.strip_prefix("www.").unwrap_or(host);
+    if host.contains('.') && !out.iter().any(|h| h == host) {
+        out.push(host.to_string());
+    }
+}
+
+/// Distinct link hosts of a message, sorted: `href`s of the HTML part, else URLs in the text.
+pub fn link_hosts(html: Option<&str>, text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let html = html.filter(|h| !h.trim().is_empty());
+    let (src, marks): (&str, &[&str]) = match html {
+        Some(h) => (
+            h,
+            &[
+                "href=\"http://",
+                "href=\"https://",
+                "href='http://",
+                "href='https://",
+            ],
+        ),
+        None => (text, &["http://", "https://"]),
+    };
+    for m in marks {
+        let mut rest = src;
+        while let Some(i) = rest.find(m) {
+            rest = &rest[i + m.len()..];
+            push_host(&mut out, rest);
+        }
+    }
+    out.sort();
+    out
+}
+
+/// Why a message deserves a second look.
+#[derive(Debug, PartialEq, Eq)]
+pub struct LinkWarning {
+    pub service: &'static str,
+    /// One sentence for the reader.
+    pub reason: String,
+    /// Where the links really go (may be empty).
+    pub hosts: Vec<String>,
+}
+
+/// Check one message: sender name vs address, and whether any link goes to the service.
+pub fn check(
+    from_name: &str,
+    from_addr: &str,
+    html: Option<&str>,
+    text: &str,
+) -> Option<LinkWarning> {
+    let hosts = link_hosts(html, text);
+    if let Some(s) = impostor(from_name, from_addr) {
+        return Some(LinkWarning {
+            service: s.name,
+            reason: format!(
+                "The sender calls itself {}, but the address is {}.",
+                s.name,
+                from_addr.trim()
+            ),
+            hosts,
+        });
+    }
+    let s = by_addr(from_addr)?;
+    if hosts.is_empty() || hosts.iter().any(|h| host_in(h, s.domains)) {
+        return None;
+    }
+    Some(LinkWarning {
+        service: s.name,
+        reason: format!(
+            "This looks like {}, but none of its links go to {}.",
+            s.name, s.name
+        ),
+        hosts,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recognises_services() {
+        assert_eq!(by_addr("auto-confirm@amazon.de").unwrap().name, "Amazon");
+        assert_eq!(by_addr("x@mail.paypal.com").unwrap().name, "PayPal");
+        assert!(by_addr("x@notamazon.de").is_none());
+        assert!(by_addr("x@amazon.de.evil.example").is_none());
+        assert!(by_addr("friend@gmail.com").is_none());
+        assert_eq!(claimed("Amazon.de").unwrap().name, "Amazon");
+        assert_eq!(claimed("Booking Support").unwrap().name, "Booking.com");
+        assert!(claimed("Amazonia Travel").is_none());
+    }
+
+    #[test]
+    fn extracts_hosts() {
+        let h = r#"<a href="https://www.amazon.de/x?y">a</a><img src="https://t.example/p.gif"><a href='http://Evil.example:8080/'>b</a>"#;
+        assert_eq!(link_hosts(Some(h), ""), ["amazon.de", "evil.example"]);
+        assert_eq!(
+            link_hosts(
+                None,
+                "see https://amazon.com@evil.example/login and http://ok.example."
+            ),
+            ["evil.example", "ok.example"]
+        );
+        assert!(link_hosts(None, "no links, http://localhost/").is_empty());
+    }
+
+    #[test]
+    fn flags_impostor_and_foreign_links() {
+        let w = check(
+            "Amazon",
+            "security@amaz0n-verify.example",
+            None,
+            "http://amaz0n-verify.example/login",
+        )
+        .unwrap();
+        assert_eq!(w.service, "Amazon");
+        assert!(
+            w.reason.contains("security@amaz0n-verify.example"),
+            "{}",
+            w.reason
+        );
+        assert_eq!(w.hosts, ["amaz0n-verify.example"]);
+
+        let w = check(
+            "Amazon",
+            "order@amazon.com",
+            None,
+            "confirm at https://pay-secure.example/a",
+        )
+        .unwrap();
+        assert!(w.reason.contains("none of its links"), "{}", w.reason);
+
+        assert!(
+            check(
+                "Amazon",
+                "order@amazon.com",
+                None,
+                "https://www.amazon.com/orders https://cdn.example/x"
+            )
+            .is_none()
+        );
+        assert!(check("Amazon", "order@amazon.com", None, "no links").is_none());
+        assert!(
+            check(
+                "Maya",
+                "maya@acme.example",
+                None,
+                "https://anything.example"
+            )
+            .is_none()
+        );
+    }
+}

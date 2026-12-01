@@ -156,3 +156,5 @@ mountIslands();
 localizeTimes(document);
 sizeFrames(document);
 addEventListener('resize', () => sizeFrames(document));
+// Relative times ("10min ago") age while the page stays open.
+setInterval(() => localizeTimes(document), 60_000);

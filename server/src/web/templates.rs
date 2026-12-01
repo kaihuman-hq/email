@@ -3,6 +3,7 @@
 use maud::{DOCTYPE, Markup, PreEscaped, html};
 
 mod devmail;
+mod services;
 use devmail::{DevInfo, Kind, Status};
 
 use crate::config::Identity;
@@ -323,17 +324,32 @@ const MONTHS: [&str; 12] = [
 ];
 const WEEKDAYS: [&str; 7] = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"];
 
-/// Compact list date relative to `now` (UTC; the client re-renders it in local time):
-/// `14:05` today, `Yesterday`, weekday within a week, `Nov 3` this year, else `Mar 2, 2024`.
+/// `2am`, `2:30pm`.
+fn clock(secs: i64) -> String {
+    let (h, m) = (secs / 3600, secs % 3600 / 60);
+    let (h12, half) = ((h + 11) % 12 + 1, if h < 12 { "am" } else { "pm" });
+    if m == 0 {
+        format!("{h12}{half}")
+    } else {
+        format!("{h12}:{m:02}{half}")
+    }
+}
+
+/// List time relative to `now` (UTC; the client re-renders it in local time, the exact
+/// time is in `title`): `now`, `10min ago`, `~ 3h ago`, `yesterday 2am`, `Sat 2pm`,
+/// `Nov 3` this year, else `Mar 2, 2024`.
 pub fn rel_time(ts: i64, now: i64) -> String {
     let (day, today) = (ts.div_euclid(86_400), now.div_euclid(86_400));
     let (y, m, d) = civil(day);
-    let secs = ts.rem_euclid(86_400);
+    let at = clock(ts.rem_euclid(86_400));
     let mon = MONTHS[(m - 1).clamp(0, 11) as usize];
-    match today - day {
-        0 => format!("{:02}:{:02}", secs / 3600, secs % 3600 / 60),
-        1 => "Yesterday".into(),
-        2..=6 => WEEKDAYS[day.rem_euclid(7) as usize].into(),
+    match (now - ts, today - day) {
+        (0..60, _) => "now".into(),
+        (s @ 60..3600, _) => format!("{}min ago", s / 60),
+        (s @ 3600..43_200, _) | (s @ 3600.., 0) => format!("~ {}h ago", (s + 1800) / 3600),
+        (_, 0) => at,
+        (_, 1) => format!("yesterday {at}"),
+        (_, 2..=6) => format!("{} {at}", WEEKDAYS[day.rem_euclid(7) as usize]),
         _ if civil(today).0 == y => format!("{mon} {d}"),
         _ => format!("{mon} {d}, {y}"),
     }
@@ -357,8 +373,42 @@ fn initial(name: &str) -> String {
         .unwrap_or_else(|| "?".into())
 }
 
+/// Sender avatar: a brand tile for a well-known service, else a tinted initial.
 pub(super) fn avatar(name: &str, addr: &str) -> Markup {
-    html! { span.avatar style={"--h:" (hue(addr))} aria-hidden="true" { (initial(name)) } }
+    html! {
+        @if let Some(s) = services::by_addr(addr) {
+            span.avatar.svc style={"--svc:" (s.bg) ";--svc-fg:" (s.fg)} title=(s.name) aria-hidden="true" { (s.glyph) }
+        } @else {
+            span.avatar style={"--h:" (hue(addr))} aria-hidden="true" { (initial(name)) }
+        }
+    }
+}
+
+/// "Double-check" note for a message that claims a known service but points elsewhere.
+fn link_warning(m: &MessageRow) -> Markup {
+    let w = services::check(
+        &m.from_name,
+        &m.from_addr,
+        m.body_html_clean.as_deref(),
+        &m.body_text,
+    );
+    html! {
+        @if let Some(w) = w {
+            div.link-warn role="note" {
+                (icon("shield"))
+                div {
+                    p { strong { "Double-check this message. " } (w.reason) }
+                    @if !w.hosts.is_empty() {
+                        p.link-hosts {
+                            span.muted { "Links go to" }
+                            @for h in w.hosts.iter().take(6) { code { (h) } }
+                            @if w.hosts.len() > 6 { span.muted { "+" (w.hosts.len() - 6) " more" } }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 fn display_name<'a>(name: &'a str, addr: &'a str) -> &'a str {
@@ -377,6 +427,24 @@ pub struct RowMeta {
     pub needs_action: bool,
     /// User labels, sorted.
     pub labels: Vec<String>,
+    /// Link check: why this sender deserves a second look (see [`sender_warning`]).
+    pub warn: Option<String>,
+}
+
+/// True when the sender's address or display name matches a well-known service.
+pub fn looks_like_service(from_name: &str, from_addr: &str) -> bool {
+    services::by_addr(from_addr).is_some() || services::claimed(from_name).is_some()
+}
+
+/// Link check for a list row: one sentence when the newest message claims a known
+/// service but its address or links point elsewhere.
+pub fn sender_warning(
+    from_name: &str,
+    from_addr: &str,
+    html: Option<&str>,
+    text: &str,
+) -> Option<String> {
+    services::check(from_name, from_addr, html, text).map(|w| w.reason)
 }
 
 fn subject_or_default(subject: &str) -> &str {
@@ -497,6 +565,9 @@ fn thread_row(
                 span.snippet { (excerpt.unwrap_or(&t.snippet)) }
             }
             span.meta {
+                @if let Some(w) = &m.warn {
+                    span.chip.chip-warn title=(w) { (icon("shield")) "Double-check" }
+                }
                 (dev_chip(dev.as_ref(), needs))
                 (label_chips(&m.labels))
                 @if m.messages > 1 { span.msg-count title="Messages in thread" { (m.messages) } }
@@ -730,6 +801,8 @@ fn screener_row(r: &ScreenerRow, now: i64) -> Markup {
     let meta = RowMeta {
         from_name: r.from_name.clone(),
         from_addr: r.from_addr.clone(),
+        // No body here: the name/address mismatch is the part that matters for new senders.
+        warn: sender_warning(&r.from_name, &r.from_addr, None, &t.snippet),
         ..RowMeta::default()
     };
     html! {
@@ -1061,6 +1134,7 @@ pub fn thread_view(
                                 }
                             }
                         }
+                        (link_warning(m))
                         @match m.body_html_clean.as_deref() {
                             Some(h) if !h.trim().is_empty() => {
                                 @let (chars, blocks, rich) = frame_hints(h);
@@ -1105,6 +1179,7 @@ pub fn thread_preview(t: &ThreadRow, messages: &[MessageRow]) -> Markup {
                     (messages.len()) @if messages.len() == 1 { " message" } @else { " messages" }
                 }
             }
+            @if let Some(m) = latest { (link_warning(m)) }
             div.preview-body { (body) @if cut { "…" } }
             footer.preview-foot.muted.small {
                 kbd { "↵" } " open · " kbd { "e" } " done · " kbd { "v" } " hide preview"
@@ -1205,9 +1280,18 @@ mod tests {
     #[test]
     fn relative_time() {
         let now = 1_700_000_000; // Tue 2023-11-14 22:13 UTC
-        assert_eq!(rel_time(now - 60, now), "22:12");
-        assert_eq!(rel_time(now - 86_400, now), "Yesterday");
-        assert_eq!(rel_time(now - 3 * 86_400, now), "Sat");
+        assert_eq!(rel_time(now - 5, now), "now");
+        assert_eq!(rel_time(now - 600, now), "10min ago");
+        assert_eq!(rel_time(now - 3600, now), "~ 1h ago");
+        assert_eq!(rel_time(now - 5 * 3600 - 2400, now), "~ 6h ago");
+        assert_eq!(rel_time(now - 20 * 3600, now), "~ 20h ago"); // 02:13 the same day
+        assert_eq!(rel_time(now - 86_400, now), "yesterday 10:13pm");
+        assert_eq!(
+            rel_time(now - 86_400 - 20 * 3600 - 780, now),
+            "yesterday 2am"
+        );
+        assert_eq!(rel_time(now - 2 * 86_400 - 20 * 3600 - 780, now), "Sun 2am");
+        assert_eq!(rel_time(now - 3 * 86_400, now), "Sat 10:13pm");
         assert_eq!(rel_time(now - 30 * 86_400, now), "Oct 15");
         assert_eq!(rel_time(now - 400 * 86_400, now), "Oct 10, 2022");
         assert_eq!(iso(now), "2023-11-14T22:13Z");

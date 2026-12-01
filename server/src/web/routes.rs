@@ -9,6 +9,7 @@ use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use futures::Stream;
 use maud::Markup;
+use rusqlite::OptionalExtension;
 use serde::Deserialize;
 use tokio::sync::broadcast::error::RecvError;
 
@@ -141,9 +142,27 @@ fn row_meta(
         .find(|(_, a, _)| !me.iter().any(|m| m.eq_ignore_ascii_case(a)))
         .or(rows.first());
     let info = wf::thread_info(c, gm_thrid)?;
+    let from_name = pick.map(|p| p.0.clone()).unwrap_or_default();
+    let from_addr = pick.map(|p| p.1.clone()).unwrap_or_default();
+    // Link check: the body is read only for senders that look like a known service.
+    let warn = if templates::looks_like_service(&from_name, &from_addr) {
+        let body: Option<(String, Option<String>)> = c
+            .query_row(
+                "SELECT body_text, body_html_clean FROM messages
+                 WHERE gm_thrid = ?1 AND from_addr = ?2 ORDER BY received_at DESC, id DESC LIMIT 1",
+                rusqlite::params![gm_thrid, from_addr],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        let (text, html) = body.unwrap_or_default();
+        templates::sender_warning(&from_name, &from_addr, html.as_deref(), &text)
+    } else {
+        None
+    };
     Ok(templates::RowMeta {
-        from_name: pick.map(|p| p.0.clone()).unwrap_or_default(),
-        from_addr: pick.map(|p| p.1.clone()).unwrap_or_default(),
+        from_name,
+        from_addr,
+        warn,
         messages: rows.len() as i64,
         attachments: rows.iter().any(|r| r.2),
         group: info.as_ref().and_then(|i| i.group.clone()),
