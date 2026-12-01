@@ -71,7 +71,7 @@ pub fn page(quads: &[Quad], screener: i64) -> Markup {
         header.list-head.ov-head {
             div {
                 h2 { "Overview" }
-                p.muted { "Four lists at once. " kbd { "[" } " " kbd { "]" } " switch list, " kbd { "j" } " " kbd { "k" } " move inside it." }
+                p.muted { "Four lists at once. " kbd { "[" } " " kbd { "]" } " or " kbd { "Tab" } " switch list, " kbd { "j" } " " kbd { "k" } " move inside it." }
             }
             span.ov-tools {
                 @if screener > 0 {

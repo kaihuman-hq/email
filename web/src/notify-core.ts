@@ -1,4 +1,4 @@
-// Pure helpers for browser notifications (no DOM; `notify-core.test.mjs` runs them with node).
+// Pure helpers for browser notifications (no DOM).
 export interface NotifyInfo { notify: boolean; from: string; subject: string; snippet: string; badge: number }
 export interface Note { title: string; body: string; thrid?: string }
 
