@@ -139,9 +139,9 @@ pub async fn bulk(
                 s.db.call(move |c| {
                     let mut moves = Vec::new();
                     for row in threads::list_screener(c, i64::MAX)? {
-                        if let Some(r) = saved
-                            .iter()
-                            .find(|r| rules::pattern_matches(&r.pattern, &row.from_addr))
+                        // Same precedence as triage: exact address before domain.
+                        if let Some(r) = rules::match_sender(c, &row.from_addr)?
+                            && saved.iter().any(|x| x.pattern == r.pattern)
                         {
                             moves.push((row.thread.gm_thrid, r.target_container));
                         }
