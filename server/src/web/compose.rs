@@ -8,6 +8,7 @@ use serde::Deserialize;
 
 use super::error::{AppError, AppResult};
 use super::{AppState, templates};
+use crate::db::contacts;
 use crate::db::threads::{self, MessageRow};
 use crate::db::{now_unix, outbox};
 use crate::sender::{OutgoingEmail, generate_message_id, render_markdown};
@@ -93,12 +94,30 @@ pub async fn compose_form(
 }
 
 #[derive(Deserialize)]
+pub struct SuggestQuery {
+    #[serde(default)]
+    q: String,
+}
+
+/// `GET /contacts/suggest?q=`: recipients known from the local cache, best first (JSON).
+pub async fn suggest_contacts(
+    State(s): State<AppState>,
+    Query(q): Query<SuggestQuery>,
+) -> AppResult<axum::Json<Vec<contacts::Contact>>> {
+    let own: Vec<String> = s.cfg.identities.iter().map(|i| i.email.clone()).collect();
+    let r = s.db.call(move |c| contacts::suggest(c, &q.q, &own, 8)).await?;
+    Ok(axum::Json(r))
+}
+
+#[derive(Deserialize)]
 pub struct SendForm {
     #[serde(default)]
     from: String,
     to: String,
     #[serde(default)]
     cc: String,
+    #[serde(default)]
+    bcc: String,
     #[serde(default)]
     subject: String,
     #[serde(default)]
@@ -139,6 +158,7 @@ pub async fn send(State(s): State<AppState>, Form(f): Form<SendForm>) -> AppResu
         from_name: ident.name.clone(),
         to,
         cc: split_addrs(&f.cc),
+        bcc: split_addrs(&f.bcc),
         subject: f.subject,
         text,
         html: Some(html),

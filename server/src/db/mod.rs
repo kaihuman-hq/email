@@ -4,6 +4,7 @@
 //! `&Connection` / `&mut Connection`; async callers go through [`Db::call`],
 //! which runs them on the blocking pool.
 
+pub mod contacts;
 pub mod outbox;
 pub mod rules;
 pub mod smart_rules;

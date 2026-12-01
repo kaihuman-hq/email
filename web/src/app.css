@@ -345,6 +345,13 @@ input[type=checkbox] { width: 15px; height: 15px; accent-color: var(--acc); marg
 .preview iframe[data-compact] { display: block; width: 100%; border: 1px solid var(--line); border-radius: var(--r); background: #fff; }
 
 /* ── Compose ───────────────────────────────────────── */
+.sheet { overflow: visible; }
+.sheet-foot { border-radius: 0 0 10px 10px; }
+.sheet .row { position: relative; }
+.suggest { position: absolute; z-index: 20; left: 82px; right: 14px; top: calc(100% - 4px); margin: 0; padding: 4px; list-style: none; background: var(--card); border: 1px solid var(--line2); border-radius: var(--r); box-shadow: var(--shadow); max-height: 260px; overflow: auto; }
+.suggest li { display: flex; align-items: baseline; gap: 8px; padding: 6px 8px; border-radius: 6px; cursor: pointer; font-size: 13.5px; }
+.suggest li span { color: var(--mut); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; }
+.suggest li.active, .suggest li:hover { background: var(--line); }
 .sheet { background: var(--card); border: 1px solid var(--line2); border-radius: 10px; box-shadow: var(--shadow); overflow: hidden; }
 .sheet .row { display: grid; grid-template-columns: 68px minmax(0, 1fr); align-items: center; border-bottom: 1px solid var(--line); padding: 0 14px; }
 .sheet .row > span { color: var(--mut); font-size: 12.5px; }

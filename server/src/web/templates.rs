@@ -1261,8 +1261,9 @@ pub fn compose(identities: &[Identity], init: &ComposeInit<'_>) -> Markup {
                         }
                     }
                 }
-                label.row { span { "To" } input name="to" type="text" value=(init.to) autocomplete="off" required; }
-                label.row { span { "Cc" } input name="cc" type="text" autocomplete="off"; }
+                label.row { span { "To" } input name="to" type="text" value=(init.to) autocomplete="off" data-recipients required; }
+                label.row { span { "Cc" } input name="cc" type="text" autocomplete="off" data-recipients; }
+                label.row { span { "Bcc" } input name="bcc" type="text" autocomplete="off" data-recipients; }
                 label.row { span { "Subject" } input name="subject" type="text" value=(init.subject); }
                 textarea name="body" rows="14" placeholder="Write your message. Markdown works." aria-label="Message" data-island="composer" {}
                 footer.sheet-foot {
