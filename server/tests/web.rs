@@ -754,7 +754,7 @@ async fn preview_does_not_mark_read_or_sync() {
     assert!(
         body.contains("class=\"preview\"")
             && body.contains("preview-body")
-            && !body.contains("<iframe"),
+            && body.contains("<iframe sandbox="),
         "{body}"
     );
     assert!(unread(&c) > 0, "preview must not mark read");

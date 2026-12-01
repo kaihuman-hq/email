@@ -3,6 +3,7 @@ import { defineIsland } from '@cascivo/solid';
 import htmx from 'htmx.org';
 import { applyLabel, archive, closeReader, compose, currentThread, fetchLabels, hasLabel, kaihuman, moveTo, reply, sendersRules, subjectCount, toggleNeeds, undo } from './actions';
 import { targets } from '../list';
+import { loadVisibleImages } from '../images';
 import { toggleHelp, togglePreview } from '../view';
 import { toggleTheme } from '../theme';
 
@@ -23,6 +24,7 @@ const commands: Cmd[] = [
   { group: 'Go to', label: 'Needs you', run: () => { closeReader(); void htmx.ajax('get', '/view/needs-action', '#list'); } },
   { group: 'Go to', label: 'Spam', run: () => { closeReader(); void htmx.ajax('get', '/spam', '#list'); } },
   { group: 'Actions', label: 'Undo last move', key: 'z', run: undo },
+  { group: 'View', label: 'Load remote images', key: 'i', run: loadVisibleImages },
   { group: 'View', label: 'Toggle preview pane', key: 'v', run: togglePreview },
   { group: 'View', label: 'Toggle light / dark theme', run: toggleTheme },
   { group: 'View', label: 'Keyboard shortcuts', key: '?', run: toggleHelp },

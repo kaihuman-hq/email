@@ -1,4 +1,5 @@
 import htmx from 'htmx.org';
+import { enhanceRecipients } from './recipients';
 
 function enhance(form: HTMLFormElement): void {
   if (form.dataset.enhanced) return;
@@ -9,6 +10,7 @@ function enhance(form: HTMLFormElement): void {
     ta.style.height = 'auto';
     ta.style.height = ta.scrollHeight + 'px';
   };
+  enhanceRecipients(form);
   ta?.addEventListener('input', grow);
   grow();
   form.addEventListener('keydown', (e) => {

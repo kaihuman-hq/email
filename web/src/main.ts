@@ -12,7 +12,7 @@ import { initLiveUpdates } from './live';
 import { initImages } from './images';
 import { initTheme } from './theme';
 import { localizeTimes } from './time';
-import { sizeFrames } from './images';
+import { autoLoadImages, sizeFrames } from './images';
 import { archive, closeReader, markStackRead, openThread, waiting } from './islands/actions';
 import { clearPicks, isHead, restore, setCursor, stackOf, toggleStack, togglePick } from './list';
 import { initView } from './view';
@@ -20,6 +20,7 @@ import { initShellGuard } from './guard';
 import { initScreener } from './screener';
 import { initSent } from './sent';
 import { initMotion, refresh, wasMorph } from './motion';
+import { initLocalAI } from './local-ai';
 
 (window as unknown as { htmx: typeof htmx }).htmx = htmx;
 installCascivoHtmx();
@@ -108,6 +109,7 @@ document.body.addEventListener('htmx:afterSwap', (e) => {
     target.scrollTop = 0;
   }
   localizeTimes(target ?? document);
+  autoLoadImages(target ?? document);
   sizeFrames(target ?? document);
 });
 
@@ -166,8 +168,10 @@ initTheme();
 initView();
 initLiveUpdates();
 initImages();
+initLocalAI();
 mountIslands();
 localizeTimes(document);
+autoLoadImages(document);
 sizeFrames(document);
 addEventListener('resize', () => sizeFrames(document));
 // Relative times ("10min ago") age while the page stays open.

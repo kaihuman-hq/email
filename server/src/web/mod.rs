@@ -70,6 +70,7 @@ pub fn router(state: AppState) -> Router {
         .route("/rules", get(routes::rules_view))
         .route("/rules/{pattern}", delete(routes::delete_rule))
         .route("/compose", get(compose::compose_form))
+        .route("/contacts/suggest", get(compose::suggest_contacts))
         .route("/send", post(compose::send))
         .route("/outbox/{id}", delete(compose::cancel))
         .route("/events", get(routes::events))

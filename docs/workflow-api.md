@@ -180,3 +180,7 @@ Evaluation:
 
 IMAP commands added: `SetLabels` (generalizes the old `SetContainer`; creates missing
 labels), `ListLabels`, `FetchSpam`, `Spam` (`not-spam` / `delete`).
+
+## Contacts
+
+`GET /contacts/suggest?q=<text>` (auth as other routes) → `[{"name","email"}]`, up to 8, best first: substring match on name/address from cached messages; addresses you sent to weigh 5x over mere appearances, recency breaks ties; your own identities are excluded. Empty `q` returns `[]`.
