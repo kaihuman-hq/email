@@ -18,6 +18,7 @@ import { clearPicks, isHead, restore, setCursor, stackOf, toggleStack, togglePic
 import { initView } from './view';
 import { initShellGuard } from './guard';
 import { initScreener } from './screener';
+import { initSent } from './sent';
 import { initMotion, refresh, wasMorph } from './motion';
 
 (window as unknown as { htmx: typeof htmx }).htmx = htmx;
@@ -158,6 +159,7 @@ document.addEventListener('click', (e) => {
 
 initShellGuard();
 initScreener();
+initSent();
 initTheme();
 initView();
 initLiveUpdates();

@@ -54,6 +54,8 @@ function UndoToast(p: Props) {
     try {
       const r = await fetch('/outbox/' + encodeURIComponent(p.id), { method: 'DELETE' });
       setMsg(r.ok ? 'Cancelled' : 'Too late');
+      // The draft is given back to the compose view (src/sent.ts).
+      if (r.ok) window.dispatchEvent(new CustomEvent('outbox-cancelled', { detail: { id: p.id } }));
     } catch {
       setMsg('Too late');
     }
