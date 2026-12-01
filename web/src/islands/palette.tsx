@@ -9,6 +9,7 @@ import { stateCount, stateThreadCommands, stateViews, whenHint, whenItems } from
 import { loadVisibleImages } from '../images';
 import { toggleHelp, togglePreview } from '../view';
 import { toggleTheme } from '../theme';
+import { toggleNotifications } from '../notify';
 import { exportContacts, exportThreads, exportView } from '../export';
 import { exportToGithub } from '../github-export';
 import { openScheduled, openSnippets, unsubscribe } from './compose-extra';
@@ -55,6 +56,7 @@ const commands: Cmd[] = [
   { group: 'View', label: 'Load remote images', key: 'i', run: loadVisibleImages },
   { group: 'View', label: 'Toggle preview pane', key: 'v', run: togglePreview },
   { group: 'View', label: 'Toggle light / dark theme', run: toggleTheme },
+  { group: 'View', label: 'Toggle desktop notifications', run: () => void toggleNotifications() },
   { group: 'View', label: 'Keyboard shortcuts', key: '?', run: toggleHelp },
   ...CONTAINERS.map(([c, name]) => ({
     group: 'Go to',

@@ -14,6 +14,7 @@ pub mod filter_templates;
 pub mod github_routes;
 pub mod help;
 pub mod move_routes;
+pub mod notify_routes;
 pub mod routes;
 pub mod rules_routes;
 pub mod rules_templates;
@@ -94,6 +95,7 @@ pub fn router(state: AppState) -> Router {
         .merge(dev_routes::router())
         .merge(rules_routes::router())
         .merge(state_routes::router())
+        .merge(notify_routes::router())
         .merge(compose_extra::router())
         .merge(trash_routes::router())
         .merge(stack_routes::router())
