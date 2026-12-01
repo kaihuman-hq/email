@@ -14,6 +14,7 @@ import { autoLoadImages, sizeFrames } from './images';
 import { archive, closeReader, markStackRead, openThread, waiting } from './islands/actions';
 import { clearPicks, isHead, restore, setCursor, stackOf, toggleStack, togglePick } from './list';
 import { initView } from './view';
+import { initLocalAI } from './local-ai';
 
 (window as unknown as { htmx: typeof htmx }).htmx = htmx;
 installCascivoHtmx();
@@ -153,6 +154,7 @@ initTheme();
 initView();
 initLiveUpdates();
 initImages();
+initLocalAI();
 mountIslands();
 localizeTimes(document);
 autoLoadImages(document);
