@@ -82,23 +82,70 @@ function actionScope(row?: HTMLElement | null): { items: Target[]; rows: HTMLEle
   return targets(row);
 }
 
-/** Move the open thread, the picked rows, the cursor row or a whole stack; offers undo. */
-export function moveTo(container: string, row?: HTMLElement | null): void {
+/** Sender address shown for a thread ("always for …"): its list row's `data-from`. */
+const senderOf = (id: string, rows: HTMLElement[]): string => {
+  const r = rows.find((x) => x.dataset.thrid === id)
+    ?? document.querySelector<HTMLElement>(`#list .thread-row[data-thrid="${CSS.escape(id)}"]`);
+  return (r?.dataset.from ?? '').trim().toLowerCase();
+};
+
+/** Container of the move targets when they all share one (the picker marks it), and their senders. */
+export function moveContext(): { n: number; current: string; senders: string[] } {
+  const scope = actionScope();
+  const items = scope?.items.filter((t) => t.id) ?? [];
+  const froms = new Set(items.map((t) => t.from));
+  const senders = [...new Set(items.map((t) => senderOf(t.id, scope?.rows ?? [])).filter(Boolean))];
+  return { n: items.length, current: froms.size === 1 ? [...froms][0]! : '', senders };
+}
+
+interface SavedRule { pattern: string; created: boolean }
+
+/** Move with `always=1` (also saves a sender rule). A thread with no other sender (my own
+ * mail) is moved plainly. Resolves to the rule this request created, if any. */
+async function postAlways(id: string, container: string): Promise<SavedRule | null> {
+  let r: Response | undefined;
+  try {
+    r = await fetch(`/threads/${encodeURIComponent(id)}/container`, {
+      method: 'POST',
+      headers: { 'HX-Request': 'true', Accept: 'application/json' },
+      body: new URLSearchParams({ container, always: '1' }),
+    });
+  } catch { /* offline: reported below */ }
+  if (r?.status === 400) {
+    await post(id, container);
+    return null;
+  }
+  if (!r?.ok) {
+    toast('That change could not be saved.');
+    throw new Error('move failed');
+  }
+  const v = (await r.json()) as { rule: SavedRule | null };
+  return v.rule;
+}
+
+/** Move the open thread, the picked rows, the cursor row or a whole stack; offers undo.
+ * `always`: also route future mail from each thread's sender there (sender rule). */
+export function moveTo(container: string, row?: HTMLElement | null, always = false): void {
   const scope = actionScope(row);
   if (!scope) return;
   const rs = scope.rows;
   const items = scope.items.filter((t) => t.id && t.from !== container);
   if (!items.length) return;
+  const senders = [...new Set(items.map((t) => senderOf(t.id, rs)).filter(Boolean))];
   closeReader();
   removeRows(rs.filter((r) => items.some((t) => t.id === r.dataset.thrid)));
   clearPicks();
   // Per thread, also for a stack: undo then restores exactly what moved.
-  const sent = Promise.all(items.map((t) => post(t.id, container)));
+  const sent = Promise.all(items.map((t) => (always ? postAlways(t.id, container) : post(t.id, container).then(() => null))));
   void sent.then(refresh, refresh);
-  const msg = `${count(items.length)} moved to ${NAMES[container] ?? container}`;
+  let msg = `${count(items.length)} moved to ${NAMES[container] ?? container}`;
+  if (always) msg += senders.length === 1 ? ` · always for ${senders[0]}` : ` · always for ${senders.length || 'their'} senders`;
   if (items.some((t) => !t.from)) return toast(msg); // origin unknown: no undo to offer
   toast(msg, () => {
     void Promise.all(items.map((t) => post(t.id, t.from))).then(refresh, refresh);
+    // Drop only the rules this move created; a replaced rule stays as saved.
+    void sent.then((rules) => Promise.all(rules.filter((r): r is SavedRule => !!r?.created).map((r) =>
+      fetch(`/rules/${encodeURIComponent(r.pattern)}`, { method: 'DELETE', headers: { 'HX-Request': 'true' } })))).catch(() => undefined);
     toast(items.length === 1 ? 'Move undone' : `${items.length} moves undone`);
   });
 }

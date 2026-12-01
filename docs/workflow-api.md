@@ -116,6 +116,23 @@ container labels `c` / `c/*`. Adding a label that Gmail does not know creates it
 Spam is a separate snapshot table. It is never mixed into containers, stacks or search.
 An action fails with `502` when the spam mailbox changed (UIDVALIDITY); refresh first.
 
+### Move
+
+| Method | Path | Input | Output |
+|---|---|---|---|
+| POST | `/threads/{id}/container` | `container`, `always` = `1` (optional) | note "Moved to Feed · always for a@b.c" (JSON: `{"gm_thrid", "container", "previous", "rule": {"pattern", "created"} \| null}`) |
+
+- `always=1` also saves an allow sender rule (`sender_rules`, the same table the Screener
+  writes) for the thread's newest sender who is not one of my identities, so later mail
+  from that address is routed to `container` at ingest. Only for `needs-answer`, `feed`
+  and `paper-trail` (`400` otherwise: Done would hide new mail, Waiting is per
+  conversation, Screener means "no rule"); `400` when the thread has only my own mail.
+- An existing rule for the address is replaced; `created` says whether this request made a
+  new one. Undo in the UI moves back and deletes the rule (`DELETE /rules/{pattern}`) only
+  when `created` was true.
+- Move picker (`m`, row button, selection bar): `1`–`6` pick a target (sidebar order),
+  `Tab` toggles "always from <sender>", `Shift+Enter` moves with it.
+
 ### Delete
 
 | Method | Path | Input | Output |

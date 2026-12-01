@@ -108,6 +108,17 @@ pub fn upsert_rule(
     Ok(rule)
 }
 
+/// "Always from this sender": allow rule `addr → target`, replacing any rule for that
+/// exact address. Returns the rule and whether it was newly created (undo deletes it then).
+pub fn remember_sender(
+    conn: &Connection,
+    addr: &str,
+    target: Container,
+) -> DbResult<(SenderRule, bool)> {
+    let created = get_rule(conn, addr)?.is_none();
+    Ok((upsert_rule(conn, addr, RuleAction::Allow, target)?, created))
+}
+
 pub fn delete_rule(conn: &Connection, pattern: &str) -> DbResult<bool> {
     Ok(conn.execute(
         "DELETE FROM sender_rules WHERE pattern = ?1",

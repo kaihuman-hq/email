@@ -168,6 +168,7 @@ pub fn icon(name: &str) -> Markup {
         }
         "x" => r#"<path d="M6 6l12 12M18 6L6 18"/>"#,
         "flag" => r#"<path d="M5 21V4M5 4h11l-2 4 2 4H5"/>"#,
+        "move" => r#"<path d="M3 7h7l2 2h9v10H3z"/><path d="M10 14h6M13 11l3 3-3 3"/>"#,
         "trash" => r#"<path d="M4 7h16M10 11v6M14 11v6"/><path d="M6 7l1 13h10l1-13M9 7V4h6v3"/>"#,
         _ => "",
     };
@@ -511,7 +512,8 @@ fn thread_row(
     html! {
         div class={"thread-row" @if unread { " unread" } @if needs { " needs" } @if dev.is_some() { " dev" }}
             data-thrid=(t.gm_thrid) data-container=(t.container) data-status=[dev.as_ref().map(|d| d.status.as_str())]
-            data-needs=[needs.then_some("1")] data-labels=(labels_json(&m.labels)) {
+            data-needs=[needs.then_some("1")] data-labels=(labels_json(&m.labels))
+            data-from=(m.from_addr.to_lowercase()) {
             span.lead {
                 @if let Some(d) = &dev {
                     span class={"ev ev-" (d.status.as_str())} title={(kind_label(d.kind)) " · " (d.status.as_str())} {
@@ -548,6 +550,7 @@ fn thread_row(
             @if actions {
                 span.row-actions {
                     button.act type="button" data-act="label" title="Label (l)" aria-label="Label" { (icon("tag")) }
+                    button.act type="button" data-act="move" title="Move to… (m)" aria-label="Move to…" { (icon("move")) }
                     button.act type="button" data-act="done" title="Done (e)" aria-label="Mark done" { (icon("done")) }
                     button.act type="button" data-act="waiting" title="Waiting (w)" aria-label="Move to Waiting" { (icon("waiting")) }
                     button.act type="button" data-act="trash" title="Delete (#)" aria-label="Delete" { (icon("trash")) }

@@ -6,6 +6,7 @@ pub mod auth;
 pub mod compose;
 pub mod error;
 pub mod help;
+pub mod move_routes;
 pub mod routes;
 pub mod sse;
 pub mod templates;
@@ -63,7 +64,7 @@ pub fn router(state: AppState) -> Router {
         .route("/sidebar", get(routes::sidebar))
         .route("/containers/{name}", get(routes::container))
         .route("/threads/{id}", get(routes::thread))
-        .route("/threads/{id}/container", post(routes::move_thread))
+        .route("/threads/{id}/container", post(move_routes::move_thread))
         .route("/threads/{id}/kaihuman", post(routes::promote))
         .route("/view/needs-action", get(routes::needs_action_view))
         .route("/view/label", get(routes::label_view))

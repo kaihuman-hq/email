@@ -468,24 +468,6 @@ fn hx_changed(body: Markup) -> Response {
     r
 }
 
-#[derive(Deserialize)]
-pub struct MoveForm {
-    container: String,
-}
-
-pub async fn move_thread(
-    State(s): State<AppState>,
-    Path(id): Path<i64>,
-    Form(f): Form<MoveForm>,
-) -> AppResult<Response> {
-    let c = parse_container(&f.container)?;
-    apply_container(&s, id, c).await?;
-    Ok(hx_changed(templates::note(&format!(
-        "Moved to {}",
-        templates::label(c)
-    ))))
-}
-
 /// `POST /screener/decide`: form fields `gm_thrid` (repeatable: bulk), `action`
 /// (`allow`/`block`), `target` (allow container, default `needs-answer`),
 /// `scope` (`domain` → rule on `@domain`). Saves one rule per sender and routes

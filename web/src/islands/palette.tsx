@@ -1,13 +1,25 @@
 import { For, createMemo, createSignal, onCleanup, onMount, Show } from 'solid-js';
 import { defineIsland } from '@cascivo/solid';
 import htmx from 'htmx.org';
-import { applyLabel, archive, closeReader, compose, currentThread, fetchLabels, hasLabel, kaihuman, moveTo, reply, sendersRules, subjectCount, toggleNeeds, trash, undo } from './actions';
+import { applyLabel, closeReader, compose, currentThread, fetchLabels, hasLabel, kaihuman, moveContext, moveTo, reply, sendersRules, subjectCount, toggleNeeds, trash, undo } from './actions';
+import { ALWAYS_TARGETS, MOVE_TARGETS } from './move-targets';
 import { targets } from '../list';
 import { loadVisibleImages } from '../images';
 import { toggleHelp, togglePreview } from '../view';
 import { toggleTheme } from '../theme';
 
-interface Cmd { group: string; label: string; key?: string; run: () => void }
+interface Cmd {
+  group: string;
+  label: string;
+  key?: string;
+  /** One-line helper shown after the label (move picker). */
+  desc?: string;
+  /** Shown but not runnable (the container the conversation is already in). */
+  disabled?: boolean;
+  run: () => void;
+  /** Variant for "always from this sender" (Tab / Shift+Enter in the move picker). */
+  runAlways?: () => void;
+}
 
 const CONTAINERS: [string, string][] = [
   ['screener', 'Screener'],
@@ -37,14 +49,21 @@ const commands: Cmd[] = [
     },
   })),
 ];
-// Move targets: also the whole list of the `m` picker.
-const moveCommands: Cmd[] = [
-  { group: 'Move to', label: 'Done', key: 'e', run: () => archive() },
-  { group: 'Move to', label: 'Waiting', key: 'w', run: () => moveTo('waiting') },
-  { group: 'Move to', label: 'Needs answer', run: () => moveTo('needs-answer') },
-  { group: 'Move to', label: 'Feed', run: () => moveTo('feed') },
-  { group: 'Move to', label: 'Records', run: () => moveTo('paper-trail') },
-];
+// Move targets in the command palette (the `m` picker builds its own list: digits, helper
+// text, current container).
+const GLOBAL_KEYS: Record<string, string> = { done: 'e', waiting: 'w' };
+const moveCommands: Cmd[] = MOVE_TARGETS.map((t) => ({ group: 'Move to', label: t.name, key: GLOBAL_KEYS[t.value], run: () => moveTo(t.value) }));
+function movePicker(current: string, canAlways: boolean): Cmd[] {
+  return MOVE_TARGETS.map((t, i) => ({
+    group: 'Move to',
+    label: t.name,
+    key: String(i + 1),
+    desc: t.value === current ? 'Current' : t.desc,
+    disabled: t.value === current,
+    run: () => moveTo(t.value),
+    runAlways: canAlways && ALWAYS_TARGETS.has(t.value) ? () => moveTo(t.value, null, true) : undefined,
+  }));
+}
 // Applies to the same targets as the move commands (open thread, picked rows, cursor, stack).
 const deleteCommand: Cmd = { group: 'Conversation', label: 'Delete', key: '#', run: () => trash() };
 const threadCommands: Cmd[] = [
@@ -76,6 +95,8 @@ function Palette() {
   const [all, setAll] = createSignal<Cmd[]>(commands);
   const [hint, setHint] = createSignal('');
   const [mode, setMode] = createSignal('');
+  const [always, setAlways] = createSignal(false);
+  const [alwaysWho, setAlwaysWho] = createSignal('');
   const items = createMemo(() => {
     if (mode() !== 'label') return all().filter((c) => fuzzy(q(), `${c.group} ${c.label}`));
     const name = q().trim();
@@ -101,15 +122,18 @@ function Palette() {
       })));
     } else if (m === 'move') {
       if (!n) return;
-      setAll(moveCommands);
+      const ctx = moveContext();
+      setAlwaysWho(ctx.senders.length === 1 ? ctx.senders[0]! : ctx.senders.length ? `${ctx.senders.length} senders` : '');
+      setAll(movePicker(ctx.current, ctx.senders.length > 0));
       setHint(n === 1 ? 'Move conversation to…' : `Move ${n} conversations to…`);
     } else {
       setAll([...(currentThread() ? threadCommands : []), ...(n ? [deleteCommand, ...moveCommands] : []), ...commands]);
       setHint('');
     }
     setMode(m);
+    setAlways(false);
     setQ('');
-    setSel(0);
+    setSel(Math.max(0, all().findIndex((c) => !c.disabled)));
     setOpen(true);
     queueMicrotask(() => input?.focus());
   };
@@ -117,7 +141,11 @@ function Palette() {
     setOpen(false);
     if (opener instanceof HTMLElement) opener.focus();
   };
-  const run = (c?: Cmd) => { close(); c?.run(); };
+  const run = (c?: Cmd, alw = false) => {
+    if (!c || c.disabled) return;
+    close();
+    (alw && c.runAlways ? c.runAlways : c.run)();
+  };
   const go = (d: number) => {
     const n = items().length;
     if (!n) return;
@@ -132,7 +160,9 @@ function Palette() {
     if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
     else if (e.key === 'ArrowDown') { e.preventDefault(); go(1); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); go(-1); }
-    else if (e.key === 'Enter') { e.preventDefault(); run(items()[sel()]); }
+    else if (e.key === 'Enter') { e.preventDefault(); run(items()[sel()], e.shiftKey || always()); }
+    else if (mode() === 'move' && /^[1-6]$/.test(e.key)) { e.preventDefault(); run(all()[Number(e.key) - 1], always()); }
+    else if (mode() === 'move' && e.key === 'Tab' && alwaysWho()) { e.preventDefault(); setAlways((a) => !a); }
   };
   return (
     <Show when={open()}>
@@ -165,18 +195,34 @@ function Palette() {
                     role="option"
                     class="item"
                     aria-selected={i() === sel()}
+                    aria-disabled={c.disabled ? 'true' : undefined}
                     classList={{ active: i() === sel() }}
                     onMouseMove={() => setSel(i())}
-                    onClick={() => run(c)}
+                    onClick={(e) => run(c, e.shiftKey || always())}
                   >
-                    <span>{c.label}</span>
+                    <span>{c.label}<Show when={c.desc}><small class="desc">{c.desc}</small></Show></span>
+                    <Show when={always() && c.runAlways && !c.disabled}><small class="always">+ always</small></Show>
                     <Show when={c.key}><kbd>{c.key}</kbd></Show>
                   </li>
                 </>
               )}
             </For>
           </ul>
-          <div class="palette-foot"><span><kbd>↑</kbd> <kbd>↓</kbd> move</span><span><kbd>↵</kbd> run</span><span><kbd>Esc</kbd> close</span></div>
+          <Show
+            when={mode() === 'move'}
+            fallback={<div class="palette-foot"><span><kbd>↑</kbd> <kbd>↓</kbd> move</span><span><kbd>↵</kbd> run</span><span><kbd>Esc</kbd> close</span></div>}
+          >
+            <div class="palette-foot">
+              <span><kbd>1</kbd>–<kbd>6</kbd> pick</span>
+              <span><kbd>↵</kbd> move</span>
+              <Show when={alwaysWho()}>
+                <span classList={{ on: always() }} title="Also send future mail from this sender there (Needs answer, Feed, Records)">
+                  <kbd>Tab</kbd> {always() ? '✓ ' : ''}always for {alwaysWho()}
+                </span>
+                <span><kbd>⇧↵</kbd> + always</span>
+              </Show>
+            </div>
+          </Show>
         </div>
       </div>
     </Show>

@@ -14,7 +14,7 @@ Static shell + islands for the htmx UI (pnpm, Vite, Node 22). Backend (axum+maud
   `v` toggles `#preview` (`GET /threads/:id?preview=1`, plain text, does not mark read).
 - `src/list.ts` keeps cursor, picked rows and open stacks across list swaps; body event `list-stale` re-fetches the list.
 - Rows: `.thread-row[data-thrid][data-container]`, stacks `li.stack[data-stack] > .stack-head + ul.stack-items`,
-  row buttons `[data-act=done|waiting|trash|toggle]` (markup: `server/src/web/templates.rs`).
+  row buttons `[data-act=label|move|done|waiting|trash|toggle]`, `data-from` = latest sender not me (markup: `server/src/web/templates.rs`).
 - Docker: `deploy/Dockerfile` builds web, rust-embed reads `web/dist`.
 - Batch POSTs (move, label) use `fetch` in `islands/actions.ts`: `htmx.ajax` queues per element and drops the middle of a parallel batch.
 - Workflow views: `/view/needs-action`, `/view/label?label=`, `/spam` load into `#list`; `/smart-rules` into `#pane` with the
