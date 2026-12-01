@@ -553,8 +553,8 @@ fn thread_row(
                 span.sender { @if let Some(d) = &dev { (dev_sender(d)) } @else { (who) } }
             }
             a.line href={"/threads/" (t.gm_thrid)} tabindex="-1" {
-                @if let Some(r) = dev.as_ref().and_then(|d| d.reference.as_deref()) { span.ref { (r) } }
                 span.subject {
+                    @if let Some(r) = dev.as_ref().and_then(|d| d.reference.as_deref()) { span.ref { (r) } " " }
                     @if unread { span.sr-only { "Unread: " } }
                     (subject)
                 }
