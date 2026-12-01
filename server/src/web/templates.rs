@@ -64,7 +64,7 @@ pub fn shell() -> Markup {
             head { (head("Mail")) }
             body {
                 div #app {
-                    aside #sidebar hx-get="/sidebar" hx-trigger="load, mail-changed from:body" {}
+                    aside #sidebar hx-get="/sidebar" hx-trigger="load, mail-changed from:body" hx-swap="morph" {}
                     section #list hx-get="/containers/needs-answer" hx-trigger="load" {}
                     main #pane {}
                 }
@@ -525,6 +525,11 @@ fn label_chips(labels: &[String]) -> Markup {
     }
 }
 
+/// DOM id of a thread's list item: refreshes are morphed by id, so a row keeps its node.
+fn row_id(t: &ThreadRow) -> String {
+    format!("t-{}", t.gm_thrid)
+}
+
 /// One thread row. `actions` adds the pick box and hover actions (not in the Screener).
 fn thread_row(
     t: &ThreadRow,
@@ -704,7 +709,7 @@ fn stack_item(
         .join(" · ");
     let ts = rows[newest[0]].0.last_message_at;
     html! {
-        li.stack data-stack=(g.key) data-source=(g.kind) data-container=(container) {
+        li.stack id={"s-" (g.key)} data-stack=(g.key) data-source=(g.kind) data-container=(container) {
             div class={"thread-row stack-head" @if n_unread > 0 { " unread" } @if n_needs > 0 { " needs" }}
                 role="button" tabindex="-1" aria-expanded="false" {
                 span.lead {
@@ -730,7 +735,7 @@ fn stack_item(
             }
             ul.stack-items {
                 @for &i in members {
-                    li class=[rows[i].1.needs_action.then_some("needs")] { (thread_row(&rows[i].0, &rows[i].1, None, now, true)) }
+                    li id=(row_id(&rows[i].0)) class=[rows[i].1.needs_action.then_some("needs")] { (thread_row(&rows[i].0, &rows[i].1, None, now, true)) }
                 }
             }
         }
@@ -806,7 +811,7 @@ fn screener_row(r: &ScreenerRow, now: i64) -> Markup {
         ..RowMeta::default()
     };
     html! {
-        li.screener-row {
+        li.screener-row id=(row_id(t)) {
             div.screener-who {
                 input.pick type="checkbox" name="gm_thrid" value=(t.gm_thrid) form="screener-bulk"
                     aria-label={"Select " (who) " for bulk decision"};
@@ -870,7 +875,7 @@ fn list_items(rows: &[(ThreadRow, RowMeta)], container: &str, stacked: bool, now
     html! {
         @for slot in group(&cands) {
             @match slot {
-                Slot::One(i) => { li { (thread_row(&rows[i].0, &rows[i].1, None, now, true)) } }
+                Slot::One(i) => { li id=(row_id(&rows[i].0)) { (thread_row(&rows[i].0, &rows[i].1, None, now, true)) } }
                 Slot::Stack(_, ms) => {
                     @if let Some(g) = rows[ms[0]].1.group.as_ref() {
                         (stack_item(g, &ms, rows, &devs, container, now))
@@ -1002,7 +1007,7 @@ pub fn search_results(q: &str, hits: &[(SearchHit, RowMeta)], gmail_note: bool) 
             (empty_state("search", "No local results", "Try fewer or different words, or search Gmail instead."))
         }
         ul #threads {
-            @for (h, m) in hits { li { (thread_row(&h.thread, m, Some(&h.excerpt), now, true)) } }
+            @for (h, m) in hits { li id=(row_id(&h.thread)) { (thread_row(&h.thread, m, Some(&h.excerpt), now, true)) } }
         }
         @if !q.is_empty() && !gmail_note {
             div.list-foot {
@@ -1414,7 +1419,7 @@ mod tests {
         ];
         let h = thread_list(Container::NeedsAnswer, &rows, 3).into_string();
         assert!(
-            h.contains(r#"<li class="stack" data-stack="github:a/b" data-source="github" data-container="needs-answer">"#),
+            h.contains(r#"<li class="stack" id="s-github:a/b" data-stack="github:a/b" data-source="github" data-container="needs-answer">"#),
             "{h}"
         );
         assert!(h.contains("thread-row stack-head unread needs"), "{h}");
@@ -1423,7 +1428,7 @@ mod tests {
             h.contains(r#"GitHub <span class="sep">·</span> a/b"#),
             "{h}"
         );
-        assert!(h.contains(r#"<li class="needs">"#), "{h}");
+        assert!(h.contains(r#"" class="needs">"#), "{h}");
         assert!(h.contains(r#"class="thread-row unread needs dev""#), "{h}");
         assert!(h.contains(r#"data-needs="1""#), "{h}");
         assert!(

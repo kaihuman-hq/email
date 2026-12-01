@@ -13,6 +13,7 @@
     "@cascivo/solid": "0.1.0",
     "@cascivo/themes": "1.0.3",
     "htmx.org": "2.0.11",
+    "idiomorph": "0.8.0",
     "solid-js": "1.9.20"
   },
   "devDependencies": {

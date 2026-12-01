@@ -15,9 +15,11 @@ import { archive, closeReader, markStackRead, openThread, waiting } from './isla
 import { clearPicks, isHead, restore, setCursor, stackOf, toggleStack, togglePick } from './list';
 import { initView } from './view';
 import { initShellGuard } from './guard';
+import { initMotion, refresh, wasMorph } from './motion';
 
 (window as unknown as { htmx: typeof htmx }).htmx = htmx;
 installCascivoHtmx();
+initMotion();
 
 document.body.addEventListener('htmx:responseError', (e) => {
   const xhr = (e as CustomEvent).detail?.xhr as XMLHttpRequest | undefined;
@@ -56,7 +58,8 @@ document.body.addEventListener('htmx:beforeRequest', (e) => {
 });
 
 // Moves, live events: re-fetch the current list; cursor, picks and open stacks are restored.
-document.body.addEventListener('list-stale', () => void htmx.ajax('get', state.listUrl, '#list'));
+// Morphed in place: unchanged rows are not touched, so nothing blinks.
+document.body.addEventListener('list-stale', () => refresh(state.listUrl, '#list'));
 
 q?.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && q.value) {
@@ -87,6 +90,7 @@ document.body.addEventListener('htmx:afterSwap', (e) => {
     else a.removeAttribute('aria-current');
   });
   if (target?.id === 'list') {
+    if (wasMorph(target)) fresh = false;
     restore(fresh);
     if (!fresh && list) list.scrollTop = top;
     fresh = false;

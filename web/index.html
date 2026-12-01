@@ -38,7 +38,7 @@
           </button>
         </div>
       </header>
-      <aside id="sidebar" hx-get="/sidebar" hx-trigger="load, mail-changed from:body"></aside>
+      <aside id="sidebar" hx-get="/sidebar" hx-trigger="load, mail-changed from:body" hx-swap="morph"></aside>
       <div id="main">
         <section id="list" aria-label="Conversations" hx-get="/containers/needs-answer" hx-trigger="load"></section>
         <aside id="preview" aria-label="Preview"></aside>

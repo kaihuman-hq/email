@@ -810,7 +810,7 @@ async fn workflow_lists_sidebar_and_thread_hooks() {
 
     let (_, body, _) = call(&c.app, hx(get("/containers/needs-answer")), true).await;
     assert!(
-        body.contains(r#"<li class="stack" data-stack="github:o/r" data-source="github" data-container="needs-answer">"#),
+        body.contains(r#"<li class="stack" id="s-github:o/r" data-stack="github:o/r" data-source="github" data-container="needs-answer">"#),
         "{body}"
     );
     assert!(
@@ -919,4 +919,21 @@ fn pages_routes_send_everything_but_static_files_to_the_backend() {
             .all(|p| p.starts_with("/assets/") || p.contains('.')),
         "only static files: {raw}"
     );
+}
+
+/// List refreshes are morphed by id: every list item needs a stable one.
+#[tokio::test]
+async fn list_rows_carry_stable_ids() {
+    let c = ctx("");
+    add_msg(&c.state, 7, 700, "new@sender.com", Container::Screener);
+    add_msg(&c.state, 8, 800, "a@b.com", Container::NeedsAnswer);
+    let (_, body, _) = call(&c.app, hx(get("/containers/screener")), true).await;
+    assert!(
+        body.contains(r#"<li class="screener-row" id="t-700">"#),
+        "{body}"
+    );
+    let (_, body, _) = call(&c.app, hx(get("/containers/needs-answer")), true).await;
+    assert!(body.contains(r#"<li id="t-800">"#), "{body}");
+    let (_, body, _) = call(&c.app, hx(get("/search?q=subject")), true).await;
+    assert!(body.contains(r#"<li id="t-800">"#), "{body}");
 }
