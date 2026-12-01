@@ -789,6 +789,7 @@ async fn main() -> anyhow::Result<()> {
         ui_tx,
         imap_tx,
     };
+    tokio::spawn(email_server::workflow::timers::run_worker(state.clone()));
     let addr = std::env::var("DEMO_ADDR").unwrap_or_else(|_| "127.0.0.1:8099".into());
     let listener = tokio::net::TcpListener::bind(&addr).await?;
     println!("demo on http://{addr}");

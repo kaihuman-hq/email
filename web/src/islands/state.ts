@@ -1,0 +1,82 @@
+// Thread state actions: snooze (h), follow-up reminder (H), mute (M), set aside (s).
+// They act on the open thread, the picked rows or the cursor row, like the label actions.
+import htmx from 'htmx.org';
+import { clearPicks, removeRows, targets, type Target } from '../list';
+import { toast } from '../toast';
+import { formatWhen, parseWhen, presets, unix } from '../when';
+import { closeReader, refresh, send } from './actions';
+
+export interface PaletteCmd { group: string; label: string; key?: string; run: () => void }
+
+const app = () => document.getElementById('app');
+const openArticle = () => document.querySelector<HTMLElement>('#pane article[data-thrid]');
+const reading = () => !!app()?.classList.contains('has-pane');
+const open = (mode: string): void => void window.dispatchEvent(new CustomEvent('open-palette', { detail: { mode } }));
+const url = (id: string, what: string) => `/threads/${encodeURIComponent(id)}/${what}`;
+const many = (n: number) => (n === 1 ? 'Conversation' : `${n} conversations`);
+
+/** What an action applies to: the open thread, else picked rows or the cursor row. */
+function subjects(): { items: Target[]; rows: HTMLElement[]; open: boolean } {
+  const art = openArticle();
+  if (art?.dataset.thrid) {
+    const row = document.querySelector<HTMLElement>(`#list .thread-row[data-thrid="${CSS.escape(art.dataset.thrid)}"]`);
+    return { items: [{ id: art.dataset.thrid, from: art.dataset.container ?? '' }], rows: row ? [row] : [], open: true };
+  }
+  if (reading()) return { items: [], rows: [], open: false };
+  return { ...targets(), open: false };
+}
+export const stateCount = (): number => subjects().items.length;
+
+/** The open thread's chips follow the change. */
+function reloadChips(): void {
+  const id = openArticle()?.dataset.thrid;
+  if (id) void htmx.ajax('get', url(id, 'state'), { target: '.state-slot', swap: 'innerHTML' });
+}
+const settled = () => { refresh(); reloadChips(); };
+const all = (items: Target[], what: string, values: Record<string, string>) => Promise.all(items.map((t) => send(url(t.id, what), values)));
+
+// ── Snooze ───────────────────────────────────────────────────────────────────
+/** Snooze the subjects until `d`; the rows leave the list; undo wakes them again. */
+export function snoozeUntil(d: Date): void {
+  const { items, rows } = subjects();
+  if (!items.length) return;
+  closeReader();
+  removeRows(rows);
+  clearPicks();
+  void all(items, 'snooze', { until: String(unix(d)) }).then(settled, settled);
+  toast(`${many(items.length)} snoozed until ${formatWhen(d)}`, () => {
+    void all(items, 'unsnooze', {}).then(settled, settled);
+    toast('Snooze undone');
+  });
+}
+
+// ── Pickers (palette modes) ──────────────────────────────────────────────────
+export const whenHint = (mode: string): string => (mode === 'snooze' ? 'Snooze until… (3h, 2d, fri 9, 2026-12-24)' : 'Remind me if no reply… (3d, 1w, fri)');
+
+/** Items of the `snooze` / `remind` pickers: typed time first (when it parses), then presets. */
+export function whenItems(mode: string, q: string): PaletteCmd[] {
+  const now = new Date();
+  const group = mode === 'snooze' ? 'Snooze until' : 'Remind me';
+  const pick = (d: Date) => (mode === 'snooze' ? snoozeUntil(d) : remindAt(d));
+  const list: PaletteCmd[] = [];
+  const typed = parseWhen(q, now);
+  if (typed) list.push({ group: 'Custom', label: `${mode === 'snooze' ? 'Snooze until' : 'Remind me'} ${formatWhen(typed, now)}`, run: () => pick(typed) });
+  for (const p of mode === 'snooze' ? presets(now) : []) {
+    if (!typed && q.trim() && !p.label.toLowerCase().includes(q.trim().toLowerCase())) continue;
+    list.push({ group, label: p.label, key: formatWhen(p.at, now), run: () => pick(p.at) });
+  }
+  return list;
+}
+
+// Placeholder until the follow-up feature lands.
+function remindAt(_d: Date): void {}
+
+/** Thread-level palette commands (spread into the palette's conversation group). */
+export const stateThreadCommands: PaletteCmd[] = [
+  { group: 'Conversation', label: 'Snooze…', key: 'h', run: () => open('snooze') },
+];
+/** "Go to" views (spread into the palette's navigation group). */
+export const stateViews: PaletteCmd[] = [
+  { group: 'Go to', label: 'Snoozed', run: () => { closeReader(); void htmx.ajax('get', '/view/snoozed', '#list'); } },
+];
+export const snoozePicker = (): void => open('snooze');

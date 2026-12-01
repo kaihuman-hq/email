@@ -1,0 +1,153 @@
+//! Thread state endpoints (docs/workflow-api.md, "Thread state"): snooze, follow-up
+//! reminders, mute, set aside. SQLite first, then the mirroring Gmail ops are queued.
+//! Times are absolute unix seconds: the browser turns "tomorrow 8:00" into one.
+
+use axum::extract::{Path, State};
+use axum::http::HeaderMap;
+use axum::response::Response;
+use axum::routing::{get, post};
+use axum::{Form, Router};
+use serde::Deserialize;
+
+use super::error::{AppError, AppResult};
+use super::routes::{my_addrs, row_meta};
+use super::workflow_routes::{changed, notify, queue_ops, reply};
+use super::{AppState, state_templates as tpl, templates};
+use crate::db::thread_state::{self, ThreadState};
+use crate::db::workflow::{GmailOp, merge_ops};
+use crate::db::{DbResult, now_unix, threads};
+
+const PAGE: i64 = 200;
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route("/threads/{id}/state", get(state))
+        .route("/threads/{id}/snooze", post(snooze))
+        .route("/threads/{id}/unsnooze", post(unsnooze))
+        .route("/view/snoozed", get(snoozed_view))
+}
+
+fn load(c: &rusqlite::Connection, id: i64) -> DbResult<Option<ThreadState>> {
+    thread_state::get(c, id)
+}
+
+fn chips_of(id: i64, st: &ThreadState) -> maud::Markup {
+    tpl::chips(id, st, now_unix())
+}
+
+/// `GET /threads/:id/state`: the thread's state chips (empty when nothing is set).
+async fn state(
+    State(s): State<AppState>,
+    h: HeaderMap,
+    Path(id): Path<i64>,
+) -> AppResult<Response> {
+    let st =
+        s.db.call(move |c| load(c, id))
+            .await?
+            .ok_or_else(|| AppError::not_found("thread not found"))?;
+    Ok(reply(&h, &st, |st| chips_of(id, st)))
+}
+
+/// Queue the ops, notify the UI and answer with the thread's state.
+async fn finish(
+    s: &AppState,
+    h: &HeaderMap,
+    id: i64,
+    ops: Option<Vec<GmailOp>>,
+) -> AppResult<Response> {
+    let ops = ops.ok_or_else(|| AppError::not_found("thread not found"))?;
+    queue_ops(s, merge_ops(ops)).await;
+    notify(s, &[id]);
+    let st =
+        s.db.call(move |c| load(c, id))
+            .await?
+            .ok_or_else(|| AppError::not_found("thread not found"))?;
+    Ok(changed(h, &st, |st| chips_of(id, st)))
+}
+
+#[derive(Deserialize)]
+struct SnoozeForm {
+    /// Wake time, unix seconds; `0` clears the snooze.
+    until: i64,
+}
+
+/// `POST /threads/:id/snooze` (`until`): out of the way until then.
+async fn snooze(
+    State(s): State<AppState>,
+    h: HeaderMap,
+    Path(id): Path<i64>,
+    Form(f): Form<SnoozeForm>,
+) -> AppResult<Response> {
+    if f.until < 0 {
+        return Err(AppError::bad("`until` must be a unix time"));
+    }
+    let now = now_unix();
+    if f.until != 0 && f.until <= now {
+        return Err(AppError::bad("`until` must be in the future"));
+    }
+    let until = f.until;
+    let ops =
+        s.db.call(move |c| {
+            let tx = c.transaction()?;
+            let ops = if until == 0 {
+                thread_state::wake(&tx, id, false)?
+            } else {
+                thread_state::snooze(&tx, id, until)?
+            };
+            tx.commit()?;
+            Ok(ops)
+        })
+        .await?;
+    finish(&s, &h, id, ops).await
+}
+
+/// `POST /threads/:id/unsnooze`: wake it now (back to where it was, not flagged).
+async fn unsnooze(
+    State(s): State<AppState>,
+    h: HeaderMap,
+    Path(id): Path<i64>,
+) -> AppResult<Response> {
+    let ops =
+        s.db.call(move |c| {
+            let tx = c.transaction()?;
+            let ops = thread_state::wake(&tx, id, false)?;
+            tx.commit()?;
+            Ok(ops)
+        })
+        .await?;
+    finish(&s, &h, id, ops).await
+}
+
+/// Rows (thread + list meta) for a view.
+async fn rows(
+    s: &AppState,
+    load: impl FnOnce(&rusqlite::Connection) -> DbResult<Vec<threads::ThreadRow>> + Send + 'static,
+) -> AppResult<Vec<(threads::ThreadRow, templates::RowMeta)>> {
+    let me = my_addrs(s);
+    Ok(s.db
+        .call(move |c| {
+            load(c)?
+                .into_iter()
+                .map(|t| {
+                    let m = row_meta(c, &me, t.gm_thrid)?;
+                    Ok((t, m))
+                })
+                .collect::<DbResult<Vec<_>>>()
+        })
+        .await?)
+}
+
+/// `GET /view/snoozed`: snoozed threads, soonest wake first.
+async fn snoozed_view(State(s): State<AppState>) -> AppResult<maud::Markup> {
+    let list = rows(&s, |c| thread_state::snoozed_threads(c, PAGE)).await?;
+    Ok(templates::view_list(
+        "Snoozed",
+        tpl::snoozed_blurb(),
+        &list,
+        (
+            "clock",
+            "Nothing snoozed",
+            "Press h on a conversation to bring it back later.",
+        ),
+    ))
+}

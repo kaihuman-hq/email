@@ -39,6 +39,7 @@ async fn main() -> anyhow::Result<()> {
 
     let imap_task = tokio::spawn(imap::run_sync(state.clone(), imap_rx));
     let outbox_task = tokio::spawn(sender::run_outbox_worker(state.clone()));
+    let timers_task = tokio::spawn(email_server::workflow::timers::run_worker(state.clone()));
     let ai_task = tokio::spawn(email_server::triage::ai::run_worker(state.clone()));
 
     let listener = tokio::net::TcpListener::bind(&cfg.server.bind)
@@ -50,6 +51,7 @@ async fn main() -> anyhow::Result<()> {
     imap_task.abort();
     outbox_task.abort();
     ai_task.abort();
+    timers_task.abort();
     Ok(())
 }
 

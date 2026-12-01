@@ -39,7 +39,7 @@ export function openThread(id: string): void {
 
 // Plain fetch, not htmx.ajax: htmx queues requests per element and would drop all but the
 // first and last of a parallel batch.
-async function send(url: string, values: Record<string, string>): Promise<void> {
+export async function send(url: string, values: Record<string, string>): Promise<void> {
   let ok = false;
   try {
     ok = (await fetch(url, { method: 'POST', headers: { 'HX-Request': 'true' }, body: new URLSearchParams(values) })).ok;
@@ -63,7 +63,7 @@ const stackScope = (head: HTMLElement): Record<string, string> => {
   if (st?.dataset.container) scope.container = st.dataset.container;
   return scope;
 };
-const refresh = () => {
+export const refresh = () => {
   htmx.trigger(document.body, 'list-stale');
   htmx.trigger(document.body, 'mail-changed');
 };

@@ -3,6 +3,7 @@ import { defineIsland } from '@cascivo/solid';
 import htmx from 'htmx.org';
 import { applyLabel, archive, closeReader, compose, currentThread, fetchLabels, hasLabel, kaihuman, moveTo, reply, sendersRules, subjectCount, toggleNeeds, undo } from './actions';
 import { targets } from '../list';
+import { stateCount, stateThreadCommands, stateViews, whenHint, whenItems } from './state';
 import { loadVisibleImages } from '../images';
 import { toggleHelp, togglePreview } from '../view';
 import { toggleTheme } from '../theme';
@@ -24,6 +25,7 @@ const commands: Cmd[] = [
   { group: 'Go to', label: 'Needs you', run: () => { closeReader(); void htmx.ajax('get', '/view/needs-action', '#list'); } },
   { group: 'Go to', label: 'Spam', run: () => { closeReader(); void htmx.ajax('get', '/spam', '#list'); } },
   { group: 'Actions', label: 'Undo last move', key: 'z', run: undo },
+  ...stateViews,
   { group: 'View', label: 'Load remote images', key: 'i', run: loadVisibleImages },
   { group: 'View', label: 'Toggle preview pane', key: 'v', run: togglePreview },
   { group: 'View', label: 'Toggle light / dark theme', run: toggleTheme },
@@ -50,6 +52,7 @@ const threadCommands: Cmd[] = [
   { group: 'Conversation', label: 'Label…', key: 'l', run: () => window.dispatchEvent(new CustomEvent('open-palette', { detail: { mode: 'label' } })) },
   { group: 'Conversation', label: 'Flag or unflag “needs you”', key: 'n', run: toggleNeeds },
   { group: 'Conversation', label: 'Send to kaihuman', key: 'p', run: kaihuman },
+  ...stateThreadCommands,
 ];
 
 function fuzzy(q: string, s: string): boolean {
@@ -75,6 +78,7 @@ function Palette() {
   const [hint, setHint] = createSignal('');
   const [mode, setMode] = createSignal('');
   const items = createMemo(() => {
+    if (mode() === 'snooze' || mode() === 'remind') return whenItems(mode(), q());
     if (mode() !== 'label') return all().filter((c) => fuzzy(q(), `${c.group} ${c.label}`));
     const name = q().trim();
     const hits = all().filter((c) => fuzzy(name, c.label));
@@ -97,6 +101,10 @@ function Palette() {
         const on = hasLabel(name);
         return { group: 'Labels', label: name, key: on ? '✓' : undefined, run: () => applyLabel(name, on ? 'remove' : 'add') };
       })));
+    } else if (m === 'snooze' || m === 'remind') {
+      if (!stateCount()) return;
+      setAll([]);
+      setHint(whenHint(m));
     } else if (m === 'move') {
       if (!n) return;
       setAll(moveCommands);
