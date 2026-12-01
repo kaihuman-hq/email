@@ -4,6 +4,7 @@ use maud::{Markup, html};
 
 use super::compose_extra::ScheduledRow;
 use super::templates::{back_button, empty_state, time_el};
+use crate::db::snippets::Snippet;
 
 pub fn scheduled_page(rows: &[ScheduledRow], now: i64) -> Markup {
     html! {
@@ -45,6 +46,48 @@ pub fn scheduled_toast(send_at: i64, now: i64) -> Markup {
             span.toast-body {
                 "Scheduled for " (time_el(send_at, now)) " "
                 button type="button" hx-get="/outbox/scheduled" hx-target="#pane" { "View" }
+            }
+        }
+    }
+}
+
+/// `GET /snippets`: list with delete buttons plus an add/edit form.
+pub fn snippets_page(list: &[Snippet]) -> Markup {
+    html! {
+        section #snippets.pane-page data-island="compose-extra" {
+            header.pane-head {
+                (back_button())
+                div.pane-title {
+                    h1 { "Snippets" }
+                    p.muted {
+                        "Type " code { ";name" } " and Space in a message to insert the text. "
+                        code { "{first}" } " is the first recipient's first name, " code { "{date}" } " today's date."
+                    }
+                }
+            }
+            form.snip-form hx-post="/snippets" hx-target="#pane" hx-swap="innerHTML" {
+                input type="text" name="name" placeholder="name" required maxlength="32" pattern="[A-Za-z0-9_\\-]{1,32}" autocomplete="off" aria-label="Snippet name";
+                textarea name="body" rows="4" maxlength="8192" required placeholder="Text to insert" aria-label="Snippet text" {}
+                button.btn.btn-primary type="submit" { "Save snippet" }
+            }
+            @if list.is_empty() {
+                (empty_state("note", "No snippets yet", "Save text you type often and expand it with ;name in the composer."))
+            } @else {
+                ul.snip-list {
+                    @for s in list {
+                        li.snip-row data-name=(s.name) {
+                            div.snip-main {
+                                code { ";" (s.name) }
+                                pre.snip-body { (s.body) }
+                            }
+                            span.sched-actions {
+                                button.btn.btn-sm.btn-ghost type="button" data-snip="edit" { "Edit" }
+                                button.btn.btn-sm.btn-ghost type="button"
+                                    hx-delete={"/snippets/" (s.name)} hx-target="#pane" hx-swap="innerHTML" { "Delete" }
+                            }
+                        }
+                    }
+                }
             }
         }
     }

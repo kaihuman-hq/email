@@ -78,6 +78,84 @@ function sendLater(el: HTMLElement): void {
   );
 }
 
+// ── Snippets: `;name` + Space/Tab expands in the message body ─────────────────────────────────
+interface Snip { name: string; body: string }
+let snips: Promise<Snip[]> | null = null;
+let known: Snip[] = [];
+const loadSnips = (): Promise<Snip[]> =>
+  (snips ??= fetch('/snippets', { headers: { Accept: 'application/json' } })
+    .then((r) => (r.ok ? (r.json() as Promise<Snip[]>) : []))
+    .catch(() => [])
+    .then((l) => (known = l)));
+// Saving or deleting on the Snippets page (HX-Trigger) makes the next compose fetch again.
+document.body.addEventListener('snippets-changed', () => { snips = null; void loadSnips(); });
+
+const TRIGGER = /(^|\s);([a-z0-9_-]*)$/;
+
+/** First name of the first To recipient: the display name's first word, else the text before "@". */
+export function firstName(to: string): string {
+  const first = to.split(/[,;]/)[0]?.trim() ?? '';
+  const angle = /^"?([^"<]*?)"?\s*<([^>]*)>/.exec(first);
+  const display = angle?.[1]?.trim() ?? '';
+  const addr = angle?.[2] ?? first;
+  const word = display && !display.includes('@') ? display.split(/\s+/)[0]! : addr.split('@')[0]!;
+  return word ? word.charAt(0).toUpperCase() + word.slice(1) : '';
+}
+
+export function expand(body: string, to: string, now = new Date()): string {
+  const first = firstName(to);
+  const date = now.toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' });
+  return body.replace(/\{first\}/g, first || '{first}').replace(/\{date\}/g, date);
+}
+
+function insertText(ta: HTMLTextAreaElement, from: number, text: string): void {
+  ta.setSelectionRange(from, ta.selectionEnd);
+  // execCommand keeps the browser's undo stack; setRangeText is the fallback.
+  if (!document.execCommand('insertText', false, text)) {
+    ta.setRangeText(text, from, ta.selectionEnd, 'end');
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+}
+
+function snippets(form: HTMLFormElement): void {
+  const ta = form.querySelector<HTMLTextAreaElement>('textarea[name=body]');
+  const to = form.querySelector<HTMLInputElement>('input[name=to]');
+  if (!ta) return;
+  void loadSnips();
+  const hint = document.createElement('div');
+  hint.className = 'snip-hint';
+  hint.setAttribute('aria-live', 'polite');
+  hint.hidden = true;
+  ta.after(hint);
+  const before = () => (ta.selectionStart === ta.selectionEnd ? ta.value.slice(0, ta.selectionStart) : '');
+  ta.addEventListener('keydown', (e) => {
+    if ((e.key !== ' ' && e.key !== 'Tab') || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+    const m = TRIGGER.exec(before());
+    const sn = m && known.find((k) => k.name === m[2]);
+    if (!m || !sn) return;
+    e.preventDefault(); // Tab must not move focus; Space is swallowed by the expansion
+    insertText(ta, ta.selectionStart - m[2]!.length - 1, expand(sn.body, to?.value ?? ''));
+    hint.hidden = true;
+  });
+  const showHint = () => {
+    const m = TRIGGER.exec(before());
+    const hits = m ? known.filter((k) => k.name.startsWith(m[2]!)).slice(0, 5) : [];
+    hint.hidden = !hits.length;
+    hint.replaceChildren(
+      ...hits.map((k) => {
+        const row = document.createElement('div');
+        const code = Object.assign(document.createElement('code'), { textContent: ';' + k.name });
+        const flat = k.body.replace(/\s+/g, ' ');
+        row.append(code, ' ', flat.length > 60 ? flat.slice(0, 60) + '…' : flat);
+        return row;
+      }),
+    );
+  };
+  ta.addEventListener('input', showHint);
+  ta.addEventListener('keyup', (e) => { if (e.key.startsWith('Arrow')) showHint(); });
+  ta.addEventListener('blur', () => { hint.hidden = true; });
+}
+
 async function sched(btn: HTMLElement): Promise<void> {
   const id = btn.closest<HTMLElement>('[data-id]')?.dataset.id;
   if (!id) return;
@@ -105,8 +183,24 @@ export function composeExtra(el: HTMLElement): void {
     scheduledPage(el);
   } else if (el.classList.contains('send-later')) {
     sendLater(el);
+    const form = el.closest('form');
+    if (form) snippets(form);
+  } else if (el.id === 'snippets') {
+    el.addEventListener('click', (e) => {
+      const row = (e.target as Element).closest<HTMLElement>('.snip-row');
+      if (!row || !(e.target as Element).closest('[data-snip=edit]')) return;
+      const f = el.querySelector<HTMLFormElement>('.snip-form');
+      if (!f) return;
+      f.querySelector<HTMLInputElement>('[name=name]')!.value = row.dataset.name ?? '';
+      const t = f.querySelector<HTMLTextAreaElement>('[name=body]')!;
+      t.value = row.querySelector('.snip-body')?.textContent ?? '';
+      t.focus();
+    });
   }
 }
+
+/** Palette: Actions → Snippets. */
+export const openSnippets = (): void => void htmx.ajax('get', '/snippets', '#pane');
 
 /** Palette: Go to → Scheduled. */
 export const openScheduled = (): void => void htmx.ajax('get', '/outbox/scheduled', '#pane');

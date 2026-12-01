@@ -195,3 +195,84 @@ async fn send_later_rejects_far_future_and_keeps_undo_for_near_times() {
     assert_eq!(st, StatusCode::OK);
     assert!(html.contains("undo-toast"), "{html}");
 }
+
+// ── Snippets ─────────────────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn snippets_crud_validation_and_pages() {
+    let c = ctx();
+    assert!(
+        json(&send(&c.app, get("/snippets"), true).await.1)
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    let (st, _) = send(
+        &c.app,
+        form(
+            "POST",
+            "/snippets",
+            "name=Thanks&body=Thanks%2C+%7Bfirst%7D%21",
+        ),
+        false,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    // Upsert replaces the body; names are lowercased.
+    send(
+        &c.app,
+        form(
+            "POST",
+            "/snippets",
+            "name=thanks&body=Thank+you%2C+%7Bfirst%7D%21",
+        ),
+        false,
+    )
+    .await;
+    send(
+        &c.app,
+        form("POST", "/snippets", "name=sig&body=--%0AMe"),
+        false,
+    )
+    .await;
+    let v = json(&send(&c.app, get("/snippets"), true).await.1);
+    assert_eq!(v.as_array().unwrap().len(), 2, "{v}");
+    assert_eq!(v[0]["name"], "sig");
+    assert_eq!(v[1]["name"], "thanks");
+    assert_eq!(v[1]["body"], "Thank you, {first}!");
+
+    let (st, page) = send(&c.app, get("/snippets"), false).await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(page.contains("thanks") && page.contains("hx-delete=\"/snippets/thanks\""));
+
+    for bad in [
+        "name=&body=x".to_string(),
+        "name=Bad+Name&body=x".to_string(),
+        "name=a%3Bb&body=x".to_string(),
+        format!("name={}&body=x", "a".repeat(33)),
+        "name=ok&body=".to_string(),
+        format!("name=ok&body={}", "x".repeat(8 * 1024 + 1)),
+    ] {
+        let (st, body) = send(&c.app, form("POST", "/snippets", &bad), false).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "{bad:.60}: {body}");
+        assert!(body.contains("class=\"error\""));
+    }
+    // Exactly 8 KiB is fine.
+    let ok = format!("name=big&body={}", "x".repeat(8 * 1024));
+    assert_eq!(
+        send(&c.app, form("POST", "/snippets", &ok), false).await.0,
+        StatusCode::OK
+    );
+
+    let (st, _) = send(&c.app, form("DELETE", "/snippets/thanks", ""), false).await;
+    assert_eq!(st, StatusCode::OK);
+    let (st, _) = send(&c.app, form("DELETE", "/snippets/thanks", ""), false).await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+    assert_eq!(
+        json(&send(&c.app, get("/snippets"), true).await.1)
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+}

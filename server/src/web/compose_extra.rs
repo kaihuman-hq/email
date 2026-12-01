@@ -1,11 +1,13 @@
 //! Compose extras: send later (scheduled outbox rows), snippets, one-click unsubscribe
 //! (docs/workflow-api.md, "Compose extras and unsubscribe").
 
+use axum::Form;
 use axum::Router;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, HeaderValue, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
+use serde::Deserialize;
 use serde::Serialize;
 
 use super::AppState;
@@ -13,6 +15,7 @@ use super::compose_extra_templates as tpl;
 use super::error::{AppError, AppResult};
 use crate::db::now_unix;
 use crate::db::outbox::{self, OutboxRow, UNDO_DELAY_SECS};
+use crate::db::snippets;
 use crate::sender::OutgoingEmail;
 
 /// Furthest a message may be scheduled ahead.
@@ -22,6 +25,8 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/outbox/scheduled", get(scheduled))
         .route("/outbox/{id}/send-now", post(send_now))
+        .route("/snippets", get(snippet_list).post(snippet_save))
+        .route("/snippets/{name}", delete(snippet_delete))
 }
 
 /// Form field that may be left empty (`send_at=`): empty → `None`.
@@ -104,6 +109,59 @@ async fn send_now(
     r.headers_mut()
         .insert("hx-trigger", HeaderValue::from_static("mail-changed"));
     Ok(r)
+}
+
+// ── Snippets ─────────────────────────────────────────────────────────────────
+
+async fn snippet_response(s: &AppState, h: &HeaderMap, changed: bool) -> AppResult<Response> {
+    let list = s.db.call(|c| snippets::list(c)).await?;
+    let mut r = if wants_json(h) {
+        axum::Json(&list).into_response()
+    } else {
+        tpl::snippets_page(&list).into_response()
+    };
+    if changed {
+        r.headers_mut()
+            .insert("hx-trigger", HeaderValue::from_static("snippets-changed"));
+    }
+    Ok(r)
+}
+
+/// `GET /snippets`: the management page, or `[{"name","body"}]` as JSON.
+async fn snippet_list(State(s): State<AppState>, h: HeaderMap) -> AppResult<Response> {
+    snippet_response(&s, &h, false).await
+}
+
+#[derive(Deserialize)]
+struct SnippetForm {
+    name: String,
+    body: String,
+}
+
+/// `POST /snippets` (`name`, `body`): create or replace.
+async fn snippet_save(
+    State(s): State<AppState>,
+    h: HeaderMap,
+    Form(f): Form<SnippetForm>,
+) -> AppResult<Response> {
+    let name = snippets::valid_name(&f.name).map_err(AppError::bad)?;
+    snippets::valid_body(&f.body).map_err(AppError::bad)?;
+    let body = f.body;
+    s.db.call(move |c| snippets::upsert(c, &name, &body, now_unix()))
+        .await?;
+    snippet_response(&s, &h, true).await
+}
+
+/// `DELETE /snippets/{name}`.
+async fn snippet_delete(
+    State(s): State<AppState>,
+    h: HeaderMap,
+    Path(name): Path<String>,
+) -> AppResult<Response> {
+    if !s.db.call(move |c| snippets::delete(c, &name)).await? {
+        return Err(AppError::not_found("snippet not found"));
+    }
+    snippet_response(&s, &h, true).await
 }
 
 #[cfg(test)]
