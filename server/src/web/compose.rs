@@ -105,7 +105,9 @@ pub async fn suggest_contacts(
     Query(q): Query<SuggestQuery>,
 ) -> AppResult<axum::Json<Vec<contacts::Contact>>> {
     let own: Vec<String> = s.cfg.identities.iter().map(|i| i.email.clone()).collect();
-    let r = s.db.call(move |c| contacts::suggest(c, &q.q, &own, 8)).await?;
+    let r =
+        s.db.call(move |c| contacts::suggest(c, &q.q, &own, 8))
+            .await?;
     Ok(axum::Json(r))
 }
 
