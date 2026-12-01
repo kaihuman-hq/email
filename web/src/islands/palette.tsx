@@ -3,7 +3,8 @@ import { defineIsland } from '@cascivo/solid';
 import htmx from 'htmx.org';
 import { applyLabel, closeReader, compose, currentThread, fetchLabels, hasLabel, kaihuman, moveContext, moveTo, reply, sendersRules, subjectCount, toggleNeeds, trash, undo } from './actions';
 import { ALWAYS_TARGETS, MOVE_TARGETS } from './move-targets';
-import { targets } from '../list';
+import { pickAll, targets } from '../list';
+import { exportSelected, markRead, reportSpam } from './bulk';
 import { loadVisibleImages } from '../images';
 import { toggleHelp, togglePreview } from '../view';
 import { toggleTheme } from '../theme';
@@ -36,6 +37,7 @@ const commands: Cmd[] = [
   { group: 'Go to', label: 'Needs you', run: () => { closeReader(); void htmx.ajax('get', '/view/needs-action', '#list'); } },
   { group: 'Go to', label: 'Spam', run: () => { closeReader(); void htmx.ajax('get', '/spam', '#list'); } },
   { group: 'Actions', label: 'Undo last move', key: 'z', run: undo },
+  { group: 'Actions', label: 'Select all in list', key: '*', run: pickAll },
   { group: 'View', label: 'Load remote images', key: 'i', run: loadVisibleImages },
   { group: 'View', label: 'Toggle preview pane', key: 'v', run: togglePreview },
   { group: 'View', label: 'Toggle light / dark theme', run: toggleTheme },
@@ -66,6 +68,13 @@ function movePicker(current: string, canAlways: boolean): Cmd[] {
 }
 // Applies to the same targets as the move commands (open thread, picked rows, cursor, stack).
 const deleteCommand: Cmd = { group: 'Conversation', label: 'Delete', key: '#', run: () => trash() };
+const bulkCommands: Cmd[] = [
+  deleteCommand,
+  { group: 'Conversation', label: 'Report spam', key: '!', run: () => reportSpam() },
+  { group: 'Conversation', label: 'Mark read', key: '⇧I', run: () => markRead(true) },
+  { group: 'Conversation', label: 'Mark unread', key: '⇧U', run: () => markRead(false) },
+  { group: 'Conversation', label: 'Export selected', run: () => exportSelected() },
+];
 const threadCommands: Cmd[] = [
   { group: 'Conversation', label: 'Reply', key: 'r', run: reply },
   { group: 'Conversation', label: 'Label…', key: 'l', run: () => window.dispatchEvent(new CustomEvent('open-palette', { detail: { mode: 'label' } })) },
@@ -127,7 +136,7 @@ function Palette() {
       setAll(movePicker(ctx.current, ctx.senders.length > 0));
       setHint(n === 1 ? 'Move conversation to…' : `Move ${n} conversations to…`);
     } else {
-      setAll([...(currentThread() ? threadCommands : []), ...(n ? [deleteCommand, ...moveCommands] : []), ...commands]);
+      setAll([...(currentThread() ? threadCommands : []), ...(n ? [...bulkCommands, ...moveCommands] : []), ...commands]);
       setHint('');
     }
     setMode(m);

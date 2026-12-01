@@ -1,5 +1,6 @@
 import { archive, closeReader, compose, kaihuman, markStackRead, openCursor, reply, toggleNeeds, trash, undo, waiting } from './actions';
-import { clearPicks, cursor, isHead, move, pickAll, rows, setCursor, stackOf, toggleStack, togglePick } from '../list';
+import { clearPicks, cursor, extendPick, isHead, move, pickAll, rows, setCursor, stackOf, toggleStack, togglePick } from '../list';
+import { markRead, reportSpam } from './bulk';
 import { loadVisibleImages } from '../images';
 import { toggleHelp, togglePreview } from '../view';
 
@@ -55,6 +56,12 @@ export function keys(): void {
       if (e.key.toLowerCase() === 'a' && !reading()) { e.preventDefault(); pickAll(); }
       return;
     }
+    // Shift+↓/↑ and Shift+J/K extend the selection from the cursor.
+    if (!reading() && ((e.shiftKey && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) || e.key === 'J' || e.key === 'K')) {
+      e.preventDefault();
+      extendPick(e.key === 'ArrowDown' || e.key === 'J' ? 1 : -1);
+      return;
+    }
     switch (e.key) {
       // Arrow keys scroll an open thread; j/k still step to the next one.
       case 'ArrowDown': case 'ArrowUp': if (reading()) return; // falls through
@@ -86,7 +93,10 @@ export function keys(): void {
       case 'm': e.preventDefault(); palette('move'); break;
       case 'l': e.preventDefault(); palette('label'); break;
       case 'n': toggleNeeds(); break;
-      case 'I': markStackRead(); break;
+      case 'I': if (!markStackRead()) markRead(true); break;
+      case 'U': markRead(false); break;
+      case '!': e.preventDefault(); reportSpam(); break;
+      case '*': if (!reading()) { e.preventDefault(); pickAll(); } break;
       case 'z': undo(); break;
       case 'r': reply(); break;
       case 'p': kaihuman(); break;

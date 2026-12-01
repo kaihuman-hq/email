@@ -6,6 +6,7 @@
 
 pub mod contacts;
 pub mod outbox;
+pub mod read_state;
 pub mod rules;
 pub mod sender_counts;
 pub mod smart_rules;
@@ -29,6 +30,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (5, include_str!("../../migrations/005_ai_calendar.sql")),
     (6, include_str!("../../migrations/006_sender_index.sql")),
     (7, include_str!("../../migrations/007_trash.sql")),
+    (8, include_str!("../../migrations/008_trash_dest.sql")),
 ];
 
 #[derive(Debug, thiserror::Error)]

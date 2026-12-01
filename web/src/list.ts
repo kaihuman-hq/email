@@ -16,6 +16,8 @@ const openStacks = new Set<string>();
 let cursorKey = '';
 let cursorIndex = 0;
 let anchor: HTMLElement | null = null;
+// Picks made before the current range started: a range shrinks back to these.
+let base = new Set<string>();
 
 export function setCursor(row: HTMLElement | null, scroll = true): void {
   document.querySelectorAll('#list .thread-row.selected').forEach((r) => r.classList.remove('selected'));
@@ -71,6 +73,8 @@ function paintPicks(): void {
     bar.hidden = picked.size === 0;
     const s = bar.querySelector('strong');
     if (s) s.textContent = `${picked.size} selected`;
+    const all = bar.querySelector<HTMLElement>('[data-act=pick-all]');
+    all?.setAttribute('aria-pressed', String(picked.size > 0 && pickable().every((r) => picked.has(r.dataset.thrid!))));
   }
 }
 
@@ -94,19 +98,50 @@ export function togglePick(row: HTMLElement, range = false): void {
     else picked.delete(id);
   }
   anchor = row;
+  base = new Set(picked);
   paintPicks();
 }
 
+/** Shift+↓/↑ (Shift+J/K): move the cursor and pick the range from the anchor to it. */
+export function extendPick(d: number): void {
+  const c = cursor();
+  if (!c || c.closest('.screener')) return;
+  const r = rows();
+  if (!anchor || !anchor.isConnected || !r.includes(anchor)) {
+    anchor = c;
+    base = new Set(picked);
+  }
+  const next = move(d);
+  if (!next) return;
+  const [a, b] = [r.indexOf(anchor), r.indexOf(next)].sort((x, y) => x - y) as [number, number];
+  picked.clear();
+  base.forEach((id) => picked.add(id));
+  for (const row of r.slice(a, b + 1).flatMap(members)) if (row.dataset.thrid) picked.add(row.dataset.thrid);
+  paintPicks();
+}
+
+const pickable = (): HTMLElement[] => [...document.querySelectorAll<HTMLElement>('#list #threads:not(.screener) .thread-row[data-thrid]')];
+
+/** Select every row of the list (Ctrl/⌘+A, `*`); when all already are, clear instead. */
 export function pickAll(): void {
-  document.querySelectorAll<HTMLElement>('#list #threads:not(.screener) .thread-row[data-thrid]').forEach((r) => picked.add(r.dataset.thrid!));
+  const all = pickable();
+  if (all.length && all.every((r) => picked.has(r.dataset.thrid!))) {
+    clearPicks();
+    return;
+  }
+  all.forEach((r) => picked.add(r.dataset.thrid!));
+  base = new Set(picked);
   paintPicks();
 }
 
 export const pickedCount = (): number => picked.size;
+export const pickedIds = (): string[] => [...picked];
 
 export function clearPicks(): boolean {
   if (!picked.size) return false;
   picked.clear();
+  base.clear();
+  anchor = null;
   paintPicks();
   return true;
 }
@@ -161,6 +196,8 @@ export function restore(fresh: boolean): void {
   if (!l) return;
   if (fresh) {
     picked.clear();
+    base.clear();
+    anchor = null;
     cursorKey = '';
     cursorIndex = 0;
     l.scrollTop = 0;

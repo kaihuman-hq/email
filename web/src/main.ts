@@ -14,7 +14,8 @@ import { initTheme } from './theme';
 import { localizeTimes } from './time';
 import { autoLoadImages, sizeFrames } from './images';
 import { archive, closeReader, markStackRead, openThread, trash, waiting } from './islands/actions';
-import { clearPicks, isHead, restore, setCursor, stackOf, toggleStack, togglePick } from './list';
+import { exportSelected, markRead, reportSpam } from './islands/bulk';
+import { clearPicks, isHead, pickAll, restore, setCursor, stackOf, toggleStack, togglePick } from './list';
 import { initView } from './view';
 import { initShellGuard } from './guard';
 import { initScreener } from './screener';
@@ -131,6 +132,11 @@ document.addEventListener('click', (e) => {
       case 'label': palette('label'); break;
       case 'read': markStackRead(row); break;
       case 'clear': clearPicks(); break;
+      case 'pick-all': pickAll(); break;
+      case 'mark-read': markRead(true, row); break;
+      case 'mark-unread': markRead(false, row); break;
+      case 'spam': reportSpam(row); break;
+      case 'export': exportSelected(row); break;
     }
     return;
   }

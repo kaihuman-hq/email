@@ -1,15 +1,25 @@
 //! Delete (trash) storage: `threads.trashed_at` hides a thread from every list; a commit
 //! claims it (`trash_committed`) for the Gmail move and then purges it locally.
+//! Report spam is the same flow with `threads.trash_dest = 'junk'` (Gmail's Spam).
 
 use rusqlite::{Connection, OptionalExtension, params};
 
 use super::{DbResult, now_unix};
+use crate::imap::MoveDest;
 
 /// Mark a thread trashed now (kept when already trashed). `false` = unknown thread.
 pub fn trash(conn: &Connection, gm_thrid: i64) -> DbResult<bool> {
+    trash_to(conn, gm_thrid, MoveDest::Trash)
+}
+
+/// Like [`trash`], moving to `dest` after the undo window (`Junk` = report spam). An
+/// already trashed thread keeps its destination.
+pub fn trash_to(conn: &Connection, gm_thrid: i64, dest: MoveDest) -> DbResult<bool> {
+    let d = (dest == MoveDest::Junk).then_some("junk");
     if conn.execute(
-        "UPDATE threads SET trashed_at = ?2 WHERE gm_thrid = ?1 AND trashed_at IS NULL",
-        params![gm_thrid, now_unix()],
+        "UPDATE threads SET trashed_at = ?2, trash_dest = ?3
+         WHERE gm_thrid = ?1 AND trashed_at IS NULL",
+        params![gm_thrid, now_unix(), d],
     )? > 0
     {
         // A thread restored in Gmail after an earlier delete: forget the old commit.
@@ -51,7 +61,7 @@ pub fn untrash(conn: &Connection, gm_thrid: i64) -> DbResult<Untrash> {
         Some(Some(_)) if committed => Untrash::Committed,
         Some(_) => {
             conn.execute(
-                "UPDATE threads SET trashed_at = NULL WHERE gm_thrid = ?1",
+                "UPDATE threads SET trashed_at = NULL, trash_dest = NULL WHERE gm_thrid = ?1",
                 [gm_thrid],
             )?;
             Untrash::Restored
@@ -89,6 +99,21 @@ pub fn claim(conn: &Connection, gm_thrid: i64, delay: i64, now: i64) -> DbResult
         params![gm_thrid, now],
     )?;
     Ok(Some(super::threads::thread_uids(conn, gm_thrid)?))
+}
+
+/// Where a trashed thread goes: `Junk` when reported as spam, else `Trash`.
+pub fn dest(conn: &Connection, gm_thrid: i64) -> DbResult<MoveDest> {
+    let d: Option<Option<String>> = conn
+        .query_row(
+            "SELECT trash_dest FROM threads WHERE gm_thrid = ?1",
+            [gm_thrid],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(match d.flatten().as_deref() {
+        Some("junk") => MoveDest::Junk,
+        _ => MoveDest::Trash,
+    })
 }
 
 /// The Gmail move failed: drop the claim (undo possible again; the sweep retries).

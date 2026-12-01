@@ -152,7 +152,33 @@ An action fails with `502` when the spam mailbox changed (UIDVALIDITY); refresh 
 - A failed or offline move keeps the thread trashed (and undoable); a sweeper retries due
   threads 15 s after start and then every minute.
 - `trash_committed` marks threads handed to Gmail; untrash answers `409` for them.
-- `MoveDest::Junk` is ready for "report spam" (same command, `\Junk` mailbox).
+- Report spam (below) takes the same path with `MoveDest::Junk`.
+
+### Bulk actions
+
+Handlers in `server/src/web/bulk_routes.rs`. The selection bar sends one request per picked
+thread (in parallel, like move and delete); undo sends the inverse for exactly those threads.
+
+| Method | Path | Input | Output |
+|---|---|---|---|
+| POST | `/threads/{id}/read` | `value` = `true` \| `false`, `uid` (repeatable, optional) | note "Marked read" (JSON: `{"gm_thrid", "read", "changed": [uid, …]}`) |
+| POST | `/threads/{id}/spam` | none | note "Reported as spam" (JSON: `{"gm_thrid", "spam": true}`); undo is `/threads/{id}/untrash` |
+
+- `value=true` marks every message read and queues `SetFlags +\Seen` for the UIDs that
+  changed; `value=false` marks the newest message unread (`-\Seen` on its UID), as Gmail
+  does. With `uid` given, `value=false` marks exactly those messages of the thread unread:
+  the UI's undo of a mark read passes the `changed` list it got back. `changed` is empty
+  when nothing changed (no IMAP command then).
+- Report spam hides the thread at once like delete (`threads.trashed_at`) and records
+  `threads.trash_dest = 'junk'` (migration 008); after the undo window it is moved to the
+  `\Junk` mailbox (`ImapCommand::MoveOut { dest: MoveDest::Junk }`) and deleted locally.
+  `untrash` undoes it within the window (and forgets the destination); `409` afterwards.
+- Export: the bar's Export button (and palette "Export selected") only dispatches
+  `window` event `bulk-export` with `detail.ids` = picked thread ids (strings).
+- Keys: `x` toggle, `Shift+↓/↑` or `Shift+J/K` extend from the cursor, Shift+click range,
+  `*` / `Ctrl/⌘+A` select all in the list (again: none), `Esc` clears; `e` Done, `m` Move,
+  `l` Label, `Shift+I` read (a stack head with nothing picked: whole stack), `Shift+U`
+  unread, `#` delete, `!` spam.
 
 ### Smart rules
 

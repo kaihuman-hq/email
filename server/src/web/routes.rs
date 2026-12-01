@@ -418,7 +418,7 @@ pub async fn search(State(s): State<AppState>, Query(p): Query<SearchQuery>) -> 
 
 /// Queue a Gmail mutation without waiting: SQLite is the source of truth, so a
 /// full or closed IMAP channel only logs (the change is not synced to Gmail).
-fn queue_imap(s: &AppState, cmd: ImapCommand, gm_thrid: i64) {
+pub(super) fn queue_imap(s: &AppState, cmd: ImapCommand, gm_thrid: i64) {
     use tokio::sync::mpsc::error::TrySendError;
     match s.imap_tx.try_send(cmd) {
         Ok(()) => {}

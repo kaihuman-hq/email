@@ -779,10 +779,11 @@ async fn main() -> anyhow::Result<()> {
     let cfg = Arc::new(Config::from_toml_str(CFG)?);
     let (ui_tx, _) = broadcast::channel(16);
     let (imap_tx, mut imap_rx) = mpsc::channel(64);
-    // Fake IMAP worker: label/flag changes are dropped; moves out of All Mail (delete)
+    // Fake IMAP worker: label/flag changes are logged and dropped; moves out of All Mail (delete)
     // succeed so the demo shows the full trash flow.
     tokio::spawn(async move {
         while let Some(cmd) = imap_rx.recv().await {
+            eprintln!("demo imap: {cmd:?}");
             if let ImapCommand::MoveOut { ack, .. } = cmd {
                 let _ = ack.send(Ok(()));
             }

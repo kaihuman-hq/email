@@ -1,7 +1,8 @@
 //! Delete: a trashed thread disappears from every list at once; after the undo window
 //! (`[workflow] trash_delay_secs`) it is moved to Gmail's Trash (`ImapCommand::MoveOut`)
 //! and deleted locally. A failed or unavailable move keeps the thread trashed; the
-//! sweeper retries it (at startup, then every [`SWEEP_EVERY`]).
+//! sweeper retries it (at startup, then every [`SWEEP_EVERY`]). Report spam takes the same
+//! path into Gmail's Spam (`threads.trash_dest`).
 
 use std::time::Duration;
 
@@ -36,12 +37,19 @@ pub fn schedule(s: &AppState, gm_thrid: i64) {
 /// it is not due (undone, gone, or still inside the undo window).
 pub async fn commit(s: &AppState, gm_thrid: i64) -> Result<bool, String> {
     let d = delay(s);
-    let uids =
-        s.db.call(move |c| trash::claim(c, gm_thrid, d, now_unix()))
-            .await
-            .map_err(|e| e.to_string())?;
-    let Some(uids) = uids else { return Ok(false) };
-    let res = move_out(s, gm_thrid, uids).await;
+    let claimed =
+        s.db.call(move |c| {
+            Ok(match trash::claim(c, gm_thrid, d, now_unix())? {
+                Some(uids) => Some((uids, trash::dest(c, gm_thrid)?)),
+                None => None,
+            })
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+    let Some((uids, dest)) = claimed else {
+        return Ok(false);
+    };
+    let res = move_out(s, gm_thrid, uids, dest).await;
     match res {
         Ok(()) => {
             s.db.call(move |c| trash::purge(c, gm_thrid))
@@ -57,13 +65,18 @@ pub async fn commit(s: &AppState, gm_thrid: i64) -> Result<bool, String> {
     }
 }
 
-async fn move_out(s: &AppState, gm_thrid: i64, uids: Vec<u32>) -> Result<(), String> {
+async fn move_out(
+    s: &AppState,
+    gm_thrid: i64,
+    uids: Vec<u32>,
+    dest: MoveDest,
+) -> Result<(), String> {
     let (ack, rx) = oneshot::channel();
     s.imap_tx
         .send(ImapCommand::MoveOut {
             gm_thrid,
             uids,
-            dest: MoveDest::Trash,
+            dest,
             ack,
         })
         .await

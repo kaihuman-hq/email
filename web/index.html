@@ -47,13 +47,17 @@
         <aside id="preview" aria-label="Preview"></aside>
         <main id="pane"></main>
         <div id="selbar" role="toolbar" aria-label="Selected conversations" hidden>
-          <strong></strong>
-          <button type="button" data-act="done">Done <kbd>e</kbd></button>
-          <button type="button" data-act="waiting">Waiting <kbd>w</kbd></button>
-          <button type="button" data-act="move">Move <kbd>m</kbd></button>
-          <button type="button" data-act="label">Label <kbd>l</kbd></button>
-          <button type="button" data-act="trash">Delete <kbd>#</kbd></button>
-          <button type="button" data-act="clear">Clear <kbd>Esc</kbd></button>
+          <strong aria-live="polite"></strong>
+          <button type="button" data-act="pick-all" title="Select all in list (*)" aria-label="Select all in list (*)" aria-pressed="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M8 12l3 3 5-6"/></svg><span class="label">All</span><kbd>*</kbd></button>
+          <button type="button" data-act="done" title="Done (e)" aria-label="Done (e)"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 12l3 3 5-6"/></svg><span class="label">Done</span><kbd>e</kbd></button>
+          <button type="button" data-act="move" title="Move to… (m)" aria-label="Move to… (m)"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h7l2 2h9v10H3z"/><path d="M10 14h6M13 11l3 3-3 3"/></svg><span class="label">Move</span><kbd>m</kbd></button>
+          <button type="button" data-act="label" title="Label (l)" aria-label="Label (l)"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h8l10 10-8 8L3 12z"/><circle cx="7.5" cy="8.5" r="1.2"/></svg><span class="label">Label</span><kbd>l</kbd></button>
+          <button type="button" data-act="mark-read" title="Mark read (Shift+I)" aria-label="Mark read (Shift+I)"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10l9-6 9 6v10H3z"/><path d="M3 10l9 6 9-6"/></svg><span class="label">Read</span><kbd>⇧I</kbd></button>
+          <button type="button" data-act="mark-unread" title="Mark unread (Shift+U)" aria-label="Mark unread (Shift+U)"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg><span class="label">Unread</span><kbd>⇧U</kbd></button>
+          <button type="button" data-act="trash" title="Delete (#)" aria-label="Delete (#)"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6"/><path d="M6 7l1 13h10l1-13M9 7V4h6v3"/></svg><span class="label">Delete</span><kbd>#</kbd></button>
+          <button type="button" data-act="spam" title="Report spam (!)" aria-label="Report spam (!)"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3h8l5 5v8l-5 5H8l-5-5V8z"/><path d="M12 8v5M12 16v.5"/></svg><span class="label">Spam</span><kbd>!</kbd></button>
+          <button type="button" data-act="export" title="Export selected" aria-label="Export selected"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5"/><path d="M5 20h14"/></svg><span class="label">Export</span></button>
+          <button type="button" data-act="clear" title="Clear selection (Esc)" aria-label="Clear selection (Esc)"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg><span class="label">Clear</span><kbd>Esc</kbd></button>
         </div>
         <footer id="hints" aria-hidden="true">
           <span><kbd>↑</kbd><kbd>↓</kbd> move</span>
@@ -92,10 +96,15 @@
         <div><dt><kbd>l</kbd></dt><dd>Label… (fuzzy pick or create)</dd></div>
         <div><dt><kbd>#</kbd> <kbd>Del</kbd></dt><dd>Delete (Gmail Trash; undo with z)</dd></div>
         <div><dt><kbd>n</kbd></dt><dd>Flag / unflag “needs you”</dd></div>
-        <div><dt><kbd>Shift I</kbd></dt><dd>Mark stack read</dd></div>
-        <div><dt><kbd>z</kbd></dt><dd>Undo last move, label or delete</dd></div>
+        <div><dt><kbd>Shift I</kbd></dt><dd>Mark read (whole stack on a stack head)</dd></div>
+        <div><dt><kbd>Shift U</kbd></dt><dd>Mark unread</dd></div>
+        <div><dt><kbd>!</kbd></dt><dd>Report spam (Gmail Spam; undo with z)</dd></div>
+        <div><dt><kbd>z</kbd></dt><dd>Undo last move, label, read, delete or spam</dd></div>
         <div><dt><kbd>x</kbd></dt><dd>Select / deselect</dd></div>
-        <div><dt><kbd>Ctrl/⌘ A</kbd></dt><dd>Select all</dd></div>
+        <div><dt><kbd>Shift ↓</kbd><kbd>Shift ↑</kbd> <kbd>J</kbd><kbd>K</kbd></dt><dd>Extend selection</dd></div>
+        <div><dt><kbd>Shift</kbd>+click</dt><dd>Select a range</dd></div>
+        <div><dt><kbd>*</kbd> <kbd>Ctrl/⌘ A</kbd></dt><dd>Select all in list (again: none)</dd></div>
+        <div><dt><kbd>Esc</kbd></dt><dd>Clear selection</dd></div>
         <div><dt><kbd>r</kbd></dt><dd>Reply</dd></div>
         <div><dt><kbd>c</kbd></dt><dd>Compose</dd></div>
         <div><dt><kbd>p</kbd></dt><dd>Send to kaihuman</dd></div>

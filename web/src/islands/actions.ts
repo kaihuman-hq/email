@@ -39,7 +39,7 @@ export function openThread(id: string): void {
 
 // Plain fetch, not htmx.ajax: htmx queues requests per element and would drop all but the
 // first and last of a parallel batch.
-async function send(url: string, values: Record<string, string>): Promise<void> {
+export async function send(url: string, values: Record<string, string>): Promise<void> {
   let ok = false;
   try {
     ok = (await fetch(url, { method: 'POST', headers: { 'HX-Request': 'true' }, body: new URLSearchParams(values) })).ok;
@@ -50,7 +50,7 @@ async function send(url: string, values: Record<string, string>): Promise<void> 
   }
 }
 const post = (id: string, container: string) => send(`/threads/${encodeURIComponent(id)}/container`, { container });
-const reading = () => !!app()?.classList.contains('has-pane');
+export const reading = (): boolean => !!app()?.classList.contains('has-pane');
 /** The stack head an action applies to as a whole (cursor on a head, nothing picked, no thread open). */
 function headTarget(row?: HTMLElement | null): HTMLElement | null {
   if (row) return isHead(row) ? row : null;
@@ -63,7 +63,7 @@ const stackScope = (head: HTMLElement): Record<string, string> => {
   if (st?.dataset.container) scope.container = st.dataset.container;
   return scope;
 };
-const refresh = () => {
+export const refresh = (): void => {
   htmx.trigger(document.body, 'list-stale');
   htmx.trigger(document.body, 'mail-changed');
 };
@@ -72,7 +72,7 @@ const count = (n: number) => (n === 1 ? 'Conversation' : `${n} conversations`);
 /** What a move / delete applies to: the open thread, else the picked rows, the cursor row
  * or a whole stack. `null` while compose or rules cover the list (single keys must not act
  * on the hidden cursor row). */
-function actionScope(row?: HTMLElement | null): { items: Target[]; rows: HTMLElement[] } | null {
+export function actionScope(row?: HTMLElement | null): { items: Target[]; rows: HTMLElement[] } | null {
   const art = row ? null : openArticle();
   if (!row && !art && app()?.classList.contains('has-pane')) return null;
   if (art?.dataset.thrid) {
@@ -255,14 +255,15 @@ export function toggleNeeds(): void {
 }
 
 /** Mark a whole stack read (single threads are marked read by opening them). */
-export function markStackRead(row?: HTMLElement | null): void {
+export function markStackRead(row?: HTMLElement | null): boolean {
   const head = headTarget(row);
-  if (!head || !stackScope(head).key) return;
+  if (!head || !stackScope(head).key) return false;
   void send('/groups/action', { ...stackScope(head), action: 'read' }).then(refresh, refresh);
   head.classList.remove('unread');
   members(head).forEach((m) => m.classList.remove('unread'));
   head.querySelector('.chip-new')?.remove();
   toast('Stack marked read');
+  return true;
 }
 
 export async function fetchLabels(): Promise<string[]> {

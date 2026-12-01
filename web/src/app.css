@@ -286,12 +286,16 @@ input[type=checkbox] { width: 15px; height: 15px; accent-color: var(--acc); marg
 .empty .muted { max-width: 36ch; font-size: 13px; }
 
 /* Selection bar: floats over the list while conversations are picked. */
-#selbar { position: absolute; left: 50%; bottom: 44px; z-index: 6; translate: -50% 0; display: flex; align-items: center; gap: 4px; padding: 5px 6px 5px 14px; background: var(--fg); color: var(--bg); border-radius: 11px; box-shadow: var(--shadow-lg); white-space: nowrap; animation: rise .12s ease-out; }
+#selbar { position: absolute; left: 50%; bottom: 44px; z-index: 6; translate: -50% 0; display: flex; align-items: center; gap: 2px; max-width: calc(100% - 16px); overflow-x: auto; scrollbar-width: none; padding: 5px 6px 5px 14px; background: var(--fg); color: var(--bg); border-radius: 11px; box-shadow: var(--shadow-lg); white-space: nowrap; animation: rise .12s ease-out; }
 #selbar[hidden] { display: none; }
 #selbar strong { font-weight: 600; margin-right: 8px; font-variant-numeric: tabular-nums; }
-#selbar button { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 9px; border: 0; border-radius: 7px; background: transparent; color: inherit; font-weight: 500; cursor: pointer; }
+#selbar button { flex: none; display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 8px; border: 0; border-radius: 7px; background: transparent; color: inherit; font-weight: 500; cursor: pointer; }
 #selbar button:hover { background: color-mix(in oklab, var(--bg) 16%, transparent); }
 #selbar kbd { background: transparent; color: inherit; opacity: .7; border-color: color-mix(in oklab, var(--bg) 40%, transparent); }
+#selbar .icon { width: 15px; height: 15px; opacity: .85; }
+#selbar [aria-pressed=true] { background: color-mix(in oklab, var(--bg) 22%, transparent); }
+#selbar [data-act=spam], #selbar [data-act=trash] { color: color-mix(in oklab, var(--bg) 70%, #f87171); }
+@media (max-width: 1100px) { #selbar kbd { display: none; } }
 
 /* ── Screener ──────────────────────────────────────── */
 .decide { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0; }
@@ -580,7 +584,10 @@ body.login { display: grid; place-items: center; padding: 16px; background: var(
   .stack-items .thread-row::after { left: 20px; }
   .screener-row { grid-template-columns: minmax(0, 1fr); padding: 12px 14px; }
   #selbar { bottom: 12px; }
-  #selbar kbd { display: none; }
+  #selbar kbd, #selbar .label { display: none; }
+  #selbar strong { margin-right: 2px; }
+  #selbar button { padding: 0 7px; }
+  #app:has(#selbar:not([hidden])) .sidebar-foot .compose-link { display: none; }
   .thread, .pane-page { padding: 0 14px 40px; }
   .pane-title h1 { font-size: 18px; }
   .toolbar .label, .toolbar kbd { display: none; }
