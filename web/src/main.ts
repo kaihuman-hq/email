@@ -11,7 +11,7 @@ import { initImages } from './images';
 import { initTheme } from './theme';
 import { localizeTimes } from './time';
 import { sizeFrames } from './images';
-import { archive, closeReader, openThread, waiting } from './islands/actions';
+import { archive, closeReader, markStackRead, openThread, waiting } from './islands/actions';
 import { clearPicks, isHead, restore, setCursor, stackOf, toggleStack, togglePick } from './list';
 import { initView } from './view';
 
@@ -50,7 +50,7 @@ document.body.addEventListener('htmx:beforeRequest', (e) => {
     const url = d.pathInfo.finalRequestPath ?? d.pathInfo.requestPath;
     if (url !== state.listUrl) fresh = true;
     state.listUrl = url;
-    if (url.startsWith('/containers/')) state.containerUrl = url;
+    if (!url.startsWith('/search')) state.containerUrl = url;
   }
 });
 
@@ -80,11 +80,9 @@ document.addEventListener('htmx:afterSettle', (e) => {
 
 document.body.addEventListener('htmx:afterSwap', (e) => {
   const target = (e as CustomEvent).detail?.target as Element | undefined;
-  // Mark active container.
-  const m = state.listUrl.match(/^\/containers\/([\w-]+)/);
-  document.querySelectorAll('.container-link').forEach((a) => {
-    const on = !!m && (a as HTMLElement).dataset.container === m[1];
-    if (on) a.setAttribute('aria-current', 'true');
+  // Mark the sidebar link of the current list (container, view, label or spam).
+  document.querySelectorAll<HTMLElement>('#sidebar [hx-target="#list"]').forEach((a) => {
+    if (a.getAttribute('hx-get') === state.listUrl) a.setAttribute('aria-current', 'true');
     else a.removeAttribute('aria-current');
   });
   if (target?.id === 'list') {
@@ -116,6 +114,8 @@ document.addEventListener('click', (e) => {
       case 'done': archive(row); break;
       case 'waiting': waiting(row); break;
       case 'move': palette('move'); break;
+      case 'label': palette('label'); break;
+      case 'read': markStackRead(row); break;
       case 'clear': clearPicks(); break;
     }
     return;
@@ -140,9 +140,12 @@ document.addEventListener('click', (e) => {
   }
   if (el.closest('[data-back]')) closeReader();
   if (el.closest('[data-palette]')) palette();
-  const nav = el.closest<HTMLElement>('a.container-link');
-  if (nav) { closeReader(); nav.blur(); }
-  if (el.closest('a.container-link, a.rules-link')) e.preventDefault();
+  const nav = el.closest<HTMLElement>('#sidebar a[hx-get]');
+  if (nav) {
+    e.preventDefault();
+    nav.blur();
+    if (nav.getAttribute('hx-target') === '#list') closeReader();
+  }
 });
 
 initTheme();

@@ -1,4 +1,4 @@
-import { archive, closeReader, compose, kaihuman, openCursor, reply, undo, waiting } from './actions';
+import { archive, closeReader, compose, kaihuman, markStackRead, openCursor, reply, toggleNeeds, undo, waiting } from './actions';
 import { clearPicks, cursor, isHead, move, pickAll, setCursor, stackOf, toggleStack, togglePick } from '../list';
 import { toggleHelp, togglePreview } from '../view';
 
@@ -67,6 +67,9 @@ export function keys(): void {
       case 'e': archive(); break;
       case 'w': waiting(); break;
       case 'm': palette('move'); break;
+      case 'l': palette('label'); break;
+      case 'n': toggleNeeds(); break;
+      case 'I': markStackRead(); break;
       case 'z': undo(); break;
       case 'r': reply(); break;
       case 'p': kaihuman(); break;

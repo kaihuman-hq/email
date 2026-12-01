@@ -51,7 +51,7 @@ export function toggleStack(li: HTMLElement | null, open?: boolean): void {
   if (!on && c && c.offsetParent === null && head) setCursor(head as HTMLElement);
 }
 
-const members = (row: HTMLElement): HTMLElement[] =>
+export const members = (row: HTMLElement): HTMLElement[] =>
   isHead(row) ? [...(stackOf(row)?.querySelectorAll<HTMLElement>('.stack-items .thread-row') ?? [])] : [row];
 
 function paintPicks(): void {
@@ -98,6 +98,8 @@ export function pickAll(): void {
   document.querySelectorAll<HTMLElement>('#list #threads:not(.screener) .thread-row[data-thrid]').forEach((r) => picked.add(r.dataset.thrid!));
   paintPicks();
 }
+
+export const pickedCount = (): number => picked.size;
 
 export function clearPicks(): boolean {
   if (!picked.size) return false;

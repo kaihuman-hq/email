@@ -1,7 +1,7 @@
 import { For, createMemo, createSignal, onCleanup, onMount, Show } from 'solid-js';
 import { defineIsland } from '@cascivo/solid';
 import htmx from 'htmx.org';
-import { archive, closeReader, compose, currentThread, kaihuman, moveTo, reply, sendersRules, undo } from './actions';
+import { applyLabel, archive, closeReader, compose, currentThread, fetchLabels, hasLabel, kaihuman, moveTo, reply, sendersRules, subjectCount, toggleNeeds, undo } from './actions';
 import { targets } from '../list';
 import { toggleHelp, togglePreview } from '../view';
 import { toggleTheme } from '../theme';
@@ -19,7 +19,9 @@ const CONTAINERS: [string, string][] = [
 const commands: Cmd[] = [
   { group: 'Actions', label: 'Compose new message', key: 'c', run: compose },
   { group: 'Actions', label: 'Search mail', key: '/', run: () => document.getElementById('q')?.focus() },
-  { group: 'Actions', label: 'Sender rules', run: sendersRules },
+  { group: 'Actions', label: 'Rules', run: sendersRules },
+  { group: 'Go to', label: 'Needs you', run: () => { closeReader(); void htmx.ajax('get', '/view/needs-action', '#list'); } },
+  { group: 'Go to', label: 'Spam', run: () => { closeReader(); void htmx.ajax('get', '/spam', '#list'); } },
   { group: 'Actions', label: 'Undo last move', key: 'z', run: undo },
   { group: 'View', label: 'Toggle preview pane', key: 'v', run: togglePreview },
   { group: 'View', label: 'Toggle light / dark theme', run: toggleTheme },
@@ -43,6 +45,8 @@ const moveCommands: Cmd[] = [
 ];
 const threadCommands: Cmd[] = [
   { group: 'Conversation', label: 'Reply', key: 'r', run: reply },
+  { group: 'Conversation', label: 'Label…', key: 'l', run: () => window.dispatchEvent(new CustomEvent('open-palette', { detail: { mode: 'label' } })) },
+  { group: 'Conversation', label: 'Flag or unflag “needs you”', key: 'n', run: toggleNeeds },
   { group: 'Conversation', label: 'Send to kaihuman', key: 'p', run: kaihuman },
 ];
 
@@ -67,11 +71,31 @@ function Palette() {
   let opener: Element | null = null;
   const [all, setAll] = createSignal<Cmd[]>(commands);
   const [hint, setHint] = createSignal('');
-  const items = createMemo(() => all().filter((c) => fuzzy(q(), `${c.group} ${c.label}`)));
+  const [mode, setMode] = createSignal('');
+  const items = createMemo(() => {
+    if (mode() !== 'label') return all().filter((c) => fuzzy(q(), `${c.group} ${c.label}`));
+    const name = q().trim();
+    const hits = all().filter((c) => fuzzy(name, c.label));
+    // Typing a name no label has offers to create it (Gmail creates the label on first use).
+    if (name && !all().some((c) => c.label.toLowerCase() === name.toLowerCase())) {
+      hits.push({ group: 'New', label: `Create label “${name}”`, run: () => applyLabel(name, 'add') });
+    }
+    return hits;
+  });
   const show = (e: Event) => {
     opener = document.activeElement;
     const n = document.querySelector('#pane article[data-thrid]') ? 1 : targets().items.length;
-    if ((e as CustomEvent<{ mode?: string }>).detail?.mode === 'move') {
+    const m = (e as CustomEvent<{ mode?: string }>).detail?.mode ?? '';
+    if (m === 'label') {
+      const k = subjectCount();
+      if (!k) return;
+      setAll([]);
+      setHint(k === 1 ? 'Label conversation…' : `Label ${k} conversations…`);
+      void fetchLabels().then((names) => setAll(names.map((name) => {
+        const on = hasLabel(name);
+        return { group: 'Labels', label: name, key: on ? '✓' : undefined, run: () => applyLabel(name, on ? 'remove' : 'add') };
+      })));
+    } else if (m === 'move') {
       if (!n) return;
       setAll(moveCommands);
       setHint(n === 1 ? 'Move conversation to…' : `Move ${n} conversations to…`);
@@ -79,6 +103,7 @@ function Palette() {
       setAll([...(currentThread() ? threadCommands : []), ...(n ? moveCommands : []), ...commands]);
       setHint('');
     }
+    setMode(m);
     setQ('');
     setSel(0);
     setOpen(true);
@@ -125,7 +150,7 @@ function Palette() {
             <kbd>Esc</kbd>
           </div>
           <ul id="palette-list" role="listbox" ref={list}>
-            <For each={items()} fallback={<li class="none">No matching commands</li>}>
+            <For each={items()} fallback={<li class="none">{mode() === 'label' ? 'Type a label name' : 'No matching commands'}</li>}>
               {(c, i) => (
                 <>
                   <Show when={i() === 0 || items()[i() - 1]!.group !== c.group}>

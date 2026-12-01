@@ -1,5 +1,5 @@
 import htmx from 'htmx.org';
-import { clearPicks, cursor, isHead, removeRows, targets, type Target } from '../list';
+import { clearPicks, cursor, isHead, members, pickedCount, removeRows, stackOf, targets, type Target } from '../list';
 import { runUndo, toast } from '../toast';
 
 const NAMES: Record<string, string> = {
@@ -37,8 +37,21 @@ export function openThread(id: string): void {
   void htmx.ajax('get', `/threads/${encodeURIComponent(id)}`, '#pane');
 }
 
-const post = (id: string, container: string) =>
-  htmx.ajax('post', `/threads/${encodeURIComponent(id)}/container`, { target: '#toast-root', swap: 'none', values: { container } });
+const send = (url: string, values: Record<string, string>) => htmx.ajax('post', url, { target: '#toast-root', swap: 'none', values });
+const post = (id: string, container: string) => send(`/threads/${encodeURIComponent(id)}/container`, { container });
+const reading = () => !!app()?.classList.contains('has-pane');
+/** The stack head an action applies to as a whole (cursor on a head, nothing picked, no thread open). */
+function headTarget(row?: HTMLElement | null): HTMLElement | null {
+  if (row) return isHead(row) ? row : null;
+  const c = cursor();
+  return !reading() && !pickedCount() && c && isHead(c) ? c : null;
+}
+const stackScope = (head: HTMLElement): Record<string, string> => {
+  const st = stackOf(head);
+  const scope: Record<string, string> = { key: st?.dataset.stack ?? '' };
+  if (st?.dataset.container) scope.container = st.dataset.container;
+  return scope;
+};
 const refresh = () => htmx.trigger(document.body, 'list-stale');
 const count = (n: number) => (n === 1 ? 'Conversation' : `${n} conversations`);
 
@@ -58,10 +71,16 @@ export function moveTo(container: string, row?: HTMLElement | null): void {
   }
   items = items.filter((t) => t.id && t.from !== container);
   if (!items.length) return;
+  const head0 = headTarget(row); // read before rows leave the DOM
   closeReader();
   removeRows(rs.filter((r) => items.some((t) => t.id === r.dataset.thrid)));
   clearPicks();
-  void Promise.all(items.map((t) => post(t.id, container))).then(refresh, refresh);
+  const head = head0;
+  // A whole stack going to Done is one request (it also covers members beyond this page).
+  const sent = head && container === 'done' && stackScope(head).key
+    ? send('/groups/action', { ...stackScope(head), action: 'archive' })
+    : Promise.all(items.map((t) => post(t.id, container)));
+  void sent.then(refresh, refresh);
   const msg = `${count(items.length)} moved to ${NAMES[container] ?? container}`;
   if (items.some((t) => !t.from)) return toast(msg); // origin unknown: no undo to offer
   toast(msg, () => {
@@ -91,8 +110,82 @@ export function reply(): void {
 }
 
 export const compose = (): void => void htmx.ajax('get', '/compose', '#pane');
-export const sendersRules = (): void => void htmx.ajax('get', '/rules', '#pane');
+export const sendersRules = (): void => void htmx.ajax('get', '/smart-rules', '#pane');
 export const openCursor = (): void => {
   const c = cursor();
   if (c && !isHead(c) && c.dataset.thrid) openThread(c.dataset.thrid);
 };
+
+// ── Labels, needs-you flag, stack read ──────────────────────────────────────
+const labelsOf = (el: HTMLElement): string[] => {
+  try { return JSON.parse(el.dataset.labels ?? '[]') as string[]; } catch { return []; }
+};
+const reopen = () => {
+  const id = openArticle()?.dataset.thrid;
+  if (id) openThread(id);
+};
+
+/** Elements a label / flag action applies to (open thread, picked rows, cursor row or stack members). */
+function subjects(): HTMLElement[] {
+  const art = openArticle();
+  if (art) return [art];
+  if (reading()) return [];
+  return targets().rows;
+}
+export const subjectCount = (): number => subjects().length;
+/** True when every subject already carries the label (the picker then removes it). */
+export const hasLabel = (label: string): boolean => {
+  const s = subjects();
+  return s.length > 0 && s.every((el) => labelsOf(el).includes(label));
+};
+
+export function applyLabel(label: string, op: 'add' | 'remove', quiet = false): void {
+  const s = subjects();
+  if (!s.length || !label.trim()) return;
+  const head = headTarget();
+  const ids = s.map((el) => el.dataset.thrid!).filter(Boolean);
+  const sent = head && stackScope(head).key
+    ? send('/groups/action', { ...stackScope(head), action: op === 'add' ? 'label' : 'unlabel', label })
+    : Promise.all(ids.map((id) => send(`/threads/${encodeURIComponent(id)}/labels`, { label, op })));
+  const done = () => { refresh(); reopen(); };
+  void sent.then(done, done);
+  if (quiet) return;
+  const what = ids.length === 1 ? '' : ` on ${ids.length} conversations`;
+  toast(op === 'add' ? `Labeled “${label}”${what}` : `Removed “${label}”${what}`, () => {
+    // Undo per thread: the cursor may have moved since.
+    const back = op === 'add' ? 'remove' : 'add';
+    const undone = () => { refresh(); reopen(); };
+    void Promise.all(ids.map((id) => send(`/threads/${encodeURIComponent(id)}/labels`, { label, op: back }))).then(undone, undone);
+    toast('Label change undone');
+  });
+}
+
+/** Toggle the "needs you" flag on the open thread or the cursor row. */
+export function toggleNeeds(): void {
+  const el = openArticle() ?? (reading() ? null : cursor());
+  const id = el?.dataset.thrid;
+  if (!el || !id) return;
+  const on = el.dataset.needs !== '1';
+  const done = () => { refresh(); reopen(); };
+  void send(`/threads/${encodeURIComponent(id)}/needs-action`, { value: String(on) }).then(done, done);
+  toast(on ? 'Flagged: needs you' : 'Flag cleared');
+}
+
+/** Mark a whole stack read (single threads are marked read by opening them). */
+export function markStackRead(row?: HTMLElement | null): void {
+  const head = headTarget(row);
+  if (!head || !stackScope(head).key) return;
+  void send('/groups/action', { ...stackScope(head), action: 'read' }).then(refresh, refresh);
+  head.classList.remove('unread');
+  members(head).forEach((m) => m.classList.remove('unread'));
+  head.querySelector('.chip-new')?.remove();
+  toast('Stack marked read');
+}
+
+export async function fetchLabels(): Promise<string[]> {
+  try {
+    const r = await fetch('/labels', { headers: { Accept: 'application/json' } });
+    if (!r.ok) return [];
+    return ((await r.json()) as { name: string }[]).map((l) => l.name);
+  } catch { return []; }
+}
