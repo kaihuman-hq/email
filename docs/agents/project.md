@@ -28,6 +28,8 @@ freely, template updates never touch it.
 
 - UX v5-a: stack move/delete: stack head buttons Move (`m`) / Delete (`#`) call `POST /groups/move|trash|rule` (`web/stack_routes.rs`, client `moveStack`/`trashStack` in `islands/actions.ts`) for ALL threads of the stack; moving to needs-answer/feed/paper-trail upserts one smart rule per stack key (`db/smart_rules.rs::upsert_stack_rule`, no migration), delete makes no rule. Details and precedence: `docs/workflow-api.md`, "Stack move / delete".
 
+- UX v5-b: export to a GitHub repo (`github.rs`, `web/github_routes.rs`, `web/src/github-export.ts`; `[github]` config). Token = kaihuman sign-in handed to `/github/callback` (process memory only, static in `github.rs`, so no `AppState` field) or `github.token_env`. kaihuman-side worker change still open: `docs/kaihuman-integration.md`. Demo: `DEMO_GITHUB_API=<mock url>`.
+
 ## Blocked
 
 Release hook: `scripts/release-pre.sh` (seed) runs in the `publish` job before `hoist release publish

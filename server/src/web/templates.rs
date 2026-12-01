@@ -130,6 +130,9 @@ pub fn icon(name: &str) -> Markup {
             r#"<path d="M20 11l-8.5 8.5a5 5 0 0 1-7-7L13 4a3.5 3.5 0 0 1 5 5l-8.5 8.5a2 2 0 0 1-3-3L14 7"/>"#
         }
         "out" => r#"<path d="M7 17L17 7M9 7h8v8"/>"#,
+        "git" => {
+            r#"<path d="M6 8.5v7M18 10.5c0 3-3 3.5-6 3.5"/><circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="8" r="2.5"/>"#
+        }
         "back" => r#"<path d="M15 18l-6-6 6-6"/>"#,
         "moon" => r#"<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/>"#,
         "image" => {
@@ -1205,6 +1208,9 @@ pub fn thread_view(
                 button.btn data-action="promote" hx-post={"/threads/" (t.gm_thrid) "/kaihuman"}
                     hx-target="#kaihuman-badge" title="Send to kaihuman (p)" {
                     (tool("out", "To kaihuman", "p"))
+                }
+                button.btn type="button" data-act="export-github" title="Export to a GitHub repository" {
+                    (icon("git")) span.label { "To GitHub" }
                 }
                 button.btn.btn-ghost.more type="button" data-palette title="More actions (Ctrl/Cmd+K)" {
                     (icon("command")) span.label { "More" }

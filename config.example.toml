@@ -117,3 +117,13 @@ client_secret_env = "GOOGLE_CLIENT_SECRET"
 refresh_token_env = "GOOGLE_REFRESH_TOKEN"
 calendar_id = "primary"
 days = 7
+
+# Export conversations into a GitHub repository (docs/kaihuman-integration.md). On when a
+# token is available: the kaihuman sign-in (login_url) or the env var below. All optional.
+[github]
+token_env = "GITHUB_TOKEN"         # fine-grained PAT, Contents: read and write on the target repo
+login_url = ""                     # "https://auth.kaihuman.com/login?client=mail" once kaihuman supports it
+refresh_url = ""                   # "https://auth.kaihuman.com/refresh"
+repo = ""                          # prefilled target, "owner/name"
+branch = ""                        # empty: the repository's default branch
+path = "emails"

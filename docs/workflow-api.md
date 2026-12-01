@@ -356,6 +356,12 @@ At most 500 threads per export, else `400`; unknown ids are skipped; none found 
 CSV: own identities excluded, RFC 4180 quoting, cells starting with `= + - @` get a leading `'`.
 UI: `web/src/export.ts`, palette "Export …" entries, and a `bulk-export` CustomEvent
 (`detail: {ids, format?}`, default zip) on `window` or `document`.
+### Export to GitHub
+
+`POST /export/github` commits the same Markdown into a repository folder (one file per
+conversation, or `format=combined`); `GET /github/{status,repos,branches}` feed the dialog.
+Token handling, the kaihuman sign-in and all routes: `docs/kaihuman-integration.md`.
+
 ## Thread state (snooze, reminders, mute, set aside)
 
 Handlers: `server/src/web/state_routes.rs`; storage: `server/src/db/thread_state.rs` (migration

@@ -83,3 +83,10 @@ export function exportSelected(row?: HTMLElement | null): void {
   if (!ids.length) return;
   window.dispatchEvent(new CustomEvent('bulk-export', { detail: { ids } }));
 }
+
+/** Export to a GitHub repository: same scope, handled by the dialog in `github-export.ts`. */
+export function exportSelectedToGithub(row?: HTMLElement | null): void {
+  const ids = [...new Set(actionScope(row)?.items.map((t) => t.id).filter(Boolean) ?? [])];
+  if (!ids.length) return;
+  window.dispatchEvent(new CustomEvent('bulk-export-github', { detail: { ids } }));
+}
