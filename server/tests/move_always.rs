@@ -200,6 +200,85 @@ async fn always_json_reports_created_rule() {
 }
 
 #[tokio::test]
+async fn always_never_overwrites_a_block_rule() {
+    let c = ctx();
+    add(&c.state, 1, 10, "Bad@Spam.biz", Container::Screener);
+    c.state
+        .db
+        .with_conn(|x| rules::upsert_rule(x, "bad@spam.biz", RuleAction::Block, Container::Done))
+        .unwrap();
+    let (st, body) = post(
+        &c.app,
+        "/threads/10/container",
+        "container=feed&always=1",
+        true,
+    )
+    .await;
+    assert_eq!(st, StatusCode::CONFLICT, "{body}");
+    assert!(body.contains("bad@spam.biz is blocked"), "{body}");
+    assert_eq!(
+        rule(&c.state, "bad@spam.biz").unwrap().action,
+        RuleAction::Block
+    );
+    let t = c
+        .state
+        .db
+        .with_conn(|x| threads::get_thread(x, 10))
+        .unwrap()
+        .unwrap();
+    assert_eq!(t.container, "screener", "refused request moved the thread");
+    // The restore endpoint refuses too.
+    let (st, _) = post(
+        &c.app,
+        "/rules",
+        "pattern=bad@spam.biz&container=feed",
+        false,
+    )
+    .await;
+    assert_eq!(st, StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn replacing_an_allow_rule_reports_it_and_restore_puts_it_back() {
+    let c = ctx();
+    add(&c.state, 1, 10, "a@b.c", Container::Screener);
+    c.state
+        .db
+        .with_conn(|x| rules::upsert_rule(x, "a@b.c", RuleAction::Allow, Container::PaperTrail))
+        .unwrap();
+    let (st, body) = post(
+        &c.app,
+        "/threads/10/container",
+        "container=feed&always=1",
+        true,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["rule"]["created"], false);
+    assert_eq!(v["rule"]["previous"], "paper-trail");
+    assert_eq!(
+        rule(&c.state, "a@b.c").unwrap().target_container,
+        Container::Feed
+    );
+    // Undo: restore the previous rule.
+    let (st, body) = post(
+        &c.app,
+        "/rules",
+        "pattern=a@b.c&container=paper-trail",
+        false,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    assert_eq!(
+        rule(&c.state, "a@b.c").unwrap().target_container,
+        Container::PaperTrail
+    );
+    let (st, _) = post(&c.app, "/rules", "pattern=a@b.c&container=done", false).await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
 async fn always_refused_for_own_mail_and_non_sorting_targets() {
     let c = ctx();
     add(&c.state, 1, 10, "me@a.com", Container::NeedsAnswer);

@@ -59,13 +59,16 @@ export function reportSpam(row?: HTMLElement | null): void {
   clearPicks();
   const post = (id: string, what: string) => fetch(at(id, what), { method: 'POST', headers: { 'HX-Request': 'true' } })
     .then((r) => r.status).catch(() => 0);
-  void Promise.all(ids.map((id) => post(id, 'spam'))).then((codes) => {
+  const sent = Promise.all(ids.map((id) => post(id, 'spam')));
+  void sent.then((codes) => {
     if (codes.some((c) => c < 200 || c >= 300)) toast('That change could not be saved.');
     refresh();
   });
   const n = ids.length;
   toast(many(n, 'Reported as spam', '# conversations reported as spam'), () => {
-    void Promise.all(ids.map((id) => post(id, 'untrash'))).then((codes) => {
+    // After the reports themselves (`post` never rejects): an untrash landing first would
+    // be undone by them.
+    void sent.then(() => Promise.all(ids.map((id) => post(id, 'untrash')))).then((codes) => {
       refresh();
       if (codes.some((c) => c === 409)) toast('Too late to undo: already in Gmail’s Spam.');
       else if (codes.some((c) => c < 200 || c >= 300)) toast('That change could not be saved.');

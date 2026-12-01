@@ -92,6 +92,9 @@ mod tests {
     }
 }
 
+/// Error an acked command gets while the worker is disconnected.
+pub const IMAP_OFFLINE: &str = "imap offline";
+
 /// Outbound IMAP mutations, consumed by the sync worker (breaks IDLE to run them).
 #[derive(Debug)]
 pub enum ImapCommand {
@@ -144,8 +147,9 @@ pub enum ImapCommand {
         ack: oneshot::Sender<Result<(), String>>,
     },
     /// `UID MOVE` a stored thread's messages out of All Mail into `dest` (delete → Trash,
-    /// report spam → Junk). UIDs no longer in All Mail are skipped; none left is success.
-    /// Not replayed offline: the caller keeps its state and retries.
+    /// report spam → Junk). UIDs no longer in All Mail, or now holding a message of another
+    /// thread (`X-GM-THRID` checked), are skipped; none left is success.
+    /// Not replayed offline: the ack gets [`IMAP_OFFLINE`]; the caller keeps its state and retries.
     MoveOut {
         gm_thrid: i64,
         uids: Vec<u32>,

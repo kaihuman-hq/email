@@ -29,9 +29,10 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (3, include_str!("../../migrations/003_pending_repairs.sql")),
     (4, include_str!("../../migrations/004_workflow.sql")),
     (5, include_str!("../../migrations/005_ai_calendar.sql")),
-    (6, include_str!("../../migrations/006_sender_index.sql")),
-    (7, include_str!("../../migrations/007_trash.sql")),
-    (8, include_str!("../../migrations/008_trash_dest.sql")),
+    // 6-8 are taken by another branch; this one continues at 9.
+    (9, include_str!("../../migrations/009_sender_index.sql")),
+    (10, include_str!("../../migrations/010_trash.sql")),
+    (11, include_str!("../../migrations/011_trash_dest.sql")),
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -163,6 +164,23 @@ mod tests {
             migrate(c)?;
             let n: i64 = c.query_row("SELECT COUNT(*) FROM schema_migrations", [], |r| r.get(0))?;
             assert_eq!(n, MIGRATIONS.len() as i64);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn versions_increase_and_gaps_apply() {
+        assert!(MIGRATIONS.windows(2).all(|w| w[0].0 < w[1].0));
+        let db = Db::open_in_memory().unwrap();
+        db.with_conn(|c| {
+            let max: i64 = c.query_row("SELECT MAX(version) FROM schema_migrations", [], |r| {
+                r.get(0)
+            })?;
+            assert_eq!(max, MIGRATIONS.last().unwrap().0);
+            // Schema of the last migration (after the 5 → 9 gap) is there.
+            c.query_row("SELECT trash_dest FROM threads LIMIT 0", [], |_| Ok(()))
+                .optional()?;
             Ok(())
         })
         .unwrap();

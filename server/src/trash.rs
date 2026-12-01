@@ -9,7 +9,7 @@ use std::time::Duration;
 use tokio::sync::oneshot;
 
 use crate::db::{now_unix, trash};
-use crate::imap::{ImapCommand, MoveDest};
+use crate::imap::{IMAP_OFFLINE, ImapCommand, MoveDest};
 use crate::web::{AppState, UiEvent};
 
 /// How often the sweeper retries trashed threads whose move did not happen.
@@ -33,9 +33,31 @@ pub fn schedule(s: &AppState, gm_thrid: i64) {
     });
 }
 
-/// Move a due trashed thread to Gmail's Trash, then delete it locally. `Ok(false)` when
-/// it is not due (undone, gone, or still inside the undo window).
-pub async fn commit(s: &AppState, gm_thrid: i64) -> Result<bool, String> {
+/// Why a commit failed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CommitError {
+    /// IMAP offline, worker gone or not answering, database failing: every other thread
+    /// would fail the same way.
+    Unavailable(String),
+    /// This thread's move failed (the next one may still work).
+    Failed(String),
+}
+
+impl std::fmt::Display for CommitError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            CommitError::Unavailable(e) | CommitError::Failed(e) => f.write_str(e),
+        }
+    }
+}
+
+fn unavailable(e: impl ToString) -> CommitError {
+    CommitError::Unavailable(e.to_string())
+}
+
+/// Move a due trashed thread to Gmail's Trash, then delete the moved messages locally.
+/// `Ok(false)` when it is not due (undone, gone, or still inside the undo window).
+pub async fn commit(s: &AppState, gm_thrid: i64) -> Result<bool, CommitError> {
     let d = delay(s);
     let claimed =
         s.db.call(move |c| {
@@ -45,16 +67,17 @@ pub async fn commit(s: &AppState, gm_thrid: i64) -> Result<bool, String> {
             })
         })
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(unavailable)?;
     let Some((uids, dest)) = claimed else {
         return Ok(false);
     };
-    let res = move_out(s, gm_thrid, uids, dest).await;
+    let res = move_out(s, gm_thrid, uids.clone(), dest).await;
     match res {
         Ok(()) => {
-            s.db.call(move |c| trash::purge(c, gm_thrid))
+            // Only the claimed messages: a reply ingested meanwhile is still in All Mail.
+            s.db.call(move |c| trash::purge(c, gm_thrid, &uids))
                 .await
-                .map_err(|e| e.to_string())?;
+                .map_err(unavailable)?;
             let _ = s.ui_tx.send(UiEvent::ThreadUpdated { gm_thrid });
             Ok(true)
         }
@@ -70,7 +93,7 @@ async fn move_out(
     gm_thrid: i64,
     uids: Vec<u32>,
     dest: MoveDest,
-) -> Result<(), String> {
+) -> Result<(), CommitError> {
     let (ack, rx) = oneshot::channel();
     s.imap_tx
         .send(ImapCommand::MoveOut {
@@ -80,11 +103,13 @@ async fn move_out(
             ack,
         })
         .await
-        .map_err(|_| "imap worker gone".to_string())?;
+        .map_err(|_| unavailable("imap worker gone"))?;
     match tokio::time::timeout(IMAP_WAIT, rx).await {
-        Ok(Ok(r)) => r,
-        Ok(Err(_)) => Err("imap worker dropped the request".into()),
-        Err(_) => Err("imap request timed out".into()),
+        Ok(Ok(Ok(()))) => Ok(()),
+        Ok(Ok(Err(e))) if e == IMAP_OFFLINE => Err(CommitError::Unavailable(e)),
+        Ok(Ok(Err(e))) => Err(CommitError::Failed(e)),
+        Ok(Err(_)) => Err(unavailable("imap worker dropped the request")),
+        Err(_) => Err(unavailable("imap request timed out")),
     }
 }
 
@@ -105,8 +130,11 @@ pub async fn sweep(s: &AppState) -> usize {
             Ok(false) => {}
             Err(e) => {
                 tracing::warn!(gm_thrid = id, error = %e, "moving thread to Gmail Trash failed; will retry");
-                // The worker is offline: the rest would fail the same way.
-                break;
+                // Offline: the rest would fail the same way. A per-thread failure must not
+                // block the threads after it (`due` is oldest first).
+                if matches!(e, CommitError::Unavailable(_)) {
+                    break;
+                }
             }
         }
     }

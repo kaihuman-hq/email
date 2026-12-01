@@ -120,16 +120,20 @@ An action fails with `502` when the spam mailbox changed (UIDVALIDITY); refresh 
 
 | Method | Path | Input | Output |
 |---|---|---|---|
-| POST | `/threads/{id}/container` | `container`, `always` = `1` (optional) | note "Moved to Feed · always for a@b.c" (JSON: `{"gm_thrid", "container", "previous", "rule": {"pattern", "created"} \| null}`) |
+| POST | `/threads/{id}/container` | `container`, `always` = `1` (optional) | note "Moved to Feed · always for a@b.c" (JSON: `{"gm_thrid", "container", "previous", "rule": {"pattern", "created", "previous"} \| null}`); `409` when the sender is blocked |
+| POST | `/rules` | `pattern`, `container` (sorting containers) | note; saves an allow rule (undo of a replaced one); `409` on a blocked pattern |
 
 - `always=1` also saves an allow sender rule (`sender_rules`, the same table the Screener
   writes) for the thread's newest sender who is not one of my identities, so later mail
   from that address is routed to `container` at ingest. Only for `needs-answer`, `feed`
   and `paper-trail` (`400` otherwise: Done would hide new mail, Waiting is per
   conversation, Screener means "no rule"); `400` when the thread has only my own mail.
-- An existing rule for the address is replaced; `created` says whether this request made a
-  new one. Undo in the UI moves back and deletes the rule (`DELETE /rules/{pattern}`) only
-  when `created` was true.
+- An existing allow rule for the address is replaced; `created` says whether this request
+  made a new one, `rule.previous` names the replaced rule's container. A block rule is never
+  replaced: `409` and nothing moves; the UI then moves plainly and says the sender is
+  blocked. Undo in the UI waits for the move requests, moves back, deletes a created rule
+  (`DELETE /rules/{pattern}`) and restores a replaced one (`POST /rules`). The toast names
+  the pattern the server saved.
 - Move picker (`m`, row button, selection bar): `1`–`6` pick a target (sidebar order),
   `Tab` toggles "always from <sender>", `Shift+Enter` moves with it.
 
@@ -140,17 +144,24 @@ An action fails with `502` when the spam mailbox changed (UIDVALIDITY); refresh 
 | POST | `/threads/{id}/trash` | none | note "Conversation deleted" (JSON: `{"gm_thrid", "trashed": true}`) |
 | POST | `/threads/{id}/untrash` | none | note "Delete undone" (JSON: `{"gm_thrid", "trashed": false}`); `409` once moved to Gmail's Trash |
 
-- Trash sets `threads.trashed_at` (migration 007). A trashed thread is hidden at once from
+- Trash sets `threads.trashed_at` (migration 010). A trashed thread is hidden at once from
   every list and count: containers, sidebar counts, screener, needs-you, label views and
   label counts, stacks, search, smart-rule apply and AI triage.
 - After the undo window (`[workflow] trash_delay_secs`, default 10 s; the UI's undo toast
   lives 8 s) a task moves the thread's stored messages out of All Mail into the `\Trash`
   special-use mailbox (`ImapCommand::MoveOut { dest: MoveDest::Trash }`, a `UID MOVE` of the
-  UIDs still present; vanished UIDs are skipped). On success the thread is deleted locally
-  (messages, labels, FTS rows, AI cache and invites cascade); sync never re-ingests it, as
-  it only fetches UIDs above its cursor. Gmail purges Trash after 30 days.
+  UIDs still present in the thread, checked with `UID FETCH (X-GM-THRID)`; vanished or
+  reused UIDs are skipped). On success the moved (claimed) messages are deleted locally;
+  with none left the thread goes too (labels, FTS rows, AI cache and invites cascade). A
+  message ingested after the claim keeps the thread, visible again (still hidden and left
+  for the sweep when reported as spam). Sync never re-ingests moved messages, as it only
+  fetches UIDs above its cursor. Gmail purges Trash after 30 days.
+- New mail from someone else on a deleted thread un-trashes it (and drops a pending commit),
+  like Gmail's reply-to-trash behaviour; a reported-spam thread stays hidden.
 - A failed or offline move keeps the thread trashed (and undoable); a sweeper retries due
-  threads 15 s after start and then every minute.
+  threads 15 s after start and then every minute. It stops early only when IMAP is offline;
+  a per-thread failure does not block the threads after it.
+- Undo in the UI is sent only after the delete / spam / move requests have settled.
 - `trash_committed` marks threads handed to Gmail; untrash answers `409` for them.
 - Report spam (below) takes the same path with `MoveDest::Junk`.
 
@@ -170,7 +181,7 @@ thread (in parallel, like move and delete); undo sends the inverse for exactly t
   the UI's undo of a mark read passes the `changed` list it got back. `changed` is empty
   when nothing changed (no IMAP command then).
 - Report spam hides the thread at once like delete (`threads.trashed_at`) and records
-  `threads.trash_dest = 'junk'` (migration 008); after the undo window it is moved to the
+  `threads.trash_dest = 'junk'` (migration 011); after the undo window it is moved to the
   `\Junk` mailbox (`ImapCommand::MoveOut { dest: MoveDest::Junk }`) and deleted locally.
   `untrash` undoes it within the window (and forgets the destination); `409` afterwards.
 - Export: the bar's Export button (and palette "Export selected") only dispatches
@@ -273,7 +284,7 @@ Evaluation:
 
 IMAP commands added: `SetLabels` (generalizes the old `SetContainer`; creates missing
 labels), `ListLabels`, `FetchSpam`, `Spam` (`not-spam` / `delete`), `MoveOut` (thread to
-`\Trash` / `\Junk`, migration 007).
+`\Trash` / `\Junk`, migration 010).
 
 ## Contacts
 

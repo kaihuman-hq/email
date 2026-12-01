@@ -379,3 +379,93 @@ async fn failed_commit_is_retried_by_sweep() {
     assert_eq!(sweep.await.unwrap(), 1);
     assert!(wait_gone(&c.state, 50).await);
 }
+
+/// Trash threads directly (no scheduled commit), so only the sweep sends MoveOut.
+fn trash_quietly(state: &AppState, ids: &[i64]) {
+    state
+        .db
+        .with_conn(|x| {
+            for id in ids {
+                assert!(email_server::db::trash::trash(x, *id)?);
+            }
+            Ok(())
+        })
+        .unwrap();
+}
+
+async fn ack_move(rx: &mut mpsc::Receiver<ImapCommand>, res: Result<(), String>) -> i64 {
+    match next_cmd(rx).await {
+        ImapCommand::MoveOut { gm_thrid, ack, .. } => {
+            ack.send(res).unwrap();
+            gm_thrid
+        }
+        other => panic!("unexpected {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn sweep_continues_past_a_failing_thread() {
+    let mut c = ctx(0);
+    add(&c.state, 1, 10, "a@x.com", Container::Feed, &[]);
+    add(&c.state, 2, 20, "a@x.com", Container::Feed, &[]);
+    trash_quietly(&c.state, &[10, 20]);
+    let state = c.state.clone();
+    let sweep = tokio::spawn(async move { email_server::trash::sweep(&state).await });
+    let first = ack_move(&mut c.imap_rx, Err("UID MOVE to [Gmail]/Trash: NO".into())).await;
+    let second = ack_move(&mut c.imap_rx, Ok(())).await;
+    assert_ne!(first, second);
+    assert_eq!(sweep.await.unwrap(), 1);
+}
+
+#[tokio::test]
+async fn sweep_stops_when_imap_is_offline() {
+    let mut c = ctx(0);
+    add(&c.state, 1, 10, "a@x.com", Container::Feed, &[]);
+    add(&c.state, 2, 20, "a@x.com", Container::Feed, &[]);
+    trash_quietly(&c.state, &[10, 20]);
+    let state = c.state.clone();
+    let sweep = tokio::spawn(async move { email_server::trash::sweep(&state).await });
+    ack_move(&mut c.imap_rx, Err(email_server::imap::IMAP_OFFLINE.into())).await;
+    assert_eq!(sweep.await.unwrap(), 0);
+    assert!(c.imap_rx.try_recv().is_err(), "kept going while offline");
+}
+
+#[tokio::test]
+async fn reply_arriving_during_the_move_survives() {
+    let mut c = ctx(0);
+    add(&c.state, 1, 10, "a@x.com", Container::Feed, &[]);
+    call(&c.app, "POST", "/threads/10/trash", false).await;
+    match next_cmd(&mut c.imap_rx).await {
+        ImapCommand::MoveOut { uids, ack, .. } => {
+            assert_eq!(uids, vec![1]);
+            // Ingested while the move is in flight (not part of the claim).
+            add(&c.state, 2, 10, "me@gmail.com", Container::Feed, &[]);
+            ack.send(Ok(())).unwrap();
+        }
+        other => panic!("unexpected {other:?}"),
+    }
+    for _ in 0..100 {
+        let n = c
+            .state
+            .db
+            .with_conn(|x| threads::thread_messages(x, 10))
+            .unwrap()
+            .len();
+        if n < 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let left = c
+        .state
+        .db
+        .with_conn(|x| threads::thread_messages(x, 10))
+        .unwrap();
+    assert_eq!(left.iter().map(|m| m.gm_msgid).collect::<Vec<_>>(), vec![2]);
+    assert!(
+        call(&c.app, "GET", "/containers/feed", false)
+            .await
+            .body
+            .contains("data-thrid=\"10\"")
+    );
+}

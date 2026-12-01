@@ -1,9 +1,10 @@
 //! `POST /threads/{id}/container`: move a thread; with `always=1` also save a sender rule
 //! so future mail from its sender lands in the same container (docs/workflow-api.md).
+//! `POST /rules`: save an allow rule (undo of an "always" that replaced one).
 
 use axum::Form;
 use axum::extract::{Path, State};
-use axum::http::{HeaderMap, HeaderValue, header};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
@@ -12,6 +13,7 @@ use super::error::{AppError, AppResult};
 use super::routes::apply_container;
 use super::{AppState, templates};
 use crate::config::Config;
+use crate::db::rules::Remembered;
 use crate::db::{Container, DbResult, rules};
 
 #[derive(Deserialize)]
@@ -27,6 +29,8 @@ struct RuleOut {
     pattern: String,
     /// Newly created by this request (undo deletes it only then).
     created: bool,
+    /// Target of the allow rule this request replaced (undo restores it via `POST /rules`).
+    previous: Option<Container>,
 }
 
 #[derive(Serialize)]
@@ -88,13 +92,20 @@ pub async fn move_thread(
                 .await?
                 .ok_or_else(|| AppError::not_found("thread not found"))?
                 .ok_or_else(|| AppError::bad("No other sender in this conversation to remember"))?;
-        let (r, created) =
-            s.db.call(move |c| rules::remember_sender(c, &sender, target))
-                .await?;
-        rule = Some(RuleOut {
-            pattern: r.pattern,
-            created,
-        });
+        rule = Some(
+            match s
+                .db
+                .call(move |c| rules::remember_sender(c, &sender, target))
+                .await?
+            {
+                Remembered::Saved { rule, previous } => RuleOut {
+                    pattern: rule.pattern,
+                    created: previous.is_none(),
+                    previous,
+                },
+                Remembered::Blocked(r) => return Err(blocked(&r.pattern)),
+            },
+        );
     }
     let previous = apply_container(&s, id, target).await?;
     let mut note = format!("Moved to {}", templates::label(target));
@@ -119,4 +130,47 @@ pub async fn move_thread(
     res.headers_mut()
         .insert("hx-trigger", HeaderValue::from_static("mail-changed"));
     Ok(res)
+}
+
+/// 409 for an "always" on a blocked sender: the block stays; the client moves plainly.
+fn blocked(pattern: &str) -> AppError {
+    AppError(
+        StatusCode::CONFLICT,
+        format!("{pattern} is blocked; not remembering it for a container"),
+    )
+}
+
+#[derive(Deserialize)]
+pub struct RuleForm {
+    pattern: String,
+    container: String,
+}
+
+/// `POST /rules`: allow rule `pattern → container` (sorting containers only). Never
+/// overwrites a block rule (409).
+pub async fn save_rule(State(s): State<AppState>, Form(f): Form<RuleForm>) -> AppResult<Response> {
+    let target: Container = f.container.parse().map_err(AppError::bad)?;
+    if !always_allowed(target) || f.pattern.trim().is_empty() {
+        return Err(AppError::bad(
+            "A sender rule needs a pattern and Needs answer, Feed or Records",
+        ));
+    }
+    match s
+        .db
+        .call(move |c| rules::remember_sender(c, &f.pattern, target))
+        .await?
+    {
+        Remembered::Saved { rule, .. } => {
+            let mut res = templates::note(&format!(
+                "Rule saved: {} → {}",
+                rule.pattern,
+                templates::label(target)
+            ))
+            .into_response();
+            res.headers_mut()
+                .insert("hx-trigger", HeaderValue::from_static("mail-changed"));
+            Ok(res)
+        }
+        Remembered::Blocked(r) => Err(blocked(&r.pattern)),
+    }
 }

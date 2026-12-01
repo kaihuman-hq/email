@@ -72,7 +72,10 @@ pub fn router(state: AppState) -> Router {
         .route("/view/label", get(routes::label_view))
         .route("/search", get(routes::search))
         .route("/screener/decide", post(routes::screener_decide))
-        .route("/rules", get(routes::rules_view))
+        .route(
+            "/rules",
+            get(routes::rules_view).post(move_routes::save_rule),
+        )
         .route("/rules/{pattern}", delete(routes::delete_rule))
         .route("/compose", get(compose::compose_form))
         .route("/contacts/suggest", get(compose::suggest_contacts))

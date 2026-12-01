@@ -98,11 +98,16 @@ export function moveContext(): { n: number; current: string; senders: string[] }
   return { n: items.length, current: froms.size === 1 ? [...froms][0]! : '', senders };
 }
 
-interface SavedRule { pattern: string; created: boolean }
+interface SavedRule { pattern: string; created: boolean; previous: string | null }
+/** Outcome of one "always" move: the rule the server saved, or the sender it refused (blocked). */
+interface AlwaysResult { rule: SavedRule | null; blocked?: string }
+
+const errorText = async (r: Response): Promise<string> =>
+  new DOMParser().parseFromString(await r.text(), 'text/html').body.textContent?.trim() ?? '';
 
 /** Move with `always=1` (also saves a sender rule). A thread with no other sender (my own
- * mail) is moved plainly. Resolves to the rule this request created, if any. */
-async function postAlways(id: string, container: string): Promise<SavedRule | null> {
+ * mail, 400) or a blocked sender (409, the block stays) is moved plainly. */
+async function postAlways(id: string, container: string): Promise<AlwaysResult> {
   let r: Response | undefined;
   try {
     r = await fetch(`/threads/${encodeURIComponent(id)}/container`, {
@@ -111,17 +116,28 @@ async function postAlways(id: string, container: string): Promise<SavedRule | nu
       body: new URLSearchParams({ container, always: '1' }),
     });
   } catch { /* offline: reported below */ }
-  if (r?.status === 400) {
+  if (r?.status === 400 || r?.status === 409) {
+    const blocked = r.status === 409 ? (await errorText(r)).split(' ')[0] || 'sender' : undefined;
     await post(id, container);
-    return null;
+    return { rule: null, blocked };
   }
   if (!r?.ok) {
     toast('That change could not be saved.');
     throw new Error('move failed');
   }
   const v = (await r.json()) as { rule: SavedRule | null };
-  return v.rule;
+  return { rule: v.rule };
 }
+
+/** Undo the rule a successful "always" request saved: delete a new one, restore a replaced one. */
+function undoRule(r: SavedRule): Promise<unknown> {
+  if (r.created) return fetch(`/rules/${encodeURIComponent(r.pattern)}`, { method: 'DELETE', headers: { 'HX-Request': 'true' } });
+  if (!r.previous) return Promise.resolve();
+  return fetch('/rules', { method: 'POST', headers: { 'HX-Request': 'true' }, body: new URLSearchParams({ pattern: r.pattern, container: r.previous }) });
+}
+
+/** Still showing toast `msg` (no later action replaced it)? */
+const showing = (msg: string) => document.querySelector('#toast-root .toast-body')?.textContent === msg;
 
 /** Move the open thread, the picked rows, the cursor row or a whole stack; offers undo.
  * `always`: also route future mail from each thread's sender there (sender rule). */
@@ -131,22 +147,39 @@ export function moveTo(container: string, row?: HTMLElement | null, always = fal
   const rs = scope.rows;
   const items = scope.items.filter((t) => t.id && t.from !== container);
   if (!items.length) return;
-  const senders = [...new Set(items.map((t) => senderOf(t.id, rs)).filter(Boolean))];
   closeReader();
   removeRows(rs.filter((r) => items.some((t) => t.id === r.dataset.thrid)));
   clearPicks();
-  // Per thread, also for a stack: undo then restores exactly what moved.
-  const sent = Promise.all(items.map((t) => (always ? postAlways(t.id, container) : post(t.id, container).then(() => null))));
-  void sent.then(refresh, refresh);
-  let msg = `${count(items.length)} moved to ${NAMES[container] ?? container}`;
-  if (always) msg += senders.length === 1 ? ` · always for ${senders[0]}` : ` · always for ${senders.length || 'their'} senders`;
-  if (items.some((t) => !t.from)) return toast(msg); // origin unknown: no undo to offer
-  toast(msg, () => {
-    void Promise.all(items.map((t) => post(t.id, t.from))).then(refresh, refresh);
-    // Drop only the rules this move created; a replaced rule stays as saved.
-    void sent.then((rules) => Promise.all(rules.filter((r): r is SavedRule => !!r?.created).map((r) =>
-      fetch(`/rules/${encodeURIComponent(r.pattern)}`, { method: 'DELETE', headers: { 'HX-Request': 'true' } })))).catch(() => undefined);
+  // Per thread, also for a stack: undo then restores exactly what moved. Settled, so one
+  // failure does not hide the rules other requests saved.
+  const sent = Promise.allSettled(items.map((t) => (always ? postAlways(t.id, container) : post(t.id, container).then((): AlwaysResult => ({ rule: null })))));
+  void sent.then(refresh);
+  const base = `${count(items.length)} moved to ${NAMES[container] ?? container}`;
+  let undone = false;
+  const undo = items.some((t) => !t.from) ? undefined : () => {
+    undone = true;
+    // After the moves themselves: an undo landing first would be overwritten by them.
+    void sent.then(async (results) => {
+      await Promise.allSettled([
+        ...items.map((t) => post(t.id, t.from)),
+        ...results.flatMap((r) => (r.status === 'fulfilled' && r.value.rule ? [undoRule(r.value.rule)] : [])),
+      ]);
+      refresh();
+    });
     toast(items.length === 1 ? 'Move undone' : `${items.length} moves undone`);
+  };
+  toast(base, undo); // origin unknown: no undo to offer
+  if (!always) return;
+  // Name the senders the server actually used once it answered.
+  void sent.then((results) => {
+    const ok = results.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
+    const pats = [...new Set(ok.flatMap((r) => (r.rule ? [r.rule.pattern] : [])))];
+    const blocked = [...new Set(ok.flatMap((r) => (r.blocked ? [r.blocked] : [])))];
+    let msg = base;
+    if (pats.length) msg += pats.length === 1 ? ` · always for ${pats[0]}` : ` · always for ${pats.length} senders`;
+    if (blocked.length) msg += ` · ${blocked.length === 1 ? blocked[0] : `${blocked.length} senders`} blocked, not remembered`;
+    if (undone || msg === base || !showing(base)) return;
+    toast(msg, undo);
   });
 }
 
@@ -159,11 +192,13 @@ export function trash(row?: HTMLElement | null): void {
   removeRows(scope.rows.filter((r) => ids.includes(r.dataset.thrid ?? '')));
   clearPicks();
   const at = (id: string, what: string) => `/threads/${encodeURIComponent(id)}/${what}`;
-  void Promise.all(ids.map((id) => send(at(id, 'trash'), {}))).then(refresh, refresh);
+  const sent = Promise.allSettled(ids.map((id) => send(at(id, 'trash'), {})));
+  void sent.then(refresh);
   const n = ids.length;
   toast(n === 1 ? 'Conversation deleted' : `${n} conversations deleted`, () => {
-    void Promise.all(ids.map((id) => fetch(at(id, 'untrash'), { method: 'POST', headers: { 'HX-Request': 'true' } })
-      .then((r) => r.status).catch(() => 0)))
+    // After the deletes themselves: an untrash landing first would be undone by them.
+    void sent.then(() => Promise.all(ids.map((id) => fetch(at(id, 'untrash'), { method: 'POST', headers: { 'HX-Request': 'true' } })
+      .then((r) => r.status).catch(() => 0))))
       .then((codes) => {
         refresh();
         if (codes.some((c) => c === 409)) toast('Too late to undo: already in Gmail’s Trash.');

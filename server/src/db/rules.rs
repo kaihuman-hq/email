@@ -108,15 +108,30 @@ pub fn upsert_rule(
     Ok(rule)
 }
 
-/// "Always from this sender": allow rule `addr → target`, replacing any rule for that
-/// exact address. Returns the rule and whether it was newly created (undo deletes it then).
-pub fn remember_sender(
-    conn: &Connection,
-    addr: &str,
-    target: Container,
-) -> DbResult<(SenderRule, bool)> {
-    let created = get_rule(conn, addr)?.is_none();
-    Ok((upsert_rule(conn, addr, RuleAction::Allow, target)?, created))
+/// Outcome of [`remember_sender`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Remembered {
+    /// Saved. `previous`: the target of the allow rule it replaced (undo restores it);
+    /// `None` = newly created (undo deletes it).
+    Saved {
+        rule: SenderRule,
+        previous: Option<Container>,
+    },
+    /// The address is blocked: nothing changed (a block is never overwritten from here).
+    Blocked(SenderRule),
+}
+
+/// "Always from this sender": allow rule `addr → target`, replacing an allow rule for that
+/// exact address but never a block rule.
+pub fn remember_sender(conn: &Connection, addr: &str, target: Container) -> DbResult<Remembered> {
+    let old = get_rule(conn, addr)?;
+    if let Some(r) = old.as_ref().filter(|r| r.action == RuleAction::Block) {
+        return Ok(Remembered::Blocked(r.clone()));
+    }
+    Ok(Remembered::Saved {
+        rule: upsert_rule(conn, addr, RuleAction::Allow, target)?,
+        previous: old.map(|r| r.target_container),
+    })
 }
 
 pub fn delete_rule(conn: &Connection, pattern: &str) -> DbResult<bool> {
@@ -212,6 +227,34 @@ mod tests {
             assert!(!pattern_matches("a@substack.com", "b@substack.com"));
             assert!(delete_rule(c, "@SUBSTACK.com")?);
             assert!(!delete_rule(c, "@substack.com")?);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn remember_sender_keeps_blocks_and_reports_replaced_rule() {
+        let db = Db::open_in_memory().unwrap();
+        db.with_conn(|c| {
+            upsert_rule(c, "bad@x.com", RuleAction::Block, Container::Feed)?;
+            assert!(matches!(
+                remember_sender(c, "Bad@x.com", Container::Feed)?,
+                Remembered::Blocked(r) if r.pattern == "bad@x.com"
+            ));
+            assert_eq!(get_rule(c, "bad@x.com")?.unwrap().action, RuleAction::Block);
+            let Remembered::Saved { previous, .. } =
+                remember_sender(c, "a@x.com", Container::Feed)?
+            else {
+                panic!("not saved")
+            };
+            assert_eq!(previous, None);
+            let Remembered::Saved { rule, previous } =
+                remember_sender(c, "a@x.com", Container::PaperTrail)?
+            else {
+                panic!("not saved")
+            };
+            assert_eq!(previous, Some(Container::Feed));
+            assert_eq!(rule.target_container, Container::PaperTrail);
             Ok(())
         })
         .unwrap();

@@ -20,12 +20,7 @@ pub fn counts(conn: &Connection, addrs: &[&str]) -> DbResult<HashMap<String, i64
     if distinct.is_empty() {
         return Ok(out);
     }
-    let marks = vec!["?"; distinct.len()].join(",");
-    let mut stmt = conn.prepare(&format!(
-        "SELECT lower(from_addr), COUNT(*) FROM messages
-         WHERE from_addr COLLATE NOCASE IN ({marks})
-         GROUP BY from_addr COLLATE NOCASE"
-    ))?;
+    let mut stmt = conn.prepare(&query(distinct.len()))?;
     let rows = stmt.query_map(params_from_iter(&distinct), |r| {
         Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
     })?;
@@ -34,6 +29,17 @@ pub fn counts(conn: &Connection, addrs: &[&str]) -> DbResult<HashMap<String, i64
         out.insert(a, n);
     }
     Ok(out)
+}
+
+/// Count query for `n` addresses. Messages of deleted (trashed) threads do not count.
+fn query(n: usize) -> String {
+    let marks = vec!["?"; n].join(",");
+    format!(
+        "SELECT lower(m.from_addr), COUNT(*) FROM messages m
+         JOIN threads t ON t.gm_thrid = m.gm_thrid AND t.trashed_at IS NULL
+         WHERE m.from_addr COLLATE NOCASE IN ({marks})
+         GROUP BY m.from_addr COLLATE NOCASE"
+    )
 }
 
 #[cfg(test)]
@@ -80,14 +86,24 @@ mod tests {
     }
 
     #[test]
+    fn deleted_threads_do_not_count() {
+        let db = Db::open_in_memory().unwrap();
+        db.with_conn(|c| {
+            add(c, 1, "ann@x.com");
+            add(c, 2, "ann@x.com");
+            assert!(crate::db::trash::trash(c, 2)?);
+            assert_eq!(counts(c, &["ann@x.com"])?.get("ann@x.com"), Some(&1));
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
     fn query_uses_the_index() {
         let db = Db::open_in_memory().unwrap();
         db.with_conn(|c| {
             let plan: Vec<String> = c
-                .prepare(
-                    "EXPLAIN QUERY PLAN SELECT lower(from_addr), COUNT(*) FROM messages
-                     WHERE from_addr COLLATE NOCASE IN (?,?) GROUP BY from_addr COLLATE NOCASE",
-                )?
+                .prepare(&format!("EXPLAIN QUERY PLAN {}", query(2)))?
                 .query_map(["a", "b"], |r| r.get::<_, String>(3))?
                 .collect::<Result<_, _>>()?;
             assert!(
