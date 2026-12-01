@@ -1,1 +1,1 @@
-{"version":1,"include":["/login","/healthz","/sidebar","/containers/*","/threads/*","/search","/screener/*","/rules","/rules/*","/send","/outbox/*","/events","/compose","/preview"],"exclude":[]}
+{"version":1,"include":["/*"],"exclude":["/assets/*","/favicon.svg","/apple-touch-icon.png"]}

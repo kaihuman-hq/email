@@ -9,7 +9,12 @@ const typing = (t: EventTarget | null): boolean => {
 const reading = () => !!document.getElementById('app')?.classList.contains('has-pane');
 const palette = (mode?: string) => window.dispatchEvent(new CustomEvent('open-palette', { detail: { mode } }));
 
+let bound = false;
+
 export function keys(): void {
+  // One listener per page, however many mount points end up in the document.
+  if (bound) return;
+  bound = true;
   const step = (d: number) => {
     if (reading()) {
       if (!document.querySelector('#pane article[data-thrid]')) return;

@@ -885,3 +885,38 @@ async fn workflow_lists_sidebar_and_thread_hooks() {
         "{body}"
     );
 }
+
+#[tokio::test]
+async fn unknown_fragment_request_is_not_answered_with_the_shell() {
+    let c = ctx("");
+    // Direct navigation to an unknown path: client-side fallback shell.
+    let (st, body, _) = call(&c.app, get("/nope"), true).await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(body.contains("id=\"sidebar\""), "{body}");
+    // An htmx fragment request must never get the shell (it would nest inside the page).
+    let (st, body, h) = call(&c.app, hx(get("/nope")), true).await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+    assert!(!body.contains("id=\"sidebar\""), "{body}");
+    assert_eq!(h[header::VARY], "HX-Request");
+}
+
+/// Cloudflare Pages serves `index.html` for every path its Function does not take: all
+/// backend routes must go through the Function, or a fragment request gets the whole shell.
+#[test]
+fn pages_routes_send_everything_but_static_files_to_the_backend() {
+    let raw = include_str!("../../web/public/_routes.json");
+    let v: serde_json::Value = serde_json::from_str(raw).unwrap();
+    assert_eq!(v["include"], serde_json::json!(["/*"]), "{raw}");
+    let ex: Vec<&str> = v["exclude"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x.as_str().unwrap())
+        .collect();
+    assert!(ex.contains(&"/assets/*"), "{raw}");
+    assert!(
+        ex.iter()
+            .all(|p| p.starts_with("/assets/") || p.contains('.')),
+        "only static files: {raw}"
+    );
+}

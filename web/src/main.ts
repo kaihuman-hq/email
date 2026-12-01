@@ -14,6 +14,7 @@ import { sizeFrames } from './images';
 import { archive, closeReader, markStackRead, openThread, waiting } from './islands/actions';
 import { clearPicks, isHead, restore, setCursor, stackOf, toggleStack, togglePick } from './list';
 import { initView } from './view';
+import { initShellGuard } from './guard';
 
 (window as unknown as { htmx: typeof htmx }).htmx = htmx;
 installCascivoHtmx();
@@ -148,6 +149,7 @@ document.addEventListener('click', (e) => {
   }
 });
 
+initShellGuard();
 initTheme();
 initView();
 initLiveUpdates();
