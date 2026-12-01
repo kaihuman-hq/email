@@ -16,6 +16,16 @@ username = "user@gmail.com"
 app_password_env = "GMAIL_APP_PASSWORD"
 sync_months_back = 12
 
+# Sending: with no [[identities]], your Gmail address is the default identity and sends via
+# Gmail SMTP (smtp.gmail.com:587, same app password as IMAP; Gmail saves the mail in Sent).
+# The provider "gmail" (type "gmail_smtp") is implicit. Everything below is optional: add
+# providers and identities only to send from other domains.
+
+# [providers.gmail]               # optional override (host/port default as shown)
+# type = "gmail_smtp"
+# host = "smtp.gmail.com"
+# port = 587
+
 [providers.cf]
 type = "cloudflare"
 account_id = "your-cf-account-id"
@@ -32,6 +42,7 @@ port = 587
 username_env = "SES_SMTP_USER"
 password_env = "SES_SMTP_PASS"
 
+# Optional: your own domains. Identities may also use provider = "gmail".
 [[identities]]
 email = "you@domain-a.com"
 name = "Your Name"

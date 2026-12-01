@@ -218,6 +218,14 @@ pub enum ProviderConfig {
     Resend {
         api_key_env: String,
     },
+    /// Gmail SMTP (smtp.gmail.com:587 STARTTLS) with `gmail.username` and the
+    /// Gmail app password (`gmail.app_password_env`). Gmail saves the mail to Sent.
+    GmailSmtp {
+        #[serde(default = "default_gmail_smtp_host")]
+        host: String,
+        #[serde(default = "default_smtp_port")]
+        port: u16,
+    },
     SesSmtp {
         host: String,
         #[serde(default = "default_smtp_port")]
@@ -226,6 +234,13 @@ pub enum ProviderConfig {
         password_env: String,
     },
 }
+
+fn default_gmail_smtp_host() -> String {
+    "smtp.gmail.com".into()
+}
+
+/// Name of the implicit Gmail SMTP provider.
+pub const GMAIL_PROVIDER: &str = "gmail";
 
 fn default_smtp_port() -> u16 {
     587
@@ -442,9 +457,29 @@ impl Config {
     }
 
     pub fn from_toml_str(text: &str) -> Result<Self, ConfigError> {
-        let cfg: Config = toml::from_str(text)?;
+        let mut cfg: Config = toml::from_str(text)?;
+        cfg.apply_gmail_defaults();
         cfg.validate()?;
         Ok(cfg)
+    }
+
+    /// Implicit provider `gmail` (type `gmail_smtp`) unless defined explicitly; with no
+    /// identities, the Gmail address becomes the default identity.
+    fn apply_gmail_defaults(&mut self) {
+        self.providers
+            .entry(GMAIL_PROVIDER.to_string())
+            .or_insert(ProviderConfig::GmailSmtp {
+                host: default_gmail_smtp_host(),
+                port: default_smtp_port(),
+            });
+        if self.identities.is_empty() && self.gmail.username.contains('@') {
+            self.identities.push(Identity {
+                email: self.gmail.username.trim().to_string(),
+                name: String::new(),
+                provider: GMAIL_PROVIDER.to_string(),
+                default: true,
+            });
+        }
     }
 
     fn validate(&self) -> Result<(), ConfigError> {
@@ -554,11 +589,55 @@ mod tests {
 
     const EXAMPLE: &str = include_str!("../../config.example.toml");
 
+    const MIN: &str = "[gmail]\nusername=\"me@gmail.com\"\n";
+
+    #[test]
+    fn no_identities_defaults_to_gmail() {
+        let cfg = Config::from_toml_str(MIN).unwrap();
+        assert_eq!(cfg.identities.len(), 1);
+        let id = cfg.default_identity().unwrap();
+        assert_eq!(
+            (id.email.as_str(), id.provider.as_str()),
+            ("me@gmail.com", "gmail")
+        );
+        assert_eq!(
+            cfg.providers["gmail"],
+            ProviderConfig::GmailSmtp {
+                host: "smtp.gmail.com".into(),
+                port: 587
+            }
+        );
+    }
+
+    #[test]
+    fn identity_may_name_implicit_gmail_provider() {
+        let toml = format!("{MIN}[[identities]]\nemail=\"a@b.com\"\nprovider=\"gmail\"\n");
+        let cfg = Config::from_toml_str(&toml).unwrap();
+        assert_eq!(cfg.identities.len(), 1);
+        assert_eq!(cfg.identities[0].email, "a@b.com");
+    }
+
+    #[test]
+    fn explicit_identities_are_unchanged() {
+        let toml = format!(
+            "{MIN}[providers.r]\ntype=\"resend\"\napi_key_env=\"K\"\n[[identities]]\nemail=\"a@b.com\"\nprovider=\"r\"\n"
+        );
+        let cfg = Config::from_toml_str(&toml).unwrap();
+        assert_eq!(cfg.identities.len(), 1);
+        assert_eq!(cfg.identities[0].provider, "r");
+        assert!(
+            Config::from_toml_str(&format!(
+                "{MIN}[[identities]]\nemail=\"a@b.com\"\nprovider=\"nope\"\n"
+            ))
+            .is_err()
+        );
+    }
+
     #[test]
     fn parses_example() {
         let cfg = Config::from_toml_str(EXAMPLE).unwrap();
         assert_eq!(cfg.gmail.imap_port, 993);
-        assert_eq!(cfg.providers.len(), 3);
+        assert_eq!(cfg.providers.len(), 4, "3 explicit + implicit gmail");
         assert!(matches!(
             cfg.providers["ses"],
             ProviderConfig::SesSmtp { port: 587, .. }
@@ -584,7 +663,7 @@ mod tests {
         assert!(!cfg.calendar.enabled);
         assert_eq!(cfg.calendar.days, 7);
         assert_eq!(cfg.calendar.calendar_id, "primary");
-        assert!(cfg.default_identity().is_none());
+        assert_eq!(cfg.default_identity().unwrap().provider, "gmail");
     }
 
     #[test]

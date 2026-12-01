@@ -17,8 +17,8 @@ Three targets: backend on Fly.io, app and landing on Cloudflare Pages. CI deploy
 2. Fly app secrets (dashboard → `kaihuman-email` → Secrets, or `fly secrets set -a kaihuman-email ...`):
    - `GMAIL_APP_PASSWORD`: Google app password (needs 2-Step Verification): https://myaccount.google.com/apppasswords
    - `APP_TOKEN`: your login token for the app; generate one, e.g. `openssl rand -hex 32`.
-   - `EMAIL_CONFIG_TOML`: contents of your edited `config.example.toml` (Gmail username, identities, providers).
-   - Provider keys named by `*_env` in that TOML (e.g. `RESEND_API_KEY`, `CF_EMAIL_TOKEN`, `SES_SMTP_USER`/`SES_SMTP_PASS`).
+   - `EMAIL_CONFIG_TOML`: contents of your edited `config.example.toml` (Gmail username; identities and providers are optional: with none, mail is sent from your Gmail address via Gmail SMTP).
+   - Other provider keys (only if you configure them), named by `*_env` in that TOML (e.g. `RESEND_API_KEY`, `CF_EMAIL_TOKEN`, `SES_SMTP_USER`/`SES_SMTP_PASS`).
 3. Gmail: enable IMAP (Gmail settings → Forwarding and POP/IMAP).
 4. Re-run the deploy workflows (Actions → deploy-server / deploy-web / deploy-landing → Run workflow) or push to `main`.
 
@@ -26,4 +26,5 @@ The image sets `EMAIL_BIND=0.0.0.0:8080` and `EMAIL_DB_PATH=/data/mail.db`; they
 
 ## DNS / mail
 - The Fly host is not shown to users; only Pages talks to it.
-- Sending domains: add the SPF/DKIM/DMARC records your provider (Cloudflare Email / Resend / SES) gives you. Inbound: Cloudflare Email Routing forwards to Gmail.
+- Default sending is Gmail SMTP (smtp.gmail.com:587, same app password); Gmail files the mail in Sent and the app skips its own IMAP APPEND. No DNS needed.
+- Optional own sending domains: add the SPF/DKIM/DMARC records your provider (Cloudflare Email / Resend / SES) gives you. Inbound: Cloudflare Email Routing forwards to Gmail.

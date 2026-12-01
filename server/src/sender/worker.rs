@@ -1,4 +1,5 @@
-//! Outbox worker. Invariant (docs/phase1-plan.md): a row leaves `queued/sending`
+//! Outbox worker (providers that save to Sent themselves, i.e. Gmail SMTP, skip the APPEND
+//! and go straight to `sent`). Invariant (docs/phase1-plan.md): a row leaves `queued/sending`
 //! as `sent` only when the provider send AND the IMAP APPEND both succeeded.
 //! Provider ok is persisted as `sent_unarchived` ("append pending") BEFORE the APPEND,
 //! so a crash mid-APPEND never re-sends; APPEND ok -> `sent`, failed -> stays
@@ -134,6 +135,17 @@ async fn process(state: &AppState, row: OutboxRow, now: i64, append_timeout: Dur
     match state.senders.send(&email).await {
         Ok(res) => {
             tracing::info!(%id, provider_id = %res.provider_id, "outbox: provider accepted");
+            if state.senders.saves_to_sent(&email.from) {
+                // Gmail SMTP files the mail in Sent itself: no APPEND (it would
+                // duplicate); the next IMAP sync ingests it. Go straight to final.
+                let id2 = id.clone();
+                set(state, &id, "sent", move |c| {
+                    outbox::mark_sent(c, &id2)?;
+                    Ok(OutboxStatus::Sent)
+                })
+                .await;
+                return;
+            }
             // Persist provider success before the APPEND: a crash while awaiting
             // the ack must not leave the row `sending` (requeued => double send).
             let (id2, pending) = (
@@ -225,11 +237,15 @@ mod tests {
     use crate::sender::{EmailSender, SendError, SendResult, SenderRegistry};
 
     struct Fake {
+        saves: bool,
         calls: Arc<AtomicUsize>,
         result: fn() -> Result<SendResult, SendError>,
     }
     #[async_trait::async_trait]
     impl EmailSender for Fake {
+        fn saves_to_sent(&self) -> bool {
+            self.saves
+        }
         async fn send(&self, _: &OutgoingEmail) -> Result<SendResult, SendError> {
             self.calls.fetch_add(1, Ordering::SeqCst);
             (self.result)()
@@ -256,6 +272,14 @@ mod tests {
         result: fn() -> Result<SendResult, SendError>,
         append: Option<Result<(), String>>,
     ) -> Harness {
+        harness_with(result, append, false)
+    }
+
+    fn harness_with(
+        result: fn() -> Result<SendResult, SendError>,
+        append: Option<Result<(), String>>,
+        saves: bool,
+    ) -> Harness {
         let cfg = Config::from_toml_str(
             "[gmail]\nimap_host=\"h\"\nusername=\"u\"\n[providers.p]\ntype=\"resend\"\napi_key_env=\"K\"\n",
         )
@@ -271,6 +295,7 @@ mod tests {
         reg.insert(
             "p",
             Arc::new(Fake {
+                saves,
                 calls: calls.clone(),
                 result,
             }),
@@ -335,6 +360,19 @@ mod tests {
         assert_eq!(h.calls.load(Ordering::SeqCst), 1);
         assert_eq!(h.appends.load(Ordering::SeqCst), 1);
         assert_eq!(events(&mut h), [OutboxStatus::Sending, OutboxStatus::Sent]);
+    }
+
+    #[tokio::test]
+    async fn gmail_smtp_skips_append_and_goes_final() {
+        let mut h = harness_with(ok, Some(Ok(())), true);
+        assert_eq!(tick(&h.state, 10, T).await.unwrap(), 1);
+        let r = row(&h);
+        assert_eq!((r.status, r.last_error), (OutboxStatus::Sent, None));
+        assert_eq!(h.calls.load(Ordering::SeqCst), 1);
+        assert_eq!(h.appends.load(Ordering::SeqCst), 0);
+        assert_eq!(events(&mut h), [OutboxStatus::Sending, OutboxStatus::Sent]);
+        assert_eq!(tick(&h.state, 1_000_000, T).await.unwrap(), 0);
+        assert_eq!(h.calls.load(Ordering::SeqCst), 1);
     }
 
     #[tokio::test]

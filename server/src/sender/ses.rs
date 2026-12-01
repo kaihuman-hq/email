@@ -57,11 +57,11 @@ pub fn envelope(e: &OutgoingEmail) -> Result<Envelope, SendError> {
 }
 
 /// SMTP 4xx (and I/O errors) are transient; 5xx replies are permanent.
-fn classify(e: &SmtpError) -> SendError {
+pub fn classify(name: &str, e: &SmtpError) -> SendError {
     if e.is_permanent() {
-        SendError::Permanent(format!("ses smtp: {e}"))
+        SendError::Permanent(format!("{name} smtp: {e}"))
     } else {
-        SendError::Transient(format!("ses smtp: {e}"))
+        SendError::Transient(format!("{name} smtp: {e}"))
     }
 }
 
@@ -74,7 +74,7 @@ impl EmailSender for SesSender {
             .transport()?
             .send_raw(&env, &raw)
             .await
-            .map_err(|e| classify(&e))?;
+            .map_err(|e| classify("ses", &e))?;
         let provider_id = resp.message().collect::<Vec<_>>().join(" ");
         tracing::info!(provider = "ses", %provider_id, "sent");
         Ok(SendResult {

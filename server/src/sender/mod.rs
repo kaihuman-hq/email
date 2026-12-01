@@ -3,6 +3,7 @@
 
 mod b64;
 pub mod cloudflare;
+pub mod gmail;
 pub mod resend;
 pub mod ses;
 pub mod worker;
@@ -69,6 +70,12 @@ impl SendError {
 #[async_trait::async_trait]
 pub trait EmailSender: Send + Sync {
     async fn send(&self, email: &OutgoingEmail) -> Result<SendResult, SendError>;
+
+    /// True when the provider itself files the sent mail into the Gmail Sent folder
+    /// (Gmail SMTP), so our IMAP APPEND would create a duplicate.
+    fn saves_to_sent(&self) -> bool {
+        false
+    }
 }
 
 /// Maps identities (from addresses) to their provider's sender.
@@ -100,7 +107,7 @@ impl SenderRegistry {
     pub fn from_config(cfg: &Config) -> Self {
         let mut reg = Self::new(cfg.identities.clone());
         for (name, p) in &cfg.providers {
-            match build_provider(p) {
+            match build_provider(cfg, p) {
                 Ok(s) => reg.insert(name.clone(), s),
                 Err(e) => tracing::warn!(provider = %name, error = %e, "provider disabled"),
             }
@@ -129,13 +136,18 @@ impl SenderRegistry {
             .ok_or_else(|| SendError::Config(format!("provider `{}` unavailable", id.provider)))
     }
 
+    /// True when the sender for `from` already saves to Sent (skip the APPEND).
+    pub fn saves_to_sent(&self, from: &str) -> bool {
+        self.for_identity(from).is_ok_and(|s| s.saves_to_sent())
+    }
+
     /// Route `email` by its `from` and send it.
     pub async fn send(&self, email: &OutgoingEmail) -> Result<SendResult, SendError> {
         self.for_identity(&email.from)?.send(email).await
     }
 }
 
-fn build_provider(p: &ProviderConfig) -> Result<Arc<dyn EmailSender>, SendError> {
+fn build_provider(cfg: &Config, p: &ProviderConfig) -> Result<Arc<dyn EmailSender>, SendError> {
     let secret = |env: &str| resolve_secret(env).map_err(|e| SendError::Config(e.to_string()));
     Ok(match p {
         ProviderConfig::Cloudflare {
@@ -148,6 +160,12 @@ fn build_provider(p: &ProviderConfig) -> Result<Arc<dyn EmailSender>, SendError>
         ProviderConfig::Resend { api_key_env } => {
             Arc::new(resend::ResendSender::new(secret(api_key_env)?))
         }
+        ProviderConfig::GmailSmtp { host, port } => Arc::new(gmail::GmailSender::new(
+            host.clone(),
+            *port,
+            cfg.gmail.username.clone(),
+            secret(&cfg.gmail.app_password_env)?,
+        )),
         ProviderConfig::SesSmtp {
             host,
             port,
