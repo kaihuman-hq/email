@@ -4,6 +4,7 @@ pub mod ai_routes;
 pub mod ai_templates;
 pub mod auth;
 pub mod compose;
+pub mod dev_routes;
 pub mod error;
 pub mod routes;
 pub mod sse;
@@ -75,6 +76,7 @@ pub fn router(state: AppState) -> Router {
         .route("/outbox/{id}", delete(compose::cancel))
         .route("/events", get(routes::events))
         .merge(workflow_routes::router())
+        .merge(dev_routes::router())
         .merge(ai_routes::routes())
         .fallback(routes::static_asset)
         .layer(middleware::from_fn_with_state(

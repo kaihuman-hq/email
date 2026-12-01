@@ -76,6 +76,35 @@ Kinds and keys:
 
 Stacks are set at ingest and recomputed for all threads at every start.
 
+### Dev
+
+Developer notifications in one view. A thread is dev when its stack kind is `github`, `npm`,
+`crates` or a built-in dev service (`gitlab`, `circleci`, `travis`, `buildkite`, `renovate`,
+`dependabot`, `vercel`, `fly`, `cloudflare` (build / deploy mail only), `netlify`, `docsrs`,
+`sentry`, `codecov`, `sonarcloud`, `snyk`, `readthedocs`, `render`, `railway`, `heroku`), when
+a `[[groups]]` rule with `dev = true` matched (its kind counts), or when the sender matches
+`[dev] extra_senders` (`*@ci.example.com` = address glob, `example.org` = domain and subdomains;
+these get stack `dev:<domain>`). The pattern list is `server/src/workflow/dev.rs`; services
+stack per project when the subject / header names one (`circleci:owner/repo`,
+`gitlab:group/project`, `vercel:team/project`, `sentry:project`), else per service.
+
+| Method | Path | Input | Output |
+|---|---|---|---|
+| GET | `/dev` | none | `{"stacks": [GroupSummary], "threads": [ThreadInfo]}`: dev threads not in `done`; stacks and threads needs-you first, then newest. HTML: the stacked list. `404` when `[dev] enabled = false` |
+| POST | `/threads/{id}/dev` | none | `BulkResult`; moves the thread to Dev by hand |
+
+Config `[dev]`: `enabled` (default true), `label` (default `Dev`), `extra_senders` (default none).
+
+Storage: `threads.dev` (migration 006): `1` detected (recomputed with the stacks at every
+start and by `POST /groups/recompute`), `2` moved by hand (never touched by recompute).
+Smart-rule action `{"type": "move_to_dev"}` does the same as the route.
+
+Gmail mirror: dev threads carry the user label `[dev] label` (`SetLabels`, whole thread). It is
+added when a new live message of a dev thread arrives and the thread does not have the label
+yet, and on a manual move / `move_to_dev` unless already present. Backfill and recompute only
+set the flag and never touch IMAP, so older dev mail is labelled lazily with its next message
+(or by moving it). Removing the label in Gmail does not remove the thread from Dev.
+
 ### Needs action
 
 | Method | Path | Input | Output |
@@ -151,7 +180,7 @@ An action fails with `502` when the spam mailbox changed (UIDVALIDITY); refresh 
 ```json
 [{"type": "add_label", "label": "News"}, {"type": "remove_label", "label": "Inbox-ish"},
  {"type": "archive"}, {"type": "move", "container": "paper-trail"},
- {"type": "mark_read"}, {"type": "set_needs_action", "value": true}]
+ {"type": "mark_read"}, {"type": "set_needs_action", "value": true}, {"type": "move_to_dev"}]
 ```
 
 `move` takes a container name: `screener`, `needs-answer`, `waiting`, `feed`, `paper-trail`,
@@ -171,7 +200,7 @@ Evaluation:
 
 - `messages.headers_json`: top-level headers (lowercase names, unfolded, capped 512 chars
   each and 8 KiB total; transport headers such as `Received` and `DKIM-Signature` dropped).
-- `threads.group_kind`, `group_key`, `group_title`, `needs_action`.
+- `threads.group_kind`, `group_key`, `group_title`, `needs_action`; `threads.dev` (006).
 - `gmail_labels(name)`, `thread_labels(gm_thrid, label)` (derived from message labels).
 - `smart_rules(id, name, enabled, position, conditions_json, actions_json, …)`.
 - `spam_messages`: the spam snapshot.

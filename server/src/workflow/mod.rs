@@ -1,6 +1,7 @@
 //! Workflow logic without I/O: grouping ("stacks"), needs-action detection and
 //! smart-rule evaluation ([`smart`]). Storage lives in `db::workflow` / `db::smart_rules`.
 
+pub mod dev;
 pub mod smart;
 
 use std::collections::BTreeMap;
@@ -69,6 +70,15 @@ pub struct Engine {
     bulk_by_domain: bool,
     reasons: Vec<String>,
     body: Vec<Regex>,
+    dev: DevDetect,
+}
+
+/// Compiled `[dev]` settings: which group kinds and extra senders are dev mail.
+#[derive(Debug, Clone, Default)]
+struct DevDetect {
+    enabled: bool,
+    kinds: Vec<String>,
+    senders: Vec<String>,
 }
 
 /// Case-insensitive regex.
@@ -92,6 +102,7 @@ pub fn builtin_group_rules() -> Vec<GroupRule> {
         header_regex: None,
         key: key.into(),
         title: Some(title.into()),
+        dev: false,
     };
     vec![
         // `List-ID: owner/repo <repo.owner.github.com>` (owners have no dots; repos may).
@@ -154,6 +165,18 @@ impl Engine {
         if cfg.workflow.builtin_groups {
             rules.extend(builtin_group_rules());
         }
+        let dev_on = cfg.dev.enabled;
+        if dev_on {
+            if !crate::imap::labels::is_user_label(cfg.dev.label.trim()) {
+                return Err(format!(
+                    "[dev] label `{}` is not a user label",
+                    cfg.dev.label
+                ));
+            }
+            rules.extend(dev::builtin_rules());
+        }
+        let mut dev_kinds: Vec<String> = dev::builtin_kinds();
+        dev_kinds.extend(cfg.groups.iter().filter(|g| g.dev).map(|g| g.kind.clone()));
         let opt = |p: &Option<String>| p.as_deref().map(ci_regex).transpose();
         let groups = rules
             .iter()
@@ -178,7 +201,19 @@ impl Engine {
                 })
             })
             .collect::<Result<_, String>>()?;
+        let dev = DevDetect {
+            enabled: dev_on,
+            kinds: dev_kinds,
+            senders: cfg
+                .dev
+                .extra_senders
+                .iter()
+                .map(|p| p.trim().to_string())
+                .filter(|p| !p.is_empty())
+                .collect(),
+        };
         Ok(Self {
+            dev,
             groups,
             bulk_by_domain: cfg.workflow.group_bulk_by_domain,
             reasons: cfg
@@ -202,6 +237,16 @@ impl Engine {
             .iter()
             .find_map(|g| apply_group(g, f))
             .or_else(|| {
+                self.extra_dev_sender(f.from_addr)
+                    .then(|| sender_domain(f.from_addr))
+                    .flatten()
+                    .map(|d| Group {
+                        kind: dev::EXTRA_KIND.into(),
+                        key: format!("dev:{d}"),
+                        title: d,
+                    })
+            })
+            .or_else(|| {
                 (self.bulk_by_domain && f.is_bulk())
                     .then(|| sender_domain(f.from_addr))
                     .flatten()
@@ -211,6 +256,23 @@ impl Engine {
                         title: d,
                     })
             })
+    }
+
+    fn extra_dev_sender(&self, addr: &str) -> bool {
+        self.dev.enabled
+            && self
+                .dev
+                .senders
+                .iter()
+                .any(|p| dev::sender_matches(p, addr))
+    }
+
+    /// Developer notification: a dev stack kind (GitHub, npm, crates.io, CI, hosting, ...)
+    /// or a sender from `[dev] extra_senders`. Always `false` when `[dev]` is disabled.
+    pub fn is_dev(&self, f: &Facts<'_>, group: Option<&Group>) -> bool {
+        self.dev.enabled
+            && (group.is_some_and(|g| self.dev.kinds.contains(&g.kind))
+                || self.extra_dev_sender(f.from_addr))
     }
 
     /// GitHub mail that asks for the user's action: `X-GitHub-Reason` in the

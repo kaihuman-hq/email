@@ -997,8 +997,8 @@ pub fn ingest(
     if suggest_feed {
         threads::set_suggest_feed(conn, gm_thrid, true)?;
     }
-    let group = if own {
-        None
+    let (group, dev) = if own {
+        (None, false)
     } else {
         classify_message(conn, cfg, &nm, container, suggest_feed, !known)?
     };
@@ -1032,6 +1032,19 @@ pub fn ingest(
     let mut container = container;
     let mut container_changed = container_changed;
     let mut ops = Vec::new();
+    // Dev mail: label the thread in Gmail once (live mail only, never during backfill).
+    if dev && inserted && !backfill {
+        let label = cfg.dev.label.trim().to_string();
+        if !wf::thread_labels(conn, gm_thrid)?.contains(&label) {
+            let e = smart::Effects {
+                add_labels: vec![label],
+                ..Default::default()
+            };
+            if let Some(applied) = wf::apply_effects(conn, gm_thrid, &e)? {
+                ops.extend(applied.ops);
+            }
+        }
+    }
     if inserted && !backfill && !own {
         let rules = smart_rules::load_enabled(conn)?;
         if !rules.is_empty() {
@@ -1053,6 +1066,7 @@ pub fn ingest(
                 labels: &labels_now,
             };
             let (effects, hits) = smart::evaluate(&rules, &input);
+            let effects = effects.with_dev_label(&cfg.dev.label);
             if !effects.is_empty()
                 && let Some(applied) = wf::apply_effects(conn, gm_thrid, &effects)?
             {
@@ -1061,7 +1075,7 @@ pub fn ingest(
                     container = c;
                 }
                 container_changed |= applied.container_changed;
-                ops = applied.ops;
+                ops.extend(applied.ops);
             }
         }
     }
@@ -1076,7 +1090,7 @@ pub fn ingest(
 }
 
 /// Set the thread's stack (when this message yields one) and raise `needs_action`
-/// for a new message that asks for it. Returns the message's group.
+/// for a new message that asks for it. Returns the message's group and whether it is dev mail.
 fn classify_message(
     conn: &Connection,
     cfg: &Config,
@@ -1084,7 +1098,7 @@ fn classify_message(
     container: Container,
     suggest_feed: bool,
     new_message: bool,
-) -> DbResult<Option<crate::workflow::Group>> {
+) -> DbResult<(Option<crate::workflow::Group>, bool)> {
     let engine = cfg.engine();
     let facts = Facts {
         from_addr: &nm.from_addr,
@@ -1100,7 +1114,11 @@ fn classify_message(
     if new_message && container != Container::Done && engine.needs_action(&facts, group.as_ref()) {
         wf::set_needs_action(conn, nm.gm_thrid, true)?;
     }
-    Ok(group)
+    let dev = engine.is_dev(&facts, group.as_ref());
+    if dev {
+        wf::set_dev_auto(conn, nm.gm_thrid, true)?;
+    }
+    Ok((group, dev))
 }
 
 /// Apply `CHANGEDSINCE` results to known messages. A message carrying a `c/*`
@@ -1456,6 +1474,85 @@ mod tests {
                 |r| r.get(0),
             )?;
             assert!(h.contains("\"message-id\""));
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn dev_mail_is_flagged_and_labeled_once() {
+        use crate::db::smart_rules::{RuleInput as Def, create};
+        use crate::workflow::smart::Action;
+        let db = Db::open_in_memory().unwrap();
+        let cfg = cfg();
+        let dev_labels = |r: &Ingested| {
+            r.ops
+                .iter()
+                .filter(
+                    |o| matches!(o, GmailOp::Labels { add, .. } if add == &vec!["Dev".to_string()]),
+                )
+                .count()
+        };
+        db.with_conn(|c| {
+            // Backfill: flagged, never labeled.
+            let r = ingest(
+                c,
+                &cfg,
+                &fetched(1, 11, 100, "builds@circleci.com", &["\\Inbox"]),
+                true,
+            )?;
+            assert_eq!(dev_labels(&r), 0);
+            assert_eq!(wf::dev_threads(c, 10)?.len(), 1);
+            // New live message in that thread: labeled lazily, once.
+            let r = ingest(
+                c,
+                &cfg,
+                &fetched(2, 12, 100, "builds@circleci.com", &["\\Inbox"]),
+                false,
+            )?;
+            assert_eq!(dev_labels(&r), 1);
+            assert_eq!(wf::thread_labels(c, 100)?, vec!["Dev"]);
+            let r = ingest(
+                c,
+                &cfg,
+                &fetched(3, 13, 100, "builds@circleci.com", &["\\Inbox"]),
+                false,
+            )?;
+            assert_eq!(dev_labels(&r), 0, "already labeled");
+            // Personal mail: untouched; a smart rule moves it by hand (label once).
+            create(
+                c,
+                &Def {
+                    name: "to dev".into(),
+                    enabled: true,
+                    conditions: serde_json::from_str(
+                        r#"{"conditions":[{"field":"from","value":"@home.org"}]}"#,
+                    )
+                    .unwrap(),
+                    actions: vec![Action::MoveToDev],
+                },
+            )
+            .unwrap();
+            let r = ingest(
+                c,
+                &cfg,
+                &fetched(4, 14, 200, "friend@home.org", &["\\Inbox"]),
+                false,
+            )?;
+            assert_eq!(dev_labels(&r), 1);
+            assert_eq!(wf::dev_threads(c, 10)?.len(), 2);
+            let off = Config::from_toml_str(
+                "[gmail]\nusername = \"me@gmail.com\"\n[dev]\nenabled = false\n",
+            )
+            .unwrap();
+            let r = ingest(
+                c,
+                &off,
+                &fetched(5, 15, 300, "builds@circleci.com", &["\\Inbox"]),
+                false,
+            )?;
+            assert_eq!(dev_labels(&r), 0);
+            assert_eq!(wf::dev_threads(c, 10)?.len(), 2);
             Ok(())
         })
         .unwrap();

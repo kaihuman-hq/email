@@ -86,6 +86,8 @@ pub enum Action {
     SetNeedsAction {
         value: bool,
     },
+    /// Mark the thread as Dev by hand (and give it the `[dev] label`).
+    MoveToDev,
 }
 
 /// Accumulated result of every matching rule, applied by `db::workflow::apply_effects`.
@@ -96,11 +98,21 @@ pub struct Effects {
     pub container: Option<Container>,
     pub mark_read: bool,
     pub needs_action: Option<bool>,
+    /// Move the thread to Dev (manual flag, survives recompute).
+    pub dev: bool,
+    /// `[dev] label`, set by the caller (`with_dev_label`); added unless already on the thread.
+    pub dev_label: Option<String>,
 }
 
 impl Effects {
     pub fn is_empty(&self) -> bool {
         *self == Self::default()
+    }
+
+    /// Name the Gmail label that mirrors `move_to_dev` (from `[dev] label`).
+    pub fn with_dev_label(mut self, label: &str) -> Self {
+        self.dev_label = self.dev.then(|| label.to_string());
+        self
     }
 
     /// Fold one action in; later actions win over earlier ones.
@@ -122,6 +134,7 @@ impl Effects {
             Action::Move { container } => self.container = Some(*container),
             Action::MarkRead => self.mark_read = true,
             Action::SetNeedsAction { value } => self.needs_action = Some(*value),
+            Action::MoveToDev => self.dev = true,
         }
     }
 }
@@ -422,8 +435,25 @@ mod tests {
                 container: Some(Container::Done),
                 mark_read: false,
                 needs_action: Some(false),
+                ..Effects::default()
             }
         );
         assert!(!eff.is_empty() && Effects::default().is_empty());
+    }
+
+    #[test]
+    fn move_to_dev_action() {
+        let acts: Vec<Action> = serde_json::from_str(r#"[{"type":"move_to_dev"}]"#).unwrap();
+        assert_eq!(acts, vec![Action::MoveToDev]);
+        assert_eq!(
+            serde_json::to_string(&acts[0]).unwrap(),
+            r#"{"type":"move_to_dev"}"#
+        );
+        let ok = cond(r#"{"conditions":[{"field":"from","value":"x"}]}"#);
+        assert!(validate(&ok, &acts).is_ok());
+        let mut e = Effects::default();
+        e.push(&Action::MoveToDev);
+        assert!(e.dev && e.dev_label.is_none() && !e.is_empty());
+        assert_eq!(e.with_dev_label("Dev").dev_label.as_deref(), Some("Dev"));
     }
 }

@@ -48,6 +48,9 @@ pub struct Config {
     pub groups: Vec<GroupRule>,
     #[serde(default)]
     pub workflow: WorkflowConfig,
+    /// `[dev]`: the Dev view and its Gmail label.
+    #[serde(default)]
+    pub dev: DevConfig,
     /// Compiled grouping / needs-action regexes (built by `validate`).
     #[serde(default)]
     pub calendar: CalendarConfig,
@@ -81,6 +84,39 @@ pub struct GroupRule {
     /// Display title template; defaults to the key.
     #[serde(default)]
     pub title: Option<String>,
+    /// Threads of this rule's `kind` belong to the Dev view.
+    #[serde(default)]
+    pub dev: bool,
+}
+
+/// `[dev]`: the Dev view (developer notifications collected in one place).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DevConfig {
+    /// Detect dev mail, show the Dev view and mirror the label to Gmail.
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    /// Gmail user label put on dev threads.
+    #[serde(default = "default_dev_label")]
+    pub label: String,
+    /// Extra sender patterns: `*@ci.example.com`, `user@x.com` or a bare domain
+    /// (`example.org` also matches its subdomains).
+    #[serde(default)]
+    pub extra_senders: Vec<String>,
+}
+
+impl Default for DevConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            label: default_dev_label(),
+            extra_senders: Vec::new(),
+        }
+    }
+}
+
+fn default_dev_label() -> String {
+    "Dev".into()
 }
 
 /// `[workflow]`: grouping switches, needs-action triggers, spam fetch size.

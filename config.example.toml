@@ -93,6 +93,15 @@ spam_limit = 100
 # subject = '\[(?P<proj>[A-Z]+)-\d+\]'
 # key = "jira:{proj}"
 # title = "Jira {proj}"
+# dev = true                     # also show this rule's threads in the Dev view
+
+# Dev view (docs/workflow-api.md): developer notifications in one place. GitHub, npm,
+# crates.io, GitLab, CI (CircleCI, Travis, Buildkite), Renovate / Dependabot, Vercel, Fly.io,
+# Cloudflare deploy mail, Netlify, docs.rs, Sentry etc. are detected out of the box.
+[dev]
+enabled = true                   # false hides the view and stops detection / labeling
+label = "Dev"                    # Gmail label put on dev threads
+extra_senders = []               # e.g. ["*@ci.example.com", "example.org"] (bare domain = incl. subdomains)
 
 # Optional read-only agenda strip (Google Calendar API). Needs a personal Google Cloud
 # OAuth client (consent screen "In production", scope calendar.readonly) and its refresh token.

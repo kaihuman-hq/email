@@ -25,6 +25,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (3, include_str!("../../migrations/003_pending_repairs.sql")),
     (4, include_str!("../../migrations/004_workflow.sql")),
     (5, include_str!("../../migrations/005_ai_calendar.sql")),
+    (6, include_str!("../../migrations/006_dev.sql")),
 ];
 
 #[derive(Debug, thiserror::Error)]

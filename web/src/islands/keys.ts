@@ -1,4 +1,4 @@
-import { archive, closeReader, compose, kaihuman, markStackRead, openCursor, reply, toggleNeeds, undo, waiting } from './actions';
+import { archive, closeReader, compose, goDev, kaihuman, markStackRead, openCursor, reply, toggleNeeds, undo, waiting } from './actions';
 import { clearPicks, cursor, isHead, move, pickAll, rows, setCursor, stackOf, toggleStack, togglePick } from '../list';
 import { loadVisibleImages } from '../images';
 import { toggleHelp, togglePreview } from '../view';
@@ -12,6 +12,7 @@ const reading = () => !!document.getElementById('app')?.classList.contains('has-
 const palette = (mode?: string) => window.dispatchEvent(new CustomEvent('open-palette', { detail: { mode } }));
 
 let bound = false;
+let goto = 0; // `g` pressed: the next key picks a view
 
 export function keys(): void {
   // One listener per page, however many mount points end up in the document.
@@ -55,7 +56,13 @@ export function keys(): void {
       if (e.key.toLowerCase() === 'a' && !reading()) { e.preventDefault(); pickAll(); }
       return;
     }
+    if (goto && Date.now() - goto < 1500) {
+      goto = 0;
+      if (e.key === 'd') { e.preventDefault(); goDev(); return; }
+    }
+    goto = 0;
     switch (e.key) {
+      case 'g': goto = Date.now(); break;
       // Arrow keys scroll an open thread; j/k still step to the next one.
       case 'ArrowDown': case 'ArrowUp': if (reading()) return; // falls through
       case 'j': case 'k': e.preventDefault(); step(e.key === 'j' || e.key === 'ArrowDown' ? 1 : -1); break;

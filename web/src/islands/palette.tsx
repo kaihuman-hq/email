@@ -1,13 +1,13 @@
 import { For, createMemo, createSignal, onCleanup, onMount, Show } from 'solid-js';
 import { defineIsland } from '@cascivo/solid';
 import htmx from 'htmx.org';
-import { applyLabel, archive, closeReader, compose, currentThread, fetchLabels, hasLabel, kaihuman, moveTo, reply, sendersRules, subjectCount, toggleNeeds, undo } from './actions';
+import { applyLabel, archive, closeReader, compose, currentThread, devEnabled, fetchLabels, goDev, hasLabel, kaihuman, moveTo, moveToDev, reply, sendersRules, subjectCount, toggleNeeds, undo } from './actions';
 import { targets } from '../list';
 import { loadVisibleImages } from '../images';
 import { toggleHelp, togglePreview } from '../view';
 import { toggleTheme } from '../theme';
 
-interface Cmd { group: string; label: string; key?: string; run: () => void }
+interface Cmd { group: string; label: string; key?: string; run: () => void; dev?: boolean }
 
 const CONTAINERS: [string, string][] = [
   ['screener', 'Screener'],
@@ -22,6 +22,7 @@ const commands: Cmd[] = [
   { group: 'Actions', label: 'Search mail', key: '/', run: () => document.getElementById('q')?.focus() },
   { group: 'Actions', label: 'Rules', run: sendersRules },
   { group: 'Go to', label: 'Needs you', run: () => { closeReader(); void htmx.ajax('get', '/view/needs-action', '#list'); } },
+  { group: 'Go to', label: 'Dev', key: 'g d', dev: true, run: goDev },
   { group: 'Go to', label: 'Spam', run: () => { closeReader(); void htmx.ajax('get', '/spam', '#list'); } },
   { group: 'Actions', label: 'Undo last move', key: 'z', run: undo },
   { group: 'View', label: 'Load remote images', key: 'i', run: loadVisibleImages },
@@ -49,6 +50,7 @@ const threadCommands: Cmd[] = [
   { group: 'Conversation', label: 'Reply', key: 'r', run: reply },
   { group: 'Conversation', label: 'Label…', key: 'l', run: () => window.dispatchEvent(new CustomEvent('open-palette', { detail: { mode: 'label' } })) },
   { group: 'Conversation', label: 'Flag or unflag “needs you”', key: 'n', run: toggleNeeds },
+  { group: 'Conversation', label: 'Move to Dev', dev: true, run: moveToDev },
   { group: 'Conversation', label: 'Send to kaihuman', key: 'p', run: kaihuman },
 ];
 
@@ -102,7 +104,8 @@ function Palette() {
       setAll(moveCommands);
       setHint(n === 1 ? 'Move conversation to…' : `Move ${n} conversations to…`);
     } else {
-      setAll([...(currentThread() ? threadCommands : []), ...(n ? moveCommands : []), ...commands]);
+      const dev = devEnabled();
+      setAll([...(currentThread() ? threadCommands : []), ...(n ? moveCommands : []), ...commands].filter((c) => dev || !c.dev));
       setHint('');
     }
     setMode(m);

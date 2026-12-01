@@ -233,6 +233,8 @@ pub fn sidebar(
     active: Option<Container>,
     needs: i64,
     labels: &[LabelSummary],
+    // Dev view: (threads, unread or needing you); `None` when `[dev]` is disabled.
+    dev: Option<(i64, i64)>,
 ) -> Markup {
     html! {
         nav.containers aria-label="Containers" {
@@ -258,6 +260,14 @@ pub fn sidebar(
                 (icon("flag"))
                 span.label { "Needs you" }
                 @if needs > 0 { span.count.count-needs aria-label={(needs) " need you"} { (needs) } }
+            }
+            @if let Some((total, attention)) = dev {
+                a.container-link href="#dev" hx-get="/dev" hx-target="#list" hx-push-url="false" title="Dev (g d)" {
+                    (icon("github"))
+                    span.label { "Dev" }
+                    @if attention > 0 { span.count.count-unread aria-label={(attention) " need attention"} { (attention) } }
+                    @else if total > 0 { span.count aria-label={(total) " conversations"} { (total) } }
+                }
             }
         }
         @if !labels.is_empty() {
@@ -927,6 +937,19 @@ pub fn needs_action_list(rows: &[(ThreadRow, RowMeta)]) -> Markup {
             "Flag a conversation (n) and it shows up here from every container.",
         ),
     )
+}
+
+/// `GET /dev`: dev threads stacked per repo / package. `rows` come stack-priority first
+/// (see `web::dev_routes`); the stacks keep that order.
+pub fn dev_list(rows: &[(ThreadRow, RowMeta)]) -> Markup {
+    let now = crate::db::now_unix();
+    html! {
+        (list_head("Dev", "Developer notifications: CI, deploys, repos and packages. Move a conversation here from the command palette (Ctrl/⌘ K).", rows.len() as i64))
+        @if rows.is_empty() {
+            (empty_state("github", "No dev mail", "GitHub, CI, deploy and package notifications collect here."))
+        }
+        ul #threads data-container="" { (list_items(rows, "", true, now)) }
+    }
 }
 
 /// `GET /view/label?label=`.

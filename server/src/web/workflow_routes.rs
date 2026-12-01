@@ -63,14 +63,18 @@ pub fn router() -> Router<AppState> {
 
 // ---- response helpers ------------------------------------------------------------
 
-fn wants_json(h: &HeaderMap) -> bool {
+pub(super) fn wants_json(h: &HeaderMap) -> bool {
     h.get(header::ACCEPT)
         .and_then(|v| v.to_str().ok())
         .is_some_and(|v| v.contains("application/json"))
 }
 
 /// JSON (on `Accept: application/json`) or the HTML fragment.
-fn reply<T: Serialize>(h: &HeaderMap, data: &T, html: impl FnOnce(&T) -> Markup) -> Response {
+pub(super) fn reply<T: Serialize>(
+    h: &HeaderMap,
+    data: &T,
+    html: impl FnOnce(&T) -> Markup,
+) -> Response {
     if wants_json(h) {
         axum::Json(data).into_response()
     } else {
@@ -79,7 +83,11 @@ fn reply<T: Serialize>(h: &HeaderMap, data: &T, html: impl FnOnce(&T) -> Markup)
 }
 
 /// [`reply`] plus `HX-Trigger: mail-changed` (lists refresh after a mutation).
-fn changed<T: Serialize>(h: &HeaderMap, data: &T, html: impl FnOnce(&T) -> Markup) -> Response {
+pub(super) fn changed<T: Serialize>(
+    h: &HeaderMap,
+    data: &T,
+    html: impl FnOnce(&T) -> Markup,
+) -> Response {
     let mut r = reply(h, data, html);
     r.headers_mut()
         .insert("hx-trigger", HeaderValue::from_static("mail-changed"));
@@ -151,7 +159,7 @@ async fn imap_call<T>(
 }
 
 /// Apply the same effects to many threads in one transaction; queue merged ops.
-async fn apply_bulk(s: &AppState, ids: Vec<i64>, eff: Effects) -> AppResult<BulkResult> {
+pub(super) async fn apply_bulk(s: &AppState, ids: Vec<i64>, eff: Effects) -> AppResult<BulkResult> {
     let (changed, ops) =
         s.db.call(move |c| {
             let tx = c.transaction()?;

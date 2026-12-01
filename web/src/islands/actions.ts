@@ -180,6 +180,24 @@ export function toggleNeeds(): void {
   toast(on ? 'Flagged: needs you' : 'Flag cleared');
 }
 
+/** Dev view enabled (the sidebar only links it then). */
+export const devEnabled = (): boolean => !!document.querySelector('#sidebar a[href="#dev"]');
+
+export function goDev(): void {
+  if (!devEnabled()) return;
+  closeReader();
+  void htmx.ajax('get', '/dev', '#list');
+}
+
+/** Move the open thread, picked rows or cursor row to Dev (Gmail label "Dev"). */
+export function moveToDev(): void {
+  const ids = subjects().map((el) => el.dataset.thrid).filter((id): id is string => !!id);
+  if (!ids.length) return;
+  const done = () => { refresh(); reopen(); };
+  void Promise.all(ids.map((id) => send(`/threads/${encodeURIComponent(id)}/dev`, {}))).then(done, done);
+  toast(ids.length === 1 ? 'Moved to Dev' : `Moved ${ids.length} conversations to Dev`);
+}
+
 /** Mark a whole stack read (single threads are marked read by opening them). */
 export function markStackRead(row?: HTMLElement | null): void {
   const head = headTarget(row);

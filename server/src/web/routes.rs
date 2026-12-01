@@ -96,8 +96,9 @@ fn parse_container(s: &str) -> AppResult<Container> {
 }
 
 pub async fn sidebar(State(s): State<AppState>) -> AppResult<Markup> {
-    let (counts, needs, labels) =
-        s.db.call(|c| {
+    let dev_on = s.cfg.dev.enabled;
+    let (counts, needs, labels, dev) =
+        s.db.call(move |c| {
             let mut out = Vec::new();
             for (container, total) in threads::container_counts(c)? {
                 let unread: i64 = c.query_row(
@@ -116,15 +117,20 @@ pub async fn sidebar(State(s): State<AppState>) -> AppResult<Markup> {
                 [],
                 |r| r.get(0),
             )?;
-            Ok((out, needs, wf::list_labels(c)?))
+            let dev = if dev_on {
+                Some(wf::dev_attention(c)?)
+            } else {
+                None
+            };
+            Ok((out, needs, wf::list_labels(c)?, dev))
         })
         .await?;
-    Ok(templates::sidebar(&counts, None, needs, &labels))
+    Ok(templates::sidebar(&counts, None, needs, &labels, dev))
 }
 
 /// List-row extras: stack, flag and labels from the workflow tables; the latest sender who is not one of my identities (else
 /// the latest sender), message count and whether any message has attachments.
-fn row_meta(
+pub(super) fn row_meta(
     c: &rusqlite::Connection,
     me: &[String],
     gm_thrid: i64,
@@ -176,7 +182,7 @@ fn row_meta(
     })
 }
 
-fn my_addrs(s: &AppState) -> Vec<String> {
+pub(super) fn my_addrs(s: &AppState) -> Vec<String> {
     s.cfg.identities.iter().map(|i| i.email.clone()).collect()
 }
 
