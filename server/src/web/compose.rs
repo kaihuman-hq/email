@@ -128,6 +128,9 @@ pub struct SendForm {
     /// Follow-up reminder in days (empty = none).
     #[serde(default)]
     remind_days: String,
+    /// Unix seconds, computed in the browser (send later); empty means now.
+    #[serde(default, deserialize_with = "super::compose_extra::empty_as_none")]
+    send_at: Option<i64>,
 }
 
 pub async fn send(State(s): State<AppState>, Form(f): Form<SendForm>) -> AppResult<Markup> {
@@ -173,7 +176,8 @@ pub async fn send(State(s): State<AppState>, Form(f): Form<SendForm>) -> AppResu
         ..Default::default()
     };
     let payload = serde_json::to_string(&email).map_err(|e| AppError::bad(e.to_string()))?;
-    let send_at = now_unix() + outbox::UNDO_DELAY_SECS;
+    let now = now_unix();
+    let (send_at, later) = super::compose_extra::plan_send_at(f.send_at, now)?;
     let from = ident.email;
     let id =
         s.db.call(move |c| outbox::enqueue(c, &from, &payload, send_at))
@@ -183,6 +187,11 @@ pub async fn send(State(s): State<AppState>, Form(f): Form<SendForm>) -> AppResu
         let _ =
             s.db.call(move |c| thread_state::set_reminder(c, t, now + days * 86_400, now))
                 .await?;
+    }
+    if later {
+        return Ok(super::compose_extra_templates::scheduled_toast(
+            send_at, now,
+        ));
     }
     Ok(templates::toast(&id, outbox::UNDO_DELAY_SECS))
 }

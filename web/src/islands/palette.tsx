@@ -7,6 +7,7 @@ import { stateCount, stateThreadCommands, stateViews, whenHint, whenItems } from
 import { loadVisibleImages } from '../images';
 import { toggleHelp, togglePreview } from '../view';
 import { toggleTheme } from '../theme';
+import { openScheduled } from './compose-extra';
 
 interface Cmd { group: string; label: string; key?: string; run: () => void }
 
@@ -23,6 +24,7 @@ const commands: Cmd[] = [
   { group: 'Actions', label: 'Search mail', key: '/', run: () => document.getElementById('q')?.focus() },
   { group: 'Actions', label: 'Rules', run: sendersRules },
   { group: 'Go to', label: 'Needs you', run: () => { closeReader(); void htmx.ajax('get', '/view/needs-action', '#list'); } },
+  { group: 'Go to', label: 'Scheduled', run: openScheduled },
   { group: 'Go to', label: 'Spam', run: () => { closeReader(); void htmx.ajax('get', '/spam', '#list'); } },
   { group: 'Actions', label: 'Undo last move', key: 'z', run: undo },
   ...stateViews,

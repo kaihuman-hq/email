@@ -1277,6 +1277,7 @@ pub fn compose(identities: &[Identity], init: &ComposeInit<'_>) -> Markup {
                 textarea name="body" rows="14" placeholder="Write your message. Markdown works." aria-label="Message" data-island="composer" {}
                 footer.sheet-foot {
                     button.btn.btn-primary type="submit" { (icon("send")) "Send" }
+                    (super::compose_extra_templates::send_later())
                     span.muted.small { kbd { "Ctrl/⌘ ↵" } " send · " kbd { "Esc" } " discard · undo for a few seconds after sending" }
                 }
             }

@@ -12,8 +12,11 @@ function clock(d: Date): string {
   return `${((h + 11) % 12) + 1}${m ? `:${mm}` : ''}${h < 12 ? 'am' : 'pm'}`;
 }
 
+import { formatFuture } from './when';
+
 export function formatRelative(ts: number, now = new Date(), long = false): string {
   const d = new Date(ts * 1000);
+  if (d > now) return formatFuture(d, now);
   const diff = day(now) - day(d);
   const secs = Math.floor(now.getTime() / 1000) - ts;
   if (long) {

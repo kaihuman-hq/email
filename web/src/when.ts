@@ -84,3 +84,30 @@ export function formatWhen(d: Date, now = new Date()): string {
 }
 
 export const unix = (d: Date): number => Math.floor(d.getTime() / 1000);
+
+// ── Send later (compose) ────────────────────────────────────────────────────
+export interface SendPreset { id: string; label: string; date: Date }
+
+/** Send-menu entries: in 1 hour, tomorrow 8:00 and next Monday 8:00 (skipped when it is tomorrow). */
+export function sendPresets(now: Date): SendPreset[] {
+  const tomorrow = at(now, 1);
+  const monday = at(now, ((8 - now.getDay()) % 7) || 7);
+  const hour: SendPreset = { id: '1h', label: 'in 1 hour', date: new Date(now.getTime() + HOUR) };
+  const tom: SendPreset = { id: 'tomorrow', label: 'tomorrow 8:00', date: tomorrow };
+  const mon: SendPreset = { id: 'monday', label: 'Monday 8:00', date: monday };
+  return monday.getTime() - tomorrow.getTime() >= DAY / 2 ? [hour, tom, mon] : [hour, tom];
+}
+
+/** A time ahead, for `time[data-ts]`: "Today 8:00 AM", "Tomorrow …", "Thu 8:00 AM" within a week, else with the date. */
+export function formatFuture(d: Date, now: Date): string {
+  const hm = d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  const days = Math.round((at(d, 0, 0).getTime() - at(now, 0, 0).getTime()) / DAY);
+  if (days === 0) return `Today ${hm}`;
+  if (days === 1) return `Tomorrow ${hm}`;
+  if (days > 1 && days < 7) return `${d.toLocaleDateString(undefined, { weekday: 'short' })} ${hm}`;
+  const opts: Intl.DateTimeFormatOptions = d.getFullYear() === now.getFullYear() ? { month: 'short', day: 'numeric' } : { year: 'numeric', month: 'short', day: 'numeric' };
+  return `${d.toLocaleDateString(undefined, opts)}, ${hm}`;
+}
+
+/** "Fri, Dec 4, 9:00 AM": the parsed time shown next to the custom input. */
+export const describe = (d: Date): string => formatWhen(d);

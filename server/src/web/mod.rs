@@ -4,6 +4,8 @@ pub mod ai_routes;
 pub mod ai_templates;
 pub mod auth;
 pub mod compose;
+pub mod compose_extra;
+pub mod compose_extra_templates;
 pub mod error;
 pub mod routes;
 pub mod sse;
@@ -78,6 +80,7 @@ pub fn router(state: AppState) -> Router {
         .route("/events", get(routes::events))
         .merge(workflow_routes::router())
         .merge(state_routes::router())
+        .merge(compose_extra::router())
         .merge(ai_routes::routes())
         .fallback(routes::static_asset)
         .layer(middleware::from_fn_with_state(
