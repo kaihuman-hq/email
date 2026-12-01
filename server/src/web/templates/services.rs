@@ -7,6 +7,8 @@
 #[derive(Debug, PartialEq, Eq)]
 pub struct Service {
     pub name: &'static str,
+    /// Logo file name in `web/src/logos` (CSS shows it; the glyph is the fallback).
+    pub slug: &'static str,
     /// One or two characters shown on the tile.
     pub glyph: &'static str,
     pub bg: &'static str,
@@ -17,6 +19,7 @@ pub struct Service {
 
 const fn svc(
     name: &'static str,
+    slug: &'static str,
     glyph: &'static str,
     bg: &'static str,
     fg: &'static str,
@@ -24,6 +27,7 @@ const fn svc(
 ) -> Service {
     Service {
         name,
+        slug,
         glyph,
         bg,
         fg,
@@ -36,6 +40,7 @@ const fn svc(
 const SERVICES: &[Service] = &[
     svc(
         "Amazon",
+        "amazon",
         "a",
         "#ff9900",
         "#111",
@@ -64,6 +69,7 @@ const SERVICES: &[Service] = &[
     ),
     svc(
         "PayPal",
+        "paypal",
         "P",
         "#003087",
         "#fff",
@@ -71,6 +77,7 @@ const SERVICES: &[Service] = &[
     ),
     svc(
         "Google",
+        "google",
         "G",
         "#4285f4",
         "#fff",
@@ -78,6 +85,7 @@ const SERVICES: &[Service] = &[
     ),
     svc(
         "Apple",
+        "apple",
         "A",
         "#1d1d1f",
         "#fff",
@@ -85,6 +93,7 @@ const SERVICES: &[Service] = &[
     ),
     svc(
         "Microsoft",
+        "microsoft",
         "M",
         "#0078d4",
         "#fff",
@@ -98,16 +107,32 @@ const SERVICES: &[Service] = &[
     ),
     svc(
         "GitHub",
+        "github",
         "gh",
         "#24292f",
         "#fff",
         &["github.com", "githubusercontent.com", "github.io"],
     ),
-    svc("Netflix", "N", "#e50914", "#fff", &["netflix.com"]),
-    svc("Spotify", "S", "#1db954", "#111", &["spotify.com"]),
-    svc("Stripe", "S", "#635bff", "#fff", &["stripe.com"]),
+    svc(
+        "Netflix",
+        "netflix",
+        "N",
+        "#e50914",
+        "#fff",
+        &["netflix.com"],
+    ),
+    svc(
+        "Spotify",
+        "spotify",
+        "S",
+        "#1db954",
+        "#111",
+        &["spotify.com"],
+    ),
+    svc("Stripe", "stripe", "S", "#635bff", "#fff", &["stripe.com"]),
     svc(
         "LinkedIn",
+        "linkedin",
         "in",
         "#0a66c2",
         "#fff",
@@ -115,6 +140,7 @@ const SERVICES: &[Service] = &[
     ),
     svc(
         "Facebook",
+        "facebook",
         "f",
         "#1877f2",
         "#fff",
@@ -122,20 +148,49 @@ const SERVICES: &[Service] = &[
     ),
     svc(
         "eBay",
+        "ebay",
         "e",
         "#e53238",
         "#fff",
         &["ebay.com", "ebay.de", "ebay.co.uk"],
     ),
-    svc("DHL", "D", "#ffcc00", "#d40511", &["dhl.com", "dhl.de"]),
-    svc("UPS", "U", "#351c15", "#ffb500", &["ups.com"]),
-    svc("FedEx", "F", "#4d148c", "#fff", &["fedex.com"]),
-    svc("Booking.com", "B", "#003580", "#fff", &["booking.com"]),
-    svc("Airbnb", "A", "#ff5a5f", "#fff", &["airbnb.com"]),
-    svc("Uber", "U", "#000", "#fff", &["uber.com"]),
-    svc("Slack", "S", "#4a154b", "#fff", &["slack.com"]),
-    svc("Dropbox", "D", "#0061ff", "#fff", &["dropbox.com"]),
-    svc("Cloudflare", "C", "#f38020", "#111", &["cloudflare.com"]),
+    svc(
+        "DHL",
+        "dhl",
+        "D",
+        "#ffcc00",
+        "#d40511",
+        &["dhl.com", "dhl.de"],
+    ),
+    svc("UPS", "ups", "U", "#351c15", "#ffb500", &["ups.com"]),
+    svc("FedEx", "fedex", "F", "#4d148c", "#fff", &["fedex.com"]),
+    svc(
+        "Booking.com",
+        "bookingdotcom",
+        "B",
+        "#003580",
+        "#fff",
+        &["booking.com"],
+    ),
+    svc("Airbnb", "airbnb", "A", "#ff5a5f", "#fff", &["airbnb.com"]),
+    svc("Uber", "uber", "U", "#000", "#fff", &["uber.com"]),
+    svc("Slack", "slack", "S", "#4a154b", "#fff", &["slack.com"]),
+    svc(
+        "Dropbox",
+        "dropbox",
+        "D",
+        "#0061ff",
+        "#fff",
+        &["dropbox.com"],
+    ),
+    svc(
+        "Cloudflare",
+        "cloudflare",
+        "C",
+        "#f38020",
+        "#111",
+        &["cloudflare.com"],
+    ),
 ];
 
 fn host_in(host: &str, domains: &[&str]) -> bool {

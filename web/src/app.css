@@ -204,6 +204,39 @@ input[type=checkbox] { width: 15px; height: 15px; accent-color: var(--acc); marg
 .link-hosts code { padding: 1px 6px; border-radius: 4px; background: var(--card); box-shadow: inset 0 0 0 1px var(--line2); overflow-wrap: anywhere; }
 .preview .link-warn { margin: 14px 0 0; }
 
+/* Service logos (Simple Icons, see logos/README.md): a mask in the tile's foreground colour.
+   A tile without a rule here keeps its letter. */
+.avatar.svc[data-svc] { position: relative; }
+.avatar.svc[data-svc]::before, .stack .src::before { content: ''; position: absolute; inset: 18%; background: var(--svc-fg, currentColor); -webkit-mask: var(--logo) center / contain no-repeat; mask: var(--logo) center / contain no-repeat; }
+.svc[data-svc=amazon] { --logo: url(./logos/amazon.svg); }
+.svc[data-svc=paypal] { --logo: url(./logos/paypal.svg); }
+.svc[data-svc=google] { --logo: url(./logos/google.svg); }
+.svc[data-svc=apple] { --logo: url(./logos/apple.svg); }
+.svc[data-svc=microsoft] { --logo: url(./logos/microsoft.svg); }
+.svc[data-svc=github] { --logo: url(./logos/github.svg); }
+.svc[data-svc=netflix] { --logo: url(./logos/netflix.svg); }
+.svc[data-svc=spotify] { --logo: url(./logos/spotify.svg); }
+.svc[data-svc=stripe] { --logo: url(./logos/stripe.svg); }
+.svc[data-svc=linkedin] { --logo: url(./logos/linkedin.svg); }
+.svc[data-svc=facebook] { --logo: url(./logos/facebook.svg); }
+.svc[data-svc=ebay] { --logo: url(./logos/ebay.svg); }
+.svc[data-svc=dhl] { --logo: url(./logos/dhl.svg); }
+.svc[data-svc=ups] { --logo: url(./logos/ups.svg); }
+.svc[data-svc=fedex] { --logo: url(./logos/fedex.svg); }
+.svc[data-svc=bookingdotcom] { --logo: url(./logos/bookingdotcom.svg); }
+.svc[data-svc=airbnb] { --logo: url(./logos/airbnb.svg); }
+.svc[data-svc=uber] { --logo: url(./logos/uber.svg); }
+.svc[data-svc=slack] { --logo: url(./logos/slack.svg); }
+.svc[data-svc=dropbox] { --logo: url(./logos/dropbox.svg); }
+.svc[data-svc=cloudflare] { --logo: url(./logos/cloudflare.svg); }
+.svc[data-svc] { font-size: 0; }
+.stack .src { position: relative; }
+.stack[data-source=github] .src { --logo: url(./logos/github.svg); }
+.stack[data-source=npm] .src { --logo: url(./logos/npm.svg); }
+.stack[data-source=crates] .src { --logo: url(./logos/rust.svg); }
+.stack:is([data-source=github], [data-source=npm], [data-source=crates]) .src .icon { visibility: hidden; }
+.stack:not([data-source=github], [data-source=npm], [data-source=crates]) .src::before { content: none; }
+
 /* Chips: one filled "needs you" chip; status chips are quiet coloured text. */
 .chip { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; font-weight: 600; line-height: 18px; color: var(--acc-text); background: var(--acc-sub); border-radius: 999px; padding: 0 8px; white-space: nowrap; }
 .chip .icon { width: 12px; height: 12px; }

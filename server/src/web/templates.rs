@@ -377,7 +377,7 @@ fn initial(name: &str) -> String {
 pub(super) fn avatar(name: &str, addr: &str) -> Markup {
     html! {
         @if let Some(s) = services::by_addr(addr) {
-            span.avatar.svc style={"--svc:" (s.bg) ";--svc-fg:" (s.fg)} title=(s.name) aria-hidden="true" { (s.glyph) }
+            span.avatar.svc data-svc=(s.slug) style={"--svc:" (s.bg) ";--svc-fg:" (s.fg)} title=(s.name) aria-hidden="true" { (s.glyph) }
         } @else {
             span.avatar style={"--h:" (hue(addr))} aria-hidden="true" { (initial(name)) }
         }
