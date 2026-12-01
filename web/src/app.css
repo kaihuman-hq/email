@@ -337,7 +337,12 @@ input[type=checkbox] { width: 15px; height: 15px; accent-color: var(--acc); marg
 .when { display: flex; align-items: center; gap: 8px; color: var(--mut); font-size: 12.5px; white-space: nowrap; }
 .message iframe { display: block; width: 100%; border: 1px solid var(--line); border-radius: var(--r); background: #fff; height: 320px; }
 .body-text { padding: 0 0 0 40px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14.5px; line-height: 1.6; max-width: 76ch; }
-.load-images { margin: 8px 0 0; }
+.msg-frame { display: flex; flex-direction: column; gap: 8px; }
+.img-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px; border: 1px solid var(--line2); border-radius: var(--r); background: var(--card); font-size: 13px; color: var(--fg2); }
+.img-banner-text { display: inline-flex; align-items: center; gap: 6px; margin-right: auto; }
+.img-banner kbd { margin-left: 8px; }
+.preview-html { padding: 12px 0 16px; white-space: normal; max-width: none; }
+.preview iframe[data-compact] { display: block; width: 100%; border: 1px solid var(--line); border-radius: var(--r); background: #fff; }
 
 /* ── Compose ───────────────────────────────────────── */
 .sheet { background: var(--card); border: 1px solid var(--line2); border-radius: 10px; box-shadow: var(--shadow); overflow: hidden; }

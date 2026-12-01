@@ -733,7 +733,7 @@ fn seed(db: &Db) -> anyhow::Result<()> {
                         x.from.1.into(),
                         x.body.into(),
                         Some(format!(
-                            "<p>Hi Sam,</p><p>{}</p><ul><li>Section 4: liability cap</li><li>Payment schedule: net 30</li></ul><p>Thanks,<br>Maya</p>",
+                            "<p>Hi Sam,</p><p>{}</p><ul><li>Section 4: liability cap</li><li>Payment schedule: net 30</li></ul><p>Thanks,<br>Maya</p><img src=\"https://example.invalid/track.gif\" width=\"1\" height=\"1\">",
                             x.body
                         )),
                         x.ago_min,

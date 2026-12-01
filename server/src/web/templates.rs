@@ -1050,6 +1050,33 @@ fn frame_hints(h: &str) -> (usize, usize, bool) {
     (chars, blocks, rich)
 }
 
+/// Sandboxed HTML body plus, when remote images were blocked, a banner above it with the
+/// one-click "load" button (`i`) and a per-sender opt-in.
+fn message_frame(who: &str, from_addr: &str, h: &str, compact: bool) -> Markup {
+    let (chars, blocks, rich) = frame_hints(h);
+    let blocked = block_remote_images(h) != h;
+    html! {
+        div.msg-frame {
+            @if blocked {
+                div.img-banner role="status" {
+                    span.img-banner-text { (icon("image")) "Remote images are blocked." }
+                    button.btn.btn-sm.load-images type="button" title="Load remote images (i)" {
+                        "Load remote images" kbd aria-hidden="true" { "i" }
+                    }
+                    button.btn.btn-ghost.btn-sm.load-images-always type="button" data-sender=(from_addr.to_ascii_lowercase()) {
+                        "Always from this sender"
+                    }
+                }
+            }
+            iframe sandbox="allow-popups allow-popups-to-escape-sandbox"
+                title={"Message from " (who)}
+                data-chars=(chars) data-blocks=(blocks) data-rich=(u8::from(rich))
+                data-compact=[compact.then_some("1")] data-sender=(from_addr.to_ascii_lowercase())
+                srcdoc=(message_doc(h)) {}
+        }
+    }
+}
+
 pub(super) fn back_button() -> Markup {
     html! {
         button.btn.btn-ghost.btn-icon.back type="button" data-back aria-label="Back to list" { (icon("back")) }
@@ -1137,14 +1164,7 @@ pub fn thread_view(
                         (link_warning(m))
                         @match m.body_html_clean.as_deref() {
                             Some(h) if !h.trim().is_empty() => {
-                                @let (chars, blocks, rich) = frame_hints(h);
-                                iframe sandbox="allow-popups allow-popups-to-escape-sandbox"
-                                    title={"Message from " (who)}
-                                    data-chars=(chars) data-blocks=(blocks) data-rich=(u8::from(rich))
-                                    srcdoc=(message_doc(h)) {}
-                                @if h.contains(" data-src=\"") || block_remote_images(h) != h {
-                                    button.btn.btn-ghost.btn-sm.load-images type="button" { (icon("image")) "Load remote images" }
-                                }
+                                (message_frame(who, &m.from_addr, h, false))
                             }
                             _ => { div.body-text { (m.body_text) } }
                         }
@@ -1156,7 +1176,7 @@ pub fn thread_view(
     }
 }
 
-/// Read-only preview of a thread (latest message, plain text); does not mark it read.
+/// Read-only preview of a thread (latest message, sanitized HTML in the sandboxed frame, else text); does not mark it read.
 pub fn thread_preview(t: &ThreadRow, messages: &[MessageRow]) -> Markup {
     let now = crate::db::now_unix();
     let latest = messages.last();
@@ -1180,7 +1200,10 @@ pub fn thread_preview(t: &ThreadRow, messages: &[MessageRow]) -> Markup {
                 }
             }
             @if let Some(m) = latest { (link_warning(m)) }
-            div.preview-body { (body) @if cut { "…" } }
+            @match latest.and_then(|m| m.body_html_clean.as_deref().filter(|h| !h.trim().is_empty()).map(|h| (m, h))) {
+                Some((m, h)) => { div.preview-body.preview-html { (message_frame(display_name(&m.from_name, &m.from_addr), &m.from_addr, h, true)) } }
+                None => { div.preview-body { (body) @if cut { "…" } } }
+            }
             footer.preview-foot.muted.small {
                 kbd { "↵" } " open · " kbd { "e" } " done · " kbd { "v" } " hide preview"
             }
@@ -1525,6 +1548,45 @@ mod tests {
         assert!(h.contains("…") && h.contains("<kbd>v</kbd>"));
         m.body_text = "short".into();
         assert!(!thread_preview(&t, &[m]).into_string().contains('…'));
+    }
+
+    #[test]
+    fn preview_renders_sandboxed_html_with_banner() {
+        let m = MessageRow {
+            id: 1,
+            gm_msgid: 1,
+            gm_thrid: 1,
+            imap_uid: 1,
+            message_id_header: String::new(),
+            in_reply_to: None,
+            references_header: None,
+            from_addr: "a@x.com".into(),
+            from_name: "Ann".into(),
+            to_addrs: Vec::new(),
+            cc_addrs: Vec::new(),
+            subject: "S".into(),
+            body_text: "plain".into(),
+            body_html_clean: Some(r#"<p>hi</p><img src="https://t.x/p.gif">"#.into()),
+            labels: Vec::new(),
+            is_read: true,
+            has_attachments: false,
+            has_ics: false,
+            received_at: 0,
+        };
+        let h = thread_preview(&row(1, "S", "", 0), &[m]).into_string();
+        assert!(h.contains("<iframe sandbox="), "{h}");
+        assert!(
+            h.contains("data-src=&quot;https://t.x/p.gif")
+                || h.contains("data-src=\"https://t.x/p.gif"),
+            "{h}"
+        );
+        assert!(
+            h.contains("load-images")
+                && h.contains("Load remote images")
+                && h.contains("data-sender=\"a@x.com\""),
+            "{h}"
+        );
+        assert!(h.contains("data-compact"));
     }
 
     #[test]

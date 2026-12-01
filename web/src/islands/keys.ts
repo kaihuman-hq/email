@@ -1,5 +1,6 @@
 import { archive, closeReader, compose, kaihuman, markStackRead, openCursor, reply, toggleNeeds, undo, waiting } from './actions';
 import { clearPicks, cursor, isHead, move, pickAll, setCursor, stackOf, toggleStack, togglePick } from '../list';
+import { loadVisibleImages } from '../images';
 import { toggleHelp, togglePreview } from '../view';
 
 const typing = (t: EventTarget | null): boolean => {
@@ -74,6 +75,7 @@ export function keys(): void {
       case 'r': reply(); break;
       case 'p': kaihuman(); break;
       case 'x': { const c = cursor(); if (c && !reading()) togglePick(c); break; }
+      case 'i': loadVisibleImages(); break;
       case 'v': togglePreview(); break;
       case 'c': compose(); break;
       case '?': toggleHelp(); break;
