@@ -13,6 +13,17 @@ freely, template updates never touch it.
 - UX v3: quick preview (`v`) renders the sanitized HTML in the same sandboxed iframe as the thread view (`message_frame` in `templates.rs`); blocked remote images show a banner (`i` or click loads them; "always from this sender" is a localStorage list in `images.ts`). Recipient autocomplete: `GET /contacts/suggest?q=` (`db/contacts.rs`, sent-to weighs 5x, own identities excluded) + `islands/recipients.ts`; compose has a Bcc field.
 - On-device AI (`web/src/local-ai/`, Chrome Gemini Nano; feature-detected, hidden when unavailable, nothing leaves the browser, download progress shown). Fits small models: short-context, constrained-output, low-stakes tasks. Shipped: thread TL;DR (Summarizer `tldr`), quick replies (Prompt API, JSON-schema constrained, 3 replies, click fills reply form), suggest existing label (Prompt API, `enum` of labels + `none`), compose Shorter/Friendlier/More formal (Rewriter, selection or whole draft, undo). Not worth it on Nano: long-thread summaries beyond ~6k chars (we truncate newest-biased), factual extraction, free-form replies that must commit to dates/amounts, non-English. Candidates later: subject suggestion (Writer), proofread (Proofreader), translate (Translator).
 
+- UX v4-c (productivity; chosen for value/complexity in a single-user keyboard-first client; API in `docs/workflow-api.md`, last two sections):
+  1. Snooze (`h`; presets or typed `3h`, `2d`, `fri 9`, `2026-12-24`): thread goes to `done` + Gmail label `Snoozed`, wakes into its old container flagged "needs you"; new mail ends it.
+  2. Follow-up reminder (`H`, or "remind" select in the reply form): back to Needs answer + flagged when nobody answered by then; local only.
+  3. Mute (`M`): archive + Gmail label `Muted`; later mail on the thread is archived read.
+  4. Set aside (`s`): pinned across containers (`/view/set-aside`), mirrored as Gmail star (`\Flagged`, visible in iOS Mail).
+  5. Send later (compose "Send" menu, `Ctrl/⌘ Shift ↵`): a queued outbox row with a far `send_at`; `/outbox/scheduled` lists, cancels, sends now.
+  6. Snippets (`;name` + Space/Tab in the composer, `{first}` / `{date}`; page `/snippets`).
+  7. One-click unsubscribe (`U`): RFC 8058 POST > mailto via outbox > link; then Done.
+  Code: `db/thread_state.rs`, `web/state_*.rs`, `workflow/timers.rs` (30 s tick; snooze wake, reminders), `web/compose_extra*.rs`, `db/snippets.rs`, `unsubscribe.rs`; browser: `islands/state.ts`, `islands/compose-extra.ts`, `when.ts` (all times are computed in the browser, the server has no time zone). Migrations 006 (thread state) and 007 (snippets).
+  Skipped: thread notes, VIP senders, bundles digest (lower value here, or overlap with stacks / "needs you"). Gaps: a star set in Gmail does not pin locally; Snoozed / Set aside / Scheduled are reached through the palette (no sidebar entries; the `Snoozed` Gmail label does show under Labels); a reminder undo clears rather than restores an earlier one.
+
 ## Blocked
 
 Release hook: `scripts/release-pre.sh` (seed) runs in the `publish` job before `hoist release publish

@@ -183,9 +183,10 @@ pub async fn send(State(s): State<AppState>, Form(f): Form<SendForm>) -> AppResu
         s.db.call(move |c| outbox::enqueue(c, &from, &payload, send_at))
             .await?;
     if let (Some(t), Ok(days @ 1..=365)) = (f.thread, f.remind_days.trim().parse::<i64>()) {
-        let now = now_unix();
+        // Counted from the scheduled send time when the mail goes out later.
+        let base = if later { send_at } else { now };
         let _ =
-            s.db.call(move |c| thread_state::set_reminder(c, t, now + days * 86_400, now))
+            s.db.call(move |c| thread_state::set_reminder(c, t, base + days * 86_400, now))
                 .await?;
     }
     if later {

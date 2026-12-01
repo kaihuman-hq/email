@@ -8,8 +8,8 @@ pub mod contacts;
 pub mod outbox;
 pub mod rules;
 pub mod smart_rules;
-pub mod thread_state;
 pub mod snippets;
+pub mod thread_state;
 pub mod threads;
 pub mod workflow;
 
