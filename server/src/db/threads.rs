@@ -153,7 +153,7 @@ pub struct MessageRow {
     pub received_at: i64,
 }
 
-pub(super) fn json_vec(s: String) -> Vec<String> {
+pub(crate) fn json_vec(s: String) -> Vec<String> {
     serde_json::from_str(&s).unwrap_or_default()
 }
 

@@ -21,10 +21,12 @@ import { initScreener } from './screener';
 import { initSent } from './sent';
 import { initMotion, refresh, wasMorph } from './motion';
 import { initLocalAI } from './local-ai';
+import { initExport } from './export';
 
 (window as unknown as { htmx: typeof htmx }).htmx = htmx;
 installCascivoHtmx();
 initMotion();
+initExport();
 
 document.body.addEventListener('htmx:responseError', (e) => {
   const xhr = (e as CustomEvent).detail?.xhr as XMLHttpRequest | undefined;

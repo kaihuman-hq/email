@@ -6,6 +6,7 @@ pub mod auth;
 pub mod compose;
 pub mod dev_routes;
 pub mod error;
+pub mod export_routes;
 pub mod routes;
 pub mod sse;
 pub mod templates;
@@ -76,6 +77,7 @@ pub fn router(state: AppState) -> Router {
         .route("/outbox/{id}", delete(compose::cancel))
         .route("/events", get(routes::events))
         .merge(workflow_routes::router())
+        .merge(export_routes::router())
         .merge(dev_routes::router())
         .merge(ai_routes::routes())
         .fallback(routes::static_asset)

@@ -213,3 +213,22 @@ labels), `ListLabels`, `FetchSpam`, `Spam` (`not-spam` / `delete`).
 ## Contacts
 
 `GET /contacts/suggest?q=<text>` (auth as other routes) → `[{"name","email"}]`, up to 8, best first: substring match on name/address from cached messages; addresses you sent to weigh 5x over mere appearances, recency breaks ties; your own identities are excluded. Empty `q` returns `[]`.
+
+## Export
+
+Handlers: `server/src/web/export_routes.rs`; renderers in `server/src/export/` (Markdown, hand-rolled
+STORE zip, CSV). Session cookie required. Responses are streamed downloads
+(`Content-Disposition: attachment`), one thread / CSV chunk per poll.
+
+| Method | Path | Input | Output |
+|---|---|---|---|
+| POST | `/export/threads` | form `ids` (comma-separated gm_thrid), `format=zip` (default) or `combined` | `application/zip` (one `<subject-slug>-<thrid>.md` per thread) or `text/markdown` (threads separated by `---`) |
+| GET | `/export/threads` | `?view=container:<name>` / `group:<key>` / `label:<name>` / `needs-action`, `&format=` | same, for the threads of that list |
+| GET | `/export/contacts.csv` | `?kind=senders` / `recipients` / `all` (default) | `text/csv`, columns `address,name,count,last_date` (ISO date) |
+
+Markdown: `# subject`, then per message `From`, `To`, `Cc`, `Date` (ISO, UTC) and the plain-text body
+(tag-stripped HTML when no text body is stored). Attachment names are not stored, only a flag.
+At most 500 threads per export, else `400`; unknown ids are skipped; none found yields an empty archive.
+CSV: own identities excluded, RFC 4180 quoting, cells starting with `= + - @` get a leading `'`.
+UI: `web/src/export.ts`, palette "Export …" entries, and a `bulk-export` CustomEvent
+(`detail: {ids, format?}`, default zip) on `window` or `document`.

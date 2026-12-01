@@ -6,6 +6,7 @@ import { targets } from '../list';
 import { loadVisibleImages } from '../images';
 import { toggleHelp, togglePreview } from '../view';
 import { toggleTheme } from '../theme';
+import { exportContacts, exportThreads, exportView } from '../export';
 
 interface Cmd { group: string; label: string; key?: string; run: () => void; dev?: boolean }
 
@@ -25,6 +26,11 @@ const commands: Cmd[] = [
   { group: 'Go to', label: 'Dev', key: 'g d', dev: true, run: goDev },
   { group: 'Go to', label: 'Spam', run: () => { closeReader(); void htmx.ajax('get', '/spam', '#list'); } },
   { group: 'Actions', label: 'Undo last move', key: 'z', run: undo },
+  { group: 'Export', label: 'Export current view (Markdown zip)', run: () => exportView('zip') },
+  { group: 'Export', label: 'Export current view (Markdown combined)', run: () => exportView('combined') },
+  { group: 'Export', label: 'Export senders CSV', run: () => exportContacts('senders') },
+  { group: 'Export', label: 'Export recipients CSV', run: () => exportContacts('recipients') },
+  { group: 'Export', label: 'Export all contacts CSV', run: () => exportContacts('all') },
   { group: 'View', label: 'Load remote images', key: 'i', run: loadVisibleImages },
   { group: 'View', label: 'Toggle preview pane', key: 'v', run: togglePreview },
   { group: 'View', label: 'Toggle light / dark theme', run: toggleTheme },
@@ -52,6 +58,7 @@ const threadCommands: Cmd[] = [
   { group: 'Conversation', label: 'Flag or unflag “needs you”', key: 'n', run: toggleNeeds },
   { group: 'Conversation', label: 'Move to Dev', dev: true, run: moveToDev },
   { group: 'Conversation', label: 'Send to kaihuman', key: 'p', run: kaihuman },
+  { group: 'Export', label: 'Export this conversation (Markdown)', run: () => { const t = currentThread(); if (t) exportThreads([t.id], 'combined'); } },
 ];
 
 function fuzzy(q: string, s: string): boolean {
