@@ -3,7 +3,7 @@
 import htmx from 'htmx.org';
 import { clearPicks, removeRows, targets, type Target } from '../list';
 import { toast } from '../toast';
-import { formatWhen, parseWhen, presets, unix } from '../when';
+import { formatWhen, parseWhen, presets, remindPresets, unix } from '../when';
 import { closeReader, refresh, send } from './actions';
 
 export interface PaletteCmd { group: string; label: string; key?: string; run: () => void }
@@ -61,22 +61,34 @@ export function whenItems(mode: string, q: string): PaletteCmd[] {
   const list: PaletteCmd[] = [];
   const typed = parseWhen(q, now);
   if (typed) list.push({ group: 'Custom', label: `${mode === 'snooze' ? 'Snooze until' : 'Remind me'} ${formatWhen(typed, now)}`, run: () => pick(typed) });
-  for (const p of mode === 'snooze' ? presets(now) : []) {
+  for (const p of mode === 'snooze' ? presets(now) : remindPresets(now)) {
     if (!typed && q.trim() && !p.label.toLowerCase().includes(q.trim().toLowerCase())) continue;
     list.push({ group, label: p.label, key: formatWhen(p.at, now), run: () => pick(p.at) });
   }
   return list;
 }
 
-// Placeholder until the follow-up feature lands.
-function remindAt(_d: Date): void {}
+// ── Follow-up reminder ───────────────────────────────────────────────────────
+/** Remind about the subjects at `d` unless someone replied by then. The rows stay. */
+export function remindAt(d: Date): void {
+  const { items } = subjects();
+  if (!items.length) return;
+  clearPicks();
+  void all(items, 'remind', { at: String(unix(d)) }).then(settled, settled);
+  toast(`Reminder ${formatWhen(d)} if no reply`, () => {
+    void all(items, 'remind', { at: '0' }).then(settled, settled);
+    toast('Reminder removed');
+  });
+}
 
 /** Thread-level palette commands (spread into the palette's conversation group). */
 export const stateThreadCommands: PaletteCmd[] = [
   { group: 'Conversation', label: 'Snooze…', key: 'h', run: () => open('snooze') },
+  { group: 'Conversation', label: 'Remind me if no reply…', key: 'H', run: () => open('remind') },
 ];
 /** "Go to" views (spread into the palette's navigation group). */
 export const stateViews: PaletteCmd[] = [
   { group: 'Go to', label: 'Snoozed', run: () => { closeReader(); void htmx.ajax('get', '/view/snoozed', '#list'); } },
 ];
 export const snoozePicker = (): void => open('snooze');
+export const remindPicker = (): void => open('remind');

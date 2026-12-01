@@ -24,6 +24,7 @@ pub fn router() -> Router<AppState> {
         .route("/threads/{id}/state", get(state))
         .route("/threads/{id}/snooze", post(snooze))
         .route("/threads/{id}/unsnooze", post(unsnooze))
+        .route("/threads/{id}/remind", post(remind))
         .route("/view/snoozed", get(snoozed_view))
 }
 
@@ -116,6 +117,30 @@ async fn unsnooze(
         })
         .await?;
     finish(&s, &h, id, ops).await
+}
+
+#[derive(Deserialize)]
+struct RemindForm {
+    /// Reminder time, unix seconds; `0` clears it.
+    at: i64,
+}
+
+/// `POST /threads/:id/remind` (`at`): come back to the thread then unless someone replied.
+async fn remind(
+    State(s): State<AppState>,
+    h: HeaderMap,
+    Path(id): Path<i64>,
+    Form(f): Form<RemindForm>,
+) -> AppResult<Response> {
+    let now = now_unix();
+    if f.at < 0 || (f.at != 0 && f.at <= now) {
+        return Err(AppError::bad("`at` must be 0 or a time in the future"));
+    }
+    let at = f.at;
+    let found =
+        s.db.call(move |c| thread_state::set_reminder(c, id, at, now))
+            .await?;
+    finish(&s, &h, id, found.then(Vec::new)).await
 }
 
 /// Rows (thread + list meta) for a view.

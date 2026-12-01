@@ -1,6 +1,6 @@
 import { archive, closeReader, compose, kaihuman, markStackRead, openCursor, reply, toggleNeeds, undo, waiting } from './actions';
 import { clearPicks, cursor, isHead, move, pickAll, rows, setCursor, stackOf, toggleStack, togglePick } from '../list';
-import { snoozePicker } from './state';
+import { remindPicker, snoozePicker } from './state';
 import { loadVisibleImages } from '../images';
 import { toggleHelp, togglePreview } from '../view';
 
@@ -87,6 +87,7 @@ export function keys(): void {
       case 'l': e.preventDefault(); palette('label'); break;
       case 'n': toggleNeeds(); break;
       case 'h': e.preventDefault(); snoozePicker(); break;
+      case 'H': e.preventDefault(); remindPicker(); break;
       case 'I': markStackRead(); break;
       case 'z': undo(); break;
       case 'r': reply(); break;

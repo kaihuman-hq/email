@@ -1,4 +1,4 @@
-//! Timers for thread state: wakes ended snoozes (and, later, due follow-up reminders).
+//! Timers for thread state: wakes ended snoozes and fires due follow-up reminders.
 //! [`run_worker`] ticks every 30 s; [`tick`] is the testable step.
 
 use std::time::Duration;
@@ -21,6 +21,7 @@ pub async fn run_worker(state: AppState) {
 
 /// Handle everything due at `now`. Returns the number of threads that changed.
 pub async fn tick(state: &AppState, now: i64) -> usize {
+    let cfg = std::sync::Arc::clone(&state.cfg);
     let res = state
         .db
         .call(move |c| {
@@ -29,6 +30,12 @@ pub async fn tick(state: &AppState, now: i64) -> usize {
             let mut ops = Vec::new();
             for id in thread_state::due_snoozes(&tx, now)? {
                 if let Some(o) = thread_state::wake(&tx, id, true)? {
+                    changed.push(id);
+                    ops.extend(o);
+                }
+            }
+            for id in thread_state::due_reminders(&tx, now)? {
+                if let Some(o) = thread_state::fire_reminder(&tx, &cfg, id)? {
                     changed.push(id);
                     ops.extend(o);
                 }

@@ -25,6 +25,15 @@ const CFG: &str = r#"
 auth_token_env = "PATH"
 [gmail]
 username = "me@gmail.com"
+[providers.cf]
+type = "cloudflare"
+account_id = "a"
+api_token_env = "X"
+[[identities]]
+email = "me@a.com"
+name = "Me"
+provider = "cf"
+default = true
 "#;
 
 struct Ctx {
@@ -225,4 +234,100 @@ async fn timer_wakes_due_snoozes() {
         "{cmds:?}"
     );
     assert_eq!(timers::tick(&c.state, now + 100).await, 0);
+}
+
+fn state_of(state: &AppState, thrid: i64) -> thread_state::ThreadState {
+    state
+        .db
+        .with_conn(|c| Ok(thread_state::get(c, thrid)?.unwrap()))
+        .unwrap()
+}
+
+#[tokio::test]
+async fn reminder_route_and_timer() {
+    let mut c = ctx();
+    let t0 = now_unix() - 1000;
+    add_at(&c.state, 1, 10, "a@x.com", Container::Waiting, t0);
+    add_at(&c.state, 2, 20, "a@x.com", Container::Waiting, t0);
+    let at = now_unix() + 3600;
+
+    let bad = form("/threads/10/remind", "at=5");
+    assert_eq!(send(&c.app, bad, false).await.0, StatusCode::BAD_REQUEST);
+    let nf = form("/threads/99/remind", &format!("at={at}"));
+    assert_eq!(send(&c.app, nf, false).await.0, StatusCode::NOT_FOUND);
+    for id in [10, 20] {
+        let ok = form(&format!("/threads/{id}/remind"), &format!("at={at}"));
+        let (st, body) = send(&c.app, ok, true).await;
+        assert_eq!(st, StatusCode::OK, "{body}");
+        assert_eq!(json(&body)["remind_at"], at);
+    }
+    // Local only: nothing goes to Gmail.
+    assert!(drain(&mut c.imap_rx).is_empty());
+    let (_, chips) = send(&c.app, get("/threads/10/state"), false).await;
+    assert!(
+        chips.contains("Reminder") && chips.contains("data-ts"),
+        "{chips}"
+    );
+
+    // Thread 20 gets a reply after the reminder was set; 10 does not.
+    add_at(
+        &c.state,
+        3,
+        20,
+        "a@x.com",
+        Container::Waiting,
+        now_unix() + 10,
+    );
+    assert_eq!(timers::tick(&c.state, at - 1).await, 0);
+    assert_eq!(timers::tick(&c.state, at).await, 1);
+    assert_eq!(container(&c.state, 10), "needs-answer");
+    assert_eq!(container(&c.state, 20), "waiting");
+    for id in [10, 20] {
+        assert_eq!(state_of(&c.state, id).remind_at, None);
+    }
+    let needs = |id| {
+        c.state
+            .db
+            .with_conn(|x| Ok(wf::thread_info(x, id)?.unwrap().needs_action))
+            .unwrap()
+    };
+    assert!(needs(10) && !needs(20));
+
+    // at=0 clears.
+    send(
+        &c.app,
+        form("/threads/20/remind", &format!("at={at}")),
+        false,
+    )
+    .await;
+    send(&c.app, form("/threads/20/remind", "at=0"), false).await;
+    assert_eq!(state_of(&c.state, 20).remind_at, None);
+}
+
+#[tokio::test]
+async fn reply_form_sets_follow_up_reminder() {
+    let c = ctx();
+    add(&c.state, 1, 10, "a@x.com", Container::Waiting);
+    let (_, html) = send(&c.app, get("/compose?thread=10"), false).await;
+    assert!(html.contains("remind_days"), "{html}");
+    let (_, html) = send(&c.app, get("/compose"), false).await;
+    assert!(!html.contains("remind_days"));
+
+    let body = "from=me%40a.com&to=a%40x.com&subject=Re&body=hi&thread=10&remind_days=3";
+    let before = now_unix();
+    let (st, out) = send(&c.app, form("/send", body), false).await;
+    assert_eq!(st, StatusCode::OK, "{out}");
+    let s = state_of(&c.state, 10);
+    let at = s.remind_at.unwrap();
+    assert!((before + 3 * 86_400..=now_unix() + 3 * 86_400).contains(&at));
+    assert!(s.remind_set_at.unwrap() >= before);
+
+    // No choice, no reminder.
+    add(&c.state, 2, 20, "a@x.com", Container::Waiting);
+    let body = "from=me%40a.com&to=a%40x.com&subject=Re&body=hi&thread=20&remind_days=";
+    assert_eq!(
+        send(&c.app, form("/send", body), false).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(state_of(&c.state, 20).remind_at, None);
 }

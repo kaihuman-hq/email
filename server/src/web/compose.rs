@@ -8,8 +8,8 @@ use serde::Deserialize;
 
 use super::error::{AppError, AppResult};
 use super::{AppState, templates};
-use crate::db::contacts;
 use crate::db::threads::{self, MessageRow};
+use crate::db::{contacts, thread_state};
 use crate::db::{now_unix, outbox};
 use crate::sender::{OutgoingEmail, generate_message_id, render_markdown};
 
@@ -125,6 +125,9 @@ pub struct SendForm {
     #[serde(default)]
     body: String,
     thread: Option<i64>,
+    /// Follow-up reminder in days (empty = none).
+    #[serde(default)]
+    remind_days: String,
 }
 
 pub async fn send(State(s): State<AppState>, Form(f): Form<SendForm>) -> AppResult<Markup> {
@@ -175,6 +178,12 @@ pub async fn send(State(s): State<AppState>, Form(f): Form<SendForm>) -> AppResu
     let id =
         s.db.call(move |c| outbox::enqueue(c, &from, &payload, send_at))
             .await?;
+    if let (Some(t), Ok(days @ 1..=365)) = (f.thread, f.remind_days.trim().parse::<i64>()) {
+        let now = now_unix();
+        let _ =
+            s.db.call(move |c| thread_state::set_reminder(c, t, now + days * 86_400, now))
+                .await?;
+    }
     Ok(templates::toast(&id, outbox::UNDO_DELAY_SECS))
 }
 

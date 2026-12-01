@@ -9,6 +9,7 @@ use serde::Serialize;
 use super::threads::{self, THREAD_COLS, ThreadRow};
 use super::workflow::{self as wf, GmailOp};
 use super::{Container, DbResult};
+use crate::config::Config;
 use crate::workflow::smart::Effects;
 
 /// Gmail user label carried by snoozed threads.
@@ -20,17 +21,23 @@ pub struct ThreadState {
     pub snoozed_until: Option<i64>,
     /// Container a snoozed thread returns to.
     pub snooze_prev: Option<String>,
+    /// Follow-up reminder time and when it was set.
+    pub remind_at: Option<i64>,
+    pub remind_set_at: Option<i64>,
 }
 
 pub fn get(conn: &Connection, gm_thrid: i64) -> DbResult<Option<ThreadState>> {
     Ok(conn
         .query_row(
-            "SELECT snoozed_until, snooze_prev FROM threads WHERE gm_thrid = ?1",
+            "SELECT snoozed_until, snooze_prev, remind_at, remind_set_at FROM threads
+             WHERE gm_thrid = ?1",
             [gm_thrid],
             |r| {
                 Ok(ThreadState {
                     snoozed_until: r.get(0)?,
                     snooze_prev: r.get(1)?,
+                    remind_at: r.get(2)?,
+                    remind_set_at: r.get(3)?,
                 })
             },
         )
@@ -123,6 +130,65 @@ pub fn snoozed_threads(conn: &Connection, limit: i64) -> DbResult<Vec<ThreadRow>
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
+// ---- follow-up reminder -----------------------------------------------------------
+
+/// Set the reminder to fire at `at` (unix seconds; `0` clears it). `false` = no such thread.
+pub fn set_reminder(conn: &Connection, gm_thrid: i64, at: i64, now: i64) -> DbResult<bool> {
+    let (at, set_at) = if at == 0 {
+        (None, None)
+    } else {
+        (Some(at), Some(now))
+    };
+    Ok(conn.execute(
+        "UPDATE threads SET remind_at = ?2, remind_set_at = ?3 WHERE gm_thrid = ?1",
+        params![gm_thrid, at, set_at],
+    )? > 0)
+}
+
+/// Threads whose reminder is due.
+pub fn due_reminders(conn: &Connection, now: i64) -> DbResult<Vec<i64>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT gm_thrid FROM threads WHERE remind_at IS NOT NULL AND remind_at <= ?1
+         ORDER BY remind_at",
+    )?;
+    let rows = stmt.query_map([now], |r| r.get(0))?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// A reminder came due: when nobody else wrote since it was set, bring the thread back to
+/// `needs-answer` flagged "needs you". Always clears the reminder. `Some(ops)` = it fired.
+pub fn fire_reminder(
+    conn: &Connection,
+    cfg: &Config,
+    gm_thrid: i64,
+) -> DbResult<Option<Vec<GmailOp>>> {
+    let st = get(conn, gm_thrid)?.unwrap_or_default();
+    let Some(set_at) = st.remind_set_at.filter(|_| st.remind_at.is_some()) else {
+        return Ok(None);
+    };
+    conn.execute(
+        "UPDATE threads SET remind_at = NULL, remind_set_at = NULL WHERE gm_thrid = ?1",
+        [gm_thrid],
+    )?;
+    let mut stmt = conn.prepare_cached(
+        "SELECT from_addr FROM messages WHERE gm_thrid = ?1 AND received_at > ?2",
+    )?;
+    let replied = stmt
+        .query_map(params![gm_thrid, set_at], |r| r.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?
+        .iter()
+        .any(|a| !cfg.is_own_address(a));
+    if replied {
+        return Ok(None);
+    }
+    let eff = Effects {
+        container: Some(Container::NeedsAnswer),
+        needs_action: Some(true),
+        ..Effects::default()
+    };
+    Ok(Some(effects(conn, gm_thrid, &eff)?.ops))
+}
+
 // ---- ingest hook ------------------------------------------------------------------
 
 /// A message of the thread was just ingested (live mail only). Mail from someone else ends a
@@ -133,6 +199,9 @@ pub fn on_new_message(conn: &Connection, gm_thrid: i64, own: bool) -> DbResult<N
         return Ok(out);
     }
     let st = get(conn, gm_thrid)?.unwrap_or_default();
+    if st.remind_at.is_some() {
+        set_reminder(conn, gm_thrid, 0, 0)?; // a reply arrived
+    }
     if st.snoozed_until.is_some() {
         conn.execute(
             "UPDATE threads SET snoozed_until = NULL, snooze_prev = NULL WHERE gm_thrid = ?1",
@@ -298,6 +367,66 @@ mod tests {
             assert!(!out.ops.is_empty());
             assert_eq!(get(c, 10)?.unwrap(), ThreadState::default());
             assert!(!has_label(c, 10, SNOOZED_LABEL));
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    fn cfg() -> Config {
+        Config::from_toml_str("[gmail]\nusername = \"me@gmail.com\"\n").unwrap()
+    }
+
+    #[test]
+    fn reminder_fires_without_reply() {
+        let db = Db::open_in_memory().unwrap();
+        db.with_conn(|c| {
+            add(c, 1, 10, "a@x.com", Container::Waiting);
+            // Own message after the reminder was set does not count as a reply.
+            assert!(set_reminder(c, 10, 5_000, 1_700_000_100)?);
+            assert!(!set_reminder(c, 99, 5_000, 1)?);
+            add(c, 2, 10, "me@gmail.com", Container::Waiting);
+            assert!(due_reminders(c, 4_999)?.is_empty());
+            assert_eq!(due_reminders(c, 5_000)?, vec![10]);
+            let ops = fire_reminder(c, &cfg(), 10)?.unwrap();
+            assert!(!ops.is_empty());
+            assert_eq!(container(c, 10), "needs-answer");
+            assert!(needs(c, 10));
+            assert_eq!(get(c, 10)?.unwrap(), ThreadState::default());
+            assert!(fire_reminder(c, &cfg(), 10)?.is_none());
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn reminder_is_dropped_when_someone_replied() {
+        let db = Db::open_in_memory().unwrap();
+        db.with_conn(|c| {
+            add(c, 1, 10, "a@x.com", Container::Waiting);
+            set_reminder(c, 10, 5_000, 1_700_000_000)?;
+            add(c, 2, 10, "a@x.com", Container::Waiting); // received after set_at
+            assert!(fire_reminder(c, &cfg(), 10)?.is_none());
+            assert_eq!(container(c, 10), "waiting");
+            assert!(!needs(c, 10));
+            assert_eq!(get(c, 10)?.unwrap().remind_at, None);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn foreign_mail_clears_reminder_but_own_does_not() {
+        let db = Db::open_in_memory().unwrap();
+        db.with_conn(|c| {
+            add(c, 1, 10, "a@x.com", Container::Waiting);
+            set_reminder(c, 10, 5_000, 1)?;
+            on_new_message(c, 10, true)?;
+            assert_eq!(get(c, 10)?.unwrap().remind_at, Some(5_000));
+            on_new_message(c, 10, false)?;
+            assert_eq!(get(c, 10)?.unwrap().remind_at, None);
+            set_reminder(c, 10, 5_000, 1)?;
+            set_reminder(c, 10, 0, 2)?;
+            assert_eq!(get(c, 10)?.unwrap(), ThreadState::default());
             Ok(())
         })
         .unwrap();

@@ -5,3 +5,9 @@
 ALTER TABLE threads ADD COLUMN snoozed_until INTEGER;
 ALTER TABLE threads ADD COLUMN snooze_prev TEXT;
 CREATE INDEX idx_threads_snoozed ON threads(snoozed_until) WHERE snoozed_until IS NOT NULL;
+
+-- Follow-up reminder: if nobody but me wrote in the thread after `remind_set_at`, the thread
+-- returns to needs-answer (flagged) at `remind_at`. Local only.
+ALTER TABLE threads ADD COLUMN remind_at INTEGER;
+ALTER TABLE threads ADD COLUMN remind_set_at INTEGER;
+CREATE INDEX idx_threads_remind ON threads(remind_at) WHERE remind_at IS NOT NULL;
