@@ -27,7 +27,9 @@
   --shadow: 0 1px 2px oklch(0.2 0.02 262 / 0.06);
   --shadow-lg: 0 18px 48px oklch(0.2 0.02 262 / 0.18), 0 2px 6px oklch(0.2 0.02 262 / 0.08);
   --r: 7px;
-  --row: 38px;
+  --row: 42px;
+  --fs: 14.5px;
+  --ui-zoom: 1;
   --font: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif;
   --mono: ui-monospace, 'SF Mono', 'Cascadia Code', Menlo, Consolas, monospace;
   --cascivo-color-background: var(--bg);
@@ -69,8 +71,13 @@
 
 * { box-sizing: border-box; min-width: 0; }
 html, body { margin: 0; height: 100%; }
-html { background: var(--bg); background-image: none; }
-body { background: var(--bg); background-image: none; color: var(--fg); font: 13.5px/1.45 var(--font); -webkit-font-smoothing: antialiased; overflow: hidden; }
+html { background: var(--bg); background-image: none; zoom: var(--ui-zoom); }
+/* UX v7-a: scale the whole UI on larger screens (px sizes included); phones and <1280px stay 1x. */
+@media (min-width: 1280px) { :root { --ui-zoom: 1.12; } }
+@media (min-width: 1600px) { :root { --ui-zoom: 1.25; } }
+@media (min-width: 2000px) { :root { --ui-zoom: 1.45; } }
+@media (min-width: 2800px) { :root { --ui-zoom: 1.8; } }
+body { background: var(--bg); background-image: none; color: var(--fg); font: var(--fs)/1.5 var(--font); -webkit-font-smoothing: antialiased; overflow: hidden; }
 a { color: inherit; text-decoration: none; }
 h1, h2, p { margin: 0; }
 button { font: inherit; color: inherit; }
