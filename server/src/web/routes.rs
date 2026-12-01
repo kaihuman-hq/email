@@ -16,6 +16,7 @@ use tokio::sync::broadcast::error::RecvError;
 use super::error::{AppError, AppResult};
 use super::{AppState, Assets, UiEvent, templates};
 use crate::db::rules::{self, RuleAction};
+use crate::db::sender_counts;
 use crate::db::workflow as wf;
 use crate::db::{Container, threads};
 use crate::imap::ImapCommand;
@@ -172,8 +173,25 @@ fn row_meta(
         attachments: rows.iter().any(|r| r.2),
         group: info.as_ref().and_then(|i| i.group.clone()),
         needs_action: info.as_ref().is_some_and(|i| i.needs_action),
+        sender_count: 0,
         labels: info.map(|i| i.labels).unwrap_or_default(),
     })
+}
+
+/// Fill `sender_count` for a page of rows with one aggregate query.
+fn fill_sender_counts<T>(
+    c: &rusqlite::Connection,
+    rows: &mut [(T, templates::RowMeta)],
+) -> crate::db::DbResult<()> {
+    let addrs: Vec<&str> = rows.iter().map(|(_, m)| m.from_addr.as_str()).collect();
+    let counts = sender_counts::counts(c, &addrs)?;
+    for (_, m) in rows {
+        m.sender_count = counts
+            .get(&m.from_addr.to_lowercase())
+            .copied()
+            .unwrap_or(0);
+    }
+    Ok(())
 }
 
 fn my_addrs(s: &AppState) -> Vec<String> {
@@ -192,7 +210,20 @@ pub async fn container(State(s): State<AppState>, Path(name): Path<String>) -> A
         })
         .await?;
     if c == Container::Screener {
-        let rows = s.db.call(|c0| threads::list_screener(c0, PAGE)).await?;
+        let rows =
+            s.db.call(|c0| {
+                let mut rows = threads::list_screener(c0, PAGE)?;
+                let addrs: Vec<&str> = rows.iter().map(|r| r.from_addr.as_str()).collect();
+                let counts = sender_counts::counts(c0, &addrs)?;
+                for r in &mut rows {
+                    r.sender_count = counts
+                        .get(&r.from_addr.to_lowercase())
+                        .copied()
+                        .unwrap_or(0);
+                }
+                Ok(rows)
+            })
+            .await?;
         return Ok(templates::screener_list(&rows, total));
     }
     let me = my_addrs(&s);
@@ -205,6 +236,10 @@ pub async fn container(State(s): State<AppState>, Path(name): Path<String>) -> A
                     Ok((t, m))
                 })
                 .collect::<crate::db::DbResult<Vec<_>>>()
+                .and_then(|mut rows| {
+                    fill_sender_counts(c0, &mut rows)?;
+                    Ok(rows)
+                })
         })
         .await?;
     Ok(templates::thread_list(c, &rows, total))
@@ -222,6 +257,10 @@ pub async fn needs_action_view(State(s): State<AppState>) -> AppResult<Markup> {
                     Ok((i.thread, m))
                 })
                 .collect::<crate::db::DbResult<Vec<_>>>()
+                .and_then(|mut rows| {
+                    fill_sender_counts(c, &mut rows)?;
+                    Ok(rows)
+                })
         })
         .await?;
     Ok(templates::needs_action_list(&rows))
@@ -248,6 +287,10 @@ pub async fn label_view(
                     Ok((i.thread, m))
                 })
                 .collect::<crate::db::DbResult<Vec<_>>>()
+                .and_then(|mut rows| {
+                    fill_sender_counts(c, &mut rows)?;
+                    Ok(rows)
+                })
         })
         .await?;
     Ok(templates::label_list(&q.label, &rows))
@@ -362,6 +405,10 @@ pub async fn search(State(s): State<AppState>, Query(p): Query<SearchQuery>) -> 
                     Ok((h, m))
                 })
                 .collect::<crate::db::DbResult<Vec<_>>>()
+                .and_then(|mut rows| {
+                    fill_sender_counts(c, &mut rows)?;
+                    Ok(rows)
+                })
         })
         .await?;
     Ok(templates::search_results(&p.q, &hits, false))

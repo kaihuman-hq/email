@@ -942,3 +942,40 @@ async fn list_rows_carry_stable_ids() {
     let (_, body, _) = call(&c.app, hx(get("/search?q=subject")), true).await;
     assert!(body.contains(r#"<li id="t-800">"#), "{body}");
 }
+
+#[tokio::test]
+async fn rows_show_sender_mail_count() {
+    let c = ctx("");
+    for (msgid, thrid, from) in [
+        (50, 500, "Ann@Example.com"),
+        (51, 501, "ann@example.com"),
+        (52, 502, "ann@example.com"),
+        (53, 503, "solo@example.com"),
+    ] {
+        c.state
+            .db
+            .with_conn(|conn| {
+                let m = NewMessage {
+                    gm_msgid: msgid,
+                    gm_thrid: thrid,
+                    imap_uid: msgid as u32,
+                    message_id_header: format!("<m{msgid}@x.com>"),
+                    from_addr: from.into(),
+                    subject: format!("Hello {thrid}"),
+                    body_text: "hi".into(),
+                    received_at: 1_700_000_000 + msgid,
+                    ..Default::default()
+                };
+                upsert_message(conn, &m, Container::NeedsAnswer)?;
+                Ok(())
+            })
+            .unwrap();
+    }
+    let (_, body, _) = call(&c.app, hx(get("/containers/needs-answer")), true).await;
+    assert_eq!(body.matches("class=\"sender-n\"").count(), 3, "{body}");
+    assert!(
+        body.contains(r#"title="3 emails from this sender">·3"#),
+        "{body}"
+    );
+    assert!(!body.contains("1 emails from this sender"), "{body}");
+}

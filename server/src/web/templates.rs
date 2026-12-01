@@ -381,6 +381,8 @@ pub struct RowMeta {
     pub needs_action: bool,
     /// User labels, sorted.
     pub labels: Vec<String>,
+    /// Emails received from `from_addr` (0 = unknown; shown when above 1).
+    pub sender_count: i64,
     /// Link check: why this sender deserves a second look (see [`sender_warning`]).
     pub warn: Option<String>,
 }
@@ -484,6 +486,11 @@ fn row_id(t: &ThreadRow) -> String {
     format!("t-{}", t.gm_thrid)
 }
 
+/// Muted `·12` after a sender name.
+fn sender_n(n: i64) -> Markup {
+    html! { span.sender-n title={(n) " emails from this sender"} { "·" (n) } }
+}
+
 /// One thread row. `actions` adds the pick box and hover actions (not in the Screener).
 fn thread_row(
     t: &ThreadRow,
@@ -514,7 +521,11 @@ fn thread_row(
                 }
                 @if actions { span.pick-box aria-hidden="true" { (icon("check")) } }
             }
-            span.sender { @if let Some(d) = &dev { (dev_sender(d)) } @else { (who) } }
+            @if m.sender_count > 1 && dev.is_none() {
+                span.sender.has-n { span.sender-name { (who) } (sender_n(m.sender_count)) }
+            } @else {
+                span.sender { @if let Some(d) = &dev { (dev_sender(d)) } @else { (who) } }
+            }
             a.line href={"/threads/" (t.gm_thrid)} tabindex="-1" {
                 @if let Some(r) = dev.as_ref().and_then(|d| d.reference.as_deref()) { span.ref { (r) } }
                 span.subject {
@@ -760,6 +771,7 @@ fn screener_row(r: &ScreenerRow, now: i64) -> Markup {
     let meta = RowMeta {
         from_name: r.from_name.clone(),
         from_addr: r.from_addr.clone(),
+        sender_count: r.sender_count,
         // No body here: the name/address mismatch is the part that matters for new senders.
         warn: sender_warning(&r.from_name, &r.from_addr, None, &t.snippet),
         ..RowMeta::default()
@@ -771,7 +783,7 @@ fn screener_row(r: &ScreenerRow, now: i64) -> Markup {
                     aria-label={"Select " (who) " for bulk decision"};
                 (avatar(who, &r.from_addr))
                 div.who {
-                    strong { (who) }
+                    strong { (who) @if r.sender_count > 1 { (sender_n(r.sender_count)) } }
                     span.addr { (r.from_addr) }
                 }
                 @if t.suggest_feed {
