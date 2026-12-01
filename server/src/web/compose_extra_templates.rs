@@ -93,6 +93,29 @@ pub fn snippets_page(list: &[Snippet]) -> Markup {
     }
 }
 
+/// Small button in the thread view; the click is handled by `islands/compose-extra.ts`.
+pub fn unsubscribe_button(thrid: i64) -> Markup {
+    html! {
+        button.btn.btn-sm.btn-ghost.unsub type="button" data-unsub=(thrid) title="Unsubscribe from this sender (U)" { "Unsubscribe" }
+    }
+}
+
+/// HTML answer of `POST /threads/{id}/unsubscribe`.
+pub fn unsubscribed(method: &str, url: Option<&str>) -> Markup {
+    html! {
+        p.note role="status" {
+            @match (method, url) {
+                ("link", Some(u)) => {
+                    "Moved to Done. Finish on the sender's page: "
+                    a href=(u) target="_blank" rel="noopener noreferrer" { "open unsubscribe page" }
+                }
+                ("mailto", _) => { "Unsubscribe request sent. Moved to Done." }
+                _ => { "Unsubscribed. Moved to Done." }
+            }
+        }
+    }
+}
+
 /// Compose footer control: "Send: now / in 1 hour / …" (presets are filled in by the island,
 /// the browser knows the time zone) plus the hidden `send_at` the island sets.
 pub fn send_later() -> Markup {

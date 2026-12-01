@@ -2,6 +2,7 @@
 // and the "Scheduled for…" toast. One island entry; the element decides what it is.
 import htmx from 'htmx.org';
 import { toast } from '../toast';
+import { closeReader, currentThread } from './actions';
 import { describe, parseWhen, sendPresets as presets } from '../when';
 
 interface ConfigDetail { parameters: Record<string, string> }
@@ -198,6 +199,37 @@ export function composeExtra(el: HTMLElement): void {
     });
   }
 }
+
+// ── One-click unsubscribe (key U, thread button, palette) ──────────────────────────────────────
+/** Unsubscribe from the open thread or the cursor row (or `id`), then it is in Done. */
+export async function unsubscribe(id?: string): Promise<void> {
+  const thrid = id ?? currentThread()?.id;
+  if (!thrid) return;
+  let r: Response;
+  try {
+    r = await fetch(`/threads/${encodeURIComponent(thrid)}/unsubscribe`, { method: 'POST', headers: { Accept: 'application/json', 'HX-Request': 'true' } });
+  } catch {
+    return toast('Could not unsubscribe: no connection.');
+  }
+  if (r.status === 400) return toast('No unsubscribe link in this conversation');
+  if (!r.ok) return toast('Could not unsubscribe: the sender did not accept the request.');
+  const d = (await r.json().catch(() => ({}))) as { method?: string; url?: string };
+  if (d.method === 'link' && d.url) {
+    // The sender wants a click on their page: hand it to the browser, never to this app's origin.
+    const w = window.open(d.url, '_blank', 'noopener,noreferrer');
+    toast(w ? 'Unsubscribe page opened · moved to Done' : `Moved to Done · open ${new URL(d.url).host} to finish unsubscribing`);
+  } else {
+    toast('Unsubscribed · moved to Done');
+  }
+  closeReader();
+  htmx.trigger(document.body, 'list-stale');
+  htmx.trigger(document.body, 'mail-changed');
+}
+
+document.addEventListener('click', (e) => {
+  const b = (e.target as Element).closest<HTMLElement>('[data-unsub]');
+  if (b) void unsubscribe(b.dataset.unsub);
+});
 
 /** Palette: Actions → Snippets. */
 export const openSnippets = (): void => void htmx.ajax('get', '/snippets', '#pane');

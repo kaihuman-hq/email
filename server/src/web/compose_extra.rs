@@ -16,7 +16,10 @@ use super::error::{AppError, AppResult};
 use crate::db::now_unix;
 use crate::db::outbox::{self, OutboxRow, UNDO_DELAY_SECS};
 use crate::db::snippets;
+use crate::db::{Container, threads};
 use crate::sender::OutgoingEmail;
+use crate::unsubscribe::{self, Method};
+use axum::http::StatusCode;
 
 /// Furthest a message may be scheduled ahead.
 pub const MAX_SCHEDULE_SECS: i64 = 365 * 86_400;
@@ -27,6 +30,7 @@ pub fn router() -> Router<AppState> {
         .route("/outbox/{id}/send-now", post(send_now))
         .route("/snippets", get(snippet_list).post(snippet_save))
         .route("/snippets/{name}", delete(snippet_delete))
+        .route("/threads/{id}/unsubscribe", get(unsub_get).post(unsub_post))
 }
 
 /// Form field that may be left empty (`send_at=`): empty → `None`.
@@ -162,6 +166,100 @@ async fn snippet_delete(
         return Err(AppError::not_found("snippet not found"));
     }
     snippet_response(&s, &h, true).await
+}
+
+// ── Unsubscribe ──────────────────────────────────────────────────────────────
+
+async fn method_of(s: &AppState, id: i64) -> AppResult<Option<Method>> {
+    let cfg = s.cfg.clone();
+    Ok(s.db
+        .call(move |c| unsubscribe::for_thread(c, &cfg, id))
+        .await?)
+}
+
+/// `GET /threads/{id}/unsubscribe`: the button, or nothing when the newest message from
+/// someone else offers no usable `List-Unsubscribe`. JSON: `{"method": "one_click" | "mailto" | "link" | null}`.
+async fn unsub_get(
+    State(s): State<AppState>,
+    Path(id): Path<i64>,
+    h: HeaderMap,
+) -> AppResult<Response> {
+    let m = method_of(&s, id).await?;
+    if wants_json(&h) {
+        return Ok(
+            axum::Json(serde_json::json!({"method": m.as_ref().map(Method::kind)})).into_response(),
+        );
+    }
+    Ok(match m {
+        Some(_) => tpl::unsubscribe_button(id).into_response(),
+        None => maud::html! {}.into_response(),
+    })
+}
+
+/// `POST /threads/{id}/unsubscribe`: one-click → POST to the sender, mailto → queue the mail,
+/// link → hand the URL back for the browser. Then the thread moves to Done.
+async fn unsub_post(
+    State(s): State<AppState>,
+    Path(id): Path<i64>,
+    h: HeaderMap,
+) -> AppResult<Response> {
+    let msgs = s
+        .db
+        .call(move |c| Ok(threads::get_thread(c, id)?.map(|_| threads::thread_messages(c, id))))
+        .await?
+        .ok_or_else(|| AppError::not_found("thread not found"))??;
+    let method = method_of(&s, id)
+        .await?
+        .ok_or_else(|| AppError::bad("no unsubscribe link in this conversation"))?;
+    let mut url = None;
+    match &method {
+        Method::OneClick { url: u } => {
+            let req = unsubscribe::one_click_request(u).map_err(AppError::bad)?;
+            match unsubscribe::post_one_click(&req).await {
+                Ok(st) if (200..300).contains(&st) => {}
+                Ok(st) => {
+                    return Err(AppError(
+                        StatusCode::BAD_GATEWAY,
+                        format!("the sender answered {st}"),
+                    ));
+                }
+                Err(e) => return Err(AppError(StatusCode::BAD_GATEWAY, e)),
+            }
+        }
+        Method::Mailto { to, subject, body } => {
+            let from = super::compose::reply_identity(&s, &msgs);
+            let ident = s
+                .cfg
+                .identity(&from)
+                .or_else(|| s.cfg.default_identity())
+                .cloned()
+                .ok_or_else(|| AppError::bad("no sending identity configured"))?;
+            let email = OutgoingEmail {
+                from: ident.email.clone(),
+                from_name: ident.name.clone(),
+                to: vec![to.clone()],
+                subject: subject.clone(),
+                text: body.clone(),
+                message_id: crate::sender::generate_message_id(&ident.email),
+                ..Default::default()
+            };
+            let payload =
+                serde_json::to_string(&email).map_err(|e| AppError::bad(e.to_string()))?;
+            let from = ident.email;
+            s.db.call(move |c| outbox::enqueue(c, &from, &payload, now_unix()))
+                .await?;
+        }
+        Method::Link { url: u } => url = Some(u.clone()),
+    }
+    super::routes::apply_container(&s, id, Container::Done).await?;
+    let mut r = if wants_json(&h) {
+        axum::Json(serde_json::json!({"method": method.kind(), "url": url})).into_response()
+    } else {
+        tpl::unsubscribed(method.kind(), url.as_deref()).into_response()
+    };
+    r.headers_mut()
+        .insert("hx-trigger", HeaderValue::from_static("mail-changed"));
+    Ok(r)
 }
 
 #[cfg(test)]

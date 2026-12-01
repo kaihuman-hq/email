@@ -1,6 +1,7 @@
 import { archive, closeReader, compose, kaihuman, markStackRead, openCursor, reply, toggleNeeds, undo, waiting } from './actions';
 import { clearPicks, cursor, isHead, move, pickAll, rows, setCursor, stackOf, toggleStack, togglePick } from '../list';
 import { remindPicker, snoozePicker, toggleMute, togglePin } from './state';
+import { unsubscribe } from './compose-extra';
 import { loadVisibleImages } from '../images';
 import { toggleHelp, togglePreview } from '../view';
 
@@ -98,6 +99,7 @@ export function keys(): void {
       case 'i': loadVisibleImages(); break;
       case 'v': togglePreview(); break;
       case 'c': compose(); break;
+      case 'U': void unsubscribe(); break;
       case '?': toggleHelp(); break;
       case '/': e.preventDefault(); document.getElementById('q')?.focus(); break;
       case '1': case '2': case '3': case '4': case '5': case '6':

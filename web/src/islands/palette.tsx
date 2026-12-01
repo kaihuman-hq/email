@@ -7,7 +7,7 @@ import { stateCount, stateThreadCommands, stateViews, whenHint, whenItems } from
 import { loadVisibleImages } from '../images';
 import { toggleHelp, togglePreview } from '../view';
 import { toggleTheme } from '../theme';
-import { openScheduled, openSnippets } from './compose-extra';
+import { openScheduled, openSnippets, unsubscribe } from './compose-extra';
 
 interface Cmd { group: string; label: string; key?: string; run: () => void }
 
@@ -56,6 +56,7 @@ const threadCommands: Cmd[] = [
   { group: 'Conversation', label: 'Flag or unflag “needs you”', key: 'n', run: toggleNeeds },
   { group: 'Conversation', label: 'Send to kaihuman', key: 'p', run: kaihuman },
   ...stateThreadCommands,
+  { group: 'Conversation', label: 'Unsubscribe', key: 'U', run: () => void unsubscribe() },
 ];
 
 function fuzzy(q: string, s: string): boolean {

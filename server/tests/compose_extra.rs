@@ -196,6 +196,142 @@ async fn send_later_rejects_far_future_and_keeps_undo_for_near_times() {
     assert!(html.contains("undo-toast"), "{html}");
 }
 
+// ── Unsubscribe ──────────────────────────────────────────────────────────────
+
+fn add_msg(state: &AppState, msgid: i64, thrid: i64, from: &str, headers: &[(&str, &str)]) {
+    use email_server::db::Container;
+    use email_server::db::threads::{NewMessage, upsert_message};
+    state
+        .db
+        .with_conn(|conn| {
+            let m = NewMessage {
+                gm_msgid: msgid,
+                gm_thrid: thrid,
+                imap_uid: msgid as u32,
+                message_id_header: format!("<m{msgid}@x>"),
+                from_addr: from.into(),
+                subject: format!("subject {msgid}"),
+                body_text: "hello".into(),
+                labels: vec!["\\Inbox".into()],
+                received_at: 1_700_000_000 + msgid,
+                headers: headers
+                    .iter()
+                    .map(|(k, v)| (k.to_string(), v.to_string()))
+                    .collect(),
+                ..Default::default()
+            };
+            upsert_message(conn, &m, Container::Feed)?;
+            Ok(())
+        })
+        .unwrap();
+}
+
+fn container_of(state: &AppState, thrid: i64) -> String {
+    state
+        .db
+        .with_conn(|c| {
+            Ok(email_server::db::threads::get_thread(c, thrid)?
+                .unwrap()
+                .container)
+        })
+        .unwrap()
+}
+
+#[tokio::test]
+async fn unsubscribe_mailto_queues_mail_and_archives() {
+    let c = ctx();
+    add_msg(
+        &c.state,
+        1,
+        10,
+        "News <news@list.example>",
+        &[(
+            "list-unsubscribe",
+            "<mailto:unsub@list.example?subject=remove%20me&body=bye%20now>, <http://insecure.example/u>",
+        )],
+    );
+    let (st, html) = send(&c.app, get("/threads/10/unsubscribe"), false).await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(
+        html.contains("Unsubscribe") && html.contains("data-unsub=\"10\""),
+        "{html}"
+    );
+    let v = json(&send(&c.app, get("/threads/10/unsubscribe"), true).await.1);
+    assert_eq!(v["method"], "mailto");
+
+    let (st, body) = send(&c.app, form("POST", "/threads/10/unsubscribe", ""), true).await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    assert_eq!(json(&body)["method"], "mailto");
+    assert_eq!(container_of(&c.state, 10), "done");
+
+    let rows = c
+        .state
+        .db
+        .with_conn(|conn| {
+            let mut stmt = conn.prepare("SELECT id FROM outbox")?;
+            let ids: Vec<String> = stmt
+                .query_map([], |r| r.get(0))?
+                .collect::<Result<_, _>>()?;
+            Ok(ids
+                .iter()
+                .map(|i| outbox::get(conn, i).unwrap().unwrap())
+                .collect::<Vec<_>>())
+        })
+        .unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].from_identity, "me@a.com");
+    let p = json(&rows[0].payload_json);
+    assert_eq!(p["to"][0], "unsub@list.example");
+    assert_eq!(p["subject"], "remove me");
+    assert_eq!(p["text"], "bye now");
+}
+
+#[tokio::test]
+async fn unsubscribe_link_returns_url_and_none_is_empty() {
+    let c = ctx();
+    add_msg(
+        &c.state,
+        1,
+        10,
+        "n@list.example",
+        &[("list-unsubscribe", "<https://list.example/u?id=1>")],
+    );
+    let (st, body) = send(&c.app, form("POST", "/threads/10/unsubscribe", ""), true).await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    let v = json(&body);
+    assert_eq!(v["method"], "link");
+    assert_eq!(v["url"], "https://list.example/u?id=1");
+    assert_eq!(container_of(&c.state, 10), "done");
+
+    // No usable header: empty fragment, 400 on POST, thread untouched.
+    add_msg(&c.state, 2, 20, "friend@x.com", &[]);
+    let (st, html) = send(&c.app, get("/threads/20/unsubscribe"), false).await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(html.trim().is_empty(), "{html}");
+    let (st, html) = send(&c.app, form("POST", "/threads/20/unsubscribe", ""), false).await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    assert!(html.contains("class=\"error\""));
+    assert_eq!(container_of(&c.state, 20), "feed");
+    assert_eq!(
+        send(&c.app, form("POST", "/threads/99/unsubscribe", ""), false)
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+
+    // My own newest message is skipped: the sender's header still counts.
+    add_msg(
+        &c.state,
+        3,
+        30,
+        "n@list.example",
+        &[("list-unsubscribe", "<https://list.example/u3>")],
+    );
+    add_msg(&c.state, 4, 30, "me@a.com", &[]);
+    let v = json(&send(&c.app, get("/threads/30/unsubscribe"), true).await.1);
+    assert_eq!(v["method"], "link");
+}
+
 // ── Snippets ─────────────────────────────────────────────────────────────────
 
 #[tokio::test]

@@ -219,3 +219,38 @@ Rules:
   thread it is archived again and marked read, with no needs-action. Own messages change nothing.
 - Gmail mirror: container moves and the `Snoozed` / `Muted` labels go through
   `ImapCommand::SetLabels`, the star and `\Seen` through `SetFlags`.
+
+## Compose extras and unsubscribe
+
+Handlers: `server/src/web/compose_extra.rs` (markup in `compose_extra_templates.rs`); storage
+`db/snippets.rs` (migration 007, table `snippets`), `db/outbox.rs`; unsubscribe logic in
+`server/src/unsubscribe.rs`. Browser side: `web/src/islands/compose-extra.ts`, `web/src/when.ts`.
+
+| Method | Path | Input | Output |
+|---|---|---|---|
+| POST | `/send` | existing fields plus optional `send_at` (unix seconds) | Within the 10 s undo window or past: the usual undo toast. Later: a "Scheduled for" toast (no undo); more than 365 days ahead is `400` |
+| GET | `/outbox/scheduled` | none | Pane page; JSON `[{"id","to":[…],"subject","send_at"}]` of queued rows beyond the undo window, soonest first |
+| POST | `/outbox/{id}/send-now` | none | Sets `send_at = now`; the refreshed list (`{"sent":true}` as JSON); `404` when not queued and in the future |
+| DELETE | `/outbox/{id}` | none | Existing cancel; works for scheduled rows until they are due |
+| GET | `/snippets` | none | Pane page, or JSON `[{"name","body"}]` sorted by name |
+| POST | `/snippets` | `name` (`[a-z0-9_-]{1,32}`, lowercased), `body` (1 byte to 8 KiB) | Upsert; refreshed list; `400` on bad input |
+| DELETE | `/snippets/{name}` | none | Refreshed list; `404` unknown |
+| GET | `/threads/{id}/unsubscribe` | none | Button fragment, empty when unavailable; JSON `{"method": "one_click" \| "mailto" \| "link" \| null}` |
+| POST | `/threads/{id}/unsubscribe` | none | Acts, then moves the thread to Done. JSON `{"method","url"?}` (`url` only for `link`). `400` no usable header, `404` unknown thread, `502` the sender's server refused or the host is not public |
+
+Notes:
+
+- Send later: `send_at` is computed in the browser (the server does not know the time zone).
+  Scheduled rows are ordinary `queued` outbox rows with a far `send_at`; the worker claims them when
+  due, and stale-`sending` recovery never touches them. Snippet and scheduled changes answer with
+  `HX-Trigger: snippets-changed` / `mail-changed`.
+- Unsubscribe reads the newest message not sent by me. Only complete `<…>` entries of
+  `List-Unsubscribe` count (stored values are cut at 512 characters). Preference: https
+  one-click (needs `List-Unsubscribe-Post: List-Unsubscribe=One-Click`, RFC 8058) > `mailto:`
+  > plain https link; `http:` is ignored.
+  - one-click: the server POSTs `List-Unsubscribe=One-Click` (form content type), https only,
+    no redirects, 10 s timeout. The host must be a public DNS name (no IP literals,
+    `localhost`, `.local`, `.internal`, …) and every resolved address must be public; the
+    connection is pinned to the vetted addresses.
+  - mailto: queued through the outbox from the identity the thread was addressed to (immediate).
+  - link: the URL is returned; the client opens it in a new tab (`noopener`).

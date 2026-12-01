@@ -8,5 +8,6 @@ pub mod imap;
 pub mod kaihuman;
 pub mod sender;
 pub mod triage;
+pub mod unsubscribe;
 pub mod web;
 pub mod workflow;
