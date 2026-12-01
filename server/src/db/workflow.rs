@@ -473,29 +473,53 @@ fn latest_foreign(
 /// Recompute every thread's stack from its newest foreign message. Returns the
 /// number of threads whose stack changed.
 pub fn recompute_groups(conn: &mut Connection, cfg: &Config) -> DbResult<usize> {
+    let (mut total, mut after) = (0, i64::MIN);
+    loop {
+        let (n, last) = recompute_groups_batch(conn, cfg, after, 500)?;
+        total += n;
+        match last {
+            Some(l) => after = l,
+            None => return Ok(total),
+        }
+    }
+}
+
+/// [`recompute_groups`] for up to `limit` threads with `gm_thrid > after`. Returns
+/// (changed, last id) with `None` once no threads remain.
+pub fn recompute_groups_batch(
+    conn: &mut Connection,
+    cfg: &Config,
+    after: i64,
+    limit: i64,
+) -> DbResult<(usize, Option<i64>)> {
     let engine = cfg.engine();
     let tx = conn.transaction()?;
     let ids: Vec<(i64, String, bool)> = tx
-        .prepare("SELECT gm_thrid, container, suggest_feed FROM threads")?
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .prepare_cached(
+            "SELECT gm_thrid, container, suggest_feed FROM threads
+             WHERE gm_thrid > ?1 ORDER BY gm_thrid LIMIT ?2",
+        )?
+        .query_map(params![after, limit], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })?
         .collect::<Result<_, _>>()?;
     let mut changed = 0;
-    for (id, container, suggest_feed) in ids {
-        let group = latest_foreign(&tx, cfg, id)?.and_then(|(from, subject, body, headers)| {
+    for (id, container, suggest_feed) in &ids {
+        let group = latest_foreign(&tx, cfg, *id)?.and_then(|(from, subject, body, headers)| {
             engine.classify(&Facts {
                 from_addr: &from,
                 subject: &subject,
                 body: &body,
-                bulk_hint: headers.is_empty() && (container == "feed" || suggest_feed),
+                bulk_hint: headers.is_empty() && (container == "feed" || *suggest_feed),
                 headers: &headers,
             })
         });
-        if set_group(&tx, id, group.as_ref())? {
+        if set_group(&tx, *id, group.as_ref())? {
             changed += 1;
         }
     }
     tx.commit()?;
-    Ok(changed)
+    Ok((changed, ids.last().map(|(id, _, _)| *id)))
 }
 
 const BACKFILL: &str = "workflow_backfill_v1";

@@ -109,18 +109,13 @@ fn check_label(label: &str) -> AppResult<String> {
     Ok(l.to_string())
 }
 
-/// Queue Gmail ops without waiting (SQLite is the source of truth).
-fn queue_ops(s: &AppState, ops: Vec<GmailOp>) {
-    use tokio::sync::mpsc::error::TrySendError;
+/// Queue Gmail ops, waiting for channel capacity (the IMAP worker drains it
+/// between fetch chunks), so no change is dropped while it is busy.
+async fn queue_ops(s: &AppState, ops: Vec<GmailOp>) {
     for op in ops {
-        match s.imap_tx.try_send(op.into()) {
-            Ok(()) => {}
-            Err(TrySendError::Full(_)) => {
-                tracing::warn!("imap command queue full; change not synced to Gmail")
-            }
-            Err(TrySendError::Closed(_)) => {
-                tracing::warn!("imap worker gone; change not synced to Gmail")
-            }
+        if s.imap_tx.send(op.into()).await.is_err() {
+            tracing::warn!("imap worker gone; change not synced to Gmail");
+            return;
         }
     }
 }
@@ -172,7 +167,7 @@ async fn apply_bulk(s: &AppState, ids: Vec<i64>, eff: Effects) -> AppResult<Bulk
             Ok((changed, wf::merge_ops(ops)))
         })
         .await?;
-    queue_ops(s, ops);
+    queue_ops(s, ops).await;
     notify(s, &changed);
     Ok(BulkResult {
         threads: changed.len(),
@@ -640,7 +635,7 @@ async fn run_rule(
         })
         .await?;
     if !dry_run {
-        queue_ops(s, report.ops);
+        queue_ops(s, report.ops).await;
         notify(s, &report.changed);
     }
     Ok(ApplyResult {

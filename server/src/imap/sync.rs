@@ -48,16 +48,34 @@ pub async fn run_sync(state: AppState, mut rx: mpsc::Receiver<ImapCommand>) {
         Err(e) => tracing::error!(error = %e, "inbox triage repair failed"),
     }
     let cfg = std::sync::Arc::clone(&state.cfg);
-    match state
-        .db
-        .call(move |c| Ok((wf::backfill(c, &cfg)?, wf::recompute_groups(c, &cfg)?)))
-        .await
-    {
-        Ok((flagged, regrouped)) => {
-            tracing::info!(flagged, regrouped, "workflow backfill / regrouping done")
-        }
+    match state.db.call(move |c| wf::backfill(c, &cfg)).await {
+        Ok(flagged) => tracing::info!(flagged, "workflow backfill done"),
         Err(e) => tracing::error!(error = %e, "workflow backfill failed"),
     }
+    // Regroup in short batches so the web UI is not blocked on a large mailbox.
+    let (mut after, mut regrouped) = (i64::MIN, 0);
+    loop {
+        let cfg = std::sync::Arc::clone(&state.cfg);
+        match state
+            .db
+            .call(move |c| wf::recompute_groups_batch(c, &cfg, after, 500))
+            .await
+        {
+            Ok((n, Some(last))) => {
+                regrouped += n;
+                after = last;
+            }
+            Ok((n, None)) => {
+                regrouped += n;
+                break;
+            }
+            Err(e) => {
+                tracing::error!(error = %e, "regrouping failed");
+                break;
+            }
+        }
+    }
+    tracing::info!(regrouped, "stacks recomputed");
     let client = ImapClient::new(&state.cfg.gmail);
     let mut pending: VecDeque<ImapCommand> = VecDeque::new();
     let mut backoff = BACKOFF_MIN;
@@ -186,12 +204,17 @@ async fn session_loop(
         rx,
         pending,
         junk_validity: 0,
+        refresh_pending: false,
     };
     sync.initial(&mut s, mailbox_modseq).await?;
 
     loop {
         // 1. Run queued commands (before refresh, so Gmail reflects local moves).
         sync.run_commands(&mut s).await?;
+        if std::mem::take(&mut sync.refresh_pending) {
+            sync.refresh(&mut s, None).await?;
+            sync.run_commands(&mut s).await?;
+        }
 
         // 2. IDLE until the server reports something, the timeout hits, or a command arrives.
         let mut idle = s.idle();
@@ -277,6 +300,8 @@ struct Syncer<'a> {
     pending: &'a mut VecDeque<ImapCommand>,
     /// UIDVALIDITY of the spam mailbox at its last SELECT / EXAMINE.
     junk_validity: u32,
+    /// Pull server changes before the next IDLE (set after visiting the spam mailbox).
+    refresh_pending: bool,
 }
 
 impl Syncer<'_> {
@@ -455,14 +480,9 @@ impl Syncer<'_> {
                 return Err(e);
             }
         }
-        for op in out.ops.clone() {
-            if let Err(e) = self.run_op(s, op).await {
-                tracing::warn!(gm_thrid = out.gm_thrid, error = %format!("{e:#}"), "smart rule sync to Gmail failed");
-                if is_connection_error(&e) {
-                    return Err(e);
-                }
-            }
-        }
+        // Smart-rule ops go through the replayable command queue (survive reconnects).
+        self.pending
+            .extend(out.ops.iter().cloned().map(ImapCommand::from));
         if out.inserted && !backfill {
             let _ = self.state.ui_tx.send(UiEvent::NewMail {
                 gm_thrid: out.gm_thrid,
@@ -526,12 +546,8 @@ impl Syncer<'_> {
                     Ok(()) => self.fetch_spam(s, limit).await,
                     Err(e) => Err(e),
                 };
-                let res = self.reselect_all(s).await.and(res);
                 let _ = ack.send(res.as_ref().map(|n| *n).map_err(|e| format!("{e:#}")));
-                match res {
-                    Ok(_) => Ok(()),
-                    Err(e) => fatal(e, None),
-                }
+                self.after_junk(s, res.err()).await
             }
             ImapCommand::Spam {
                 gm_msgid,
@@ -542,12 +558,8 @@ impl Syncer<'_> {
                     Ok(()) => self.spam_action(s, gm_msgid, action).await,
                     Err(e) => Err(e),
                 };
-                let res = self.reselect_all(s).await.and(res);
                 let _ = ack.send(res.as_ref().map(|_| ()).map_err(|e| format!("{e:#}")));
-                match res {
-                    Ok(_) => Ok(()),
-                    Err(e) => fatal(e, None),
-                }
+                self.after_junk(s, res.err()).await
             }
             ImapCommand::SetFlags { uids, add, remove } => {
                 match client::store_flags(s, &uids, &add, &remove).await {
@@ -694,6 +706,26 @@ impl Syncer<'_> {
         })
     }
 
+    /// Back to All Mail after a spam command (the ack already has the command's own
+    /// result). A failed re-select forces a reconnect; otherwise schedule a refresh
+    /// (a not-spam message lands in All Mail without an IDLE event).
+    async fn after_junk(
+        &mut self,
+        s: &mut ImapSession,
+        cmd_err: Option<anyhow::Error>,
+    ) -> Result<(), CmdError> {
+        if let Err(e) = self.reselect_all(s).await {
+            return Err((e, None));
+        }
+        if let Some(e) = cmd_err
+            && is_connection_error(&e)
+        {
+            return Err((e, None));
+        }
+        self.refresh_pending = true;
+        Ok(())
+    }
+
     /// Newest `limit` messages of the selected spam mailbox → `spam_messages`.
     async fn fetch_spam(&mut self, s: &mut ImapSession, limit: usize) -> anyhow::Result<usize> {
         let uids = client::uid_search(s, "ALL").await?;
@@ -734,6 +766,17 @@ impl Syncer<'_> {
             SpamAction::NotSpam => "INBOX".to_string(),
             SpamAction::Delete => self.boxes.trash.clone(),
         };
+        // MOVE of a vanished UID answers OK and does nothing: check it is still there.
+        if !client::uid_search(s, &format!("UID {}", row.uid))
+            .await?
+            .contains(&row.uid)
+        {
+            self.state
+                .db
+                .call(move |c| wf::delete_spam(c, gm_msgid))
+                .await?;
+            return Err(client::Rejected("message is no longer in spam".into()).into());
+        }
         s.uid_mv(row.uid.to_string(), &target).await?;
         self.state
             .db

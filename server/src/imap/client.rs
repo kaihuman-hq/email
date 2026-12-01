@@ -213,6 +213,17 @@ pub fn uid_set(uids: &[u32]) -> String {
     out.join(",")
 }
 
+/// UIDs per STORE: keeps command lines short for scattered bulk sets.
+pub const STORE_CHUNK: usize = 500;
+
+/// [`uid_set`]s of at most [`STORE_CHUNK`] UIDs each (sorted, deduplicated).
+pub fn uid_sets(uids: &[u32]) -> Vec<String> {
+    let mut v = uids.to_vec();
+    v.sort_unstable();
+    v.dedup();
+    v.chunks(STORE_CHUNK).map(uid_set).collect()
+}
+
 /// A command the server answered with a tagged NO/BAD (or that was refused
 /// locally before sending): the session is still usable.
 #[derive(Debug, thiserror::Error)]
@@ -295,14 +306,15 @@ pub async fn store_labels(
     if uids.is_empty() {
         return Ok(());
     }
-    let set = uid_set(uids);
-    for (op, labels) in [("+", add), ("-", remove)] {
-        if labels.is_empty() {
-            continue;
+    for set in uid_sets(uids) {
+        for (op, labels) in [("+", add), ("-", remove)] {
+            if labels.is_empty() {
+                continue;
+            }
+            let q = format!("{op}X-GM-LABELS {}", label_list(labels));
+            let stream = session.uid_store(&set, &q).await?;
+            let _: Vec<_> = stream.try_collect().await?;
         }
-        let q = format!("{op}X-GM-LABELS {}", label_list(labels));
-        let stream = session.uid_store(&set, &q).await?;
-        let _: Vec<_> = stream.try_collect().await?;
     }
     Ok(())
 }
@@ -317,20 +329,21 @@ pub async fn store_flags(
     if uids.is_empty() {
         return Ok(());
     }
-    let set = uid_set(uids);
-    for (op, flags) in [("+", add), ("-", remove)] {
-        if flags.is_empty() {
-            continue;
+    for set in uid_sets(uids) {
+        for (op, flags) in [("+", add), ("-", remove)] {
+            if flags.is_empty() {
+                continue;
+            }
+            if flags
+                .iter()
+                .any(|f| !f.starts_with('\\') || !f[1..].chars().all(|c| c.is_ascii_alphanumeric()))
+            {
+                return Err(Rejected(format!("invalid flag list {flags:?}")).into());
+            }
+            let q = format!("{op}FLAGS.SILENT ({})", flags.join(" "));
+            let stream = session.uid_store(&set, &q).await?;
+            let _: Vec<_> = stream.try_collect().await?;
         }
-        if flags
-            .iter()
-            .any(|f| !f.starts_with('\\') || !f[1..].chars().all(|c| c.is_ascii_alphanumeric()))
-        {
-            return Err(Rejected(format!("invalid flag list {flags:?}")).into());
-        }
-        let q = format!("{op}FLAGS.SILENT ({})", flags.join(" "));
-        let stream = session.uid_store(&set, &q).await?;
-        let _: Vec<_> = stream.try_collect().await?;
     }
     Ok(())
 }
@@ -497,6 +510,10 @@ mod tests {
     fn sets_and_quoting() {
         assert_eq!(uid_set(&[10, 9, 7, 1, 2, 3, 3]), "1:3,7,9:10");
         assert_eq!(uid_set(&[5]), "5");
+        let many: Vec<u32> = (0..1200).map(|i| i * 2).collect();
+        let sets = uid_sets(&many);
+        assert_eq!(sets.len(), 3);
+        assert!(sets[0].starts_with("0,2,") && sets[2].ends_with(",2398"));
         assert_eq!(
             label_list(&["\\Inbox".into(), "c/feed".into(), "a\"b".into()]),
             r#"(\Inbox "c/feed" "a\"b")"#
