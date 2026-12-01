@@ -60,14 +60,22 @@ logic: `server/src/workflow/`.
 | GET | `/groups` | `?container=` (default: every container except `done`) | `[GroupSummary]`, newest activity first |
 | GET | `/groups/threads` | `?key=&container=` | `[ThreadInfo]` of the stack |
 | POST | `/groups/action` | `key`, `action` = `archive` \| `read` \| `label` \| `unlabel`, `label` (for label actions), `container` (scope, optional) | `BulkResult` |
+| POST | `/groups/move`, `/groups/trash`, `/groups/rule` | whole-stack move / delete, stack rule: see "Stack move / delete" | |
 | POST | `/groups/recompute` | none | `{"changed": n}`; regroup stored mail (after config edits) |
 
 Kinds and keys:
 
 - `github`: `github:<owner>/<repo>` from `List-ID: owner/repo <repo.owner.github.com>`; for
   older rows without headers, from a `@github.com` sender and a `[owner/repo]` subject.
-- `npm`: `npm:<package>` (or `npm`) for `@npmjs.com` senders; the package comes from a
-  `name@1.2.3` in the subject.
+- `npm`: for `@npmjs.com` senders, `npm:@<scope>` (title `npm · @scope`) when the subject names
+  a scoped package (`@org/pkg`, with or without a version): all packages of a scope are one
+  stack; `npm:<package>` from an unscoped `name@1.2.3`; else `npm`. Stack rules on the old
+  `npm:@scope/pkg` key are rewritten to `npm:@scope` at start (one rule per scope kept).
+- `auto`: `tpl:<domain>:<template>` for machine senders (local part `noreply`, `no-reply`,
+  `notifications`, `ci`, `bot`, ... or `Auto-Submitted`) without bulk headers, whose subject
+  has a constant part and variable tokens (any word with a digit, `/` or `@`: numbers, ids,
+  versions, `org/repo`). Title is the template with `…`, e.g. `Run failed: build …`. Leading
+  `Re:`/`Fwd:` ignored. Needs `builtin_groups`. Human senders never match.
 - `crates`: `crates:<crate>` (or `crates`) for `@crates.io` senders.
 - `bulk`: `domain:<domain>` for other mail with `List-Id`, `List-Unsubscribe` or
   `Precedence: bulk|list|junk` (older rows: threads in `feed`).
@@ -355,6 +363,12 @@ At most 500 threads per export, else `400`; unknown ids are skipped; none found 
 CSV: own identities excluded, RFC 4180 quoting, cells starting with `= + - @` get a leading `'`.
 UI: `web/src/export.ts`, palette "Export …" entries, and a `bulk-export` CustomEvent
 (`detail: {ids, format?}`, default zip) on `window` or `document`.
+### Export to GitHub
+
+`POST /export/github` commits the same Markdown into a repository folder (one file per
+conversation, or `format=combined`); `GET /github/{status,repos,branches}` feed the dialog.
+Token handling, the kaihuman sign-in and all routes: `docs/kaihuman-integration.md`.
+
 ## Thread state (snooze, reminders, mute, set aside)
 
 Handlers: `server/src/web/state_routes.rs`; storage: `server/src/db/thread_state.rs` (migration
@@ -427,3 +441,36 @@ Notes:
     site-local, benchmarking and `192.0.0.0/24` addresses count as non-public.
   - mailto: queued through the outbox from the identity the thread was addressed to (immediate).
   - link: the URL is returned; the client opens it in a new tab (`noopener`).
+
+## Stack move / delete
+
+A stack head acts on the WHOLE stack: every thread with that `group_key` (not only the rows the
+list rendered). `from` (optional) limits it to one container (the list the head is shown in);
+without it, every container but `done` is covered.
+
+| Method | Path | Fields | Result |
+|---|---|---|---|
+| POST | `/groups/move` | `key`, `to` (container), `from` (optional) | `{key, title, to, threads, moved: [{gm_thrid, previous}], rule}`; `rule` is `{id, name, created, previous}` or `null`. `400` bad container, `404` no such stack |
+| POST | `/groups/trash` | `key`, `from` (optional) | `{key, title, threads, ids}`; `404` no such stack |
+| POST | `/groups/rule` | `key`, `to` (needs-answer, feed or paper-trail) | the `rule` object above (undo of a changed stack rule) |
+
+- Move mirrors to Gmail like `POST /threads/{id}/container` (same `Effects` / `thread_move_delta`
+  via `apply_bulk`: `c/*` labels, `\Inbox`). Undo = `POST /threads/{id}/container` per `moved` entry
+  with its `previous`.
+- Rule (sorting targets only: needs-answer, feed, paper-trail, as `always_allowed`): the move also
+  upserts ONE smart rule per stack key, `Stack: <title> → <Container>`, condition `group_key equals
+  <key>`, action `move`. A second move updates its target (`previous` returned); it is found by that
+  shape, so renaming it keeps it. It appears in `/smart-rules` and can be edited, disabled or deleted
+  there. No migration: it is an ordinary smart rule. Undo: `created` -> `DELETE /smart-rules/{id}`;
+  `previous` -> `POST /groups/rule` with it. Moves to done / waiting / screener create no rule (done
+  would hide new mail, waiting is per conversation, screener is the absence of a rule) and leave an
+  existing stack rule alone.
+- Precedence at ingest: the sender rule / screener decides the container first, then smart rules run in
+  position order (live mail only, never backfill); a container set by a later rule wins. So a stack
+  rule overrides a sender rule (also an allow or block rule) for mail that lands in that stack; the
+  stack is the more specific, later choice. Put it earlier in the list to let other smart rules win.
+- Delete uses the `/threads/{id}/trash` mechanism per thread (hidden now, Gmail Trash after
+  `trash_delay_secs`; undo = `POST /threads/{id}/untrash` per id, `409` once committed). It creates NO
+  rule and leaves any stack rule untouched: deleting is a one-off clean-up, silently trashing future
+  mail would be destructive, and blocking a sender already exists as an explicit action. Mail that
+  arrives later revives a deleted thread, as for single threads.

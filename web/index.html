@@ -33,6 +33,9 @@
           <button type="button" class="btn btn-ghost btn-icon" data-preview-toggle aria-pressed="false" title="Preview pane (v)" aria-label="Preview pane">
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M14 4v16"/></svg>
           </button>
+          <button type="button" class="btn btn-ghost btn-icon" data-notify aria-pressed="false" title="Turn on desktop notifications" aria-label="Desktop notifications">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 17V11a6 6 0 0 1 12 0v6l1.5 2h-15zM10 21h4"/></svg>
+          </button>
           <button type="button" class="btn btn-ghost btn-icon" data-help title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts">
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></svg>
           </button>
@@ -57,6 +60,7 @@
           <button type="button" data-act="trash" title="Delete (#)" aria-label="Delete (#)"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6"/><path d="M6 7l1 13h10l1-13M9 7V4h6v3"/></svg><span class="label">Delete</span><kbd>#</kbd></button>
           <button type="button" data-act="spam" title="Report spam (!)" aria-label="Report spam (!)"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3h8l5 5v8l-5 5H8l-5-5V8z"/><path d="M12 8v5M12 16v.5"/></svg><span class="label">Spam</span><kbd>!</kbd></button>
           <button type="button" data-act="export" title="Export selected" aria-label="Export selected"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5"/><path d="M5 20h14"/></svg><span class="label">Export</span></button>
+          <button type="button" data-act="export-github" title="Export selected to GitHub" aria-label="Export selected to GitHub"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 8.5v7M18 10.5c0 3-3 3.5-6 3.5"/><circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="8" r="2.5"/></svg><span class="label">GitHub</span></button>
           <button type="button" data-act="clear" title="Clear selection (Esc)" aria-label="Clear selection (Esc)"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg><span class="label">Clear</span><kbd>Esc</kbd></button>
         </div>
         <footer id="hints" aria-hidden="true">
@@ -85,8 +89,14 @@
         <div><dt><kbd>→</kbd><kbd>←</kbd></dt><dd>Expand / collapse stack</dd></div>
         <div><dt><kbd>Esc</kbd></dt><dd>Back to the list</dd></div>
         <div><dt><kbd>1</kbd>…<kbd>6</kbd></dt><dd>Switch container</dd></div>
+        <div><dt><kbd>g</kbd> then <kbd>s</kbd> <kbd>a</kbd> <kbd>w</kbd> <kbd>f</kbd> <kbd>r</kbd> <kbd>e</kbd></dt><dd>Screener, Needs answer, Waiting, Feed, Records, Done</dd></div>
+        <div><dt><kbd>g</kbd> <kbd>n</kbd> / <kbd>g</kbd> <kbd>o</kbd></dt><dd>Needs you / Overview (four lists at once)</dd></div>
+        <div><dt><kbd>[</kbd> <kbd>]</kbd> <kbd>Ctrl/⌘ ←↑↓→</kbd></dt><dd>Overview: previous / next list</dd></div>
         <div><dt><kbd>/</kbd></dt><dd>Search</dd></div>
         <div><dt><kbd>v</kbd></dt><dd>Toggle preview pane</dd></div>
+        <div><dt><kbd>Shift Z</kbd></dt><dd>Zen mode: this list only, nothing else on screen</dd></div>
+        <div><dt><kbd>g</kbd> <kbd>z</kbd></dt><dd>Zen mode: everything open but Done</dd></div>
+        <div><dt><kbd>Space</kbd> <kbd>v</kbd></dt><dd>Zen: peek at the conversation (Esc closes, then leaves zen)</dd></div>
         <div><dt><kbd>Ctrl/⌘ K</kbd></dt><dd>Command palette</dd></div>
         </dl>
         <h3>Quick filters (<kbd>f</kbd> then…)</h3>

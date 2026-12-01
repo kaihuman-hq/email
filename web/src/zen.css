@@ -1,0 +1,38 @@
+/* Zen mode (zen.ts): only the conversations, centered; the rest of the chrome is hidden. */
+#zen-bar, .zen-done { display: none; }
+#app.zen { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); grid-template-areas: 'main'; }
+#app.zen :is(#bar, #sidebar, #hints) { display: none; }
+#app.zen #main { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); grid-template-areas: 'zbar' 'list'; }
+#app.zen:not(.zen-peek) #preview { display: none; }
+#app.zen.zen-peek #main { grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); grid-template-areas: 'zbar zbar' 'list preview'; }
+#app.zen.zen-peek #preview { display: block; border-left: 1px solid var(--line); }
+
+#app.zen #zen-bar { grid-area: zbar; display: flex; align-items: center; gap: 14px; padding: 14px 24px 10px; color: var(--mut); font-size: 12.5px; }
+#zen-bar .zen-view { color: var(--fg); font-weight: 650; font-size: 14px; letter-spacing: -0.01em; }
+#zen-bar .zen-left { font-variant-numeric: tabular-nums; padding: 1px 8px; border-radius: 999px; background: color-mix(in oklab, var(--acc) 12%, transparent); color: var(--acc); }
+#zen-bar .zen-keys { margin-left: auto; display: flex; gap: 14px; white-space: nowrap; overflow: hidden; }
+#zen-bar .zen-keys span { display: inline-flex; gap: 4px; align-items: center; }
+
+/* The list: one calm column, larger rows; headers, filters and empty states give way. */
+#app.zen #list { padding: 4px 24px 48px; }
+#app.zen #list > * { max-width: 880px; margin-inline: auto; }
+#app.zen #list :is(.list-head, nav.filters, .empty) { display: none; }
+#app.zen #list :is(#threads:not(.screener), .zen-group) .thread-row { height: 66px; font-size: 14.5px; border-radius: 10px; }
+#app.zen.zen-peek #list > *, #app.zen #list:has(.screener) > * { max-width: none; }
+.zen-group-head { display: flex; align-items: center; gap: 8px; margin: 18px 0 6px; padding: 0 20px; color: var(--mut); font-size: 11.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; }
+.zen-group-head .icon { width: 14px; height: 14px; }
+.zen-group ul { list-style: none; margin: 0; padding: 0; }
+.zen-group:not(:has(li:not(.leaving))) { display: none; }
+
+/* A thread opened inside zen reads centered. */
+#app.zen #pane > * { max-width: 900px; margin-inline: auto; }
+
+/* Nothing left. */
+#app.zen .zen-done:not([hidden]) { position: absolute; inset: 0; z-index: 3; display: grid; place-content: center; justify-items: center; gap: 8px; text-align: center; pointer-events: none; }
+#app.zen.has-pane .zen-done { display: none; }
+.zen-done-ring { width: 64px; height: 64px; margin-bottom: 8px; border-radius: 50%; border: 2px solid color-mix(in oklab, var(--acc) 40%, transparent); box-shadow: 0 0 0 10px color-mix(in oklab, var(--acc) 7%, transparent), 0 0 0 22px color-mix(in oklab, var(--acc) 4%, transparent); }
+.zen-done-title { font-size: 18px; font-weight: 650; letter-spacing: -0.01em; color: var(--fg); }
+@media (max-width: 980px) {
+  #app.zen.zen-peek #main { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) minmax(0, 1.3fr); grid-template-areas: 'zbar' 'list' 'preview'; }
+  #app.zen #zen-bar .zen-keys { display: none; }
+}

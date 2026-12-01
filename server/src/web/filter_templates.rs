@@ -4,7 +4,7 @@
 
 use maud::{Markup, html};
 
-use super::templates::{empty_state, icon};
+use super::templates::icon;
 use crate::db::filters::{Filter, Filters};
 
 /// What a list needs to render its filters: the list URL without `f`, the active filters
@@ -86,16 +86,6 @@ pub fn chips(bar: &FilterBar) -> Markup {
                     (icon("x")) "Clear" kbd { "x" }
                 }
             }
-        }
-    }
-}
-
-/// Empty list because of the filters.
-pub fn empty(bar: &FilterBar) -> Markup {
-    html! {
-        (empty_state("search", "Nothing matches these filters", "Turn a filter off or clear them all."))
-        div.empty-actions {
-            button.btn.btn-ghost type="button" hx-get=(bar.base) hx-target="#list" { "Clear filters" }
         }
     }
 }

@@ -1,0 +1,251 @@
+//! Whole-stack move and delete (docs/workflow-api.md, "Stack move / delete"):
+//! `POST /groups/move` (+ a stack rule for sorting containers), `POST /groups/trash`,
+//! `POST /groups/rule` (undo of a rule change). Every thread of the stack is affected,
+//! not only the rendered rows.
+
+use axum::extract::State;
+use axum::http::HeaderMap;
+use axum::response::Response;
+use axum::routing::post;
+use axum::{Form, Router};
+use rusqlite::{Connection, OptionalExtension};
+use serde::{Deserialize, Serialize};
+
+use super::error::{AppError, AppResult};
+use super::move_routes::always_allowed;
+use super::workflow_routes::{apply_bulk, changed};
+use super::{AppState, UiEvent, templates};
+use crate::db::smart_rules::{self, RuleError};
+use crate::db::workflow as wf;
+use crate::db::{Container, DbResult, threads, trash};
+use crate::workflow::smart::Effects;
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route("/groups/move", post(group_move))
+        .route("/groups/trash", post(group_trash))
+        .route("/groups/rule", post(group_rule))
+}
+
+#[derive(Deserialize)]
+pub struct MoveForm {
+    key: String,
+    /// Target container.
+    to: String,
+    /// Only threads currently in this container (the list the stack is shown in).
+    from: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct TrashForm {
+    key: String,
+    from: Option<String>,
+}
+
+#[derive(Serialize)]
+struct RuleOut {
+    id: i64,
+    name: String,
+    /// Newly created by this request (undo deletes it, `DELETE /smart-rules/{id}`).
+    created: bool,
+    /// Target before this request changed it (undo: `POST /groups/rule`).
+    previous: Option<Container>,
+}
+
+#[derive(Serialize)]
+struct Prev {
+    gm_thrid: i64,
+    previous: Container,
+}
+
+#[derive(Serialize)]
+struct StackMoved {
+    key: String,
+    title: String,
+    to: Container,
+    threads: usize,
+    moved: Vec<Prev>,
+    rule: Option<RuleOut>,
+}
+
+#[derive(Serialize)]
+struct StackTrashed {
+    key: String,
+    title: String,
+    threads: usize,
+    ids: Vec<i64>,
+}
+
+fn scope(f: &Option<String>) -> AppResult<Option<Container>> {
+    match f.as_deref().map(str::trim) {
+        None | Some("") => Ok(None),
+        Some(c) => c.parse().map(Some).map_err(AppError::bad),
+    }
+}
+
+fn title_of(c: &Connection, key: &str) -> DbResult<String> {
+    let t: Option<String> = c
+        .query_row(
+            "SELECT group_title FROM threads WHERE group_key = ?1 AND group_title IS NOT NULL LIMIT 1",
+            [key],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(t.filter(|t| !t.is_empty())
+        .unwrap_or_else(|| key.to_string()))
+}
+
+fn rule_name(title: &str, to: Container) -> String {
+    format!("Stack: {title} → {}", templates::label(to))
+}
+
+fn rule_err(e: RuleError) -> AppError {
+    match e {
+        RuleError::Invalid(m) => AppError::bad(m),
+        RuleError::Db(e) => e.into(),
+    }
+}
+
+/// `POST /groups/move`: every thread of the stack to `to`, mirrored to Gmail. For a
+/// sorting container (needs-answer, feed, paper-trail) the stack also gets a rule
+/// (`group_key = key -> move`) so future mail goes there.
+pub async fn group_move(
+    State(s): State<AppState>,
+    h: HeaderMap,
+    Form(f): Form<MoveForm>,
+) -> AppResult<Response> {
+    let to: Container = f.to.parse().map_err(AppError::bad)?;
+    let from = scope(&f.from)?;
+    let key = f.key.clone();
+    let (title, before) =
+        s.db.call(move |c| {
+            let mut before = Vec::new();
+            for id in wf::group_thread_ids(c, &key, from)? {
+                if let Some(t) = threads::get_thread(c, id)?
+                    && let Ok(previous) = t.container.parse::<Container>()
+                {
+                    before.push(Prev {
+                        gm_thrid: id,
+                        previous,
+                    });
+                }
+            }
+            Ok((title_of(c, &key)?, before))
+        })
+        .await?;
+    if before.is_empty() {
+        return Err(AppError::not_found("stack not found"));
+    }
+    let ids = before.iter().map(|p| p.gm_thrid).collect();
+    apply_bulk(
+        &s,
+        ids,
+        Effects {
+            container: Some(to),
+            ..Default::default()
+        },
+    )
+    .await?;
+    let rule = if always_allowed(to) {
+        Some(save_rule(&s, &f.key, to).await?)
+    } else {
+        None
+    };
+    let out = StackMoved {
+        key: f.key,
+        threads: before.len(),
+        moved: before,
+        to,
+        rule,
+        title,
+    };
+    Ok(changed(&h, &out, |o| {
+        templates::note(&format!(
+            "Stack {} ({}) moved to {}",
+            o.title,
+            o.threads,
+            templates::label(o.to)
+        ))
+    }))
+}
+
+async fn save_rule(s: &AppState, key: &str, to: Container) -> AppResult<RuleOut> {
+    let key = key.to_string();
+    let r =
+        s.db.call(move |c| {
+            let name = rule_name(&title_of(c, &key)?, to);
+            Ok(smart_rules::upsert_stack_rule(c, &key, &name, to))
+        })
+        .await?
+        .map_err(rule_err)?;
+    Ok(RuleOut {
+        id: r.rule.id,
+        name: r.rule.name,
+        created: r.created,
+        previous: r.previous,
+    })
+}
+
+#[derive(Deserialize)]
+pub struct RuleForm {
+    key: String,
+    to: String,
+}
+
+/// `POST /groups/rule`: point the stack rule at a sorting container (undo of a changed
+/// rule). Creates it when missing.
+pub async fn group_rule(
+    State(s): State<AppState>,
+    h: HeaderMap,
+    Form(f): Form<RuleForm>,
+) -> AppResult<Response> {
+    let to: Container = f.to.parse().map_err(AppError::bad)?;
+    if !always_allowed(to) {
+        return Err(AppError::bad(
+            "A stack rule needs Needs answer, Feed or Records",
+        ));
+    }
+    let r = save_rule(&s, &f.key, to).await?;
+    Ok(changed(&h, &r, |r| {
+        templates::note(&format!("Rule saved: {}", r.name))
+    }))
+}
+
+/// `POST /groups/trash`: delete every thread of the stack like `/threads/{id}/trash`
+/// (hidden now, Gmail Trash after the undo window). Makes no rule and keeps existing ones.
+pub async fn group_trash(
+    State(s): State<AppState>,
+    h: HeaderMap,
+    Form(f): Form<TrashForm>,
+) -> AppResult<Response> {
+    let from = scope(&f.from)?;
+    let key = f.key.clone();
+    let (title, ids) =
+        s.db.call(move |c| {
+            let ids = wf::group_thread_ids(c, &key, from)?;
+            let mut done = Vec::new();
+            for id in ids {
+                if trash::trash(c, id)? {
+                    done.push(id);
+                }
+            }
+            Ok((title_of(c, &key)?, done))
+        })
+        .await?;
+    if ids.is_empty() {
+        return Err(AppError::not_found("stack not found"));
+    }
+    for &id in &ids {
+        crate::trash::schedule(&s, id);
+        let _ = s.ui_tx.send(UiEvent::ThreadUpdated { gm_thrid: id });
+    }
+    let out = StackTrashed {
+        key: f.key,
+        threads: ids.len(),
+        ids,
+        title,
+    };
+    Ok(changed(&h, &out, |o| {
+        templates::note(&format!("Stack {} ({}) deleted", o.title, o.threads))
+    }))
+}

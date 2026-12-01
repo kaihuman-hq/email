@@ -43,6 +43,9 @@ pub struct Config {
     pub ai: AiConfig,
     #[serde(default)]
     pub kaihuman: KaihumanConfig,
+    /// `[github]`: export conversations into a repository.
+    #[serde(default)]
+    pub github: GithubConfig,
     /// Grouping ("stacks") rules, tried before the built-in defaults.
     #[serde(default)]
     pub groups: Vec<GroupRule>,
@@ -235,6 +238,10 @@ pub struct GmailConfig {
     pub app_password_env: String,
     #[serde(default = "default_months_back")]
     pub sync_months_back: u32,
+    /// The Gmail identity is the default From (default true); false keeps the
+    /// explicit `default = true` identity (or the first one) as default.
+    #[serde(default = "default_true")]
+    pub default_identity: bool,
 }
 
 fn default_imap_host() -> String {
@@ -276,6 +283,18 @@ pub enum ProviderConfig {
         username_env: String,
         password_env: String,
     },
+}
+
+impl ProviderConfig {
+    /// Short human name of the sending service ("Gmail", "Resend", "Cloudflare", "SES").
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Cloudflare { .. } => "Cloudflare",
+            Self::Resend { .. } => "Resend",
+            Self::GmailSmtp { .. } => "Gmail",
+            Self::SesSmtp { .. } => "SES",
+        }
+    }
 }
 
 fn default_gmail_smtp_host() -> String {
@@ -462,6 +481,59 @@ pub struct KaihumanConfig {
     pub entity_url: String,
 }
 
+/// `[github]`: export to a GitHub repository (docs/kaihuman-integration.md). The token
+/// comes from the kaihuman sign-in (`login_url`, kept in server memory) or from the env
+/// var named by `token_env`. Off when neither is available.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GithubConfig {
+    /// Env var with a GitHub token (fine-grained PAT, Contents: read and write).
+    #[serde(default = "default_github_token_env")]
+    pub token_env: String,
+    /// kaihuman auth-worker login URL (e.g. `https://auth.kaihuman.com/login?client=mail`).
+    /// Empty: no sign-in button.
+    #[serde(default)]
+    pub login_url: String,
+    /// kaihuman auth-worker refresh URL (`https://auth.kaihuman.com/refresh`); empty: an
+    /// expired sign-in token means signing in again.
+    #[serde(default)]
+    pub refresh_url: String,
+    /// Prefilled target: `owner/name`, branch (empty: the repo's default) and folder.
+    #[serde(default)]
+    pub repo: String,
+    #[serde(default)]
+    pub branch: String,
+    #[serde(default = "default_github_path")]
+    pub path: String,
+    /// Override for tests / GitHub Enterprise.
+    #[serde(default = "default_github_api_base")]
+    pub api_base: String,
+}
+
+impl Default for GithubConfig {
+    fn default() -> Self {
+        Self {
+            token_env: default_github_token_env(),
+            login_url: String::new(),
+            refresh_url: String::new(),
+            repo: String::new(),
+            branch: String::new(),
+            path: default_github_path(),
+            api_base: default_github_api_base(),
+        }
+    }
+}
+
+fn default_github_token_env() -> String {
+    "GITHUB_TOKEN".into()
+}
+fn default_github_path() -> String {
+    "emails".into()
+}
+fn default_github_api_base() -> String {
+    "https://api.github.com".into()
+}
+
 impl Config {
     /// Load from `EMAIL_CONFIG_TOML` or the `EMAIL_CONFIG` path (default `./config.toml`),
     /// then apply `EMAIL_BIND` / `EMAIL_DB_PATH` overrides.
@@ -515,14 +587,40 @@ impl Config {
                 host: default_gmail_smtp_host(),
                 port: default_smtp_port(),
             });
-        if self.identities.is_empty() && self.gmail.username.contains('@') {
-            self.identities.push(Identity {
-                email: self.gmail.username.trim().to_string(),
+        let addr = self.gmail.username.trim().to_string();
+        if !addr.contains('@') {
+            return;
+        }
+        let want_default = self.gmail.default_identity || self.identities.is_empty();
+        if let Some(pos) = self
+            .identities
+            .iter()
+            .position(|i| i.email.trim().eq_ignore_ascii_case(&addr))
+        {
+            if want_default {
+                for (i, id) in self.identities.iter_mut().enumerate() {
+                    id.default = i == pos;
+                }
+            }
+            return;
+        }
+        if want_default {
+            for id in &mut self.identities {
+                id.default = false;
+            }
+        } else if !self.identities.is_empty() && !self.identities.iter().any(|i| i.default) {
+            // Opt-out: Gmail goes first in the list, so pin the first custom one.
+            self.identities[0].default = true;
+        }
+        self.identities.insert(
+            0,
+            Identity {
+                email: addr,
                 name: String::new(),
                 provider: GMAIL_PROVIDER.to_string(),
-                default: true,
-            });
-        }
+                default: want_default,
+            },
+        );
     }
 
     fn validate(&self) -> Result<(), ConfigError> {
@@ -656,8 +754,48 @@ mod tests {
     fn identity_may_name_implicit_gmail_provider() {
         let toml = format!("{MIN}[[identities]]\nemail=\"a@b.com\"\nprovider=\"gmail\"\n");
         let cfg = Config::from_toml_str(&toml).unwrap();
+        assert_eq!(cfg.identities.len(), 2);
+        assert_eq!(cfg.identities[1].email, "a@b.com");
+    }
+
+    const CUSTOM: &str = "[providers.r]\ntype=\"resend\"\napi_key_env=\"K\"\n[[identities]]\nemail=\"a@b.com\"\nprovider=\"r\"\ndefault=true\n";
+
+    #[test]
+    fn gmail_identity_always_present_and_default() {
+        let cfg = Config::from_toml_str(&format!("{MIN}{CUSTOM}")).unwrap();
+        assert_eq!(cfg.identities.len(), 2);
+        assert_eq!(cfg.identities[0].email, "me@gmail.com");
+        assert_eq!(cfg.identities[0].provider, "gmail");
+        let d = cfg.default_identity().unwrap();
+        assert_eq!(d.email, "me@gmail.com");
+        assert_eq!(cfg.identities.iter().filter(|i| i.default).count(), 1);
+        assert!(cfg.is_own_address("A@B.com"));
+    }
+
+    #[test]
+    fn gmail_default_identity_opt_out() {
+        let toml = format!("[gmail]\nusername=\"me@gmail.com\"\ndefault_identity=false\n{CUSTOM}");
+        let cfg = Config::from_toml_str(&toml).unwrap();
+        assert_eq!(cfg.identities.len(), 2);
+        assert!(cfg.identities.iter().any(|i| i.email == "me@gmail.com"));
+        assert_eq!(cfg.default_identity().unwrap().email, "a@b.com");
+        let toml = "[gmail]\nusername=\"me@gmail.com\"\ndefault_identity=false\n";
+        let cfg = Config::from_toml_str(toml).unwrap();
         assert_eq!(cfg.identities.len(), 1);
-        assert_eq!(cfg.identities[0].email, "a@b.com");
+        assert_eq!(cfg.default_identity().unwrap().email, "me@gmail.com");
+    }
+
+    #[test]
+    fn explicit_gmail_address_identity_not_duplicated() {
+        let toml = format!(
+            "{MIN}{CUSTOM}[[identities]]\nemail=\"ME@gmail.com\"\nname=\"Me\"\nprovider=\"r\"\n"
+        );
+        let cfg = Config::from_toml_str(&toml).unwrap();
+        assert_eq!(cfg.identities.len(), 2);
+        let g = cfg.identity("me@gmail.com").unwrap();
+        assert_eq!((g.name.as_str(), g.provider.as_str()), ("Me", "r"));
+        assert!(g.default);
+        assert!(!cfg.identity("a@b.com").unwrap().default);
     }
 
     #[test]
@@ -666,8 +804,8 @@ mod tests {
             "{MIN}[providers.r]\ntype=\"resend\"\napi_key_env=\"K\"\n[[identities]]\nemail=\"a@b.com\"\nprovider=\"r\"\n"
         );
         let cfg = Config::from_toml_str(&toml).unwrap();
-        assert_eq!(cfg.identities.len(), 1);
-        assert_eq!(cfg.identities[0].provider, "r");
+        assert_eq!(cfg.identities.len(), 2);
+        assert_eq!(cfg.identities[1].provider, "r");
         assert!(
             Config::from_toml_str(&format!(
                 "{MIN}[[identities]]\nemail=\"a@b.com\"\nprovider=\"nope\"\n"
@@ -685,7 +823,7 @@ mod tests {
             cfg.providers["ses"],
             ProviderConfig::SesSmtp { port: 587, .. }
         ));
-        assert_eq!(cfg.default_identity().unwrap().provider, "cf");
+        assert!(cfg.identities.iter().any(|i| i.provider == "gmail"));
         assert!(cfg.is_own_address("YOU@domain-b.com"));
         assert!(!cfg.is_own_address("stranger@x.com"));
         assert_eq!(cfg.server.db_path, PathBuf::from("./data/mail.db"));

@@ -1,15 +1,18 @@
 import { For, createMemo, createSignal, onCleanup, onMount, Show } from 'solid-js';
 import { defineIsland } from '@cascivo/solid';
 import htmx from 'htmx.org';
-import { applyLabel, archive, closeReader, compose, currentThread, devEnabled, fetchLabels, goDev, hasLabel, kaihuman, moveContext, moveTo, moveToDev, reply, sendersRules, subjectCount, toggleNeeds, trash, undo } from './actions';
+import { GOTO, applyLabel, archive, closeReader, compose, currentThread, devEnabled, fetchLabels, goDev, goList, hasLabel, kaihuman, moveContext, moveTo, moveToDev, reply, sendersRules, stackContext, subjectCount, toggleNeeds, trash, undo } from './actions';
 import { ALWAYS_TARGETS, MOVE_TARGETS } from './move-targets';
 import { pickAll, targets } from '../list';
-import { exportSelected, markRead, reportSpam } from './bulk';
+import { exportSelected, exportSelectedToGithub, markRead, reportSpam } from './bulk';
 import { stateCount, stateThreadCommands, stateViews, whenHint, whenItems } from './state';
 import { loadVisibleImages } from '../images';
 import { toggleHelp, togglePreview } from '../view';
+import { enterZen, toggleZen } from '../zen';
 import { toggleTheme } from '../theme';
+import { toggleNotifications } from '../notify';
 import { exportContacts, exportThreads, exportView } from '../export';
+import { exportToGithub } from '../github-export';
 import { openScheduled, openSnippets, unsubscribe } from './compose-extra';
 
 interface Cmd {
@@ -34,12 +37,14 @@ const CONTAINERS: [string, string][] = [
   ['paper-trail', 'Records'],
   ['done', 'Done'],
 ];
+const GO_KEYS: Record<string, string> = Object.fromEntries(Object.entries(GOTO).map(([k, url]) => [url, `g ${k}`]));
 const commands: Cmd[] = [
   { group: 'Actions', label: 'Compose new message', key: 'c', run: compose },
   { group: 'Actions', label: 'Search mail', key: '/', run: () => document.getElementById('q')?.focus() },
   { group: 'Actions', label: 'Rules', run: sendersRules },
   { group: 'Actions', label: 'Snippets', run: openSnippets },
-  { group: 'Go to', label: 'Needs you', run: () => { closeReader(); void htmx.ajax('get', '/view/needs-action', '#list'); } },
+  { group: 'Go to', label: 'Overview (four lists at once)', key: 'g o', run: () => goList('/overview') },
+  { group: 'Go to', label: 'Needs you', key: 'g n', run: () => goList('/view/needs-action') },
   { group: 'Go to', label: 'Dev', key: 'g d', dev: true, run: goDev },
   { group: 'Go to', label: 'Spam', run: () => { closeReader(); void htmx.ajax('get', '/spam', '#list'); } },
   { group: 'Actions', label: 'Undo last move', key: 'z', run: undo },
@@ -53,15 +58,16 @@ const commands: Cmd[] = [
   { group: 'Actions', label: 'Select all in list', key: '*', run: pickAll },
   { group: 'View', label: 'Load remote images', key: 'i', run: loadVisibleImages },
   { group: 'View', label: 'Toggle preview pane', key: 'v', run: togglePreview },
+  { group: 'View', label: 'Zen mode: this list', key: 'Shift Z', run: toggleZen },
+  { group: 'View', label: 'Zen mode: everything but Done', key: 'g z', run: () => enterZen(true) },
   { group: 'View', label: 'Toggle light / dark theme', run: toggleTheme },
+  { group: 'View', label: 'Toggle desktop notifications', run: () => void toggleNotifications() },
   { group: 'View', label: 'Keyboard shortcuts', key: '?', run: toggleHelp },
   ...CONTAINERS.map(([c, name]) => ({
     group: 'Go to',
     label: name,
-    run: () => {
-      closeReader();
-      void htmx.ajax('get', `/containers/${c}`, '#list');
-    },
+    key: GO_KEYS[`/containers/${c}`],
+    run: () => goList(`/containers/${c}`),
   })),
 ];
 // Move targets in the command palette (the `m` picker builds its own list: digits, helper
@@ -80,13 +86,14 @@ function movePicker(current: string, canAlways: boolean): Cmd[] {
   }));
 }
 // Applies to the same targets as the move commands (open thread, picked rows, cursor, stack).
-const deleteCommand: Cmd = { group: 'Conversation', label: 'Delete', key: '#', run: () => trash() };
+const deleteCommand: Cmd = { group: 'Conversation', label: 'Delete', key: '#', run: () => trash() }; // a stack head: the whole stack
 const bulkCommands: Cmd[] = [
   deleteCommand,
   { group: 'Conversation', label: 'Report spam', key: '!', run: () => reportSpam() },
   { group: 'Conversation', label: 'Mark read', key: '⇧I', run: () => markRead(true) },
   { group: 'Conversation', label: 'Mark unread', key: '⇧U', run: () => markRead(false) },
   { group: 'Conversation', label: 'Export selected', run: () => exportSelected() },
+  { group: 'Conversation', label: 'Export selected to GitHub…', run: () => exportSelectedToGithub() },
 ];
 const threadCommands: Cmd[] = [
   { group: 'Conversation', label: 'Reply', key: 'r', run: reply },
@@ -95,6 +102,7 @@ const threadCommands: Cmd[] = [
   { group: 'Conversation', label: 'Move to Dev', dev: true, run: moveToDev },
   { group: 'Conversation', label: 'Send to kaihuman', key: 'p', run: kaihuman },
   { group: 'Export', label: 'Export this conversation (Markdown)', run: () => { const t = currentThread(); if (t) exportThreads([t.id], 'combined'); } },
+  { group: 'Export', label: 'Export this conversation to GitHub…', run: () => { const t = currentThread(); if (t) void exportToGithub([t.id]); } },
   ...stateThreadCommands,
   { group: 'Conversation', label: 'Unsubscribe', key: 'O', run: () => void unsubscribe() },
 ];
@@ -153,10 +161,11 @@ function Palette() {
       setHint(whenHint(m));
     } else if (m === 'move') {
       if (!n) return;
-      const ctx = moveContext();
+      const stack = stackContext();
+      const ctx = stack ? { current: stack.current, senders: [] as string[] } : moveContext();
       setAlwaysWho(ctx.senders.length === 1 ? ctx.senders[0]! : ctx.senders.length ? `${ctx.senders.length} senders` : '');
       setAll(movePicker(ctx.current, ctx.senders.length > 0));
-      setHint(n === 1 ? 'Move conversation to…' : `Move ${n} conversations to…`);
+      setHint(stack ? `Move ${stack.name} to…` : n === 1 ? 'Move conversation to…' : `Move ${n} conversations to…`);
     } else {
       const dev = devEnabled();
       setAll([...(currentThread() ? threadCommands : []), ...(n ? [...bulkCommands, ...moveCommands] : []), ...commands].filter((c) => dev || !c.dev));

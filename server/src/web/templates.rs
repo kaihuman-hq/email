@@ -8,12 +8,13 @@ use devmail::{DevInfo, Kind, Status};
 
 use super::filter_templates::{self, FilterBar};
 use super::help;
-use crate::config::Identity;
+use crate::config::{Identity, ProviderConfig};
 use crate::db::Container;
 use crate::db::rules::SenderRule;
 use crate::db::threads::{MessageRow, ScreenerRow, SearchHit, ThreadRow};
 use crate::db::workflow::LabelSummary;
 use crate::workflow::Group;
+use std::collections::BTreeMap;
 
 fn head(title: &str) -> Markup {
     html! {
@@ -114,7 +115,10 @@ pub fn icon(name: &str) -> Markup {
         "needs-answer" | "reply" => {
             r#"<path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 6 6v4"/>"#
         }
-        "waiting" => r#"<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>"#,
+        "grid" => {
+            r#"<rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/>"#
+        }
+        "waiting" | "clock" => r#"<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>"#,
         "feed" => {
             r#"<path d="M4 5h13v14H6a2 2 0 0 1-2-2z"/><path d="M17 9h3v8a2 2 0 0 1-2 2"/><path d="M8 9h5M8 13h5"/>"#
         }
@@ -129,6 +133,9 @@ pub fn icon(name: &str) -> Markup {
             r#"<path d="M20 11l-8.5 8.5a5 5 0 0 1-7-7L13 4a3.5 3.5 0 0 1 5 5l-8.5 8.5a2 2 0 0 1-3-3L14 7"/>"#
         }
         "out" => r#"<path d="M7 17L17 7M9 7h8v8"/>"#,
+        "git" => {
+            r#"<path d="M6 8.5v7M18 10.5c0 3-3 3.5-6 3.5"/><circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="8" r="2.5"/>"#
+        }
         "back" => r#"<path d="M15 18l-6-6 6-6"/>"#,
         "moon" => r#"<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/>"#,
         "image" => {
@@ -210,6 +217,11 @@ pub fn sidebar(
             }
         }
         nav.side-section aria-label="Views" {
+            a.container-link.overview-link href="#overview" hx-get="/overview" hx-target="#list"
+                hx-push-url="false" title="Overview: Needs answer, Waiting, Feed and Records at once (g o)." {
+                (icon("grid"))
+                span.label { "Overview" }
+            }
             a.container-link href="#needs-you" hx-get="/view/needs-action" hx-target="#list"
                 hx-push-url="false" title=(help::needs_you().tooltip) {
                 (icon("flag"))
@@ -541,8 +553,8 @@ fn thread_row(
                 span.sender { @if let Some(d) = &dev { (dev_sender(d)) } @else { (who) } }
             }
             a.line href={"/threads/" (t.gm_thrid)} tabindex="-1" {
-                @if let Some(r) = dev.as_ref().and_then(|d| d.reference.as_deref()) { span.ref { (r) } }
                 span.subject {
+                    @if let Some(r) = dev.as_ref().and_then(|d| d.reference.as_deref()) { span.ref { (r) } " " }
                     @if unread { span.sr-only { "Unread: " } }
                     (subject)
                 }
@@ -710,7 +722,9 @@ fn stack_item(
                 span.row-actions {
                     button.act type="button" data-act="label" title="Label stack (l)" aria-label="Label stack" { (icon("tag")) }
                     button.act type="button" data-act="read" title="Mark stack read (Shift+I)" aria-label="Mark stack read" { (icon("mail-open")) }
+                    button.act type="button" data-act="move" title="Move stack (m)" aria-label="Move stack" { (icon("move")) }
                     button.act type="button" data-act="done" title="Done: whole stack (e)" aria-label="Mark whole stack done" { (icon("done")) }
+                    button.act type="button" data-act="trash" title="Delete stack (#)" aria-label="Delete stack" { (icon("trash")) }
                     button.act type="button" data-act="toggle" title="Expand (→)" aria-label="Expand stack" { (icon("chevron")) }
                 }
             }
@@ -748,13 +762,7 @@ fn list_head_filtered(title: &str, sub: &str, bar: &FilterBar) -> Markup {
 }
 
 pub(super) fn empty_state(icon_name: &str, title: &str, body: &str) -> Markup {
-    html! {
-        div.empty {
-            span.empty-icon { (icon(icon_name)) }
-            p.empty-title { (title) }
-            p.muted { (body) }
-        }
-    }
+    super::empty::basic(icon_name, title, body)
 }
 
 const ALLOW_TARGETS: [Container; 3] = [
@@ -838,7 +846,7 @@ pub fn screener_list(rows: &[ScreenerRow], total: i64) -> Markup {
         @let h = help::container(Container::Screener);
         (list_head(label(Container::Screener), &h.subtitle, total))
         @if rows.is_empty() {
-            (empty_state("screener", &h.empty.0, &h.empty.1))
+            (super::empty::view("screener", "screener", &h.empty.0, &h.empty.1))
         } @else {
             form #screener-bulk.decide.bulk hx-post="/screener/decide" hx-swap="none" {
                 span.decide-label { "Selected (x):" }
@@ -853,7 +861,12 @@ pub fn screener_list(rows: &[ScreenerRow], total: i64) -> Markup {
     }
 }
 
-fn list_items(rows: &[(ThreadRow, RowMeta)], container: &str, stacked: bool, now: i64) -> Markup {
+pub(super) fn list_items(
+    rows: &[(ThreadRow, RowMeta)],
+    container: &str,
+    stacked: bool,
+    now: i64,
+) -> Markup {
     let devs: Vec<Option<DevInfo>> = rows.iter().map(|(t, m)| parse_row(t, m)).collect();
     let cands: Vec<Cand> = rows
         .iter()
@@ -905,8 +918,8 @@ fn thread_list_in(
         @let h = help::container(c);
         @if let Some(b) = bar { (list_head_filtered(label(c), &h.subtitle, b)) } @else { (list_head(label(c), &h.subtitle, total)) }
         @if rows.is_empty() {
-            @if let Some(b) = bar.filter(|b| b.active()) { (filter_templates::empty(b)) }
-            @else { (empty_state(c.as_str(), &h.empty.0, &h.empty.1)) }
+            @if let Some(b) = bar.filter(|b| b.active()) { (super::empty::filtered(&b.base)) }
+            @else { (super::empty::view(c.as_str(), c.as_str(), &h.empty.0, &h.empty.1)) }
         }
         ul #threads data-container=(c.as_str()) { (list_items(rows, c.as_str(), true, now)) }
     }
@@ -915,6 +928,7 @@ fn thread_list_in(
 /// Cross-container list (Needs you, a label): not stacked, rows keep their own container.
 fn view_list(
     title: &str,
+    view: &str,
     icon_name: &str,
     h: &help::Help,
     rows: &[(ThreadRow, RowMeta)],
@@ -924,8 +938,8 @@ fn view_list(
     html! {
         @if let Some(b) = bar { (list_head_filtered(title, &h.subtitle, b)) } @else { (list_head(title, &h.subtitle, rows.len() as i64)) }
         @if rows.is_empty() {
-            @if let Some(b) = bar.filter(|b| b.active()) { (filter_templates::empty(b)) }
-            @else { (empty_state(icon_name, &h.empty.0, &h.empty.1)) }
+            @if let Some(b) = bar.filter(|b| b.active()) { (super::empty::filtered(&b.base)) }
+            @else { (super::empty::view(view, icon_name, &h.empty.0, &h.empty.1)) }
         }
         ul #threads data-container="" { (list_items(rows, "", false, now)) }
     }
@@ -933,6 +947,7 @@ fn view_list(
 
 /// Cross-container list with its own blurb and empty state (snoozed, set aside).
 pub fn state_list(
+    view: &str,
     title: &str,
     blurb: &str,
     rows: &[(ThreadRow, RowMeta)],
@@ -943,18 +958,25 @@ pub fn state_list(
         subtitle: blurb.to_string(),
         empty: (empty.1.to_string(), empty.2.to_string()),
     };
-    view_list(title, empty.0, &h, rows, None)
+    view_list(title, view, empty.0, &h, rows, None)
 }
 
 /// `GET /view/needs-action`.
 pub fn needs_action_list(rows: &[(ThreadRow, RowMeta)]) -> Markup {
     let h = help::needs_you();
-    view_list("Needs you", "flag", &h, rows, None)
+    view_list("Needs you", "needs-you", "flag", &h, rows, None)
 }
 
 /// `GET /view/needs-action` with quick filters.
 pub fn needs_action_list_filtered(rows: &[(ThreadRow, RowMeta)], bar: &FilterBar) -> Markup {
-    view_list("Needs you", "flag", &help::needs_you(), rows, Some(bar))
+    view_list(
+        "Needs you",
+        "needs-you",
+        "flag",
+        &help::needs_you(),
+        rows,
+        Some(bar),
+    )
 }
 
 /// `GET /dev`: dev threads stacked per repo / package. `rows` come stack-priority first
@@ -964,7 +986,7 @@ pub fn dev_list(rows: &[(ThreadRow, RowMeta)]) -> Markup {
     html! {
         (list_head("Dev", "Developer notifications: CI, deploys, repos and packages. Move a conversation here from the command palette (Ctrl/⌘ K).", rows.len() as i64))
         @if rows.is_empty() {
-            (empty_state("github", "No dev mail", "GitHub, CI, deploy and package notifications collect here."))
+            (super::empty::view("dev", "github", "No dev mail", "GitHub, CI, deploy and package notifications collect here."))
         }
         ul #threads data-container="" { (list_items(rows, "", true, now)) }
     }
@@ -972,12 +994,12 @@ pub fn dev_list(rows: &[(ThreadRow, RowMeta)]) -> Markup {
 
 /// `GET /view/label?label=`.
 pub fn label_list(name: &str, rows: &[(ThreadRow, RowMeta)]) -> Markup {
-    view_list(name, "tag", &help::label(name), rows, None)
+    view_list(name, "label", "tag", &help::label(name), rows, None)
 }
 
 /// `GET /view/label?label=` with quick filters.
 pub fn label_list_filtered(name: &str, rows: &[(ThreadRow, RowMeta)], bar: &FilterBar) -> Markup {
-    view_list(name, "tag", &help::label(name), rows, Some(bar))
+    view_list(name, "label", "tag", &help::label(name), rows, Some(bar))
 }
 
 /// Sender rules management (list + delete).
@@ -1062,8 +1084,8 @@ fn search_results_in(
             (empty_state("search", "Gmail search is not available yet", "Only mail synced to this client can be searched for now."))
         }
         @if hits.is_empty() && !gmail_note {
-            @if let Some(b) = bar.filter(|b| b.active()) { (filter_templates::empty(b)) }
-            @else { (empty_state("search", &help::search().empty.0, &help::search().empty.1)) }
+            @if let Some(b) = bar.filter(|b| b.active()) { (super::empty::filtered(&b.base)) }
+            @else { (super::empty::view("search", "search", &help::search().empty.0, &help::search().empty.1)) }
         }
         ul #threads {
             @for (h, m) in hits { li id=(row_id(&h.thread)) { (thread_row(&h.thread, m, Some(&h.excerpt), now, true)) } }
@@ -1203,6 +1225,9 @@ pub fn thread_view(
                     hx-target="#kaihuman-badge" title="Send to kaihuman (p)" {
                     (tool("out", "To kaihuman", "p"))
                 }
+                button.btn type="button" data-act="export-github" title="Export to a GitHub repository" {
+                    (icon("git")) span.label { "To GitHub" }
+                }
                 button.btn.btn-ghost.more type="button" data-palette title="More actions (Ctrl/Cmd+K)" {
                     (icon("command")) span.label { "More" }
                 }
@@ -1307,7 +1332,30 @@ pub struct ComposeInit<'a> {
     pub thread: Option<i64>,
 }
 
-pub fn compose(identities: &[Identity], init: &ComposeInit<'_>) -> Markup {
+/// "Sends via Gmail SMTP as x; lands in Gmail Sent" for one identity.
+fn from_hint(i: &Identity, providers: &BTreeMap<String, ProviderConfig>) -> String {
+    match providers.get(&i.provider) {
+        Some(ProviderConfig::GmailSmtp { .. }) => {
+            format!("Sends via Gmail SMTP as {}; lands in Gmail Sent", i.email)
+        }
+        Some(p) => format!(
+            "Sends via {} as {}; a copy is added to Gmail Sent",
+            p.label(),
+            i.email
+        ),
+        None => format!("Sends as {}", i.email),
+    }
+}
+
+pub fn compose(
+    identities: &[Identity],
+    providers: &BTreeMap<String, ProviderConfig>,
+    init: &ComposeInit<'_>,
+) -> Markup {
+    let current = identities
+        .iter()
+        .find(|i| i.email.eq_ignore_ascii_case(init.from))
+        .or(identities.first());
     let title = if init.thread.is_some() {
         "Reply"
     } else {
@@ -1324,11 +1372,16 @@ pub fn compose(identities: &[Identity], init: &ComposeInit<'_>) -> Markup {
                 label.row { span { "From" }
                     select name="from" {
                         @for i in identities {
-                            option value=(i.email) selected[i.email.eq_ignore_ascii_case(init.from)] {
-                                (i.name) " <" (i.email) ">"
+                            option value=(i.email) selected[i.email.eq_ignore_ascii_case(init.from)] data-hint=(from_hint(i, providers)) {
+                                @if !i.name.is_empty() { (i.name) " " }
+                                "<" (i.email) ">"
+                                @if let Some(p) = providers.get(&i.provider) { " · via " (p.label()) }
                             }
                         }
                     }
+                }
+                @if let Some(i) = current {
+                    p.muted.small data-from-hint { (from_hint(i, providers)) }
                 }
                 label.row { span { "To" } input name="to" type="text" value=(init.to) autocomplete="off" data-recipients required; }
                 label.row { span { "Cc" } input name="cc" type="text" autocomplete="off" data-recipients; }
@@ -1378,6 +1431,34 @@ mod tests {
         if super::super::Assets::get("assets/app.css").is_some() {
             assert!(h.contains("/assets/app.css?v="), "{h}");
         }
+    }
+
+    #[test]
+    fn compose_from_shows_provider_and_selected_default() {
+        let cfg = crate::config::Config::from_toml_str(
+            "[gmail]\nusername=\"me@gmail.com\"\n[providers.r]\ntype=\"resend\"\napi_key_env=\"K\"\n\
+             [[identities]]\nemail=\"a@b.com\"\nname=\"Ann\"\nprovider=\"r\"\n",
+        )
+        .unwrap();
+        let init = ComposeInit {
+            from: &cfg.default_identity().unwrap().email,
+            to: "",
+            subject: "",
+            thread: None,
+        };
+        let h = compose(&cfg.identities, &cfg.providers, &init).into_string();
+        assert!(h.contains("me@gmail.com&gt; · via Gmail"), "{h}");
+        assert!(h.contains("Ann &lt;a@b.com&gt; · via Resend"), "{h}");
+        assert!(
+            h.contains(r#"value="me@gmail.com" selected data-hint"#),
+            "{h}"
+        );
+        assert!(!h.contains(r#"value="a@b.com" selected"#), "{h}");
+        assert!(
+            h.contains("Sends via Gmail SMTP as me@gmail.com; lands in Gmail Sent"),
+            "{h}"
+        );
+        assert!(h.contains("data-from-hint"), "{h}");
     }
 
     #[test]
@@ -1518,6 +1599,11 @@ mod tests {
             "{h}"
         );
         assert!(h.contains("thread-row stack-head unread needs"), "{h}");
+        assert!(
+            h.contains(r#"data-act="move" title="Move stack (m)""#)
+                && h.contains(r#"data-act="trash" title="Delete stack (#)""#),
+            "{h}"
+        );
         assert!(h.contains("1 need you") && h.contains("1 new"), "{h}");
         assert!(
             h.contains(r#"GitHub <span class="sep">·</span> a/b"#),

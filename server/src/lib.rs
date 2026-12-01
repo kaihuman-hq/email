@@ -4,6 +4,7 @@ pub mod calendar;
 pub mod config;
 pub mod db;
 pub mod export;
+pub mod github;
 pub mod ics;
 pub mod imap;
 pub mod kaihuman;

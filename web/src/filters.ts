@@ -36,7 +36,7 @@ export function remember(url: string): void {
 
 // List URL ↔ address-bar hash. `#feed`, `#needs-you`, `#label?label=Work`, `#search?q=x`, `#spam`;
 // any query (`f`, `label`, `q`) rides along.
-const NAMED: Record<string, string> = { '/view/needs-action': 'needs-you', '/view/label': 'label', '/search': 'search', '/spam': 'spam' };
+const NAMED: Record<string, string> = { '/overview': 'overview', '/zen': 'zen', '/view/needs-action': 'needs-you', '/view/label': 'label', '/search': 'search', '/spam': 'spam' };
 
 export function toHash(url: string): string | null {
   const u = parse(url);
@@ -56,6 +56,7 @@ export function fromHash(hash: string): string | null {
 }
 
 let armTimer: ReturnType<typeof setTimeout> | undefined;
+let lastG = 0; // `g` then `f` goes to the Feed (islands/keys.ts): it must not arm the chord
 const chips = () => document.querySelector<HTMLElement>('#list nav.filters');
 const typing = (t: EventTarget | null): boolean => {
   const el = t as HTMLElement | null;
@@ -85,6 +86,8 @@ export function initFilters(): void {
   // second key never reaches the single-key shortcuts.
   document.addEventListener('keydown', (e) => {
     if (e.metaKey || e.ctrlKey || e.altKey || typing(e.target)) return;
+    const afterG = Date.now() - lastG < ARMED_MS;
+    if (e.key !== 'Shift') lastG = e.key === 'g' && armTimer === undefined ? Date.now() : 0;
     if (armTimer !== undefined) {
       if (e.key === 'Shift') return;
       e.preventDefault();
@@ -94,7 +97,7 @@ export function initFilters(): void {
       if (token) chips()?.querySelector<HTMLElement>(`[data-f="${token}"]`)?.click();
       return;
     }
-    if (e.key !== 'f' || document.querySelector('dialog[open], .palette')) return;
+    if (e.key !== 'f' || afterG || document.querySelector('dialog[open], .palette')) return;
     if (document.getElementById('app')?.classList.contains('has-pane')) return;
     const row = chips();
     if (!row) return;

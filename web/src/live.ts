@@ -29,7 +29,11 @@ export function initLiveUpdates(): void {
     clearTimeout(timer);
     timer = setTimeout(flush, 300);
   };
-  es.addEventListener('new_mail', schedule);
+  es.addEventListener('new_mail', (e) => {
+    const id = parse(e).gm_thrid;
+    if (id !== undefined) window.dispatchEvent(new CustomEvent('mail-arrived', { detail: String(id) }));
+    schedule(e);
+  });
   es.addEventListener('thread_updated', schedule);
   es.addEventListener('outbox_status', (e) => {
     const d = parse(e);

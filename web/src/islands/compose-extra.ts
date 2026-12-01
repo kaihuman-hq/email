@@ -177,6 +177,16 @@ function scheduledPage(el: HTMLElement): void {
   });
 }
 
+/** The muted line under From names the account that sends; it follows the select. */
+function fromHint(form: HTMLFormElement): void {
+  const sel = form.querySelector<HTMLSelectElement>('select[name=from]');
+  const hint = form.querySelector<HTMLElement>('[data-from-hint]');
+  if (!sel || !hint) return;
+  sel.addEventListener('change', () => {
+    hint.textContent = sel.selectedOptions[0]?.dataset.hint ?? '';
+  });
+}
+
 export function composeExtra(el: HTMLElement): void {
   if (el.hasAttribute('data-scheduled-toast')) {
     setTimeout(() => el.remove(), 8000);
@@ -185,7 +195,10 @@ export function composeExtra(el: HTMLElement): void {
   } else if (el.classList.contains('send-later')) {
     sendLater(el);
     const form = el.closest('form');
-    if (form) snippets(form);
+    if (form) {
+      snippets(form);
+      fromHint(form);
+    }
   } else if (el.id === 'snippets') {
     el.addEventListener('click', (e) => {
       const row = (e.target as Element).closest<HTMLElement>('.snip-row');

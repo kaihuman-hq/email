@@ -69,6 +69,77 @@ export const refresh = (): void => {
 };
 const count = (n: number) => (n === 1 ? 'Conversation' : `${n} conversations`);
 
+/** Head label for toasts and the picker: "Stack GitHub · foo/bar". */
+const stackName = (head: HTMLElement): string => `Stack ${head.querySelector('.sender')?.textContent?.replace(/\s+/g, ' ').trim() || head.dataset.stack || ''}`;
+/** Whole stack under the cursor (move / delete picker context), `null` for threads. */
+export const stackContext = (): { name: string; current: string } | null => {
+  const head = headTarget();
+  return head ? { name: stackName(head), current: stackScope(head).container ?? '' } : null;
+};
+
+async function sendJson<T>(url: string, values: Record<string, string>): Promise<T> {
+  let r: Response | undefined;
+  try {
+    r = await fetch(url, { method: 'POST', headers: { 'HX-Request': 'true', Accept: 'application/json' }, body: new URLSearchParams(values) });
+  } catch { /* offline: reported below */ }
+  if (!r?.ok) {
+    toast('That change could not be saved.');
+    throw new Error(`POST ${url} failed`);
+  }
+  return (await r.json()) as T;
+}
+
+interface StackRule { id: number; created: boolean; previous: string | null }
+interface StackMoved { threads: number; moved: { gm_thrid: number; previous: string }[]; rule: StackRule | null }
+
+/** Move every thread of the stack (the server knows them all, not only the rendered rows);
+ * sorting containers also get a stack rule. Undo restores containers and the rule. */
+function moveStack(head: HTMLElement, container: string): void {
+  const { key, container: from } = stackScope(head);
+  if (!key || from === container) return;
+  const name = stackName(head);
+  removeRows(members(head));
+  clearPicks();
+  sendJson<StackMoved>('/groups/move', { key, to: container, ...(from ? { from } : {}) }).then((v) => {
+    refresh();
+    toast(`${name} (${v.threads}) moved to ${NAMES[container] ?? container}${v.rule ? ' · future mail goes there' : ''}`, () => {
+      const rule = v.rule;
+      void Promise.allSettled([
+        ...v.moved.map((m) => post(String(m.gm_thrid), m.previous)),
+        ...(rule?.created ? [fetch(`/smart-rules/${rule.id}`, { method: 'DELETE', headers: { 'HX-Request': 'true' } })] : []),
+        ...(rule && !rule.created && rule.previous ? [send('/groups/rule', { key, to: rule.previous })] : []),
+      ]).then(refresh);
+      toast('Stack move undone');
+    });
+  }, refresh);
+}
+
+/** Delete every thread of the stack (Gmail Trash after the undo window); no rule is made. */
+function trashStack(head: HTMLElement): void {
+  const { key, container: from } = stackScope(head);
+  if (!key) return;
+  const name = stackName(head);
+  removeRows(members(head));
+  clearPicks();
+  sendJson<{ threads: number; ids: number[] }>('/groups/trash', { key, ...(from ? { from } : {}) }).then((v) => {
+    refresh();
+    toast(`${name} (${v.threads}) deleted`, () => {
+      void untrashAll(v.ids.map(String));
+      toast('Stack delete undone');
+    });
+  }, refresh);
+}
+
+/** Undo deletes; 409 means the undo window has passed. */
+const untrashAll = (ids: string[]): Promise<void> =>
+  Promise.all(ids.map((id) => fetch(`/threads/${encodeURIComponent(id)}/untrash`, { method: 'POST', headers: { 'HX-Request': 'true' } })
+    .then((r) => r.status).catch(() => 0)))
+    .then((codes) => {
+      refresh();
+      if (codes.some((c) => c === 409)) toast('Too late to undo: already in Gmail’s Trash.');
+      else if (codes.some((c) => c < 200 || c >= 300)) toast('That change could not be saved.');
+    });
+
 /** What a move / delete applies to: the open thread, else the picked rows, the cursor row
  * or a whole stack. `null` while compose or rules cover the list (single keys must not act
  * on the hidden cursor row). */
@@ -142,6 +213,8 @@ const showing = (msg: string) => document.querySelector('#toast-root .toast-body
 /** Move the open thread, the picked rows, the cursor row or a whole stack; offers undo.
  * `always`: also route future mail from each thread's sender there (sender rule). */
 export function moveTo(container: string, row?: HTMLElement | null, always = false): void {
+  const head = headTarget(row);
+  if (head) return moveStack(head, container);
   const scope = actionScope(row);
   if (!scope) return;
   const rs = scope.rows;
@@ -185,6 +258,8 @@ export function moveTo(container: string, row?: HTMLElement | null, always = fal
 
 /** Delete (Gmail Trash after the undo window) the open thread, picked rows, cursor row or stack. */
 export function trash(row?: HTMLElement | null): void {
+  const head = headTarget(row);
+  if (head) return trashStack(head);
   const scope = actionScope(row);
   const ids = [...new Set(scope?.items.map((t) => t.id).filter(Boolean) ?? [])];
   if (!scope || !ids.length) return;
@@ -197,13 +272,7 @@ export function trash(row?: HTMLElement | null): void {
   const n = ids.length;
   toast(n === 1 ? 'Conversation deleted' : `${n} conversations deleted`, () => {
     // After the deletes themselves: an untrash landing first would be undone by them.
-    void sent.then(() => Promise.all(ids.map((id) => fetch(at(id, 'untrash'), { method: 'POST', headers: { 'HX-Request': 'true' } })
-      .then((r) => r.status).catch(() => 0))))
-      .then((codes) => {
-        refresh();
-        if (codes.some((c) => c === 409)) toast('Too late to undo: already in Gmail’s Trash.');
-        else if (codes.some((c) => c < 200 || c >= 300)) toast('That change could not be saved.');
-      });
+    void sent.then(() => untrashAll(ids));
     toast(n === 1 ? 'Delete undone' : `${n} deletes undone`);
   });
 }
@@ -291,6 +360,18 @@ export function toggleNeeds(): void {
 
 /** Dev view enabled (the sidebar only links it then). */
 export const devEnabled = (): boolean => !!document.querySelector('#sidebar a[href="#dev"]');
+
+/** `g` then a key (also shown on empty states and in the palette). */
+export const GOTO: Record<string, string> = {
+  s: '/containers/screener', a: '/containers/needs-answer', w: '/containers/waiting', f: '/containers/feed',
+  r: '/containers/paper-trail', e: '/containers/done', n: '/view/needs-action', o: '/overview',
+};
+
+/** Show a list view (container, cross-container view, overview). */
+export function goList(url: string): void {
+  closeReader();
+  void htmx.ajax('get', url, '#list');
+}
 
 export function goDev(): void {
   if (!devEnabled()) return;

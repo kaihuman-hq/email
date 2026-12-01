@@ -1,10 +1,11 @@
-import { archive, closeReader, compose, goDev, kaihuman, markStackRead, openCursor, reply, toggleNeeds, trash, undo, waiting } from './actions';
-import { clearPicks, cursor, extendPick, isHead, move, pickAll, rows, setCursor, stackOf, toggleStack, togglePick } from '../list';
+import { GOTO, archive, closeReader, compose, goDev, goList, kaihuman, markStackRead, openCursor, reply, toggleNeeds, trash, undo, waiting } from './actions';
+import { clearPicks, cursor, extendPick, isHead, move, moveQuad, pickAll, quads, rows, setCursor, stackOf, stepQuad, toggleStack, togglePick } from '../list';
 import { remindPicker, snoozePicker, toggleMute, togglePin } from './state';
 import { unsubscribe } from './compose-extra';
 import { markRead, reportSpam } from './bulk';
 import { loadVisibleImages } from '../images';
 import { toggleHelp, togglePreview } from '../view';
+import { enterZen, exitZen, peeking, toggleZen, togglePeek, zenOn } from '../zen';
 
 const typing = (t: EventTarget | null): boolean => {
   const el = t as HTMLElement | null;
@@ -51,17 +52,25 @@ export function keys(): void {
     if (document.querySelector('dialog[open], .palette')) return;
     if (e.key === 'Escape') {
       if (typing(e.target)) (e.target as HTMLElement).blur();
-      else if (!clearPicks()) closeReader();
+      else if (clearPicks()) { /* picks cleared */ }
+      else if (reading()) closeReader();
+      // Zen: peek closes first, then zen itself.
+      else if (zenOn()) { if (peeking()) togglePeek(); else exitZen(); }
       return;
     }
     if (typing(e.target) || e.altKey) return;
     if (mod) {
       if (e.key.toLowerCase() === 'a' && !reading()) { e.preventDefault(); pickAll(); }
+      // Overview grid: Ctrl/⌘ + arrows move between the quadrants.
+      else if (e.key.startsWith('Arrow') && !reading() && quads().length && moveQuad(e.key)) e.preventDefault();
       return;
     }
     if (goto && Date.now() - goto < 1500) {
       goto = 0;
       if (e.key === 'd') { e.preventDefault(); goDev(); return; }
+      if (e.key === 'z') { e.preventDefault(); enterZen(true); return; }
+      const url = GOTO[e.key];
+      if (url) { e.preventDefault(); goList(url); return; }
     }
     goto = 0;
     // Shift+↓/↑ and Shift+J/K extend the selection from the cursor.
@@ -72,6 +81,9 @@ export function keys(): void {
     }
     switch (e.key) {
       case 'g': goto = Date.now(); break;
+      case '[': case ']': if (!reading() && stepQuad(e.key === ']' ? 1 : -1)) e.preventDefault(); break;
+      // Overview: Tab / Shift+Tab also switch lists (fields keep their native Tab: `typing` returned above).
+      case 'Tab': if (!reading() && quads().length && stepQuad(e.shiftKey ? -1 : 1)) e.preventDefault(); break;
       // Arrow keys scroll an open thread; j/k still step to the next one.
       case 'ArrowDown': case 'ArrowUp': if (reading()) return; // falls through
       case 'j': case 'k': e.preventDefault(); step(e.key === 'j' || e.key === 'ArrowDown' ? 1 : -1); break;
@@ -115,7 +127,9 @@ export function keys(): void {
       case 'p': kaihuman(); break;
       case 'x': { const c = cursor(); if (c && !reading()) togglePick(c); break; }
       case 'i': loadVisibleImages(); break;
-      case 'v': togglePreview(); break;
+      case 'v': if (zenOn()) togglePeek(); else togglePreview(); break;
+      case ' ': if (!zenOn() || reading() || control(e.target)) return; e.preventDefault(); togglePeek(); break;
+      case 'Z': if (!e.shiftKey) return; toggleZen(); break;
       case 'c': compose(); break;
       case 'O': if (!e.shiftKey) return; void unsubscribe(); break;
       case '?': toggleHelp(); break;

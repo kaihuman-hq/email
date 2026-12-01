@@ -279,7 +279,7 @@ async fn unsubscribe_mailto_queues_mail_and_archives() {
         })
         .unwrap();
     assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].from_identity, "me@a.com");
+    assert_eq!(rows[0].from_identity, "me@gmail.com");
     let p = json(&rows[0].payload_json);
     assert_eq!(p["to"][0], "unsub@list.example");
     assert_eq!(p["subject"], "remove me");

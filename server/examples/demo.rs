@@ -450,6 +450,66 @@ fn samples() -> Vec<Sample> {
             false,
         ),
         s(
+            180,
+            NeedsAnswer,
+            ("npm", "support@npmjs.com"),
+            "@acme/ui-icons",
+            "Package @acme/ui-icons 2.4.0 was published.",
+            155,
+            true,
+            false,
+        ),
+        s(
+            181,
+            NeedsAnswer,
+            ("npm", "support@npmjs.com"),
+            "@acme/ui-darwin-arm64",
+            "Package @acme/ui-darwin-arm64 2.4.0 was published.",
+            156,
+            true,
+            false,
+        ),
+        s(
+            182,
+            NeedsAnswer,
+            ("npm", "support@npmjs.com"),
+            "@acme/core@2.4.0",
+            "Package @acme/core 2.4.0 was published.",
+            157,
+            true,
+            false,
+        ),
+        s(
+            183,
+            NeedsAnswer,
+            ("CI", "noreply@ci.acme.dev"),
+            "Run failed: build #4821 (a1b2c3d)",
+            "The build failed.",
+            200,
+            true,
+            false,
+        ),
+        s(
+            184,
+            NeedsAnswer,
+            ("CI", "noreply@ci.acme.dev"),
+            "Run failed: build #4822 (e4f5a6b)",
+            "The build failed.",
+            210,
+            true,
+            false,
+        ),
+        s(
+            185,
+            NeedsAnswer,
+            ("CI", "noreply@ci.acme.dev"),
+            "Run failed: build #4823 (c7d8e9f)",
+            "The build failed.",
+            220,
+            true,
+            false,
+        ),
+        s(
             81,
             NeedsAnswer,
             ("npm", "support@npmjs.com"),
@@ -835,7 +895,11 @@ fn seed(db: &Db) -> anyhow::Result<()> {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    let cfg = Arc::new(Config::from_toml_str(CFG)?);
+    // `DEMO_GITHUB_API=http://127.0.0.1:9911` points the GitHub export at a mock API.
+    let github = std::env::var("DEMO_GITHUB_API")
+        .map(|api| format!("\n[github]\napi_base = \"{api}\"\ntoken_env = \"DEMO_TOKEN\"\n"))
+        .unwrap_or_default();
+    let cfg = Arc::new(Config::from_toml_str(&format!("{CFG}{github}"))?);
     let (ui_tx, _) = broadcast::channel(16);
     let (imap_tx, mut imap_rx) = mpsc::channel(64);
     // Fake IMAP worker: label/flag changes are logged and dropped; moves out of All Mail (delete)

@@ -3,6 +3,7 @@
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 
+use super::Container;
 use super::{DbError, DbResult, now_unix};
 use crate::config::Config;
 use crate::workflow::smart::{self, Action, CompiledRule, Conditions};
@@ -136,6 +137,122 @@ pub fn move_to(conn: &mut Connection, id: i64, position: i64) -> DbResult<bool> 
 
 pub fn delete(conn: &Connection, id: i64) -> DbResult<bool> {
     Ok(conn.execute("DELETE FROM smart_rules WHERE id = ?1", [id])? > 0)
+}
+
+// ---- stack rules -----------------------------------------------------------------------
+
+/// A stack rule: the only condition is `group_key equals <key>` and the only action a
+/// `move`. Recognised by shape (not by name), so a renamed rule is still updated in place.
+fn stack_rule_target(r: &SmartRule, key: &str) -> Option<Container> {
+    use crate::workflow::smart::{Field, Op};
+    match (r.conditions.conditions.as_slice(), r.actions.as_slice()) {
+        ([c], [Action::Move { container }])
+            if c.field == Field::GroupKey
+                && c.op == Op::Equals
+                && !c.negate
+                && c.value.trim().eq_ignore_ascii_case(key) =>
+        {
+            Some(*container)
+        }
+        _ => None,
+    }
+}
+
+/// The stack rule of `key` and its target, if any.
+pub fn find_stack_rule(conn: &Connection, key: &str) -> DbResult<Option<(SmartRule, Container)>> {
+    Ok(list(conn)?
+        .into_iter()
+        .find_map(|r| stack_rule_target(&r, key).map(|c| (r, c))))
+}
+
+/// Stack keys that changed shape: `npm:@scope/pkg` became `npm:@scope`.
+fn migrated_key(key: &str) -> Option<String> {
+    let rest = key.strip_prefix("npm:@")?;
+    let (scope, _) = rest.split_once('/')?;
+    Some(format!("npm:@{scope}"))
+}
+
+/// Point stack rules on retired stack keys at the new key (once, at start). Of several
+/// rules that land on one key the first is kept. Returns the number of rules changed.
+pub fn migrate_stack_keys(conn: &Connection) -> Result<usize, RuleError> {
+    use crate::workflow::smart::{Field, Op};
+    let mut changed = 0;
+    for r in list(conn)? {
+        let ([c], [Action::Move { .. }]) =
+            (r.conditions.conditions.as_slice(), r.actions.as_slice())
+        else {
+            continue;
+        };
+        if c.field != Field::GroupKey || c.op != Op::Equals || c.negate {
+            continue;
+        }
+        let Some(new) = migrated_key(&c.value.trim().to_ascii_lowercase()) else {
+            continue;
+        };
+        if find_stack_rule(conn, &new)?.is_some() {
+            delete(conn, r.id)?;
+        } else {
+            let mut input = RuleInput {
+                name: r.name.clone(),
+                enabled: r.enabled,
+                conditions: r.conditions.clone(),
+                actions: r.actions.clone(),
+            };
+            input.conditions.conditions[0].value = new;
+            update(conn, r.id, &input)?;
+        }
+        changed += 1;
+    }
+    Ok(changed)
+}
+
+/// Result of [`upsert_stack_rule`].
+#[derive(Debug, Clone)]
+pub struct StackRule {
+    pub rule: SmartRule,
+    /// Newly created (undo deletes it only then).
+    pub created: bool,
+    /// Target before an update (undo restores it).
+    pub previous: Option<Container>,
+}
+
+/// One rule per stack key: create `name: group_key = key -> move target`, or point the
+/// existing one at `target` (keeping its position and enabled flag).
+pub fn upsert_stack_rule(
+    conn: &Connection,
+    key: &str,
+    name: &str,
+    target: Container,
+) -> Result<StackRule, RuleError> {
+    use crate::workflow::smart::{Condition, Field, MatchMode, Op};
+    let existing = find_stack_rule(conn, key)?;
+    let input = RuleInput {
+        name: name.into(),
+        enabled: existing.as_ref().is_none_or(|(r, _)| r.enabled),
+        conditions: Conditions {
+            mode: MatchMode::All,
+            conditions: vec![Condition {
+                field: Field::GroupKey,
+                header: None,
+                op: Op::Equals,
+                value: key.into(),
+                negate: false,
+            }],
+        },
+        actions: vec![Action::Move { container: target }],
+    };
+    Ok(match existing {
+        Some((r, previous)) => StackRule {
+            rule: update(conn, r.id, &input)?.expect("rule exists"),
+            created: false,
+            previous: Some(previous),
+        },
+        None => StackRule {
+            rule: create(conn, &input)?,
+            created: true,
+            previous: None,
+        },
+    })
 }
 
 pub fn get(conn: &Connection, id: i64) -> DbResult<Option<SmartRule>> {

@@ -7,7 +7,7 @@ import { Idiomorph } from 'idiomorph';
 const MS = 170;
 const EASE = 'cubic-bezier(.3, 0, .2, 1)';
 const still = (): boolean => matchMedia('(prefers-reduced-motion: reduce)').matches;
-const isRow = (n: Node): n is HTMLElement => n instanceof HTMLLIElement && !!n.closest('#threads');
+const isRow = (n: Node): n is HTMLElement => n instanceof HTMLLIElement && !!n.closest('#threads, .quad-list');
 
 /** Collapse and fade an element, then remove it. A morph that brings the row back cancels the removal. */
 export function leave(el: HTMLElement): void {
@@ -50,6 +50,8 @@ export function initMotion(): void {
           afterNodeAdded: (n: Node) => { if (isRow(n)) added.push(n); },
           // A row the server no longer lists leaves with the same motion as a local removal.
           beforeNodeRemoved: (n: Node) => {
+            // The facts row of an empty state is filled on demand: keep it until it is re-fetched.
+            if (n.parentElement?.classList.contains('empty-facts')) return false;
             if (!isRow(n)) return true;
             leave(n);
             return !n.isConnected;
@@ -58,6 +60,7 @@ export function initMotion(): void {
       });
       // A parent that arrived brings its children: animate only the outermost new rows.
       added.filter((n) => !added.some((p) => p !== n && p.contains(n))).forEach(enter);
+      target.querySelectorAll('.empty-facts').forEach((f) => htmx.trigger(f, 'refresh'));
       morphed = target;
       return [target];
     },

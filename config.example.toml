@@ -15,11 +15,14 @@ imap_port = 993
 username = "user@gmail.com"
 app_password_env = "GMAIL_APP_PASSWORD"
 sync_months_back = 12
+default_identity = true          # false: the Gmail identity stays listed but is not the default From
 
-# Sending: with no [[identities]], your Gmail address is the default identity and sends via
-# Gmail SMTP (smtp.gmail.com:587, same app password as IMAP; Gmail saves the mail in Sent).
-# The provider "gmail" (type "gmail_smtp") is implicit. Everything below is optional: add
-# providers and identities only to send from other domains.
+# Sending: your Gmail address is always an identity (provider "gmail", type "gmail_smtp") and,
+# by default, the default From; it sends via smtp.gmail.com:587 with the same app password as
+# IMAP, and Gmail saves the mail in Sent. Compose shows which provider each From uses.
+# Add providers and identities below only to send from other domains. To keep one of them as
+# the default instead, set `default_identity = false` under [gmail] and `default = true` on it.
+# An identity with your Gmail address declared below is not duplicated (it keeps its provider).
 
 # [providers.gmail]               # optional override (host/port default as shown)
 # type = "gmail_smtp"
@@ -114,3 +117,13 @@ client_secret_env = "GOOGLE_CLIENT_SECRET"
 refresh_token_env = "GOOGLE_REFRESH_TOKEN"
 calendar_id = "primary"
 days = 7
+
+# Export conversations into a GitHub repository (docs/kaihuman-integration.md). On when a
+# token is available: the kaihuman sign-in (login_url) or the env var below. All optional.
+[github]
+token_env = "GITHUB_TOKEN"         # fine-grained PAT, Contents: read and write on the target repo
+login_url = ""                     # "https://auth.kaihuman.com/login?client=mail" once kaihuman supports it
+refresh_url = ""                   # "https://auth.kaihuman.com/refresh"
+repo = ""                          # prefilled target, "owner/name"
+branch = ""                        # empty: the repository's default branch
+path = "emails"

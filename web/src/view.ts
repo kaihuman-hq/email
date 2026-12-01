@@ -39,6 +39,9 @@ function apply(on: boolean): void {
   if (on) show(document.querySelector<HTMLElement>('#list .thread-row.selected'));
 }
 
+/** Show a row in the preview pane (when it is visible). */
+export const showPreview = (row: HTMLElement | null): void => show(row);
+
 export function togglePreview(): void {
   const on = !app()?.classList.contains('preview-on');
   try { localStorage.setItem(KEY, on ? '1' : '0'); } catch { /* private mode: session only */ }

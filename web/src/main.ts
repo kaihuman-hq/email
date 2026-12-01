@@ -7,6 +7,8 @@ import './motion.css';
 import './brand.css';
 import './state.css';
 import './compose-extra.css';
+import './github-export.css';
+import './zen.css';
 import htmx from 'htmx.org';
 import { install as installCascivoHtmx } from '@cascivo/elements/htmx';
 import { mountIslands } from './islands/mount';
@@ -16,7 +18,7 @@ import { initTheme } from './theme';
 import { localizeTimes } from './time';
 import { autoLoadImages, sizeFrames } from './images';
 import { archive, closeReader, markStackRead, openThread, trash, waiting } from './islands/actions';
-import { exportSelected, markRead, reportSpam } from './islands/bulk';
+import { exportSelected, exportSelectedToGithub, markRead, reportSpam } from './islands/bulk';
 import { clearPicks, isHead, pickAll, restore, setCursor, stackOf, toggleStack, togglePick } from './list';
 import { initView } from './view';
 import { initShellGuard } from './guard';
@@ -26,13 +28,19 @@ import { initSent } from './sent';
 import { initMotion, refresh, wasMorph } from './motion';
 import { initLocalAI } from './local-ai';
 import { initExport } from './export';
+import { initGithubExport } from './github-export';
 import { initRules } from './rules';
+import { initNotify } from './notify';
+import { initOverview, overviewFirst } from './overview';
+import { initZen, zenFromHash, zenHash } from './zen';
 
 (window as unknown as { htmx: typeof htmx }).htmx = htmx;
 installCascivoHtmx();
 initMotion();
 initExport();
+initGithubExport();
 initRules();
+initNotify();
 
 document.body.addEventListener('htmx:responseError', (e) => {
   const xhr = (e as CustomEvent).detail?.xhr as XMLHttpRequest | undefined;
@@ -40,12 +48,14 @@ document.body.addEventListener('htmx:responseError', (e) => {
 });
 
 // The address bar names the list view and its filters (`#feed?f=unread`): restore it on load.
-const hashList = fromHash(location.hash);
+const hashList = fromHash(zenFromHash(location.hash));
 if (hashList) {
   document.getElementById('list')?.setAttribute('hx-get', hashList);
   const sq = hashList.startsWith('/search') ? new URL(hashList, location.origin).searchParams.get('q') : null;
   if (sq) (document.getElementById('q') as HTMLInputElement | null)?.setAttribute('value', sq);
 }
+// Wide screen and the overview chosen as the start view (toggle in its header).
+else if (overviewFirst()) document.getElementById('list')?.setAttribute('hx-get', '/overview');
 const initialList = document.getElementById('list')?.getAttribute('hx-get') ?? '/containers/needs-answer';
 // Last list URL (with query) so stale lists can be re-fetched; last container for leaving search.
 const state = { listUrl: initialList, containerUrl: initialList.startsWith('/search') ? '/containers/needs-answer' : initialList };
@@ -79,7 +89,7 @@ document.body.addEventListener('htmx:beforeRequest', (e) => {
 
 // A list URL typed or pasted into the address bar (hash only: no reload) opens that view.
 addEventListener('hashchange', () => {
-  const url = fromHash(location.hash);
+  const url = fromHash(zenFromHash(location.hash));
   if (url && url !== state.listUrl) {
     closeReader();
     if (q && !url.startsWith('/search')) q.value = '';
@@ -123,7 +133,7 @@ document.body.addEventListener('htmx:afterSwap', (e) => {
   });
   if (target?.id === 'list') {
     remember(state.listUrl);
-    const hash = toHash(state.listUrl);
+    const hash = zenHash(toHash(state.listUrl));
     if (hash && hash !== location.hash) history.replaceState(history.state, '', location.pathname + location.search + hash);
     // A morph is a refresh of the same view; it must not use up the `fresh` of a view change in flight.
     const refreshed = wasMorph(target);
@@ -166,6 +176,7 @@ document.addEventListener('click', (e) => {
       case 'mark-unread': markRead(false, row); break;
       case 'spam': reportSpam(row); break;
       case 'export': exportSelected(row); break;
+      case 'export-github': exportSelectedToGithub(row); break;
     }
     return;
   }
@@ -199,6 +210,8 @@ document.addEventListener('click', (e) => {
 
 initShellGuard();
 initFilters();
+initOverview();
+initZen();
 initScreener();
 initSent();
 initTheme();
