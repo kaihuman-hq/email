@@ -683,3 +683,56 @@ async fn rules_view_lists_and_deletes() {
     let (_, body, _) = call(&c.app, hx(get("/sidebar")), true).await;
     assert!(body.contains("hx-get=\"/rules\""), "{body}");
 }
+
+#[tokio::test]
+async fn default_view_counts_and_row_meta() {
+    let c = ctx("");
+    // Screener has thread 100, so the shell opens on it.
+    let (_, body, _) = call(&c.app, get("/"), true).await;
+    assert!(body.contains("/containers/screener"), "{body}");
+    // Thread 200: Bob writes (with attachment), then I reply; the row shows Bob.
+    c.state
+        .db
+        .with_conn(|conn| {
+            for (id, from, name, att) in [
+                (20, "bob@y.com", "Bob", true),
+                (21, "me@a.com", "Me", false),
+            ] {
+                let m = NewMessage {
+                    gm_msgid: id,
+                    gm_thrid: 200,
+                    imap_uid: id as u32,
+                    message_id_header: format!("<m{id}@y.com>"),
+                    from_addr: from.into(),
+                    from_name: name.into(),
+                    subject: "Lunch".into(),
+                    body_text: "hi".into(),
+                    has_attachments: att,
+                    received_at: 1_700_000_000 + id,
+                    ..Default::default()
+                };
+                upsert_message(conn, &m, Container::NeedsAnswer)?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    let (_, body, _) = call(&c.app, hx(get("/containers/needs-answer")), true).await;
+    assert!(body.contains(">Bob<") && !body.contains(">Me<"), "{body}");
+    assert!(
+        body.contains("Has attachments") && body.contains("msg-count"),
+        "{body}"
+    );
+    // Unread badge per container.
+    let (_, body, _) = call(&c.app, hx(get("/sidebar")), true).await;
+    assert!(body.contains("count-unread"), "{body}");
+    // Empty search is a prompt, not "no results".
+    let (_, body, _) = call(&c.app, hx(get("/search?q=")), true).await;
+    assert!(body.contains("Type to search") && !body.contains("No local results"));
+    // With the Screener empty, the shell keeps Needs answer.
+    c.state
+        .db
+        .with_conn(|conn| email_server::db::threads::set_container(conn, 100, Container::Done))
+        .unwrap();
+    let (_, body, _) = call(&c.app, get("/"), true).await;
+    assert!(!body.contains("/containers/screener\""), "{body}");
+}

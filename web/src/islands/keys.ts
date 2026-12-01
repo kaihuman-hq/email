@@ -1,3 +1,4 @@
+import htmx from 'htmx.org';
 import { archive, kaihuman, reply, waiting } from './actions';
 
 const typing = (t: EventTarget | null): boolean => {
@@ -27,6 +28,7 @@ export function keys(): void {
     }
     if (e.key === 'Escape') {
       if (typing(e.target)) (e.target as HTMLElement).blur();
+      else document.querySelector<HTMLElement>('#pane [data-back]')?.click();
       return;
     }
     if (typing(e.target) || e.metaKey || e.ctrlKey || e.altKey) return;
@@ -36,7 +38,9 @@ export function keys(): void {
       case 'o':
       case 'Enter': {
         const s = document.querySelector<HTMLElement>('#list .thread-row.selected');
-        if (s) { e.preventDefault(); s.click(); }
+        // Enter on a focused control (row, button) keeps its native action.
+        const free = e.target === document.body || e.target === s;
+        if (s && (e.key === 'o' || free)) { e.preventDefault(); s.click(); }
         break;
       }
       case 'e': archive(); break;
@@ -44,6 +48,7 @@ export function keys(): void {
       case 'w': waiting(); break;
       case 'p': kaihuman(); break;
       case 'x': pick(); break;
+      case 'c': void htmx.ajax('get', '/compose', '#pane'); break;
       case '/': e.preventDefault(); document.getElementById('q')?.focus(); break;
       default: return;
     }

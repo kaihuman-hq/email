@@ -104,7 +104,9 @@ pub fn fetched_from_response(resp: &Response<'_>) -> Option<FetchedMessage> {
             AttributeValue::Uid(u) => uid = Some(*u),
             AttributeValue::GmailMsgId(v) => msgid = Some(*v),
             AttributeValue::GmailThrId(v) => thrid = Some(*v),
-            AttributeValue::GmailLabels(l) => m.labels = l.iter().map(|s| s.to_string()).collect(),
+            AttributeValue::GmailLabels(l) => {
+                m.labels = l.iter().map(|s| super::labels::normalize(s)).collect()
+            }
             AttributeValue::Flags(f) => m.flags = f.iter().map(|s| s.to_string()).collect(),
             AttributeValue::InternalDate(d) => m.internal_date = parse_internal_date(d),
             AttributeValue::ModSeq(v) => m.modseq = Some(*v),
@@ -420,6 +422,30 @@ mod tests {
         assert_eq!(m.modseq, Some(5530));
         assert_eq!(m.internal_date, Some(1_752_745_465));
         assert_eq!(m.raw.as_deref(), Some(&body[..]));
+    }
+
+    #[test]
+    fn decodes_real_gmail_label_quoting() {
+        // Gmail (German UI) quotes system labels with an escaped backslash, sends
+        // plain user labels as atoms and non-ASCII labels in modified UTF-7.
+        let m = parse_one(
+            b"* 7 FETCH (X-GM-THRID 1849 X-GM-MSGID 1850 X-GM-LABELS (\"\\\\Important\" \"\\\\Inbox\" \
+              \\Starred Arbeit \"c/feed\" \"Gesch&AOQ-ft\" \"a\\\"b\") UID 31 FLAGS ())\r\n",
+        )
+        .unwrap();
+        assert_eq!(
+            m.labels,
+            vec![
+                "\\Important",
+                "\\Inbox",
+                "\\Starred",
+                "Arbeit",
+                "c/feed",
+                "Gesch\u{e4}ft",
+                "a\"b"
+            ]
+        );
+        assert!(!m.is_seen());
     }
 
     #[test]
