@@ -3,10 +3,13 @@
 pub mod calendar;
 pub mod config;
 pub mod db;
+pub mod export;
 pub mod ics;
 pub mod imap;
 pub mod kaihuman;
 pub mod sender;
+pub mod trash;
 pub mod triage;
+pub mod unsubscribe;
 pub mod web;
 pub mod workflow;

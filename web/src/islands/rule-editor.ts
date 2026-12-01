@@ -18,10 +18,10 @@ const OPS: [string, string][] = [
 ];
 const ACTIONS: [string, string][] = [
   ['add_label', 'Add label'], ['remove_label', 'Remove label'], ['archive', 'Archive (Done)'],
-  ['move', 'Move to'], ['mark_read', 'Mark read'], ['flag', 'Flag: needs you'], ['unflag', 'Clear flag'],
+  ['move', 'Move to'], ['mark_read', 'Mark read'], ['move_to_dev', 'Move to Dev'], ['flag', 'Flag: needs you'], ['unflag', 'Clear flag'],
 ];
 const CONTAINERS: [string, string][] = [
-  ['needs-answer', 'Needs answer'], ['waiting', 'Waiting'], ['feed', 'Feed'], ['paper-trail', 'Paper trail'], ['done', 'Done'], ['screener', 'Screener'],
+  ['needs-answer', 'Needs answer'], ['waiting', 'Waiting'], ['feed', 'Feed'], ['paper-trail', 'Records'], ['done', 'Done'], ['screener', 'Screener'],
 ];
 
 type Props = Record<string, string | boolean | undefined>;
@@ -185,8 +185,11 @@ export function ruleEditor(host: HTMLElement): void {
     host.hidden = false;
     form.querySelector<HTMLInputElement>('[name=name]')?.focus();
     host.scrollIntoView({ block: 'nearest' });
-    if (rule.id) void dry();
+    if (rule.id || rule.conditions.conditions.length) void dry();
   }
+
+  // Preview from the on-device "describe a rule" form: fills the form, saves nothing.
+  host.addEventListener('rule-preview', (e) => open((e as CustomEvent<Rule>).detail));
 
   const page = host.closest('section') ?? document;
   page.addEventListener('click', (e) => {

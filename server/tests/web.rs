@@ -834,7 +834,7 @@ async fn workflow_lists_sidebar_and_thread_hooks() {
     assert!(!body.contains(r#"class="stack""#), "{body}");
 
     let (_, body, _) = call(&c.app, hx(get("/view/label?label=Work")), true).await;
-    assert!(body.contains("Conversations labeled Work."), "{body}");
+    assert!(body.contains("Conversations you tagged Work."), "{body}");
     assert!(
         body.contains(r#"data-thrid="300""#) && body.contains(r#"data-thrid="301""#),
         "{body}"
@@ -853,6 +853,11 @@ async fn workflow_lists_sidebar_and_thread_hooks() {
         r#"hx-get="/smart-rules""#,
         r#"id="agenda""#,
         "label-dot",
+        r#"title="Label Work: conversations you tagged Work.""#,
+        r#"title="Needs you: conversations you flagged"#,
+        r#"title="Records: receipts, confirmations and notifications you keep but don't act on."#,
+        r#"title="Spam: "#,
+        r#"title="Rules: "#,
     ] {
         assert!(body.contains(want), "missing {want}: {body}");
     }
@@ -936,4 +941,194 @@ async fn list_rows_carry_stable_ids() {
     assert!(body.contains(r#"<li id="t-800">"#), "{body}");
     let (_, body, _) = call(&c.app, hx(get("/search?q=subject")), true).await;
     assert!(body.contains(r#"<li id="t-800">"#), "{body}");
+}
+
+fn post_form(uri: &str, body: &str) -> Request<Body> {
+    Request::post(uri)
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from(body.to_string()))
+        .unwrap()
+}
+
+fn seed_rules(c: &Ctx) {
+    c.state
+        .db
+        .with_conn(|conn| {
+            use email_server::db::rules::{RuleAction, upsert_rule};
+            upsert_rule(conn, "@news.com", RuleAction::Allow, Container::Feed)?;
+            upsert_rule(conn, "spam@news.com", RuleAction::Block, Container::Done)?;
+            upsert_rule(
+                conn,
+                "bob@co.org",
+                RuleAction::Allow,
+                Container::NeedsAnswer,
+            )?;
+            Ok(())
+        })
+        .unwrap();
+}
+
+#[tokio::test]
+async fn rules_view_filters_groups_and_fragment() {
+    let c = ctx("");
+    seed_rules(&c);
+    let (_, body, _) = call(&c.app, hx(get("/rules?q=bob")), true).await;
+    assert!(
+        body.contains("bob@co.org") && !body.contains("spam@news.com"),
+        "{body}"
+    );
+    assert!(
+        body.contains("type=\"search\""),
+        "full view has the filter form"
+    );
+    let (_, body, _) = call(
+        &c.app,
+        hx(get("/rules?domain=news.com&decision=block")),
+        true,
+    )
+    .await;
+    assert!(
+        body.contains("spam@news.com") && !body.contains("bob@co.org"),
+        "{body}"
+    );
+    assert!(!body.contains("hx-delete=\"/rules/%40news.com\""), "{body}");
+    let (_, body, _) = call(&c.app, hx(get("/rules?group=domain")), true).await;
+    assert!(
+        body.contains("<details") && body.contains("news.com"),
+        "{body}"
+    );
+    assert!(body.contains("(2)"), "group count: {body}");
+    let mut r = hx(get("/rules?q=zzz"));
+    r.headers_mut()
+        .insert("hx-target", "rules-body".parse().unwrap());
+    let (st, body, _) = call(&c.app, r, true).await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(
+        !body.contains("type=\"search\"") && body.contains("No rules match"),
+        "{body}"
+    );
+    let (st, _, _) = call(&c.app, hx(get("/rules?decision=maybe")), true).await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn rules_bulk_set_delete_and_auth() {
+    let c = ctx("");
+    seed_rules(&c);
+    let form = "pattern=%40news.com&pattern=bob%40co.org&action=set&decision=block";
+    assert_eq!(
+        call(&c.app, post_form("/rules/bulk", form), false).await.0,
+        StatusCode::SEE_OTHER
+    );
+    let (st, body, h) = call(&c.app, post_form("/rules/bulk", form), true).await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    assert_eq!(h["hx-trigger"], "mail-changed");
+    let list = c
+        .state
+        .db
+        .with_conn(|conn| email_server::db::rules::list_rules(conn))
+        .unwrap();
+    let blocked = list.iter().filter(|r| r.action.as_str() == "block").count();
+    assert_eq!(blocked, 3);
+    // The screener thread from alice@x.com is untouched; a covered one moves.
+    c.state
+        .db
+        .with_conn(|conn| {
+            let m = NewMessage {
+                gm_msgid: 2,
+                gm_thrid: 101,
+                imap_uid: 8,
+                message_id_header: "<m2@x.com>".into(),
+                from_addr: "z@news.com".into(),
+                subject: "hello".into(),
+                received_at: 1_700_000_100,
+                ..Default::default()
+            };
+            upsert_message(conn, &m, Container::Screener)?;
+            Ok(())
+        })
+        .unwrap();
+    let (st, _, _) = call(
+        &c.app,
+        post_form(
+            "/rules/bulk",
+            "pattern=%40news.com&action=set&decision=allow&target=feed",
+        ),
+        true,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let cont = c
+        .state
+        .db
+        .with_conn(|conn| {
+            Ok(conn.query_row(
+                "SELECT container FROM threads WHERE gm_thrid = 101",
+                [],
+                |r| r.get::<_, String>(0),
+            )?)
+        })
+        .unwrap();
+    assert_eq!(cont, "feed");
+
+    let (st, body, _) = call(
+        &c.app,
+        post_form(
+            "/rules/bulk",
+            "pattern=%40news.com&pattern=nope%40x.com&action=delete",
+        ),
+        true,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(
+        !body.contains("hx-delete=\"/rules/%40news.com\"") && body.contains("bob@co.org"),
+        "{body}"
+    );
+    for bad in [
+        "action=delete",
+        "pattern=a%40b.c&action=nuke",
+        "pattern=a%40b.c&action=set&decision=maybe",
+        "pattern=a%40b.c&action=set",
+    ] {
+        let (st, _, _) = call(&c.app, post_form("/rules/bulk", bad), true).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "{bad}");
+    }
+}
+
+#[tokio::test]
+async fn rows_show_sender_mail_count() {
+    let c = ctx("");
+    for (msgid, thrid, from) in [
+        (50, 500, "Ann@Example.com"),
+        (51, 501, "ann@example.com"),
+        (52, 502, "ann@example.com"),
+        (53, 503, "solo@example.com"),
+    ] {
+        c.state
+            .db
+            .with_conn(|conn| {
+                let m = NewMessage {
+                    gm_msgid: msgid,
+                    gm_thrid: thrid,
+                    imap_uid: msgid as u32,
+                    message_id_header: format!("<m{msgid}@x.com>"),
+                    from_addr: from.into(),
+                    subject: format!("Hello {thrid}"),
+                    body_text: "hi".into(),
+                    received_at: 1_700_000_000 + msgid,
+                    ..Default::default()
+                };
+                upsert_message(conn, &m, Container::NeedsAnswer)?;
+                Ok(())
+            })
+            .unwrap();
+    }
+    let (_, body, _) = call(&c.app, hx(get("/containers/needs-answer")), true).await;
+    assert_eq!(body.matches("class=\"sender-n\"").count(), 3, "{body}");
+    assert!(
+        body.contains(r#"title="3 emails from this sender">·3"#),
+        "{body}"
+    );
+    assert!(!body.contains("1 emails from this sender"), "{body}");
 }

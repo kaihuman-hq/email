@@ -16,6 +16,16 @@ username = "user@gmail.com"
 app_password_env = "GMAIL_APP_PASSWORD"
 sync_months_back = 12
 
+# Sending: with no [[identities]], your Gmail address is the default identity and sends via
+# Gmail SMTP (smtp.gmail.com:587, same app password as IMAP; Gmail saves the mail in Sent).
+# The provider "gmail" (type "gmail_smtp") is implicit. Everything below is optional: add
+# providers and identities only to send from other domains.
+
+# [providers.gmail]               # optional override (host/port default as shown)
+# type = "gmail_smtp"
+# host = "smtp.gmail.com"
+# port = 587
+
 [providers.cf]
 type = "cloudflare"
 account_id = "your-cf-account-id"
@@ -32,6 +42,7 @@ port = 587
 username_env = "SES_SMTP_USER"
 password_env = "SES_SMTP_PASS"
 
+# Optional: your own domains. Identities may also use provider = "gmail".
 [[identities]]
 email = "you@domain-a.com"
 name = "Your Name"
@@ -73,6 +84,8 @@ group_bulk_by_domain = true      # other bulk mail (List-Id / List-Unsubscribe) 
 needs_action_reasons = ["review_requested", "assign", "mention", "team_mention", "security_alert"]
 needs_action_body = ["requested your review", "review requested", "requested changes"]
 spam_limit = 100
+# Seconds a deleted conversation can be undone before it moves to Gmail's Trash.
+trash_delay_secs = 10
 
 # Extra stacks, tried before the built-ins. Matchers are case-insensitive regexes;
 # named captures fill `key` / `title` (plus {domain} and {from}).
@@ -82,6 +95,15 @@ spam_limit = 100
 # subject = '\[(?P<proj>[A-Z]+)-\d+\]'
 # key = "jira:{proj}"
 # title = "Jira {proj}"
+# dev = true                     # also show this rule's threads in the Dev view
+
+# Dev view (docs/workflow-api.md): developer notifications in one place. GitHub, npm,
+# crates.io, GitLab, CI (CircleCI, Travis, Buildkite), Renovate / Dependabot, Vercel, Fly.io,
+# Cloudflare deploy mail, Netlify, docs.rs, Sentry etc. are detected out of the box.
+[dev]
+enabled = true                   # false hides the view and stops detection / labeling
+label = "Dev"                    # Gmail label put on dev threads
+extra_senders = []               # e.g. ["*@ci.example.com", "example.org"] (bare domain = incl. subdomains)
 
 # Optional read-only agenda strip (Google Calendar API). Needs a personal Google Cloud
 # OAuth client (consent screen "In production", scope calendar.readonly) and its refresh token.

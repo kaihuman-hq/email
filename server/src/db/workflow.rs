@@ -3,9 +3,11 @@
 //! single place that mutates a thread for rules / bulk actions and returns the
 //! Gmail operations that mirror the change.
 
-use rusqlite::{Connection, OptionalExtension, Row, params};
+use rusqlite::types::Value;
+use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter};
 use serde::Serialize;
 
+use super::filters::ListFilter;
 use super::threads::{self, THREAD_COLS, ThreadRow};
 use super::{Container, DbResult, now_unix};
 use crate::config::Config;
@@ -160,14 +162,102 @@ pub fn set_needs_action(conn: &Connection, gm_thrid: i64, on: bool) -> DbResult<
     )? > 0)
 }
 
-/// Flagged threads not in `done`, newest first.
-pub fn needs_action_threads(conn: &Connection, limit: i64) -> DbResult<Vec<ThreadInfo>> {
+/// `threads.dev`: detected with the stacks (recomputed).
+pub const DEV_AUTO: i64 = 1;
+/// `threads.dev`: moved to Dev by hand (never changed by recompute).
+pub const DEV_MANUAL: i64 = 2;
+
+/// Set the detected-dev flag. A manual flag stays. Returns `true` when it changed.
+pub fn set_dev_auto(conn: &Connection, gm_thrid: i64, on: bool) -> DbResult<bool> {
+    Ok(conn.execute(
+        "UPDATE threads SET dev = ?2 WHERE gm_thrid = ?1 AND dev < ?3 AND dev != ?2",
+        params![gm_thrid, i64::from(on), DEV_MANUAL],
+    )? > 0)
+}
+
+/// Move a thread to Dev by hand. Returns `true` when it changed.
+pub fn set_dev_manual(conn: &Connection, gm_thrid: i64) -> DbResult<bool> {
+    Ok(conn.execute(
+        "UPDATE threads SET dev = ?2 WHERE gm_thrid = ?1 AND dev != ?2",
+        params![gm_thrid, DEV_MANUAL],
+    )? > 0)
+}
+
+/// Dev threads not in `done`: needs-action first, then newest first.
+pub fn dev_threads(conn: &Connection, limit: i64) -> DbResult<Vec<ThreadInfo>> {
     query_infos(
         conn,
-        "WHERE t.needs_action = 1 AND t.container != 'done'
-         ORDER BY t.last_message_at DESC LIMIT ?1",
+        "WHERE t.dev > 0 AND t.container != 'done'
+         ORDER BY t.needs_action DESC, t.last_message_at DESC LIMIT ?1",
         [limit],
     )
+}
+
+/// Stacks of the dev threads (not in `done`): needs-action stacks first, then newest.
+pub fn dev_stacks(conn: &Connection) -> DbResult<Vec<GroupSummary>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT t.group_key, MAX(t.group_kind), MAX(t.group_title), COUNT(*),
+                SUM(t.unread_count > 0), SUM(t.needs_action), MAX(t.last_message_at)
+         FROM threads t WHERE t.dev > 0 AND t.container != 'done' AND t.group_key IS NOT NULL
+         GROUP BY t.group_key
+         ORDER BY SUM(t.needs_action) > 0 DESC, MAX(t.last_message_at) DESC",
+    )?;
+    let rows = stmt.query_map([], |r| {
+        Ok(GroupSummary {
+            key: r.get(0)?,
+            kind: r.get(1)?,
+            title: r.get(2)?,
+            threads: r.get(3)?,
+            unread_threads: r.get(4)?,
+            needs_action: r.get(5)?,
+            latest_at: r.get(6)?,
+        })
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// (threads, unread-or-needs count) of the Dev view: threads needing you or unread.
+pub fn dev_attention(conn: &Connection) -> DbResult<(i64, i64)> {
+    Ok(conn.query_row(
+        "SELECT COUNT(*), COALESCE(SUM(unread_count > 0 OR needs_action = 1), 0)
+         FROM threads WHERE dev > 0 AND container != 'done'",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?)
+}
+
+/// Flagged threads not in `done`, newest first.
+pub fn needs_action_threads(conn: &Connection, limit: i64) -> DbResult<Vec<ThreadInfo>> {
+    needs_action_threads_filtered(conn, &ListFilter::none(), limit)
+}
+
+/// `WHERE` of the Needs you view (shared by the list and its count).
+const NEEDS_WHERE: &str = "t.needs_action = 1 AND t.container != 'done' AND t.trashed_at IS NULL";
+
+/// [`needs_action_threads`] narrowed by quick filters (applied before the limit).
+pub fn needs_action_threads_filtered(
+    conn: &Connection,
+    f: &ListFilter,
+    limit: i64,
+) -> DbResult<Vec<ThreadInfo>> {
+    let (extra, vals) = f.sql("t", 2);
+    let mut p: Vec<Value> = vec![limit.into()];
+    p.extend(vals);
+    query_infos(
+        conn,
+        &format!("WHERE {NEEDS_WHERE}{extra} ORDER BY t.last_message_at DESC LIMIT ?1"),
+        params_from_iter(p),
+    )
+}
+
+/// Threads in the Needs you view matching the quick filters.
+pub fn count_needs_action(conn: &Connection, f: &ListFilter) -> DbResult<i64> {
+    let (extra, vals) = f.sql("t", 1);
+    Ok(conn.query_row(
+        &format!("SELECT COUNT(*) FROM threads t WHERE {NEEDS_WHERE}{extra}"),
+        params_from_iter(vals),
+        |r| r.get(0),
+    )?)
 }
 
 /// One stack in a list.
@@ -196,7 +286,7 @@ pub fn list_groups(conn: &Connection, container: Option<Container>) -> DbResult<
     let mut stmt = conn.prepare_cached(&format!(
         "SELECT t.group_key, MAX(t.group_kind), MAX(t.group_title), COUNT(*),
                 SUM(t.unread_count > 0), SUM(t.needs_action), MAX(t.last_message_at)
-         FROM threads t WHERE t.group_key IS NOT NULL AND {filter}
+         FROM threads t WHERE t.group_key IS NOT NULL AND t.trashed_at IS NULL AND {filter}
          GROUP BY t.group_key ORDER BY MAX(t.last_message_at) DESC"
     ))?;
     let rows = stmt.query_map([value], |r| {
@@ -224,7 +314,7 @@ pub fn group_threads(
     query_infos(
         conn,
         &format!(
-            "WHERE t.group_key = ?1 AND {} ORDER BY t.last_message_at DESC LIMIT ?3",
+            "WHERE t.group_key = ?1 AND t.trashed_at IS NULL AND {} ORDER BY t.last_message_at DESC LIMIT ?3",
             filter.replace('?', "?2")
         ),
         params![key, value, limit],
@@ -239,7 +329,7 @@ pub fn group_thread_ids(
 ) -> DbResult<Vec<i64>> {
     let (filter, value) = container_filter(container);
     let mut stmt = conn.prepare_cached(&format!(
-        "SELECT t.gm_thrid FROM threads t WHERE t.group_key = ?1 AND {}",
+        "SELECT t.gm_thrid FROM threads t WHERE t.group_key = ?1 AND t.trashed_at IS NULL AND {}",
         filter.replace('?', "?2")
     ))?;
     let rows = stmt.query_map(params![key, value], |r| r.get(0))?;
@@ -295,7 +385,7 @@ pub fn list_labels(conn: &Connection) -> DbResult<Vec<LabelSummary>> {
          SELECT n.name, COUNT(t.gm_thrid), COALESCE(SUM(t.unread_count > 0), 0)
          FROM names n
          LEFT JOIN thread_labels tl ON tl.label = n.name
-         LEFT JOIN threads t ON t.gm_thrid = tl.gm_thrid
+         LEFT JOIN threads t ON t.gm_thrid = tl.gm_thrid AND t.trashed_at IS NULL
          GROUP BY n.name ORDER BY n.name COLLATE NOCASE",
     )?;
     let rows = stmt.query_map([], |r| {
@@ -339,12 +429,40 @@ pub fn refresh_thread_labels(conn: &Connection, gm_thrid: i64) -> DbResult<()> {
 
 /// Threads carrying `label`, newest first.
 pub fn label_threads(conn: &Connection, label: &str, limit: i64) -> DbResult<Vec<ThreadInfo>> {
+    label_threads_filtered(conn, label, &ListFilter::none(), limit)
+}
+
+/// `WHERE` of a label view (`?1` = label; shared by the list and its count).
+const LABEL_WHERE: &str =
+    "t.gm_thrid IN (SELECT gm_thrid FROM thread_labels WHERE label = ?1) AND t.trashed_at IS NULL";
+
+/// [`label_threads`] narrowed by quick filters (applied before the limit).
+pub fn label_threads_filtered(
+    conn: &Connection,
+    label: &str,
+    f: &ListFilter,
+    limit: i64,
+) -> DbResult<Vec<ThreadInfo>> {
+    let (extra, vals) = f.sql("t", 3);
+    let mut p: Vec<Value> = vec![label.to_string().into(), limit.into()];
+    p.extend(vals);
     query_infos(
         conn,
-        "WHERE t.gm_thrid IN (SELECT gm_thrid FROM thread_labels WHERE label = ?1)
-         ORDER BY t.last_message_at DESC LIMIT ?2",
-        params![label, limit],
+        &format!("WHERE {LABEL_WHERE}{extra} ORDER BY t.last_message_at DESC LIMIT ?2"),
+        params_from_iter(p),
     )
+}
+
+/// Threads carrying `label` matching the quick filters.
+pub fn count_label_threads(conn: &Connection, label: &str, f: &ListFilter) -> DbResult<i64> {
+    let (extra, vals) = f.sql("t", 2);
+    let mut p: Vec<Value> = vec![label.to_string().into()];
+    p.extend(vals);
+    Ok(conn.query_row(
+        &format!("SELECT COUNT(*) FROM threads t WHERE {LABEL_WHERE}{extra}"),
+        params_from_iter(p),
+        |r| r.get(0),
+    )?)
 }
 
 /// Add / remove labels on every stored message of a thread (local mirror of a STORE).
@@ -399,7 +517,17 @@ pub fn apply_effects(conn: &Connection, gm_thrid: i64, e: &Effects) -> DbResult<
         v.dedup();
         v
     };
-    let (add, remove) = (clean(&e.add_labels), clean(&e.remove_labels));
+    let (mut add, remove) = (clean(&e.add_labels), clean(&e.remove_labels));
+    if e.dev {
+        set_dev_manual(conn, gm_thrid)?;
+        if let Some(l) = e.dev_label.as_deref().map(str::trim)
+            && is_user_label(l)
+            && !add.iter().any(|a| a == l)
+            && !thread_labels(conn, gm_thrid)?.iter().any(|a| a == l)
+        {
+            add.push(l.to_string());
+        }
+    }
     let uids = threads::thread_uids(conn, gm_thrid)?;
     if !add.is_empty() || !remove.is_empty() {
         edit_message_labels(conn, gm_thrid, &add, &remove)?;
@@ -505,16 +633,26 @@ pub fn recompute_groups_batch(
         .collect::<Result<_, _>>()?;
     let mut changed = 0;
     for (id, container, suggest_feed) in &ids {
-        let group = latest_foreign(&tx, cfg, *id)?.and_then(|(from, subject, body, headers)| {
-            engine.classify(&Facts {
-                from_addr: &from,
-                subject: &subject,
-                body: &body,
-                bulk_hint: headers.is_empty() && (container == "feed" || *suggest_feed),
-                headers: &headers,
+        let (group, dev) = latest_foreign(&tx, cfg, *id)?
+            .map(|(from, subject, body, headers)| {
+                let f = Facts {
+                    from_addr: &from,
+                    subject: &subject,
+                    body: &body,
+                    bulk_hint: headers.is_empty() && (container == "feed" || *suggest_feed),
+                    headers: &headers,
+                };
+                let g = engine.classify(&f);
+                let dev = engine.is_dev(&f, g.as_ref());
+                (g, dev)
             })
-        });
-        if set_group(&tx, *id, group.as_ref())? {
+            .unwrap_or_default();
+        // No `|`: both updates must run.
+        let (g, d) = (
+            set_group(&tx, *id, group.as_ref())?,
+            set_dev_auto(&tx, *id, dev)?,
+        );
+        if g || d {
             changed += 1;
         }
     }
@@ -777,6 +915,7 @@ mod tests {
                 container: Some(Container::Done),
                 mark_read: true,
                 needs_action: Some(true),
+                ..Effects::default()
             };
             let a = apply_effects(c, 10, &e)?.unwrap();
             assert!(a.container_changed);
@@ -895,6 +1034,121 @@ mod tests {
                 "domain:letter.com"
             );
             assert_eq!(recompute_groups(c, &cfg)?, 0);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn dev_flag_survives_recompute_and_lists_in_order() {
+        let db = Db::open_in_memory().unwrap();
+        let cfg = cfg();
+        db.with_conn(|c| {
+            // 10: GitHub (needs you, older); 20: CI; 30: personal moved to Dev by hand;
+            // 40: GitHub in done; 50: personal; 60: GitHub, newest.
+            upsert_message(
+                c,
+                &msg(1, 10, "n@github.com", "[o/a] PR (#1)", &[]),
+                Container::Feed,
+            )?;
+            upsert_message(
+                c,
+                &msg(2, 20, "b@circleci.com", "Failed: o/b #3", &[]),
+                Container::Feed,
+            )?;
+            upsert_message(
+                c,
+                &msg(3, 30, "friend@home.org", "Repo", &[]),
+                Container::Feed,
+            )?;
+            upsert_message(
+                c,
+                &msg(4, 40, "n@github.com", "[o/a] old (#2)", &[]),
+                Container::Done,
+            )?;
+            upsert_message(
+                c,
+                &msg(5, 50, "friend@home.org", "Dinner", &[]),
+                Container::Feed,
+            )?;
+            upsert_message(
+                c,
+                &msg(6, 60, "n@github.com", "[o/c] new (#9)", &[]),
+                Container::Feed,
+            )?;
+            set_needs_action(c, 10, true)?;
+            assert!(set_dev_manual(c, 30)?);
+            assert!(!set_dev_manual(c, 30)?);
+            assert_eq!(
+                recompute_groups(c, &cfg)?,
+                6,
+                "legacy feed rows also get a bulk stack"
+            );
+            assert_eq!(recompute_groups(c, &cfg)?, 0);
+            let ids = |v: Vec<ThreadInfo>| v.iter().map(|t| t.thread.gm_thrid).collect::<Vec<_>>();
+            // Needs-action first, then newest first; done excluded; personal stays out.
+            assert_eq!(ids(dev_threads(c, 10)?), vec![10, 60, 30, 20]);
+            let keys: Vec<_> = dev_stacks(c)?
+                .into_iter()
+                .map(|g| (g.key, g.needs_action))
+                .collect();
+            assert_eq!(
+                keys,
+                vec![
+                    ("github:o/a".to_string(), 1),
+                    ("github:o/c".to_string(), 0),
+                    ("domain:home.org".to_string(), 0),
+                    ("circleci:o/b".to_string(), 0),
+                ]
+            );
+            assert_eq!(dev_attention(c)?, (4, 4));
+            // A manual flag survives; a detected one follows the mail.
+            c.execute(
+                "UPDATE messages SET from_addr = 'x@y.org' WHERE gm_thrid IN (30, 20)",
+                [],
+            )?;
+            recompute_groups(c, &cfg)?;
+            assert_eq!(ids(dev_threads(c, 10)?), vec![10, 60, 30]);
+            // Disabled: nothing is detected, manual stays.
+            let off = Config::from_toml_str(
+                "[gmail]\nusername = \"me@gmail.com\"\n[dev]\nenabled = false\n",
+            )
+            .unwrap();
+            recompute_groups(c, &off)?;
+            assert_eq!(ids(dev_threads(c, 10)?), vec![30]);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn move_to_dev_effect_labels_once() {
+        let db = Db::open_in_memory().unwrap();
+        db.with_conn(|c| {
+            upsert_message(
+                c,
+                &msg(1, 10, "a@x.com", "s", &["\\Inbox"]),
+                Container::Feed,
+            )?;
+            let e = Effects {
+                dev: true,
+                ..Effects::default()
+            }
+            .with_dev_label("Dev");
+            let a = apply_effects(c, 10, &e)?.unwrap();
+            assert_eq!(
+                a.ops,
+                vec![GmailOp::Labels {
+                    gm_thrid: Some(10),
+                    uids: vec![1],
+                    add: vec!["Dev".into()],
+                    remove: vec![]
+                }]
+            );
+            assert_eq!(thread_labels(c, 10)?, vec!["Dev"]);
+            assert!(dev_threads(c, 10)?.len() == 1);
+            // Already labelled: no second STORE.
+            assert!(apply_effects(c, 10, &e)?.unwrap().ops.is_empty());
             Ok(())
         })
         .unwrap();

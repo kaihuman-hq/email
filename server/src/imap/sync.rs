@@ -15,11 +15,11 @@ use tokio::sync::mpsc;
 
 use super::client::{self, FETCH_FLAGS, FETCH_FULL, FetchedMessage, ImapClient, ImapSession};
 use super::labels::{INBOX, is_inbox};
-use super::{ImapCommand, Mailboxes, SpamAction, parse};
+use super::{ImapCommand, Mailboxes, MoveDest, SpamAction, parse};
 use crate::config::Config;
 use crate::db::threads::{self, NewMessage, SyncState};
 use crate::db::workflow::{self as wf, GmailOp};
-use crate::db::{Container, DbResult, now_unix, smart_rules};
+use crate::db::{Container, DbResult, now_unix, smart_rules, thread_state};
 use crate::triage::rules::decide;
 use crate::web::{AppState, UiEvent};
 use crate::workflow::Facts;
@@ -143,8 +143,8 @@ fn queue_offline(cmd: ImapCommand, pending: &mut VecDeque<ImapCommand>) {
         ImapCommand::FetchSpam { ack, .. } => {
             let _ = ack.send(Err("imap offline".into()));
         }
-        ImapCommand::Spam { ack, .. } => {
-            let _ = ack.send(Err("imap offline".into()));
+        ImapCommand::Spam { ack, .. } | ImapCommand::MoveOut { ack, .. } => {
+            let _ = ack.send(Err(super::IMAP_OFFLINE.into()));
         }
         cmd @ (ImapCommand::SetLabels { .. } | ImapCommand::SetFlags { .. }) => {
             if pending.len() >= MAX_PENDING {
@@ -269,6 +269,19 @@ pub fn is_connection_error(e: &anyhow::Error) -> bool {
     })
 }
 
+/// UIDs of `uids` that `fetched` (a `UID FETCH (X-GM-THRID)`) shows still in All Mail and
+/// still in thread `gm_thrid`, sorted.
+fn thread_uids_present(fetched: &[FetchedMessage], uids: &[u32], gm_thrid: i64) -> Vec<u32> {
+    let mut out: Vec<u32> = fetched
+        .iter()
+        .filter(|m| m.gm_thrid as i64 == gm_thrid && uids.contains(&m.uid))
+        .map(|m| m.uid)
+        .collect();
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
 /// `UID SEARCH` key matching an already-archived sent copy of `message_id`
 /// (searched in All Mail, restricted to Gmail's `\Sent` label). `None` when the
 /// id cannot be searched safely (empty, non-ASCII, CR/LF).
@@ -285,8 +298,13 @@ pub fn sent_copy_query(message_id: &str) -> Option<String> {
 
 /// An APPEND whose caller stopped waiting (ack timed out): running it later
 /// would race the outbox's own APPEND retry and archive a duplicate copy.
+/// The same holds for a thread move: the caller already released it for a later retry.
 pub fn is_abandoned(cmd: &ImapCommand) -> bool {
-    matches!(cmd, ImapCommand::AppendSent { ack: Some(ack), .. } if ack.is_closed())
+    match cmd {
+        ImapCommand::AppendSent { ack: Some(ack), .. } => ack.is_closed(),
+        ImapCommand::MoveOut { ack, .. } => ack.is_closed(),
+        _ => false,
+    }
 }
 
 type CmdError = (anyhow::Error, Option<ImapCommand>);
@@ -561,6 +579,27 @@ impl Syncer<'_> {
                 let _ = ack.send(res.as_ref().map(|_| ()).map_err(|e| format!("{e:#}")));
                 self.after_junk(s, res.err()).await
             }
+            ImapCommand::MoveOut {
+                gm_thrid,
+                uids,
+                dest,
+                ack,
+            } => {
+                let res = self.move_out(s, gm_thrid, &uids, dest).await;
+                match &res {
+                    Ok(n) => {
+                        tracing::info!(gm_thrid, moved = n, ?dest, "moved thread out of All Mail")
+                    }
+                    Err(e) => {
+                        tracing::warn!(gm_thrid, ?dest, error = %format!("{e:#}"), "UID MOVE failed")
+                    }
+                }
+                let _ = ack.send(res.as_ref().map(|_| ()).map_err(|e| format!("{e:#}")));
+                match res {
+                    Ok(_) => Ok(()),
+                    Err(e) => fatal(e, None),
+                }
+            }
             ImapCommand::SetFlags { uids, add, remove } => {
                 match client::store_flags(s, &uids, &add, &remove).await {
                     Ok(()) => Ok(()),
@@ -785,6 +824,38 @@ impl Syncer<'_> {
         Ok(())
     }
 
+    /// `UID MOVE` the given All Mail UIDs of thread `gm_thrid` to `dest`. MOVE of a vanished
+    /// UID answers OK and does nothing, and a UID could hold another message after a
+    /// resync, so only UIDs still present with this X-GM-THRID are moved; returns how many.
+    async fn move_out(
+        &mut self,
+        s: &mut ImapSession,
+        gm_thrid: i64,
+        uids: &[u32],
+        dest: MoveDest,
+    ) -> anyhow::Result<usize> {
+        let target = dest.mailbox(&self.boxes).to_string();
+        let mut moved = 0;
+        for set in client::uid_sets(uids) {
+            let meta = client::uid_fetch(s, &set, "(UID X-GM-MSGID X-GM-THRID)").await?;
+            let present = thread_uids_present(&meta, uids, gm_thrid);
+            if present.len() < meta.iter().filter(|m| uids.contains(&m.uid)).count() {
+                tracing::warn!(
+                    gm_thrid,
+                    "UIDs now hold messages of another thread; skipped"
+                );
+            }
+            if present.is_empty() {
+                continue;
+            }
+            s.uid_mv(client::uid_set(&present), &target)
+                .await
+                .map_err(|e| anyhow::Error::from(e).context(format!("UID MOVE to {target}")))?;
+            moved += present.len();
+        }
+        Ok(moved)
+    }
+
     /// APPEND unless a sent copy with `message_id` already exists (a previous
     /// APPEND whose ack was lost). `Ok(true)` = appended, `Ok(false)` = skipped.
     async fn append_once(
@@ -991,14 +1062,19 @@ pub fn ingest(
         headers: parsed.headers,
     };
     let inserted = threads::upsert_message(conn, &nm, container)?;
+    // New mail from someone else on a deleted thread brings it back, as in Gmail (a
+    // reported-spam thread stays hidden; see `trash::revive`).
+    if inserted && !own && !backfill {
+        crate::db::trash::revive(conn, gm_thrid)?;
+    }
     if let Some(ics) = parsed.ics.as_deref() {
         crate::ics::store(conn, gm_msgid, ics)?;
     }
     if suggest_feed {
         threads::set_suggest_feed(conn, gm_thrid, true)?;
     }
-    let group = if own {
-        None
+    let (group, dev) = if own {
+        (None, false)
     } else {
         classify_message(conn, cfg, &nm, container, suggest_feed, !known)?
     };
@@ -1032,6 +1108,19 @@ pub fn ingest(
     let mut container = container;
     let mut container_changed = container_changed;
     let mut ops = Vec::new();
+    // Dev mail: label the thread in Gmail once (live mail only, never during backfill).
+    if dev && inserted && !backfill {
+        let label = cfg.dev.label.trim().to_string();
+        if !wf::thread_labels(conn, gm_thrid)?.contains(&label) {
+            let e = smart::Effects {
+                add_labels: vec![label],
+                ..Default::default()
+            };
+            if let Some(applied) = wf::apply_effects(conn, gm_thrid, &e)? {
+                ops.extend(applied.ops);
+            }
+        }
+    }
     if inserted && !backfill && !own {
         let rules = smart_rules::load_enabled(conn)?;
         if !rules.is_empty() {
@@ -1053,6 +1142,7 @@ pub fn ingest(
                 labels: &labels_now,
             };
             let (effects, hits) = smart::evaluate(&rules, &input);
+            let effects = effects.with_dev_label(&cfg.dev.label);
             if !effects.is_empty()
                 && let Some(applied) = wf::apply_effects(conn, gm_thrid, &effects)?
             {
@@ -1061,9 +1151,17 @@ pub fn ingest(
                     container = c;
                 }
                 container_changed |= applied.container_changed;
-                ops = applied.ops;
+                ops.extend(applied.ops);
             }
         }
+    }
+    if inserted && !backfill {
+        let st = thread_state::on_new_message(conn, gm_thrid, own)?;
+        ops.extend(st.ops);
+        if let Some(c) = st.container {
+            container = c;
+        }
+        container_changed |= st.container_changed;
     }
     Ok(Ingested {
         gm_thrid,
@@ -1076,7 +1174,7 @@ pub fn ingest(
 }
 
 /// Set the thread's stack (when this message yields one) and raise `needs_action`
-/// for a new message that asks for it. Returns the message's group.
+/// for a new message that asks for it. Returns the message's group and whether it is dev mail.
 fn classify_message(
     conn: &Connection,
     cfg: &Config,
@@ -1084,7 +1182,7 @@ fn classify_message(
     container: Container,
     suggest_feed: bool,
     new_message: bool,
-) -> DbResult<Option<crate::workflow::Group>> {
+) -> DbResult<(Option<crate::workflow::Group>, bool)> {
     let engine = cfg.engine();
     let facts = Facts {
         from_addr: &nm.from_addr,
@@ -1100,7 +1198,11 @@ fn classify_message(
     if new_message && container != Container::Done && engine.needs_action(&facts, group.as_ref()) {
         wf::set_needs_action(conn, nm.gm_thrid, true)?;
     }
-    Ok(group)
+    let dev = engine.is_dev(&facts, group.as_ref());
+    if dev {
+        wf::set_dev_auto(conn, nm.gm_thrid, true)?;
+    }
+    Ok((group, dev))
 }
 
 /// Apply `CHANGEDSINCE` results to known messages. A message carrying a `c/*`
@@ -1183,6 +1285,73 @@ mod tests {
         let (add, remove) = thread_move_delta(Some(Container::Waiting), Container::Feed);
         assert_eq!(add, l(&["c/feed"]));
         assert!(!remove.contains(&"\\Inbox".to_string()) && remove.len() == 4);
+    }
+
+    #[test]
+    fn ingest_new_mail_ends_snooze() {
+        let db = Db::open_in_memory().unwrap();
+        let cfg = cfg();
+        db.with_conn(|c| {
+            ingest(
+                c,
+                &cfg,
+                &fetched(1, 11, 100, "friend@home.org", &["\\Inbox"]),
+                false,
+            )?;
+            thread_state::snooze(c, 100, 9_999_999_999)?;
+            assert!(thread_state::get(c, 100)?.unwrap().snoozed_until.is_some());
+            // Own mail (a reply sent from here) keeps the snooze.
+            ingest(c, &cfg, &fetched(2, 12, 100, "me@gmail.com", &[]), false)?;
+            assert!(thread_state::get(c, 100)?.unwrap().snoozed_until.is_some());
+            let out = ingest(
+                c,
+                &cfg,
+                &fetched(3, 13, 100, "friend@home.org", &["\\Inbox"]),
+                false,
+            )?;
+            assert_eq!(thread_state::get(c, 100)?.unwrap(), Default::default());
+            assert!(
+                out.ops
+                    .iter()
+                    .any(|o| matches!(o, GmailOp::Labels { remove, .. }
+                if remove.iter().any(|l| l == thread_state::SNOOZED_LABEL)))
+            );
+            assert!(!wf::thread_labels(c, 100)?.iter().any(|l| l == "Snoozed"));
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn ingest_mutes_new_mail() {
+        let db = Db::open_in_memory().unwrap();
+        let cfg = cfg();
+        db.with_conn(|c| {
+            ingest(
+                c,
+                &cfg,
+                &fetched(1, 11, 100, "friend@home.org", &["\\Inbox"]),
+                false,
+            )?;
+            thread_state::set_muted(c, 100, true)?;
+            let out = ingest(
+                c,
+                &cfg,
+                &fetched(2, 12, 100, "friend@home.org", &["\\Inbox"]),
+                false,
+            )?;
+            assert_eq!(out.container, Container::Done);
+            assert_eq!(threads::get_thread(c, 100)?.unwrap().container, "done");
+            assert_eq!(threads::get_thread(c, 100)?.unwrap().unread_count, 0);
+            assert!(
+                out.ops
+                    .iter()
+                    .any(|o| matches!(o, GmailOp::Flags { uids, add, .. }
+                if add.iter().any(|f| f == "\\Seen") && uids.contains(&2)))
+            );
+            Ok(())
+        })
+        .unwrap();
     }
 
     #[test]
@@ -1462,6 +1631,85 @@ mod tests {
     }
 
     #[test]
+    fn dev_mail_is_flagged_and_labeled_once() {
+        use crate::db::smart_rules::{RuleInput as Def, create};
+        use crate::workflow::smart::Action;
+        let db = Db::open_in_memory().unwrap();
+        let cfg = cfg();
+        let dev_labels = |r: &Ingested| {
+            r.ops
+                .iter()
+                .filter(
+                    |o| matches!(o, GmailOp::Labels { add, .. } if add == &vec!["Dev".to_string()]),
+                )
+                .count()
+        };
+        db.with_conn(|c| {
+            // Backfill: flagged, never labeled.
+            let r = ingest(
+                c,
+                &cfg,
+                &fetched(1, 11, 100, "builds@circleci.com", &["\\Inbox"]),
+                true,
+            )?;
+            assert_eq!(dev_labels(&r), 0);
+            assert_eq!(wf::dev_threads(c, 10)?.len(), 1);
+            // New live message in that thread: labeled lazily, once.
+            let r = ingest(
+                c,
+                &cfg,
+                &fetched(2, 12, 100, "builds@circleci.com", &["\\Inbox"]),
+                false,
+            )?;
+            assert_eq!(dev_labels(&r), 1);
+            assert_eq!(wf::thread_labels(c, 100)?, vec!["Dev"]);
+            let r = ingest(
+                c,
+                &cfg,
+                &fetched(3, 13, 100, "builds@circleci.com", &["\\Inbox"]),
+                false,
+            )?;
+            assert_eq!(dev_labels(&r), 0, "already labeled");
+            // Personal mail: untouched; a smart rule moves it by hand (label once).
+            create(
+                c,
+                &Def {
+                    name: "to dev".into(),
+                    enabled: true,
+                    conditions: serde_json::from_str(
+                        r#"{"conditions":[{"field":"from","value":"@home.org"}]}"#,
+                    )
+                    .unwrap(),
+                    actions: vec![Action::MoveToDev],
+                },
+            )
+            .unwrap();
+            let r = ingest(
+                c,
+                &cfg,
+                &fetched(4, 14, 200, "friend@home.org", &["\\Inbox"]),
+                false,
+            )?;
+            assert_eq!(dev_labels(&r), 1);
+            assert_eq!(wf::dev_threads(c, 10)?.len(), 2);
+            let off = Config::from_toml_str(
+                "[gmail]\nusername = \"me@gmail.com\"\n[dev]\nenabled = false\n",
+            )
+            .unwrap();
+            let r = ingest(
+                c,
+                &off,
+                &fetched(5, 15, 300, "builds@circleci.com", &["\\Inbox"]),
+                false,
+            )?;
+            assert_eq!(dev_labels(&r), 0);
+            assert_eq!(wf::dev_threads(c, 10)?.len(), 2);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
     fn smart_rules_apply_to_live_mail_only() {
         use crate::db::smart_rules::{RuleInput as Def, create};
         use crate::workflow::smart::Action;
@@ -1541,5 +1789,60 @@ mod tests {
             Ok(())
         })
         .unwrap();
+    }
+
+    #[test]
+    fn new_mail_untrashes_a_deleted_thread_but_not_spam() {
+        use crate::db::trash;
+        let db = Db::open_in_memory().unwrap();
+        let cfg = cfg();
+        db.with_conn(|c| {
+            ingest(
+                c,
+                &cfg,
+                &fetched(1, 11, 100, "x@a.com", &["\\Inbox"]),
+                false,
+            )?;
+            assert!(trash::trash(c, 100)?);
+            // My own reply keeps it deleted.
+            ingest(c, &cfg, &fetched(2, 12, 100, "me@gmail.com", &[]), false)?;
+            assert_eq!(trash::due(c, 0, i64::MAX / 2)?, vec![100]);
+            // A reply from someone else brings it back (Gmail puts it in the Inbox).
+            ingest(
+                c,
+                &cfg,
+                &fetched(3, 13, 100, "x@a.com", &["\\Inbox"]),
+                false,
+            )?;
+            assert!(trash::due(c, 0, i64::MAX / 2)?.is_empty());
+            // Reported spam stays hidden.
+            assert!(trash::trash_to(c, 100, MoveDest::Junk)?);
+            ingest(
+                c,
+                &cfg,
+                &fetched(4, 14, 100, "x@a.com", &["\\Inbox"]),
+                false,
+            )?;
+            assert_eq!(trash::due(c, 0, i64::MAX / 2)?, vec![100]);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn move_out_keeps_only_uids_of_the_thread() {
+        let f = |uid, thrid| FetchedMessage {
+            uid,
+            gm_msgid: u64::from(uid),
+            gm_thrid: thrid,
+            ..Default::default()
+        };
+        // UID 3 was reused by another thread; UID 4 is gone; UID 9 was not asked for.
+        let got = thread_uids_present(
+            &[f(1, 100), f(2, 100), f(3, 200), f(9, 100)],
+            &[1, 2, 3, 4],
+            100,
+        );
+        assert_eq!(got, vec![1, 2]);
     }
 }

@@ -76,6 +76,35 @@ Kinds and keys:
 
 Stacks are set at ingest and recomputed for all threads at every start.
 
+### Dev
+
+Developer notifications in one view. A thread is dev when its stack kind is `github`, `npm`,
+`crates` or a built-in dev service (`gitlab`, `circleci`, `travis`, `buildkite`, `renovate`,
+`dependabot`, `vercel`, `fly`, `cloudflare` (build / deploy mail only), `netlify`, `docsrs`,
+`sentry`, `codecov`, `sonarcloud`, `snyk`, `readthedocs`, `render`, `railway`, `heroku`), when
+a `[[groups]]` rule with `dev = true` matched (its kind counts), or when the sender matches
+`[dev] extra_senders` (`*@ci.example.com` = address glob, `example.org` = domain and subdomains;
+these get stack `dev:<domain>`). The pattern list is `server/src/workflow/dev.rs`; services
+stack per project when the subject / header names one (`circleci:owner/repo`,
+`gitlab:group/project`, `vercel:team/project`, `sentry:project`), else per service.
+
+| Method | Path | Input | Output |
+|---|---|---|---|
+| GET | `/dev` | none | `{"stacks": [GroupSummary], "threads": [ThreadInfo]}`: dev threads not in `done`; stacks and threads needs-you first, then newest. HTML: the stacked list. `404` when `[dev] enabled = false` |
+| POST | `/threads/{id}/dev` | none | `BulkResult`; moves the thread to Dev by hand |
+
+Config `[dev]`: `enabled` (default true), `label` (default `Dev`), `extra_senders` (default none).
+
+Storage: `threads.dev` (migration 006): `1` detected (recomputed with the stacks at every
+start and by `POST /groups/recompute`), `2` moved by hand (never touched by recompute).
+Smart-rule action `{"type": "move_to_dev"}` does the same as the route.
+
+Gmail mirror: dev threads carry the user label `[dev] label` (`SetLabels`, whole thread). It is
+added when a new live message of a dev thread arrives and the thread does not have the label
+yet, and on a manual move / `move_to_dev` unless already present. Backfill and recompute only
+set the flag and never touch IMAP, so older dev mail is labelled lazily with its next message
+(or by moving it). Removing the label in Gmail does not remove the thread from Dev.
+
 ### Needs action
 
 | Method | Path | Input | Output |
@@ -116,7 +145,111 @@ container labels `c` / `c/*`. Adding a label that Gmail does not know creates it
 Spam is a separate snapshot table. It is never mixed into containers, stacks or search.
 An action fails with `502` when the spam mailbox changed (UIDVALIDITY); refresh first.
 
-### Smart rules
+### Move
+
+| Method | Path | Input | Output |
+|---|---|---|---|
+| POST | `/threads/{id}/container` | `container`, `always` = `1` (optional) | note "Moved to Feed · always for a@b.c" (JSON: `{"gm_thrid", "container", "previous", "rule": {"pattern", "created", "previous"} \| null}`); `409` when the sender is blocked |
+| POST | `/rules` | `pattern`, `container` (sorting containers) | note; saves an allow rule (undo of a replaced one); `409` on a blocked pattern |
+
+- `always=1` also saves an allow sender rule (`sender_rules`, the same table the Screener
+  writes) for the thread's newest sender who is not one of my identities, so later mail
+  from that address is routed to `container` at ingest. Only for `needs-answer`, `feed`
+  and `paper-trail` (`400` otherwise: Done would hide new mail, Waiting is per
+  conversation, Screener means "no rule"); `400` when the thread has only my own mail.
+- An existing allow rule for the address is replaced; `created` says whether this request
+  made a new one, `rule.previous` names the replaced rule's container. A block rule is never
+  replaced: `409` and nothing moves; the UI then moves plainly and says the sender is
+  blocked. Undo in the UI waits for the move requests, moves back, deletes a created rule
+  (`DELETE /rules/{pattern}`) and restores a replaced one (`POST /rules`). The toast names
+  the pattern the server saved.
+- Move picker (`m`, row button, selection bar): `1`–`6` pick a target (sidebar order),
+  `Tab` toggles "always from <sender>", `Shift+Enter` moves with it.
+
+### Delete
+
+| Method | Path | Input | Output |
+|---|---|---|---|
+| POST | `/threads/{id}/trash` | none | note "Conversation deleted" (JSON: `{"gm_thrid", "trashed": true}`) |
+| POST | `/threads/{id}/untrash` | none | note "Delete undone" (JSON: `{"gm_thrid", "trashed": false}`); `409` once moved to Gmail's Trash |
+
+- Trash sets `threads.trashed_at` (migration 010). A trashed thread is hidden at once from
+  every list and count: containers, sidebar counts, screener, needs-you, label views and
+  label counts, stacks, search, smart-rule apply and AI triage.
+- After the undo window (`[workflow] trash_delay_secs`, default 10 s; the UI's undo toast
+  lives 8 s) a task moves the thread's stored messages out of All Mail into the `\Trash`
+  special-use mailbox (`ImapCommand::MoveOut { dest: MoveDest::Trash }`, a `UID MOVE` of the
+  UIDs still present in the thread, checked with `UID FETCH (X-GM-THRID)`; vanished or
+  reused UIDs are skipped). On success the moved (claimed) messages are deleted locally;
+  with none left the thread goes too (labels, FTS rows, AI cache and invites cascade). A
+  message ingested after the claim keeps the thread, visible again (still hidden and left
+  for the sweep when reported as spam). Sync never re-ingests moved messages, as it only
+  fetches UIDs above its cursor. Gmail purges Trash after 30 days.
+- New mail from someone else on a deleted thread un-trashes it (and drops a pending commit),
+  like Gmail's reply-to-trash behaviour; a reported-spam thread stays hidden.
+- A failed or offline move keeps the thread trashed (and undoable); a sweeper retries due
+  threads 15 s after start and then every minute. It stops early only when IMAP is offline;
+  a per-thread failure does not block the threads after it.
+- Undo in the UI is sent only after the delete / spam / move requests have settled.
+- `trash_committed` marks threads handed to Gmail; untrash answers `409` for them.
+- Report spam (below) takes the same path with `MoveDest::Junk`.
+
+### Bulk actions
+
+Handlers in `server/src/web/bulk_routes.rs`. The selection bar sends one request per picked
+thread (in parallel, like move and delete); undo sends the inverse for exactly those threads.
+
+| Method | Path | Input | Output |
+|---|---|---|---|
+| POST | `/threads/{id}/read` | `value` = `true` \| `false`, `uid` (repeatable, optional) | note "Marked read" (JSON: `{"gm_thrid", "read", "changed": [uid, …]}`) |
+| POST | `/threads/{id}/spam` | none | note "Reported as spam" (JSON: `{"gm_thrid", "spam": true}`); undo is `/threads/{id}/untrash` |
+
+- `value=true` marks every message read and queues `SetFlags +\Seen` for the UIDs that
+  changed; `value=false` marks the newest message unread (`-\Seen` on its UID), as Gmail
+  does. With `uid` given, `value=false` marks exactly those messages of the thread unread:
+  the UI's undo of a mark read passes the `changed` list it got back. `changed` is empty
+  when nothing changed (no IMAP command then).
+- Report spam hides the thread at once like delete (`threads.trashed_at`) and records
+  `threads.trash_dest = 'junk'` (migration 011); after the undo window it is moved to the
+  `\Junk` mailbox (`ImapCommand::MoveOut { dest: MoveDest::Junk }`) and deleted locally.
+  `untrash` undoes it within the window (and forgets the destination); `409` afterwards.
+- Export: the bar's Export button (and palette "Export selected") only dispatches
+  `window` event `bulk-export` with `detail.ids` = picked thread ids (strings).
+- Keys: `x` toggle, `Shift+↓/↑` or `Shift+J/K` extend from the cursor, Shift+click range,
+  `*` / `Ctrl/⌘+A` select all in the list (again: none), `Esc` clears; `e` Done, `m` Move,
+  `l` Label, `Shift+I` read (a stack head with nothing picked: whole stack), `Shift+U`
+  unread, `#` delete, `!` spam.
+
+### Quick filters
+
+Every thread list takes `?f=` with comma-separated tokens: `/containers/{name}` (not the
+Screener), `/view/needs-action`, `/view/label?label=`, `/search?q=`. Parsing and SQL live in
+`server/src/db/filters.rs` (`Filters::parse`, `ListFilter::sql`); the fragment is ANDed into
+the list query before `LIMIT`, so a filter never misses rows beyond the first page.
+
+| Token | Meaning |
+|---|---|
+| `unread` | `unread_count > 0` |
+| `read` | `unread_count = 0` |
+| `attach` | a message of the thread has an attachment |
+| `known` | a sender of the thread is someone I have sent mail to (To / Cc of my messages) or matches an allow sender rule (`a@b.c` or `@domain`) |
+| `old` | last message older than 14 days |
+| `day` | last message within 24 hours |
+| `needs` | flagged "needs you" |
+
+- Tokens combine with AND. Unknown tokens are ignored. `unread`/`read` and `old`/`day`
+  exclude each other: the later token wins, and turning one chip on turns its partner off.
+- The fragment renders a chip row under the list header (`server/src/web/filter_templates.rs`,
+  `nav.filters[data-filters][data-base]`, chips `button.fchip[data-f][aria-pressed]` whose
+  `hx-get` is the list URL with that token switched, plus a Clear chip when any is on). The
+  header count reads `12 of 240` while filtered; an empty filtered list says "Nothing
+  matches these filters" with a clear button. Search counts are capped at one page.
+- Client (`web/src/filters.ts`): chord `f` then `u`/`r`/`a`/`k`/`o`/`t`/`n` (`x` or `0`
+  clears); the address bar mirrors the list (`#feed?f=unread,attach`, `#needs-you?f=day`,
+  `#label?label=Work&f=known`, `#search?q=x&f=attach`) and a reload restores it; the last
+  filters per view are kept in `sessionStorage` and re-applied when the view is opened again
+  without `f`. Live refreshes reuse the current list URL, filters included.
+
 
 | Method | Path | Input | Output |
 |---|---|---|---|
@@ -151,11 +284,11 @@ An action fails with `502` when the spam mailbox changed (UIDVALIDITY); refresh 
 ```json
 [{"type": "add_label", "label": "News"}, {"type": "remove_label", "label": "Inbox-ish"},
  {"type": "archive"}, {"type": "move", "container": "paper-trail"},
- {"type": "mark_read"}, {"type": "set_needs_action", "value": true}]
+ {"type": "mark_read"}, {"type": "set_needs_action", "value": true}, {"type": "move_to_dev"}]
 ```
 
 `move` takes a container name: `screener`, `needs-answer`, `waiting`, `feed`, `paper-trail`,
-`done`. `archive` is `move` to `done`.
+`done`. `archive` is `move` to `done`. The `paper-trail` container is shown to users as "Records" (copy lives in `server/src/web/help.rs`).
 
 Evaluation:
 
@@ -167,11 +300,29 @@ Evaluation:
 - A rule needs a name, at least one condition and one action. Regexes must compile, and
   labels must be user labels.
 
+### Sender rules
+
+`server/src/web/rules_routes.rs`, markup `rules_templates.rs`; storage `server/src/db/rules.rs`. HTML only.
+
+| Method | Path | Input | Output |
+|---|---|---|---|
+| GET | `/rules` | `?q=` (substring of pattern or a sender display name), `&domain=` (exact), `&decision=allow\|block`, `&group=domain` | Rules page. With `HX-Target: rules-body` only the list part (search box keeps focus; the UI debounces 250 ms). `400` on a bad decision |
+| POST | `/rules/bulk` | repeated `pattern`, `action=set\|delete`; for `set`: `decision=allow\|block`, optional `target` container (allow only; default: the rule's own, `needs-answer` after a block). Optional echo fields `q`, `domain`, `filter`, `group` | Refreshed page + `HX-Trigger: mail-changed`; `400` without patterns / bad action. Unknown patterns are skipped. `set` re-routes screener threads the rules cover (same as `POST /screener/decide`) |
+| DELETE | `/rules/{pattern}` | none | Refreshed page; `404` if unknown |
+
+Keys: `/` focuses the rules search box while the view is open.
+
+### Plain-words smart rules (client only)
+
+`web/src/local-ai/rule.ts` (schema, prompt, pure `normalize`), glue in `local-ai/ui.ts`. Chrome's Prompt
+API turns a description into a draft rule on the device; the draft only fills the editor (with the live
+dry-run count) and is saved through the normal `POST /smart-rules`. Hidden when the API is unavailable.
+
 ## Storage (migration 004)
 
 - `messages.headers_json`: top-level headers (lowercase names, unfolded, capped 512 chars
   each and 8 KiB total; transport headers such as `Received` and `DKIM-Signature` dropped).
-- `threads.group_kind`, `group_key`, `group_title`, `needs_action`.
+- `threads.group_kind`, `group_key`, `group_title`, `needs_action`; `threads.dev` (006).
 - `gmail_labels(name)`, `thread_labels(gm_thrid, label)` (derived from message labels).
 - `smart_rules(id, name, enabled, position, conditions_json, actions_json, …)`.
 - `spam_messages`: the spam snapshot.
@@ -179,8 +330,100 @@ Evaluation:
   `needs_action` for rows stored before 004.
 
 IMAP commands added: `SetLabels` (generalizes the old `SetContainer`; creates missing
-labels), `ListLabels`, `FetchSpam`, `Spam` (`not-spam` / `delete`).
+labels), `ListLabels`, `FetchSpam`, `Spam` (`not-spam` / `delete`), `MoveOut` (thread to
+`\Trash` / `\Junk`, migration 010).
 
 ## Contacts
 
 `GET /contacts/suggest?q=<text>` (auth as other routes) → `[{"name","email"}]`, up to 8, best first: substring match on name/address from cached messages; addresses you sent to weigh 5x over mere appearances, recency breaks ties; your own identities are excluded. Empty `q` returns `[]`.
+
+## Export
+
+Handlers: `server/src/web/export_routes.rs`; renderers in `server/src/export/` (Markdown, hand-rolled
+STORE zip, CSV). Session cookie required. Responses are streamed downloads
+(`Content-Disposition: attachment`), one thread / CSV chunk per poll.
+
+| Method | Path | Input | Output |
+|---|---|---|---|
+| POST | `/export/threads` | form `ids` (comma-separated gm_thrid), `format=zip` (default) or `combined` | `application/zip` (one `<subject-slug>-<thrid>.md` per thread) or `text/markdown` (threads separated by `---`) |
+| GET | `/export/threads` | `?view=container:<name>` / `group:<key>` / `label:<name>` / `needs-action`, `&format=` | same, for the threads of that list |
+| GET | `/export/contacts.csv` | `?kind=senders` / `recipients` / `all` (default) | `text/csv`, columns `address,name,count,last_date` (ISO date) |
+
+Markdown: `# subject`, then per message `From`, `To`, `Cc`, `Date` (ISO, UTC) and the plain-text body
+(tag-stripped HTML when no text body is stored). Attachment names are not stored, only a flag.
+At most 500 threads per export, else `400`; unknown ids are skipped; none found yields an empty archive.
+CSV: own identities excluded, RFC 4180 quoting, cells starting with `= + - @` get a leading `'`.
+UI: `web/src/export.ts`, palette "Export …" entries, and a `bulk-export` CustomEvent
+(`detail: {ids, format?}`, default zip) on `window` or `document`.
+## Thread state (snooze, reminders, mute, set aside)
+
+Handlers: `server/src/web/state_routes.rs`; storage: `server/src/db/thread_state.rs` (migration
+007 adds `threads.snoozed_until`, `snooze_prev`, `remind_at`, `remind_set_at`, `muted`,
+`pinned`); timers: `server/src/workflow/timers.rs`. Same conventions as above. Every mutation
+answers with the thread's state (`ThreadState` JSON, or the chips fragment) and
+`HX-Trigger: mail-changed`. Times are absolute unix seconds (the browser turns "tomorrow 8:00"
+into one); `0` clears. Unknown thread: `404`; bad time or boolean: `400`.
+
+| Method | Path | Input | Effect |
+|---|---|---|---|
+| GET | `/threads/{id}/state` | none | `{"snoozed_until","snooze_prev","remind_at","remind_set_at","muted","pinned"}`; fragment = chips (empty when nothing is set) |
+| POST | `/threads/{id}/snooze` | `until` (future; `0` = unsnooze) | remembers the container (`needs-answer` when already `done`), moves to `done`, adds label `Snoozed` |
+| POST | `/threads/{id}/unsnooze` | none | wakes now: label removed, back to the old container (only if still in `done`), not flagged |
+| POST | `/threads/{id}/remind` | `at` (future; `0` clears) | local follow-up reminder, no Gmail change |
+| POST | `/threads/{id}/mute` | `value` = `true` \| `false` | label `Muted`; muting also moves to `done` and marks read |
+| POST | `/threads/{id}/pin` | `value` = `true` \| `false` | set aside; mirrors Gmail's star: `\Flagged` on the newest message |
+| GET | `/view/snoozed` | none | threads with a snooze, soonest wake first |
+| GET | `/view/set-aside` | none | pinned threads from every container, newest first |
+
+Reply form (`POST /send`): optional `remind_days` (1 to 365; the form offers 1, 3, 7) sets a
+reminder at now + days when `thread` is set.
+
+Rules:
+
+- Timer (every 30 s, `workflow::timers::tick`): a snooze that ended behaves like `unsnooze`
+  and also sets `needs_action` (only when the thread is still in `done` and so comes back; if
+  it was moved meanwhile only the snooze is cleared). A due reminder first wakes a snooze on the
+  thread, then moves it to `needs-answer` and flags it, unless a message from a non-own address arrived after
+  the reminder was set; the reminder is cleared either way.
+- Ingest (`thread_state::on_new_message`, live mail only): a message from someone else clears
+  the reminder, and the snooze when triage left the thread outside `done` (label `Snoozed`
+  removed); a thread that stays in `done` (blocked sender, archive rule) keeps its snooze. On a muted
+  thread it is archived again and marked read, with no needs-action. Own messages change nothing.
+- Gmail mirror: container moves and the `Snoozed` / `Muted` labels go through
+  `ImapCommand::SetLabels`, the star and `\Seen` through `SetFlags`.
+
+## Compose extras and unsubscribe
+
+Handlers: `server/src/web/compose_extra.rs` (markup in `compose_extra_templates.rs`); storage
+`db/snippets.rs` (migration 008, table `snippets`), `db/outbox.rs`; unsubscribe logic in
+`server/src/unsubscribe.rs`. Browser side: `web/src/islands/compose-extra.ts`, `web/src/when.ts`.
+
+| Method | Path | Input | Output |
+|---|---|---|---|
+| POST | `/send` | existing fields plus optional `send_at` (unix seconds) | Within the 10 s undo window or past: the usual undo toast. Later: a "Scheduled for" toast (no undo); more than 365 days ahead is `400` |
+| GET | `/outbox/scheduled` | none | Pane page; JSON `[{"id","to":[…],"subject","send_at"}]` of queued rows beyond the undo window with no failed attempt yet, soonest first |
+| POST | `/outbox/{id}/send-now` | none | Sets `send_at = now`; the refreshed list (`{"sent":true}` as JSON); `404` when not queued and in the future |
+| DELETE | `/outbox/{id}` | none | Existing cancel; works for scheduled rows until they are due |
+| GET | `/snippets` | none | Pane page, or JSON `[{"name","body"}]` sorted by name |
+| POST | `/snippets` | `name` (`[a-z0-9_-]{1,32}`, lowercased), `body` (1 byte to 8 KiB) | Upsert; refreshed list; `400` on bad input |
+| DELETE | `/snippets/{name}` | none | Refreshed list; `404` unknown |
+| GET | `/threads/{id}/unsubscribe` | none | Button fragment, empty when unavailable; JSON `{"method": "one_click" \| "mailto" \| "link" \| null}` |
+| POST | `/threads/{id}/unsubscribe` | none | Acts, then moves the thread to Done. JSON `{"method","url"?}` (`url` only for `link`). `400` no usable header, `404` unknown thread, `502` the sender's server refused or the host is not public |
+
+Notes:
+
+- Send later: `send_at` is computed in the browser (the server does not know the time zone).
+  Scheduled rows are ordinary `queued` outbox rows with a far `send_at`; the worker claims them when
+  due, and stale-`sending` recovery never touches them. Snippet and scheduled changes answer with
+  `HX-Trigger: snippets-changed` / `mail-changed`.
+- Unsubscribe reads the newest message not sent by me. Only complete `<…>` entries of
+  `List-Unsubscribe` count (stored values are cut at 512 characters). Preference: https
+  one-click (needs `List-Unsubscribe-Post: List-Unsubscribe=One-Click`, RFC 8058) > `mailto:`
+  > plain https link; `http:` is ignored.
+  - one-click: the server POSTs `List-Unsubscribe=One-Click` (form content type), https only,
+    no redirects, 10 s timeout. The host must be a public DNS name (no IP literals,
+    trailing dot, user info, port other than 443, `localhost`, `.local`, `.internal`, …) and every resolved address must be public; the
+    connection is pinned to the vetted addresses (no proxy). NAT64, 6to4, IPv4-compatible,
+    site-local, benchmarking and `192.0.0.0/24` addresses count as non-public.
+  - mailto: queued through the outbox from the identity the thread was addressed to (immediate).
+  - link: the URL is returned; the client opens it in a new tab (`noopener`).

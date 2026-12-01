@@ -173,6 +173,7 @@ pub fn thread_rule_sources(conn: &Connection, cfg: &Config) -> DbResult<Vec<(i64
         "SELECT m.gm_thrid, m.from_addr, m.from_name, m.to_addrs, m.cc_addrs, m.subject,
                 m.headers_json, t.group_key
          FROM messages m JOIN threads t ON t.gm_thrid = m.gm_thrid
+         WHERE t.trashed_at IS NULL
          ORDER BY m.gm_thrid, m.received_at DESC, m.id DESC",
     )?;
     let rows = stmt.query_map([], |r| {
@@ -279,8 +280,9 @@ pub fn apply_to_existing(
         for a in &rule.actions {
             eff.push(a);
         }
+        let eff = eff.with_dev_label(&cfg.dev.label);
         if let Some(applied) = super::workflow::apply_effects(&tx, id, &eff)?
-            && (!applied.ops.is_empty() || eff.needs_action.is_some())
+            && (!applied.ops.is_empty() || eff.needs_action.is_some() || eff.dev)
         {
             report.changed.push(id);
             report.ops.extend(applied.ops);

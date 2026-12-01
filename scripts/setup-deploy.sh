@@ -21,20 +21,20 @@ echo "== Gmail"
 GMAIL_USER=$(ask "Gmail address")
 GMAIL_APP_PASSWORD=$(secret "Gmail app password (16 letters)" | tr -d ' ')
 
-echo "== Sending identities (From addresses). Providers: cf | resend | ses"
+echo "== Sending identities (From addresses). Providers: gmail (default, Gmail SMTP) | cf | resend | ses"
 IDENTITIES="" USED=" "
 while :; do
   EMAIL=$(ask "From address (empty = done)")
   [ -z "$EMAIL" ] && break
   [[ $EMAIL == ?*@?*.?* ]] || { echo "'$EMAIL' is not an email address; try again (empty = done)" >&2; continue; }
   NAME=$(ask "Display name" "${NAME:-}")
-  PROV=$(ask "Provider (cf/resend/ses)" "cf")
-  case "$PROV" in cf|resend|ses) ;; *) die "unknown provider $PROV";; esac
+  PROV=$(ask "Provider (gmail/cf/resend/ses)" "gmail")
+  case "$PROV" in gmail|cf|resend|ses) ;; *) die "unknown provider $PROV";; esac
   DEF=false; [ -z "$IDENTITIES" ] && DEF=true
   IDENTITIES+=$'\n'"[[identities]]"$'\n'"email = \"$EMAIL\""$'\n'"name = \"$NAME\""$'\n'"provider = \"$PROV\""$'\n'"default = $DEF"$'\n'
   USED+="$PROV "
 done
-[ -n "$IDENTITIES" ] || die "need at least one identity"
+# No identity entered: the server defaults to your Gmail address via Gmail SMTP.
 
 PROVIDERS="" SECRETS=()
 if [[ $USED == *" cf "* ]]; then

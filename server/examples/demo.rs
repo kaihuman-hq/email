@@ -9,6 +9,7 @@ use email_server::db::smart_rules::{self, RuleInput};
 use email_server::db::threads::{NewMessage, set_suggest_feed, upsert_message};
 use email_server::db::workflow::{self as wf, SpamRow};
 use email_server::db::{Container, Db, now_unix};
+use email_server::imap::ImapCommand;
 use email_server::sender::SenderRegistry;
 use email_server::web::{AppState, serve};
 use email_server::workflow::Headers;
@@ -399,6 +400,46 @@ fn samples() -> Vec<Sample> {
             false,
         ),
         s(
+            83,
+            NeedsAnswer,
+            ("CircleCI", "builds@circleci.com"),
+            "Failed: acme/api #482 (main - 3f9c1d2)",
+            "Your workflow build-and-test failed on main.",
+            95,
+            false,
+            false,
+        ),
+        s(
+            84,
+            NeedsAnswer,
+            ("CircleCI", "builds@circleci.com"),
+            "Success: acme/api #481 (main - a1b2c3d)",
+            "Your workflow build-and-test passed on main.",
+            400,
+            true,
+            false,
+        ),
+        s(
+            85,
+            NeedsAnswer,
+            ("Vercel", "notifications@vercel.com"),
+            "Failed production deployment on acme/landing",
+            "The build exited with code 1.",
+            210,
+            false,
+            false,
+        ),
+        s(
+            86,
+            NeedsAnswer,
+            ("Sentry", "noreply@md.getsentry.com"),
+            "[acme-web] TypeError: undefined is not a function",
+            "First seen 12 minutes ago, 38 events.",
+            40,
+            false,
+            false,
+        ),
+        s(
             80,
             NeedsAnswer,
             ("npm", "support@npmjs.com"),
@@ -710,6 +751,25 @@ fn seed_workflow(db: &Db, cfg: &Config) -> anyhow::Result<()> {
         db.with_conn(|conn| Ok(smart_rules::create(conn, r)))?
             .map_err(|e| anyhow::anyhow!("demo rule `{}`: {e}", r.name))?;
     }
+    // Sender rules (the "Sender rules" tab): a few domains, both decisions.
+    use email_server::db::rules::{RuleAction, upsert_rule};
+    db.with_conn(|conn| {
+        for (p, a, c) in [
+            ("@news.example.com", RuleAction::Allow, Container::Feed),
+            (
+                "digest@news.example.com",
+                RuleAction::Allow,
+                Container::PaperTrail,
+            ),
+            ("@spam.biz", RuleAction::Block, Container::Done),
+            ("promo@spam.biz", RuleAction::Block, Container::Done),
+            ("boss@acme.co", RuleAction::Allow, Container::NeedsAnswer),
+            ("@github.com", RuleAction::Allow, Container::Feed),
+        ] {
+            upsert_rule(conn, p, a, c)?;
+        }
+        Ok(())
+    })?;
     Ok(())
 }
 
@@ -778,7 +838,16 @@ async fn main() -> anyhow::Result<()> {
     let cfg = Arc::new(Config::from_toml_str(CFG)?);
     let (ui_tx, _) = broadcast::channel(16);
     let (imap_tx, mut imap_rx) = mpsc::channel(64);
-    tokio::spawn(async move { while imap_rx.recv().await.is_some() {} });
+    // Fake IMAP worker: label/flag changes are logged and dropped; moves out of All Mail (delete)
+    // succeed so the demo shows the full trash flow.
+    tokio::spawn(async move {
+        while let Some(cmd) = imap_rx.recv().await {
+            eprintln!("demo imap: {cmd:?}");
+            if let ImapCommand::MoveOut { ack, .. } = cmd {
+                let _ = ack.send(Ok(()));
+            }
+        }
+    });
     let db = Db::open_in_memory()?;
     seed(&db)?;
     seed_workflow(&db, &cfg)?;
@@ -789,6 +858,7 @@ async fn main() -> anyhow::Result<()> {
         ui_tx,
         imap_tx,
     };
+    tokio::spawn(email_server::workflow::timers::run_worker(state.clone()));
     let addr = std::env::var("DEMO_ADDR").unwrap_or_else(|_| "127.0.0.1:8099".into());
     let listener = tokio::net::TcpListener::bind(&addr).await?;
     println!("demo on http://{addr}");

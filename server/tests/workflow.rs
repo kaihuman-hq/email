@@ -31,7 +31,11 @@ struct Ctx {
 }
 
 fn ctx() -> Ctx {
-    let cfg = Arc::new(Config::from_toml_str(CFG).unwrap());
+    ctx_with("")
+}
+
+fn ctx_with(extra: &str) -> Ctx {
+    let cfg = Arc::new(Config::from_toml_str(&format!("{CFG}{extra}")).unwrap());
     let (ui_tx, _) = broadcast::channel(64);
     let (imap_tx, imap_rx) = mpsc::channel(64);
     let state = AppState {
@@ -706,4 +710,114 @@ async fn workflow_routes_require_auth() {
         let res = c.app.clone().oneshot(get(uri)).await.unwrap();
         assert_ne!(res.status(), StatusCode::OK, "{uri}");
     }
+}
+
+#[tokio::test]
+async fn dev_view_orders_stacks_and_moves_threads() {
+    let mut c = ctx();
+    // 10 + 20: stack github:o/a (10 needs you, older); 60: newest single stack;
+    // 30: manual-less personal; 40: dev in done; 50: personal moved by hand later.
+    add(&c.state, 1, 10, "n@github.com", Container::Feed, &[]);
+    add(&c.state, 2, 20, "n@github.com", Container::Feed, &[]);
+    add(
+        &c.state,
+        3,
+        30,
+        "friend@home.org",
+        Container::NeedsAnswer,
+        &[],
+    );
+    add(&c.state, 4, 40, "n@github.com", Container::Done, &[]);
+    add(
+        &c.state,
+        5,
+        50,
+        "friend@home.org",
+        Container::NeedsAnswer,
+        &[],
+    );
+    add(&c.state, 6, 60, "n@github.com", Container::Feed, &[]);
+    set_group(&c.state, 10, "github:o/a");
+    set_group(&c.state, 20, "github:o/a");
+    set_group(&c.state, 40, "github:o/a");
+    set_group(&c.state, 60, "github:o/c");
+    c.state
+        .db
+        .with_conn(|x| {
+            for id in [10, 20, 40, 60] {
+                wf::set_dev_auto(x, id, true)?;
+            }
+            wf::set_needs_action(x, 10, true)?;
+            Ok(())
+        })
+        .unwrap();
+
+    let v = json(&send(&c.app, get("/dev"), true).await.1);
+    let ids: Vec<i64> = v["threads"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["gm_thrid"].as_i64().unwrap())
+        .collect();
+    assert_eq!(
+        ids,
+        vec![10, 60, 20],
+        "needs you first, then newest; done excluded"
+    );
+    let keys: Vec<&str> = v["stacks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|g| g["key"].as_str().unwrap())
+        .collect();
+    assert_eq!(keys, vec!["github:o/a", "github:o/c"]);
+    assert_eq!(v["stacks"][0]["needs_action"], 1);
+
+    let (st, html) = send(&c.app, get("/dev"), false).await;
+    assert_eq!(st, StatusCode::OK);
+    let pos = |needle: &str| {
+        html.find(needle)
+            .unwrap_or_else(|| panic!("{needle} in {html}"))
+    };
+    assert!(
+        pos("data-stack=\"github:o/a\"") < pos("id=\"t-60\""),
+        "{html}"
+    );
+    assert!(!html.contains("id=\"t-40\"") && !html.contains("id=\"t-30\""));
+
+    // Move to Dev: persisted, labelled in Gmail once.
+    let (st, body) = send(&c.app, form("POST", "/threads/30/dev", ""), true).await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    assert_eq!(json(&body)["changed"], serde_json::json!([30]));
+    assert!(matches!(
+        c.imap_rx.try_recv().unwrap(),
+        ImapCommand::SetLabels { gm_thrid: Some(30), add, .. } if add == vec!["Dev".to_string()]
+    ));
+    send(&c.app, form("POST", "/threads/30/dev", ""), true).await;
+    assert!(
+        c.imap_rx.try_recv().is_err(),
+        "already labelled: no second STORE"
+    );
+    let v = json(&send(&c.app, get("/dev"), true).await.1);
+    assert_eq!(v["threads"].as_array().unwrap().len(), 4);
+    let (_, side) = send(&c.app, get("/sidebar"), false).await;
+    assert!(side.contains("href=\"#dev\""), "{side}");
+    assert_eq!(
+        send(&c.app, form("POST", "/threads/99/dev", ""), true)
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
+async fn dev_view_hidden_when_disabled() {
+    let c = ctx_with("[dev]\nenabled = false\n");
+    add(&c.state, 1, 10, "n@github.com", Container::Feed, &[]);
+    assert_eq!(
+        send(&c.app, get("/dev"), true).await.0,
+        StatusCode::NOT_FOUND
+    );
+    let (_, side) = send(&c.app, get("/sidebar"), false).await;
+    assert!(!side.contains("#dev"), "{side}");
 }

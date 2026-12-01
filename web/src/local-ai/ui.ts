@@ -1,6 +1,7 @@
 import { currentThread, applyLabel, fetchLabels, hasLabel, reply } from '../islands/actions';
 import { promptJson, rewrite, summarize, supported, type Kind, type Len, type Tone } from './api';
 import { threadMessages, transcript } from './text';
+import { normalize, rulePrompt, ruleSchema, RULE_SYSTEM } from './rule';
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''): HTMLElementTagNameMap[K] => {
   const n = document.createElement(tag);
@@ -164,7 +165,49 @@ async function enhanceCompose(form: HTMLFormElement): Promise<void> {
   foot.before(bar);
 }
 
+// ── Smart rules: describe a rule in plain words ──────────────────────────────────────────────
+/** Adds the "Describe a rule" form above the rule editor; the result only previews in the editor. */
+async function enhanceRules(page: HTMLElement): Promise<void> {
+  if (page.dataset.lai) return;
+  page.dataset.lai = '1';
+  const host = page.querySelector<HTMLElement>('.rule-editor');
+  if (!host || !(await supported('prompt'))) return;
+  const form = el('form', 'rule-words');
+  form.setAttribute('aria-label', 'Describe a rule in plain words');
+  const input = el('input');
+  input.type = 'text';
+  input.name = 'words';
+  input.placeholder = 'Describe a rule in plain words, e.g. “archive newsletters from @news.com and label them News”';
+  input.setAttribute('aria-label', 'Describe a rule in plain words');
+  input.autocomplete = 'off';
+  const btn = el('button', 'btn btn-ghost btn-sm', '✦ Preview rule');
+  btn.type = 'submit';
+  btn.title = 'Turn your description into a rule on your device; nothing is saved until you confirm';
+  form.append(input, btn);
+  const st = status(form);
+  const hint = el('span', 'muted small');
+  hint.setAttribute('role', 'status');
+  form.append(hint);
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    hint.textContent = '';
+    const text = input.value.trim();
+    if (!text) return;
+    void run(btn, st, 'Reading your description…', async (p) => {
+      const labels = await fetchLabels();
+      const raw = await promptJson<unknown>(RULE_SYSTEM, rulePrompt(text, labels), ruleSchema(labels), p);
+      const draft = normalize(raw, labels);
+      if (!draft) { hint.textContent = 'Could not turn that into a rule. Try naming the sender or subject and what to do.'; return; }
+      host.dispatchEvent(new CustomEvent('rule-preview', { detail: draft }));
+      hint.textContent = 'Preview below: check it, edit if needed, then create the rule.';
+    });
+  });
+  host.before(form);
+}
+
 export function enhance(root: ParentNode): void {
+  const rules = document.querySelector<HTMLElement>('#pane #smart-rules');
+  if (rules) void enhanceRules(rules);
   const art = root.querySelector<HTMLElement>('#pane article.thread[data-thrid]') ?? (root as Element).closest?.('article.thread');
   if (art) void enhanceThread(art as HTMLElement);
   const f = document.getElementById('compose');

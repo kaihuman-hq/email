@@ -411,7 +411,7 @@ pub fn pending_triage(conn: &Connection, limit: i64) -> DbResult<Vec<(i64, i64)>
          JOIN messages l ON l.id = (SELECT m.id FROM messages m WHERE m.gm_thrid = t.gm_thrid
                                     ORDER BY m.received_at DESC, m.id DESC LIMIT 1)
          LEFT JOIN ai_cache a ON a.gm_thrid = t.gm_thrid AND a.kind = 'triage'
-         WHERE t.container = 'screener' AND (a.msg_key IS NULL OR a.msg_key != l.gm_msgid)
+         WHERE t.container = 'screener' AND t.trashed_at IS NULL AND (a.msg_key IS NULL OR a.msg_key != l.gm_msgid)
          ORDER BY t.last_message_at DESC LIMIT ?1",
     )?;
     let rows = st
