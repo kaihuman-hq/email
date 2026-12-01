@@ -200,7 +200,7 @@ export function composeExtra(el: HTMLElement): void {
   }
 }
 
-// ── One-click unsubscribe (key U, thread button, palette) ──────────────────────────────────────
+// ── One-click unsubscribe (Shift O, thread button, palette) ──────────────────────────────────────
 const CONFIRM_MS = 8000;
 let pendingUnsub: { thrid: string; until: number } | undefined;
 
@@ -218,7 +218,7 @@ export async function unsubscribe(id?: string): Promise<void> {
     if (!m?.method) return toast('No unsubscribe link in this conversation');
     pendingUnsub = { thrid, until: Date.now() + CONFIRM_MS };
     const who = document.querySelector(`#list .thread-row[data-thrid="${CSS.escape(thrid)}"] .sender`)?.textContent?.trim() || 'this sender';
-    return toast(`Unsubscribe from ${who}?`, () => { void unsubscribe(thrid); }, { label: 'Confirm', key: 'U' });
+    return toast(`Unsubscribe from ${who}?`, () => { void unsubscribe(thrid); }, { label: 'Confirm', key: 'O' });
   }
   pendingUnsub = undefined;
   let r: Response;

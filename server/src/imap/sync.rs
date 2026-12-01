@@ -15,7 +15,7 @@ use tokio::sync::mpsc;
 
 use super::client::{self, FETCH_FLAGS, FETCH_FULL, FetchedMessage, ImapClient, ImapSession};
 use super::labels::{INBOX, is_inbox};
-use super::{ImapCommand, Mailboxes, SpamAction, parse};
+use super::{ImapCommand, Mailboxes, MoveDest, SpamAction, parse};
 use crate::config::Config;
 use crate::db::threads::{self, NewMessage, SyncState};
 use crate::db::workflow::{self as wf, GmailOp};
@@ -143,8 +143,8 @@ fn queue_offline(cmd: ImapCommand, pending: &mut VecDeque<ImapCommand>) {
         ImapCommand::FetchSpam { ack, .. } => {
             let _ = ack.send(Err("imap offline".into()));
         }
-        ImapCommand::Spam { ack, .. } => {
-            let _ = ack.send(Err("imap offline".into()));
+        ImapCommand::Spam { ack, .. } | ImapCommand::MoveOut { ack, .. } => {
+            let _ = ack.send(Err(super::IMAP_OFFLINE.into()));
         }
         cmd @ (ImapCommand::SetLabels { .. } | ImapCommand::SetFlags { .. }) => {
             if pending.len() >= MAX_PENDING {
@@ -269,6 +269,19 @@ pub fn is_connection_error(e: &anyhow::Error) -> bool {
     })
 }
 
+/// UIDs of `uids` that `fetched` (a `UID FETCH (X-GM-THRID)`) shows still in All Mail and
+/// still in thread `gm_thrid`, sorted.
+fn thread_uids_present(fetched: &[FetchedMessage], uids: &[u32], gm_thrid: i64) -> Vec<u32> {
+    let mut out: Vec<u32> = fetched
+        .iter()
+        .filter(|m| m.gm_thrid as i64 == gm_thrid && uids.contains(&m.uid))
+        .map(|m| m.uid)
+        .collect();
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
 /// `UID SEARCH` key matching an already-archived sent copy of `message_id`
 /// (searched in All Mail, restricted to Gmail's `\Sent` label). `None` when the
 /// id cannot be searched safely (empty, non-ASCII, CR/LF).
@@ -285,8 +298,13 @@ pub fn sent_copy_query(message_id: &str) -> Option<String> {
 
 /// An APPEND whose caller stopped waiting (ack timed out): running it later
 /// would race the outbox's own APPEND retry and archive a duplicate copy.
+/// The same holds for a thread move: the caller already released it for a later retry.
 pub fn is_abandoned(cmd: &ImapCommand) -> bool {
-    matches!(cmd, ImapCommand::AppendSent { ack: Some(ack), .. } if ack.is_closed())
+    match cmd {
+        ImapCommand::AppendSent { ack: Some(ack), .. } => ack.is_closed(),
+        ImapCommand::MoveOut { ack, .. } => ack.is_closed(),
+        _ => false,
+    }
 }
 
 type CmdError = (anyhow::Error, Option<ImapCommand>);
@@ -561,6 +579,27 @@ impl Syncer<'_> {
                 let _ = ack.send(res.as_ref().map(|_| ()).map_err(|e| format!("{e:#}")));
                 self.after_junk(s, res.err()).await
             }
+            ImapCommand::MoveOut {
+                gm_thrid,
+                uids,
+                dest,
+                ack,
+            } => {
+                let res = self.move_out(s, gm_thrid, &uids, dest).await;
+                match &res {
+                    Ok(n) => {
+                        tracing::info!(gm_thrid, moved = n, ?dest, "moved thread out of All Mail")
+                    }
+                    Err(e) => {
+                        tracing::warn!(gm_thrid, ?dest, error = %format!("{e:#}"), "UID MOVE failed")
+                    }
+                }
+                let _ = ack.send(res.as_ref().map(|_| ()).map_err(|e| format!("{e:#}")));
+                match res {
+                    Ok(_) => Ok(()),
+                    Err(e) => fatal(e, None),
+                }
+            }
             ImapCommand::SetFlags { uids, add, remove } => {
                 match client::store_flags(s, &uids, &add, &remove).await {
                     Ok(()) => Ok(()),
@@ -785,6 +824,38 @@ impl Syncer<'_> {
         Ok(())
     }
 
+    /// `UID MOVE` the given All Mail UIDs of thread `gm_thrid` to `dest`. MOVE of a vanished
+    /// UID answers OK and does nothing, and a UID could hold another message after a
+    /// resync, so only UIDs still present with this X-GM-THRID are moved; returns how many.
+    async fn move_out(
+        &mut self,
+        s: &mut ImapSession,
+        gm_thrid: i64,
+        uids: &[u32],
+        dest: MoveDest,
+    ) -> anyhow::Result<usize> {
+        let target = dest.mailbox(&self.boxes).to_string();
+        let mut moved = 0;
+        for set in client::uid_sets(uids) {
+            let meta = client::uid_fetch(s, &set, "(UID X-GM-MSGID X-GM-THRID)").await?;
+            let present = thread_uids_present(&meta, uids, gm_thrid);
+            if present.len() < meta.iter().filter(|m| uids.contains(&m.uid)).count() {
+                tracing::warn!(
+                    gm_thrid,
+                    "UIDs now hold messages of another thread; skipped"
+                );
+            }
+            if present.is_empty() {
+                continue;
+            }
+            s.uid_mv(client::uid_set(&present), &target)
+                .await
+                .map_err(|e| anyhow::Error::from(e).context(format!("UID MOVE to {target}")))?;
+            moved += present.len();
+        }
+        Ok(moved)
+    }
+
     /// APPEND unless a sent copy with `message_id` already exists (a previous
     /// APPEND whose ack was lost). `Ok(true)` = appended, `Ok(false)` = skipped.
     async fn append_once(
@@ -991,6 +1062,11 @@ pub fn ingest(
         headers: parsed.headers,
     };
     let inserted = threads::upsert_message(conn, &nm, container)?;
+    // New mail from someone else on a deleted thread brings it back, as in Gmail (a
+    // reported-spam thread stays hidden; see `trash::revive`).
+    if inserted && !own && !backfill {
+        crate::db::trash::revive(conn, gm_thrid)?;
+    }
     if let Some(ics) = parsed.ics.as_deref() {
         crate::ics::store(conn, gm_msgid, ics)?;
     }
@@ -1713,5 +1789,60 @@ mod tests {
             Ok(())
         })
         .unwrap();
+    }
+
+    #[test]
+    fn new_mail_untrashes_a_deleted_thread_but_not_spam() {
+        use crate::db::trash;
+        let db = Db::open_in_memory().unwrap();
+        let cfg = cfg();
+        db.with_conn(|c| {
+            ingest(
+                c,
+                &cfg,
+                &fetched(1, 11, 100, "x@a.com", &["\\Inbox"]),
+                false,
+            )?;
+            assert!(trash::trash(c, 100)?);
+            // My own reply keeps it deleted.
+            ingest(c, &cfg, &fetched(2, 12, 100, "me@gmail.com", &[]), false)?;
+            assert_eq!(trash::due(c, 0, i64::MAX / 2)?, vec![100]);
+            // A reply from someone else brings it back (Gmail puts it in the Inbox).
+            ingest(
+                c,
+                &cfg,
+                &fetched(3, 13, 100, "x@a.com", &["\\Inbox"]),
+                false,
+            )?;
+            assert!(trash::due(c, 0, i64::MAX / 2)?.is_empty());
+            // Reported spam stays hidden.
+            assert!(trash::trash_to(c, 100, MoveDest::Junk)?);
+            ingest(
+                c,
+                &cfg,
+                &fetched(4, 14, 100, "x@a.com", &["\\Inbox"]),
+                false,
+            )?;
+            assert_eq!(trash::due(c, 0, i64::MAX / 2)?, vec![100]);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn move_out_keeps_only_uids_of_the_thread() {
+        let f = |uid, thrid| FetchedMessage {
+            uid,
+            gm_msgid: u64::from(uid),
+            gm_thrid: thrid,
+            ..Default::default()
+        };
+        // UID 3 was reused by another thread; UID 4 is gone; UID 9 was not asked for.
+        let got = thread_uids_present(
+            &[f(1, 100), f(2, 100), f(3, 200), f(9, 100)],
+            &[1, 2, 3, 4],
+            100,
+        );
+        assert_eq!(got, vec![1, 2]);
     }
 }

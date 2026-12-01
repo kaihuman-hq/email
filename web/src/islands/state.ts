@@ -6,7 +6,7 @@ import { toast } from '../toast';
 import { formatWhen, parseWhen, presets, remindPresets, unix } from '../when';
 import { closeReader, refresh, send } from './actions';
 
-export interface PaletteCmd { group: string; label: string; key?: string; run: () => void }
+export interface PaletteCmd { group: string; label: string; key?: string; desc?: string; disabled?: boolean; run: () => void; runAlways?: () => void }
 
 const app = () => document.getElementById('app');
 const openArticle = () => document.querySelector<HTMLElement>('#pane article[data-thrid]');

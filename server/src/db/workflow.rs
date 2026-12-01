@@ -3,9 +3,11 @@
 //! single place that mutates a thread for rules / bulk actions and returns the
 //! Gmail operations that mirror the change.
 
-use rusqlite::{Connection, OptionalExtension, Row, params};
+use rusqlite::types::Value;
+use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter};
 use serde::Serialize;
 
+use super::filters::ListFilter;
 use super::threads::{self, THREAD_COLS, ThreadRow};
 use super::{Container, DbResult, now_unix};
 use crate::config::Config;
@@ -226,12 +228,36 @@ pub fn dev_attention(conn: &Connection) -> DbResult<(i64, i64)> {
 
 /// Flagged threads not in `done`, newest first.
 pub fn needs_action_threads(conn: &Connection, limit: i64) -> DbResult<Vec<ThreadInfo>> {
+    needs_action_threads_filtered(conn, &ListFilter::none(), limit)
+}
+
+/// `WHERE` of the Needs you view (shared by the list and its count).
+const NEEDS_WHERE: &str = "t.needs_action = 1 AND t.container != 'done' AND t.trashed_at IS NULL";
+
+/// [`needs_action_threads`] narrowed by quick filters (applied before the limit).
+pub fn needs_action_threads_filtered(
+    conn: &Connection,
+    f: &ListFilter,
+    limit: i64,
+) -> DbResult<Vec<ThreadInfo>> {
+    let (extra, vals) = f.sql("t", 2);
+    let mut p: Vec<Value> = vec![limit.into()];
+    p.extend(vals);
     query_infos(
         conn,
-        "WHERE t.needs_action = 1 AND t.container != 'done'
-         ORDER BY t.last_message_at DESC LIMIT ?1",
-        [limit],
+        &format!("WHERE {NEEDS_WHERE}{extra} ORDER BY t.last_message_at DESC LIMIT ?1"),
+        params_from_iter(p),
     )
+}
+
+/// Threads in the Needs you view matching the quick filters.
+pub fn count_needs_action(conn: &Connection, f: &ListFilter) -> DbResult<i64> {
+    let (extra, vals) = f.sql("t", 1);
+    Ok(conn.query_row(
+        &format!("SELECT COUNT(*) FROM threads t WHERE {NEEDS_WHERE}{extra}"),
+        params_from_iter(vals),
+        |r| r.get(0),
+    )?)
 }
 
 /// One stack in a list.
@@ -260,7 +286,7 @@ pub fn list_groups(conn: &Connection, container: Option<Container>) -> DbResult<
     let mut stmt = conn.prepare_cached(&format!(
         "SELECT t.group_key, MAX(t.group_kind), MAX(t.group_title), COUNT(*),
                 SUM(t.unread_count > 0), SUM(t.needs_action), MAX(t.last_message_at)
-         FROM threads t WHERE t.group_key IS NOT NULL AND {filter}
+         FROM threads t WHERE t.group_key IS NOT NULL AND t.trashed_at IS NULL AND {filter}
          GROUP BY t.group_key ORDER BY MAX(t.last_message_at) DESC"
     ))?;
     let rows = stmt.query_map([value], |r| {
@@ -288,7 +314,7 @@ pub fn group_threads(
     query_infos(
         conn,
         &format!(
-            "WHERE t.group_key = ?1 AND {} ORDER BY t.last_message_at DESC LIMIT ?3",
+            "WHERE t.group_key = ?1 AND t.trashed_at IS NULL AND {} ORDER BY t.last_message_at DESC LIMIT ?3",
             filter.replace('?', "?2")
         ),
         params![key, value, limit],
@@ -303,7 +329,7 @@ pub fn group_thread_ids(
 ) -> DbResult<Vec<i64>> {
     let (filter, value) = container_filter(container);
     let mut stmt = conn.prepare_cached(&format!(
-        "SELECT t.gm_thrid FROM threads t WHERE t.group_key = ?1 AND {}",
+        "SELECT t.gm_thrid FROM threads t WHERE t.group_key = ?1 AND t.trashed_at IS NULL AND {}",
         filter.replace('?', "?2")
     ))?;
     let rows = stmt.query_map(params![key, value], |r| r.get(0))?;
@@ -359,7 +385,7 @@ pub fn list_labels(conn: &Connection) -> DbResult<Vec<LabelSummary>> {
          SELECT n.name, COUNT(t.gm_thrid), COALESCE(SUM(t.unread_count > 0), 0)
          FROM names n
          LEFT JOIN thread_labels tl ON tl.label = n.name
-         LEFT JOIN threads t ON t.gm_thrid = tl.gm_thrid
+         LEFT JOIN threads t ON t.gm_thrid = tl.gm_thrid AND t.trashed_at IS NULL
          GROUP BY n.name ORDER BY n.name COLLATE NOCASE",
     )?;
     let rows = stmt.query_map([], |r| {
@@ -403,12 +429,40 @@ pub fn refresh_thread_labels(conn: &Connection, gm_thrid: i64) -> DbResult<()> {
 
 /// Threads carrying `label`, newest first.
 pub fn label_threads(conn: &Connection, label: &str, limit: i64) -> DbResult<Vec<ThreadInfo>> {
+    label_threads_filtered(conn, label, &ListFilter::none(), limit)
+}
+
+/// `WHERE` of a label view (`?1` = label; shared by the list and its count).
+const LABEL_WHERE: &str =
+    "t.gm_thrid IN (SELECT gm_thrid FROM thread_labels WHERE label = ?1) AND t.trashed_at IS NULL";
+
+/// [`label_threads`] narrowed by quick filters (applied before the limit).
+pub fn label_threads_filtered(
+    conn: &Connection,
+    label: &str,
+    f: &ListFilter,
+    limit: i64,
+) -> DbResult<Vec<ThreadInfo>> {
+    let (extra, vals) = f.sql("t", 3);
+    let mut p: Vec<Value> = vec![label.to_string().into(), limit.into()];
+    p.extend(vals);
     query_infos(
         conn,
-        "WHERE t.gm_thrid IN (SELECT gm_thrid FROM thread_labels WHERE label = ?1)
-         ORDER BY t.last_message_at DESC LIMIT ?2",
-        params![label, limit],
+        &format!("WHERE {LABEL_WHERE}{extra} ORDER BY t.last_message_at DESC LIMIT ?2"),
+        params_from_iter(p),
     )
+}
+
+/// Threads carrying `label` matching the quick filters.
+pub fn count_label_threads(conn: &Connection, label: &str, f: &ListFilter) -> DbResult<i64> {
+    let (extra, vals) = f.sql("t", 2);
+    let mut p: Vec<Value> = vec![label.to_string().into()];
+    p.extend(vals);
+    Ok(conn.query_row(
+        &format!("SELECT COUNT(*) FROM threads t WHERE {LABEL_WHERE}{extra}"),
+        params_from_iter(p),
+        |r| r.get(0),
+    )?)
 }
 
 /// Add / remove labels on every stored message of a thread (local mirror of a STORE).

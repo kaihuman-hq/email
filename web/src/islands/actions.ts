@@ -7,7 +7,7 @@ const NAMES: Record<string, string> = {
   'needs-answer': 'Needs answer',
   waiting: 'Waiting',
   feed: 'Feed',
-  'paper-trail': 'Paper trail',
+  'paper-trail': 'Records',
   done: 'Done',
 };
 const app = () => document.getElementById('app');
@@ -50,7 +50,7 @@ export async function send(url: string, values: Record<string, string>): Promise
   }
 }
 const post = (id: string, container: string) => send(`/threads/${encodeURIComponent(id)}/container`, { container });
-const reading = () => !!app()?.classList.contains('has-pane');
+export const reading = (): boolean => !!app()?.classList.contains('has-pane');
 /** The stack head an action applies to as a whole (cursor on a head, nothing picked, no thread open). */
 function headTarget(row?: HTMLElement | null): HTMLElement | null {
   if (row) return isHead(row) ? row : null;
@@ -63,39 +63,148 @@ const stackScope = (head: HTMLElement): Record<string, string> => {
   if (st?.dataset.container) scope.container = st.dataset.container;
   return scope;
 };
-export const refresh = () => {
+export const refresh = (): void => {
   htmx.trigger(document.body, 'list-stale');
   htmx.trigger(document.body, 'mail-changed');
 };
 const count = (n: number) => (n === 1 ? 'Conversation' : `${n} conversations`);
 
-/** Move the open thread, the picked rows, the cursor row or a whole stack; offers undo. */
-export function moveTo(container: string, row?: HTMLElement | null): void {
+/** What a move / delete applies to: the open thread, else the picked rows, the cursor row
+ * or a whole stack. `null` while compose or rules cover the list (single keys must not act
+ * on the hidden cursor row). */
+export function actionScope(row?: HTMLElement | null): { items: Target[]; rows: HTMLElement[] } | null {
   const art = row ? null : openArticle();
-  // Compose or rules cover the list: single keys must not act on the hidden cursor row.
-  if (!row && !art && app()?.classList.contains('has-pane')) return;
-  let items: Target[];
-  let rs: HTMLElement[] = [];
+  if (!row && !art && app()?.classList.contains('has-pane')) return null;
   if (art?.dataset.thrid) {
-    items = [{ id: art.dataset.thrid, from: art.dataset.container ?? '' }];
     const r = document.querySelector<HTMLElement>(`#list .thread-row[data-thrid="${CSS.escape(art.dataset.thrid)}"]`);
-    if (r) rs = [r];
-  } else {
-    ({ items, rows: rs } = targets(row));
+    return { items: [{ id: art.dataset.thrid, from: art.dataset.container ?? '' }], rows: r ? [r] : [] };
   }
-  items = items.filter((t) => t.id && t.from !== container);
+  return targets(row);
+}
+
+/** Sender address shown for a thread ("always for …"): its list row's `data-from`. */
+const senderOf = (id: string, rows: HTMLElement[]): string => {
+  const r = rows.find((x) => x.dataset.thrid === id)
+    ?? document.querySelector<HTMLElement>(`#list .thread-row[data-thrid="${CSS.escape(id)}"]`);
+  return (r?.dataset.from ?? '').trim().toLowerCase();
+};
+
+/** Container of the move targets when they all share one (the picker marks it), and their senders. */
+export function moveContext(): { n: number; current: string; senders: string[] } {
+  const scope = actionScope();
+  const items = scope?.items.filter((t) => t.id) ?? [];
+  const froms = new Set(items.map((t) => t.from));
+  const senders = [...new Set(items.map((t) => senderOf(t.id, scope?.rows ?? [])).filter(Boolean))];
+  return { n: items.length, current: froms.size === 1 ? [...froms][0]! : '', senders };
+}
+
+interface SavedRule { pattern: string; created: boolean; previous: string | null }
+/** Outcome of one "always" move: the rule the server saved, or the sender it refused (blocked). */
+interface AlwaysResult { rule: SavedRule | null; blocked?: string }
+
+const errorText = async (r: Response): Promise<string> =>
+  new DOMParser().parseFromString(await r.text(), 'text/html').body.textContent?.trim() ?? '';
+
+/** Move with `always=1` (also saves a sender rule). A thread with no other sender (my own
+ * mail, 400) or a blocked sender (409, the block stays) is moved plainly. */
+async function postAlways(id: string, container: string): Promise<AlwaysResult> {
+  let r: Response | undefined;
+  try {
+    r = await fetch(`/threads/${encodeURIComponent(id)}/container`, {
+      method: 'POST',
+      headers: { 'HX-Request': 'true', Accept: 'application/json' },
+      body: new URLSearchParams({ container, always: '1' }),
+    });
+  } catch { /* offline: reported below */ }
+  if (r?.status === 400 || r?.status === 409) {
+    const blocked = r.status === 409 ? (await errorText(r)).split(' ')[0] || 'sender' : undefined;
+    await post(id, container);
+    return { rule: null, blocked };
+  }
+  if (!r?.ok) {
+    toast('That change could not be saved.');
+    throw new Error('move failed');
+  }
+  const v = (await r.json()) as { rule: SavedRule | null };
+  return { rule: v.rule };
+}
+
+/** Undo the rule a successful "always" request saved: delete a new one, restore a replaced one. */
+function undoRule(r: SavedRule): Promise<unknown> {
+  if (r.created) return fetch(`/rules/${encodeURIComponent(r.pattern)}`, { method: 'DELETE', headers: { 'HX-Request': 'true' } });
+  if (!r.previous) return Promise.resolve();
+  return fetch('/rules', { method: 'POST', headers: { 'HX-Request': 'true' }, body: new URLSearchParams({ pattern: r.pattern, container: r.previous }) });
+}
+
+/** Still showing toast `msg` (no later action replaced it)? */
+const showing = (msg: string) => document.querySelector('#toast-root .toast-body')?.textContent === msg;
+
+/** Move the open thread, the picked rows, the cursor row or a whole stack; offers undo.
+ * `always`: also route future mail from each thread's sender there (sender rule). */
+export function moveTo(container: string, row?: HTMLElement | null, always = false): void {
+  const scope = actionScope(row);
+  if (!scope) return;
+  const rs = scope.rows;
+  const items = scope.items.filter((t) => t.id && t.from !== container);
   if (!items.length) return;
   closeReader();
   removeRows(rs.filter((r) => items.some((t) => t.id === r.dataset.thrid)));
   clearPicks();
-  // Per thread, also for a stack: undo then restores exactly what moved.
-  const sent = Promise.all(items.map((t) => post(t.id, container)));
-  void sent.then(refresh, refresh);
-  const msg = `${count(items.length)} moved to ${NAMES[container] ?? container}`;
-  if (items.some((t) => !t.from)) return toast(msg); // origin unknown: no undo to offer
-  toast(msg, () => {
-    void Promise.all(items.map((t) => post(t.id, t.from))).then(refresh, refresh);
+  // Per thread, also for a stack: undo then restores exactly what moved. Settled, so one
+  // failure does not hide the rules other requests saved.
+  const sent = Promise.allSettled(items.map((t) => (always ? postAlways(t.id, container) : post(t.id, container).then((): AlwaysResult => ({ rule: null })))));
+  void sent.then(refresh);
+  const base = `${count(items.length)} moved to ${NAMES[container] ?? container}`;
+  let undone = false;
+  const undo = items.some((t) => !t.from) ? undefined : () => {
+    undone = true;
+    // After the moves themselves: an undo landing first would be overwritten by them.
+    void sent.then(async (results) => {
+      await Promise.allSettled([
+        ...items.map((t) => post(t.id, t.from)),
+        ...results.flatMap((r) => (r.status === 'fulfilled' && r.value.rule ? [undoRule(r.value.rule)] : [])),
+      ]);
+      refresh();
+    });
     toast(items.length === 1 ? 'Move undone' : `${items.length} moves undone`);
+  };
+  toast(base, undo); // origin unknown: no undo to offer
+  if (!always) return;
+  // Name the senders the server actually used once it answered.
+  void sent.then((results) => {
+    const ok = results.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
+    const pats = [...new Set(ok.flatMap((r) => (r.rule ? [r.rule.pattern] : [])))];
+    const blocked = [...new Set(ok.flatMap((r) => (r.blocked ? [r.blocked] : [])))];
+    let msg = base;
+    if (pats.length) msg += pats.length === 1 ? ` · always for ${pats[0]}` : ` · always for ${pats.length} senders`;
+    if (blocked.length) msg += ` · ${blocked.length === 1 ? blocked[0] : `${blocked.length} senders`} blocked, not remembered`;
+    if (undone || msg === base || !showing(base)) return;
+    toast(msg, undo);
+  });
+}
+
+/** Delete (Gmail Trash after the undo window) the open thread, picked rows, cursor row or stack. */
+export function trash(row?: HTMLElement | null): void {
+  const scope = actionScope(row);
+  const ids = [...new Set(scope?.items.map((t) => t.id).filter(Boolean) ?? [])];
+  if (!scope || !ids.length) return;
+  closeReader();
+  removeRows(scope.rows.filter((r) => ids.includes(r.dataset.thrid ?? '')));
+  clearPicks();
+  const at = (id: string, what: string) => `/threads/${encodeURIComponent(id)}/${what}`;
+  const sent = Promise.allSettled(ids.map((id) => send(at(id, 'trash'), {})));
+  void sent.then(refresh);
+  const n = ids.length;
+  toast(n === 1 ? 'Conversation deleted' : `${n} conversations deleted`, () => {
+    // After the deletes themselves: an untrash landing first would be undone by them.
+    void sent.then(() => Promise.all(ids.map((id) => fetch(at(id, 'untrash'), { method: 'POST', headers: { 'HX-Request': 'true' } })
+      .then((r) => r.status).catch(() => 0))))
+      .then((codes) => {
+        refresh();
+        if (codes.some((c) => c === 409)) toast('Too late to undo: already in Gmail’s Trash.');
+        else if (codes.some((c) => c < 200 || c >= 300)) toast('That change could not be saved.');
+      });
+    toast(n === 1 ? 'Delete undone' : `${n} deletes undone`);
   });
 }
 
@@ -199,14 +308,15 @@ export function moveToDev(): void {
 }
 
 /** Mark a whole stack read (single threads are marked read by opening them). */
-export function markStackRead(row?: HTMLElement | null): void {
+export function markStackRead(row?: HTMLElement | null): boolean {
   const head = headTarget(row);
-  if (!head || !stackScope(head).key) return;
+  if (!head || !stackScope(head).key) return false;
   void send('/groups/action', { ...stackScope(head), action: 'read' }).then(refresh, refresh);
   head.classList.remove('unread');
   members(head).forEach((m) => m.classList.remove('unread'));
   head.querySelector('.chip-new')?.remove();
   toast('Stack marked read');
+  return true;
 }
 
 export async function fetchLabels(): Promise<string[]> {

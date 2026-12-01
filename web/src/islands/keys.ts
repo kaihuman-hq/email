@@ -1,7 +1,8 @@
-import { archive, closeReader, compose, goDev, kaihuman, markStackRead, openCursor, reply, toggleNeeds, undo, waiting } from './actions';
-import { clearPicks, cursor, isHead, move, pickAll, rows, setCursor, stackOf, toggleStack, togglePick } from '../list';
+import { archive, closeReader, compose, goDev, kaihuman, markStackRead, openCursor, reply, toggleNeeds, trash, undo, waiting } from './actions';
+import { clearPicks, cursor, extendPick, isHead, move, pickAll, rows, setCursor, stackOf, toggleStack, togglePick } from '../list';
 import { remindPicker, snoozePicker, toggleMute, togglePin } from './state';
 import { unsubscribe } from './compose-extra';
+import { markRead, reportSpam } from './bulk';
 import { loadVisibleImages } from '../images';
 import { toggleHelp, togglePreview } from '../view';
 
@@ -63,6 +64,12 @@ export function keys(): void {
       if (e.key === 'd') { e.preventDefault(); goDev(); return; }
     }
     goto = 0;
+    // Shift+↓/↑ and Shift+J/K extend the selection from the cursor.
+    if (!reading() && ((e.shiftKey && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) || e.key === 'J' || e.key === 'K')) {
+      e.preventDefault();
+      extendPick(e.key === 'ArrowDown' || e.key === 'J' ? 1 : -1);
+      return;
+    }
     switch (e.key) {
       case 'g': goto = Date.now(); break;
       // Arrow keys scroll an open thread; j/k still step to the next one.
@@ -91,6 +98,7 @@ export function keys(): void {
       case 'u': closeReader(); break;
       case 'e': archive(); break;
       case 'w': waiting(); break;
+      case '#': case 'Delete': e.preventDefault(); trash(); break;
       case 'm': e.preventDefault(); palette('move'); break;
       case 'l': e.preventDefault(); palette('label'); break;
       case 'n': toggleNeeds(); break;
@@ -98,7 +106,10 @@ export function keys(): void {
       case 'H': if (!e.shiftKey) return; e.preventDefault(); remindPicker(); break;
       case 'M': if (!e.shiftKey) return; void toggleMute(); break;
       case 's': void togglePin(); break;
-      case 'I': markStackRead(); break;
+      case 'I': if (!markStackRead()) markRead(true); break;
+      case 'U': markRead(false); break;
+      case '!': e.preventDefault(); reportSpam(); break;
+      case '*': if (!reading()) { e.preventDefault(); pickAll(); } break;
       case 'z': undo(); break;
       case 'r': reply(); break;
       case 'p': kaihuman(); break;
@@ -106,7 +117,7 @@ export function keys(): void {
       case 'i': loadVisibleImages(); break;
       case 'v': togglePreview(); break;
       case 'c': compose(); break;
-      case 'U': if (!e.shiftKey) return; void unsubscribe(); break;
+      case 'O': if (!e.shiftKey) return; void unsubscribe(); break;
       case '?': toggleHelp(); break;
       case '/': e.preventDefault(); (document.getElementById('rules-q') ?? document.getElementById('q'))?.focus(); break;
       case '1': case '2': case '3': case '4': case '5': case '6':

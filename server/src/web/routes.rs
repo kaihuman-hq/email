@@ -14,8 +14,11 @@ use serde::Deserialize;
 use tokio::sync::broadcast::error::RecvError;
 
 use super::error::{AppError, AppResult};
+use super::filter_templates::FilterBar;
 use super::{AppState, Assets, UiEvent, templates};
+use crate::db::filters::{Filters, ListFilter};
 use crate::db::rules::{self, RuleAction};
+use crate::db::sender_counts;
 use crate::db::workflow as wf;
 use crate::db::{Container, threads};
 use crate::imap::ImapCommand;
@@ -57,7 +60,7 @@ pub async fn index(State(s): State<AppState>) -> Response {
     let screener: i64 =
         s.db.call(|c| {
             Ok(c.query_row(
-                "SELECT COUNT(*) FROM threads WHERE container = 'screener'",
+                "SELECT COUNT(*) FROM threads WHERE container = 'screener' AND trashed_at IS NULL",
                 [],
                 |r| r.get(0),
             )?)
@@ -102,7 +105,8 @@ pub async fn sidebar(State(s): State<AppState>) -> AppResult<Markup> {
             let mut out = Vec::new();
             for (container, total) in threads::container_counts(c)? {
                 let unread: i64 = c.query_row(
-                    "SELECT COUNT(*) FROM threads WHERE container = ?1 AND unread_count > 0",
+                    "SELECT COUNT(*) FROM threads
+                     WHERE container = ?1 AND unread_count > 0 AND trashed_at IS NULL",
                     [container.as_str()],
                     |r| r.get(0),
                 )?;
@@ -113,7 +117,8 @@ pub async fn sidebar(State(s): State<AppState>) -> AppResult<Markup> {
                 });
             }
             let needs: i64 = c.query_row(
-                "SELECT COUNT(*) FROM threads WHERE needs_action = 1 AND container != 'done'",
+                "SELECT COUNT(*) FROM threads
+                 WHERE needs_action = 1 AND container != 'done' AND trashed_at IS NULL",
                 [],
                 |r| r.get(0),
             )?;
@@ -178,64 +183,153 @@ pub(crate) fn row_meta(
         attachments: rows.iter().any(|r| r.2),
         group: info.as_ref().and_then(|i| i.group.clone()),
         needs_action: info.as_ref().is_some_and(|i| i.needs_action),
+        sender_count: 0,
         labels: info.map(|i| i.labels).unwrap_or_default(),
     })
+}
+
+/// Fill `sender_count` for a page of rows with one aggregate query.
+fn fill_sender_counts<T>(
+    c: &rusqlite::Connection,
+    rows: &mut [(T, templates::RowMeta)],
+) -> crate::db::DbResult<()> {
+    let addrs: Vec<&str> = rows.iter().map(|(_, m)| m.from_addr.as_str()).collect();
+    let counts = sender_counts::counts(c, &addrs)?;
+    for (_, m) in rows {
+        m.sender_count = counts
+            .get(&m.from_addr.to_lowercase())
+            .copied()
+            .unwrap_or(0);
+    }
+    Ok(())
 }
 
 pub(crate) fn my_addrs(s: &AppState) -> Vec<String> {
     s.cfg.identities.iter().map(|i| i.email.clone()).collect()
 }
 
-pub async fn container(State(s): State<AppState>, Path(name): Path<String>) -> AppResult<Markup> {
+/// `?f=` quick filters of a list view (docs/workflow-api.md, "Quick filters").
+#[derive(Deserialize, Default)]
+pub struct FilterQuery {
+    #[serde(default)]
+    f: String,
+}
+
+/// Load the filter context (known senders only when needed) inside a db call.
+fn list_filter(
+    c: &rusqlite::Connection,
+    f: &str,
+    me: &[String],
+) -> crate::db::DbResult<ListFilter> {
+    ListFilter::load(c, Filters::parse(f), me, crate::db::now_unix())
+}
+
+fn bar(base: String, lf: &ListFilter, shown: i64, total: i64) -> FilterBar {
+    FilterBar {
+        base,
+        filters: lf.filters.clone(),
+        shown,
+        total,
+    }
+}
+
+pub async fn container(
+    State(s): State<AppState>,
+    Path(name): Path<String>,
+    Query(fq): Query<FilterQuery>,
+) -> AppResult<Markup> {
     let c = parse_container(&name)?;
     let total: i64 =
         s.db.call(move |c0| {
             Ok(c0.query_row(
-                "SELECT COUNT(*) FROM threads WHERE container = ?1",
+                "SELECT COUNT(*) FROM threads WHERE container = ?1 AND trashed_at IS NULL",
                 [c.as_str()],
                 |r| r.get(0),
             )?)
         })
         .await?;
     if c == Container::Screener {
-        let rows = s.db.call(|c0| threads::list_screener(c0, PAGE)).await?;
+        let rows =
+            s.db.call(|c0| {
+                let mut rows = threads::list_screener(c0, PAGE)?;
+                let addrs: Vec<&str> = rows.iter().map(|r| r.from_addr.as_str()).collect();
+                let counts = sender_counts::counts(c0, &addrs)?;
+                for r in &mut rows {
+                    r.sender_count = counts
+                        .get(&r.from_addr.to_lowercase())
+                        .copied()
+                        .unwrap_or(0);
+                }
+                Ok(rows)
+            })
+            .await?;
         return Ok(templates::screener_list(&rows, total));
     }
     let me = my_addrs(&s);
-    let rows =
+    let (rows, lf, shown) =
         s.db.call(move |c0| {
-            threads::list_container(c0, c, PAGE, 0)?
+            let lf = list_filter(c0, &fq.f, &me)?;
+            let shown = if lf.is_empty() {
+                total
+            } else {
+                threads::count_container_filtered(c0, c, &lf)?
+            };
+            let rows = threads::list_container_filtered(c0, c, &lf, PAGE, 0)?
                 .into_iter()
                 .map(|t| {
                     let m = row_meta(c0, &me, t.gm_thrid)?;
                     Ok((t, m))
                 })
                 .collect::<crate::db::DbResult<Vec<_>>>()
+                .and_then(|mut rows| {
+                    fill_sender_counts(c0, &mut rows)?;
+                    Ok(rows)
+                })?;
+            Ok((rows, lf, shown))
         })
         .await?;
-    Ok(templates::thread_list(c, &rows, total))
+    let b = bar(format!("/containers/{}", c.as_str()), &lf, shown, total);
+    Ok(templates::thread_list_filtered(c, &rows, &b))
 }
 
 /// `GET /view/needs-action`: flagged threads across containers.
-pub async fn needs_action_view(State(s): State<AppState>) -> AppResult<Markup> {
+pub async fn needs_action_view(
+    State(s): State<AppState>,
+    Query(fq): Query<FilterQuery>,
+) -> AppResult<Markup> {
     let me = my_addrs(&s);
-    let rows =
+    let (rows, lf, shown, total) =
         s.db.call(move |c| {
-            wf::needs_action_threads(c, PAGE)?
+            let lf = list_filter(c, &fq.f, &me)?;
+            let total = wf::count_needs_action(c, &ListFilter::none())?;
+            let shown = if lf.is_empty() {
+                total
+            } else {
+                wf::count_needs_action(c, &lf)?
+            };
+            let rows = wf::needs_action_threads_filtered(c, &lf, PAGE)?
                 .into_iter()
                 .map(|i| {
                     let m = row_meta(c, &me, i.thread.gm_thrid)?;
                     Ok((i.thread, m))
                 })
                 .collect::<crate::db::DbResult<Vec<_>>>()
+                .and_then(|mut rows| {
+                    fill_sender_counts(c, &mut rows)?;
+                    Ok(rows)
+                })?;
+            Ok((rows, lf, shown, total))
         })
         .await?;
-    Ok(templates::needs_action_list(&rows))
+    let b = bar("/view/needs-action".into(), &lf, shown, total);
+    Ok(templates::needs_action_list_filtered(&rows, &b))
 }
 
 #[derive(Deserialize)]
 pub struct LabelViewQuery {
     label: String,
+    #[serde(default)]
+    f: String,
 }
 
 /// `GET /view/label?label=X`: threads carrying a label.
@@ -245,18 +339,33 @@ pub async fn label_view(
 ) -> AppResult<Markup> {
     let me = my_addrs(&s);
     let name = q.label.clone();
-    let rows =
+    let f = q.f.clone();
+    let (rows, lf, shown, total) =
         s.db.call(move |c| {
-            wf::label_threads(c, &name, PAGE)?
+            let lf = list_filter(c, &f, &me)?;
+            let total = wf::count_label_threads(c, &name, &ListFilter::none())?;
+            let shown = if lf.is_empty() {
+                total
+            } else {
+                wf::count_label_threads(c, &name, &lf)?
+            };
+            let rows = wf::label_threads_filtered(c, &name, &lf, PAGE)?
                 .into_iter()
                 .map(|i| {
                     let m = row_meta(c, &me, i.thread.gm_thrid)?;
                     Ok((i.thread, m))
                 })
                 .collect::<crate::db::DbResult<Vec<_>>>()
+                .and_then(|mut rows| {
+                    fill_sender_counts(c, &mut rows)?;
+                    Ok(rows)
+                })?;
+            Ok((rows, lf, shown, total))
         })
         .await?;
-    Ok(templates::label_list(&q.label, &rows))
+    let base = format!("/view/label?label={}", templates::url_escape(&q.label));
+    let b = bar(base, &lf, shown, total);
+    Ok(templates::label_list_filtered(&q.label, &rows, &b))
 }
 
 /// `GET /threads/:id`: HTMX fragment, or (direct navigation, e.g. a kaihuman
@@ -348,6 +457,8 @@ pub struct SearchQuery {
     q: String,
     #[serde(default)]
     gmail: String,
+    #[serde(default)]
+    f: String,
 }
 
 pub async fn search(State(s): State<AppState>, Query(p): Query<SearchQuery>) -> AppResult<Markup> {
@@ -358,24 +469,40 @@ pub async fn search(State(s): State<AppState>, Query(p): Query<SearchQuery>) -> 
         return Ok(templates::search_prompt());
     }
     let q = p.q.clone();
+    let f = p.f.clone();
     let me = my_addrs(&s);
-    let hits =
+    let (hits, lf, total) =
         s.db.call(move |c| {
-            threads::search(c, &q, PAGE)?
+            let lf = list_filter(c, &f, &me)?;
+            let hits = threads::search_filtered(c, &q, &lf, PAGE)?;
+            // Unfiltered hit count (capped at a page) for "2 of 40".
+            let total = if lf.is_empty() {
+                hits.len() as i64
+            } else {
+                threads::search(c, &q, PAGE)?.len() as i64
+            };
+            let hits = hits
                 .into_iter()
                 .map(|h| {
                     let m = row_meta(c, &me, h.thread.gm_thrid)?;
                     Ok((h, m))
                 })
                 .collect::<crate::db::DbResult<Vec<_>>>()
+                .and_then(|mut rows| {
+                    fill_sender_counts(c, &mut rows)?;
+                    Ok(rows)
+                })?;
+            Ok((hits, lf, total))
         })
         .await?;
-    Ok(templates::search_results(&p.q, &hits, false))
+    let base = format!("/search?q={}", templates::url_escape(&p.q));
+    let b = bar(base, &lf, hits.len() as i64, total);
+    Ok(templates::search_results_filtered(&p.q, &hits, &b))
 }
 
 /// Queue a Gmail mutation without waiting: SQLite is the source of truth, so a
 /// full or closed IMAP channel only logs (the change is not synced to Gmail).
-fn queue_imap(s: &AppState, cmd: ImapCommand, gm_thrid: i64) {
+pub(super) fn queue_imap(s: &AppState, cmd: ImapCommand, gm_thrid: i64) {
     use tokio::sync::mpsc::error::TrySendError;
     match s.imap_tx.try_send(cmd) {
         Ok(()) => {}
@@ -423,24 +550,6 @@ fn hx_changed(body: Markup) -> Response {
     r.headers_mut()
         .insert("hx-trigger", HeaderValue::from_static("mail-changed"));
     r
-}
-
-#[derive(Deserialize)]
-pub struct MoveForm {
-    container: String,
-}
-
-pub async fn move_thread(
-    State(s): State<AppState>,
-    Path(id): Path<i64>,
-    Form(f): Form<MoveForm>,
-) -> AppResult<Response> {
-    let c = parse_container(&f.container)?;
-    apply_container(&s, id, c).await?;
-    Ok(hx_changed(templates::note(&format!(
-        "Moved to {}",
-        templates::label(c)
-    ))))
 }
 
 /// `POST /screener/decide`: form fields `gm_thrid` (repeatable: bulk), `action`

@@ -3,6 +3,7 @@
 
 use maud::{Markup, html};
 
+use super::help;
 use super::templates::{avatar, back_button, empty_state, fmt_time, label, time_el, url_escape};
 use super::workflow_routes::ApplyResult;
 use crate::db::Container;
@@ -186,12 +187,12 @@ pub fn spam(rows: &[SpamRow]) -> Markup {
             header.list-head {
                 div {
                     h2 { "Spam " span.list-n { (rows.len()) } }
-                    p.muted { "Gmail's spam folder, newest first. Fetch to update." }
+                    p.muted { (help::spam().subtitle) }
                 }
                 button.btn.btn-sm hx-post="/spam/refresh" hx-target="closest section" hx-swap="outerHTML" { "Fetch from Gmail" }
             }
             @if rows.is_empty() {
-                (empty_state("spam", "No spam fetched", "Fetch from Gmail to see what was caught."))
+                (empty_state("spam", &help::spam().empty.0, &help::spam().empty.1))
             }
             ol.spam-list {
                 @for r in rows {

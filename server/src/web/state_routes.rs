@@ -211,7 +211,7 @@ async fn rows(
 /// `GET /view/snoozed`: snoozed threads, soonest wake first.
 async fn snoozed_view(State(s): State<AppState>) -> AppResult<maud::Markup> {
     let list = rows(&s, |c| thread_state::snoozed_threads(c, PAGE)).await?;
-    Ok(templates::view_list(
+    Ok(templates::state_list(
         "Snoozed",
         tpl::snoozed_blurb(),
         &list,
@@ -226,7 +226,7 @@ async fn snoozed_view(State(s): State<AppState>) -> AppResult<maud::Markup> {
 /// `GET /view/set-aside`: pinned threads from every container, newest first.
 async fn set_aside_view(State(s): State<AppState>) -> AppResult<maud::Markup> {
     let list = rows(&s, |c| thread_state::pinned_threads(c, PAGE)).await?;
-    Ok(templates::view_list(
+    Ok(templates::state_list(
         "Set aside",
         tpl::set_aside_blurb(),
         &list,

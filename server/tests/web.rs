@@ -834,7 +834,7 @@ async fn workflow_lists_sidebar_and_thread_hooks() {
     assert!(!body.contains(r#"class="stack""#), "{body}");
 
     let (_, body, _) = call(&c.app, hx(get("/view/label?label=Work")), true).await;
-    assert!(body.contains("Conversations labeled Work."), "{body}");
+    assert!(body.contains("Conversations you tagged Work."), "{body}");
     assert!(
         body.contains(r#"data-thrid="300""#) && body.contains(r#"data-thrid="301""#),
         "{body}"
@@ -853,6 +853,11 @@ async fn workflow_lists_sidebar_and_thread_hooks() {
         r#"hx-get="/smart-rules""#,
         r#"id="agenda""#,
         "label-dot",
+        r#"title="Label Work: conversations you tagged Work.""#,
+        r#"title="Needs you: conversations you flagged"#,
+        r#"title="Records: receipts, confirmations and notifications you keep but don't act on."#,
+        r#"title="Spam: "#,
+        r#"title="Rules: "#,
     ] {
         assert!(body.contains(want), "missing {want}: {body}");
     }
@@ -1089,4 +1094,41 @@ async fn rules_bulk_set_delete_and_auth() {
         let (st, _, _) = call(&c.app, post_form("/rules/bulk", bad), true).await;
         assert_eq!(st, StatusCode::BAD_REQUEST, "{bad}");
     }
+}
+
+#[tokio::test]
+async fn rows_show_sender_mail_count() {
+    let c = ctx("");
+    for (msgid, thrid, from) in [
+        (50, 500, "Ann@Example.com"),
+        (51, 501, "ann@example.com"),
+        (52, 502, "ann@example.com"),
+        (53, 503, "solo@example.com"),
+    ] {
+        c.state
+            .db
+            .with_conn(|conn| {
+                let m = NewMessage {
+                    gm_msgid: msgid,
+                    gm_thrid: thrid,
+                    imap_uid: msgid as u32,
+                    message_id_header: format!("<m{msgid}@x.com>"),
+                    from_addr: from.into(),
+                    subject: format!("Hello {thrid}"),
+                    body_text: "hi".into(),
+                    received_at: 1_700_000_000 + msgid,
+                    ..Default::default()
+                };
+                upsert_message(conn, &m, Container::NeedsAnswer)?;
+                Ok(())
+            })
+            .unwrap();
+    }
+    let (_, body, _) = call(&c.app, hx(get("/containers/needs-answer")), true).await;
+    assert_eq!(body.matches("class=\"sender-n\"").count(), 3, "{body}");
+    assert!(
+        body.contains(r#"title="3 emails from this sender">·3"#),
+        "{body}"
+    );
+    assert!(!body.contains("1 emails from this sender"), "{body}");
 }

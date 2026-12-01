@@ -145,7 +145,111 @@ container labels `c` / `c/*`. Adding a label that Gmail does not know creates it
 Spam is a separate snapshot table. It is never mixed into containers, stacks or search.
 An action fails with `502` when the spam mailbox changed (UIDVALIDITY); refresh first.
 
-### Smart rules
+### Move
+
+| Method | Path | Input | Output |
+|---|---|---|---|
+| POST | `/threads/{id}/container` | `container`, `always` = `1` (optional) | note "Moved to Feed · always for a@b.c" (JSON: `{"gm_thrid", "container", "previous", "rule": {"pattern", "created", "previous"} \| null}`); `409` when the sender is blocked |
+| POST | `/rules` | `pattern`, `container` (sorting containers) | note; saves an allow rule (undo of a replaced one); `409` on a blocked pattern |
+
+- `always=1` also saves an allow sender rule (`sender_rules`, the same table the Screener
+  writes) for the thread's newest sender who is not one of my identities, so later mail
+  from that address is routed to `container` at ingest. Only for `needs-answer`, `feed`
+  and `paper-trail` (`400` otherwise: Done would hide new mail, Waiting is per
+  conversation, Screener means "no rule"); `400` when the thread has only my own mail.
+- An existing allow rule for the address is replaced; `created` says whether this request
+  made a new one, `rule.previous` names the replaced rule's container. A block rule is never
+  replaced: `409` and nothing moves; the UI then moves plainly and says the sender is
+  blocked. Undo in the UI waits for the move requests, moves back, deletes a created rule
+  (`DELETE /rules/{pattern}`) and restores a replaced one (`POST /rules`). The toast names
+  the pattern the server saved.
+- Move picker (`m`, row button, selection bar): `1`–`6` pick a target (sidebar order),
+  `Tab` toggles "always from <sender>", `Shift+Enter` moves with it.
+
+### Delete
+
+| Method | Path | Input | Output |
+|---|---|---|---|
+| POST | `/threads/{id}/trash` | none | note "Conversation deleted" (JSON: `{"gm_thrid", "trashed": true}`) |
+| POST | `/threads/{id}/untrash` | none | note "Delete undone" (JSON: `{"gm_thrid", "trashed": false}`); `409` once moved to Gmail's Trash |
+
+- Trash sets `threads.trashed_at` (migration 010). A trashed thread is hidden at once from
+  every list and count: containers, sidebar counts, screener, needs-you, label views and
+  label counts, stacks, search, smart-rule apply and AI triage.
+- After the undo window (`[workflow] trash_delay_secs`, default 10 s; the UI's undo toast
+  lives 8 s) a task moves the thread's stored messages out of All Mail into the `\Trash`
+  special-use mailbox (`ImapCommand::MoveOut { dest: MoveDest::Trash }`, a `UID MOVE` of the
+  UIDs still present in the thread, checked with `UID FETCH (X-GM-THRID)`; vanished or
+  reused UIDs are skipped). On success the moved (claimed) messages are deleted locally;
+  with none left the thread goes too (labels, FTS rows, AI cache and invites cascade). A
+  message ingested after the claim keeps the thread, visible again (still hidden and left
+  for the sweep when reported as spam). Sync never re-ingests moved messages, as it only
+  fetches UIDs above its cursor. Gmail purges Trash after 30 days.
+- New mail from someone else on a deleted thread un-trashes it (and drops a pending commit),
+  like Gmail's reply-to-trash behaviour; a reported-spam thread stays hidden.
+- A failed or offline move keeps the thread trashed (and undoable); a sweeper retries due
+  threads 15 s after start and then every minute. It stops early only when IMAP is offline;
+  a per-thread failure does not block the threads after it.
+- Undo in the UI is sent only after the delete / spam / move requests have settled.
+- `trash_committed` marks threads handed to Gmail; untrash answers `409` for them.
+- Report spam (below) takes the same path with `MoveDest::Junk`.
+
+### Bulk actions
+
+Handlers in `server/src/web/bulk_routes.rs`. The selection bar sends one request per picked
+thread (in parallel, like move and delete); undo sends the inverse for exactly those threads.
+
+| Method | Path | Input | Output |
+|---|---|---|---|
+| POST | `/threads/{id}/read` | `value` = `true` \| `false`, `uid` (repeatable, optional) | note "Marked read" (JSON: `{"gm_thrid", "read", "changed": [uid, …]}`) |
+| POST | `/threads/{id}/spam` | none | note "Reported as spam" (JSON: `{"gm_thrid", "spam": true}`); undo is `/threads/{id}/untrash` |
+
+- `value=true` marks every message read and queues `SetFlags +\Seen` for the UIDs that
+  changed; `value=false` marks the newest message unread (`-\Seen` on its UID), as Gmail
+  does. With `uid` given, `value=false` marks exactly those messages of the thread unread:
+  the UI's undo of a mark read passes the `changed` list it got back. `changed` is empty
+  when nothing changed (no IMAP command then).
+- Report spam hides the thread at once like delete (`threads.trashed_at`) and records
+  `threads.trash_dest = 'junk'` (migration 011); after the undo window it is moved to the
+  `\Junk` mailbox (`ImapCommand::MoveOut { dest: MoveDest::Junk }`) and deleted locally.
+  `untrash` undoes it within the window (and forgets the destination); `409` afterwards.
+- Export: the bar's Export button (and palette "Export selected") only dispatches
+  `window` event `bulk-export` with `detail.ids` = picked thread ids (strings).
+- Keys: `x` toggle, `Shift+↓/↑` or `Shift+J/K` extend from the cursor, Shift+click range,
+  `*` / `Ctrl/⌘+A` select all in the list (again: none), `Esc` clears; `e` Done, `m` Move,
+  `l` Label, `Shift+I` read (a stack head with nothing picked: whole stack), `Shift+U`
+  unread, `#` delete, `!` spam.
+
+### Quick filters
+
+Every thread list takes `?f=` with comma-separated tokens: `/containers/{name}` (not the
+Screener), `/view/needs-action`, `/view/label?label=`, `/search?q=`. Parsing and SQL live in
+`server/src/db/filters.rs` (`Filters::parse`, `ListFilter::sql`); the fragment is ANDed into
+the list query before `LIMIT`, so a filter never misses rows beyond the first page.
+
+| Token | Meaning |
+|---|---|
+| `unread` | `unread_count > 0` |
+| `read` | `unread_count = 0` |
+| `attach` | a message of the thread has an attachment |
+| `known` | a sender of the thread is someone I have sent mail to (To / Cc of my messages) or matches an allow sender rule (`a@b.c` or `@domain`) |
+| `old` | last message older than 14 days |
+| `day` | last message within 24 hours |
+| `needs` | flagged "needs you" |
+
+- Tokens combine with AND. Unknown tokens are ignored. `unread`/`read` and `old`/`day`
+  exclude each other: the later token wins, and turning one chip on turns its partner off.
+- The fragment renders a chip row under the list header (`server/src/web/filter_templates.rs`,
+  `nav.filters[data-filters][data-base]`, chips `button.fchip[data-f][aria-pressed]` whose
+  `hx-get` is the list URL with that token switched, plus a Clear chip when any is on). The
+  header count reads `12 of 240` while filtered; an empty filtered list says "Nothing
+  matches these filters" with a clear button. Search counts are capped at one page.
+- Client (`web/src/filters.ts`): chord `f` then `u`/`r`/`a`/`k`/`o`/`t`/`n` (`x` or `0`
+  clears); the address bar mirrors the list (`#feed?f=unread,attach`, `#needs-you?f=day`,
+  `#label?label=Work&f=known`, `#search?q=x&f=attach`) and a reload restores it; the last
+  filters per view are kept in `sessionStorage` and re-applied when the view is opened again
+  without `f`. Live refreshes reuse the current list URL, filters included.
+
 
 | Method | Path | Input | Output |
 |---|---|---|---|
@@ -184,7 +288,7 @@ An action fails with `502` when the spam mailbox changed (UIDVALIDITY); refresh 
 ```
 
 `move` takes a container name: `screener`, `needs-answer`, `waiting`, `feed`, `paper-trail`,
-`done`. `archive` is `move` to `done`.
+`done`. `archive` is `move` to `done`. The `paper-trail` container is shown to users as "Records" (copy lives in `server/src/web/help.rs`).
 
 Evaluation:
 
@@ -226,7 +330,8 @@ dry-run count) and is saved through the normal `POST /smart-rules`. Hidden when 
   `needs_action` for rows stored before 004.
 
 IMAP commands added: `SetLabels` (generalizes the old `SetContainer`; creates missing
-labels), `ListLabels`, `FetchSpam`, `Spam` (`not-spam` / `delete`).
+labels), `ListLabels`, `FetchSpam`, `Spam` (`not-spam` / `delete`), `MoveOut` (thread to
+`\Trash` / `\Junk`, migration 010).
 
 ## Contacts
 

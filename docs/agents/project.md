@@ -21,8 +21,8 @@ freely, template updates never touch it.
   4. Set aside (`s`): pinned across containers (`/view/set-aside`), mirrored as Gmail star (`\Flagged`, visible in iOS Mail).
   5. Send later (compose "Send" menu, `Ctrl/⌘ Shift ↵`): a queued outbox row with a far `send_at`; `/outbox/scheduled` lists, cancels, sends now.
   6. Snippets (`;name` + Space/Tab in the composer, `{first}` / `{date}`; page `/snippets`).
-  7. One-click unsubscribe (`U`): RFC 8058 POST > mailto via outbox > link; then Done.
-  Code: `db/thread_state.rs`, `web/state_*.rs`, `workflow/timers.rs` (30 s tick; snooze wake, reminders), `web/compose_extra*.rs`, `db/snippets.rs`, `unsubscribe.rs`; browser: `islands/state.ts`, `islands/compose-extra.ts`, `when.ts` (all times are computed in the browser, the server has no time zone). Migrations 006 (thread state) and 007 (snippets).
+  7. One-click unsubscribe (`Shift O`; `Shift U` is mark unread): RFC 8058 POST > mailto via outbox > link; then Done.
+  Code: `db/thread_state.rs`, `web/state_*.rs`, `workflow/timers.rs` (30 s tick; snooze wake, reminders), `web/compose_extra*.rs`, `db/snippets.rs`, `unsubscribe.rs`; browser: `islands/state.ts`, `islands/compose-extra.ts`, `when.ts` (all times are computed in the browser, the server has no time zone). Migrations 007 (thread state) and 008 (snippets); v4-b has 006 (dev), v4-a 009-011 (sender index, trash).
   Skipped: thread notes, VIP senders, bundles digest (lower value here, or overlap with stacks / "needs you"). Gaps: a star set in Gmail does not pin locally; Snoozed / Set aside / Scheduled are reached through the palette (no sidebar entries; the `Snoozed` Gmail label does show under Labels); a reminder undo clears rather than restores an earlier one.
 
 ## Blocked

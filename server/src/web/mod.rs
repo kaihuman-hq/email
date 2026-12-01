@@ -3,12 +3,16 @@
 pub mod ai_routes;
 pub mod ai_templates;
 pub mod auth;
+pub mod bulk_routes;
 pub mod compose;
 pub mod compose_extra;
 pub mod compose_extra_templates;
 pub mod dev_routes;
 pub mod error;
 pub mod export_routes;
+pub mod filter_templates;
+pub mod help;
+pub mod move_routes;
 pub mod routes;
 pub mod rules_routes;
 pub mod rules_templates;
@@ -16,6 +20,7 @@ pub mod sse;
 pub mod state_routes;
 pub mod state_templates;
 pub mod templates;
+pub mod trash_routes;
 pub mod workflow_routes;
 pub mod workflow_templates;
 
@@ -69,12 +74,13 @@ pub fn router(state: AppState) -> Router {
         .route("/sidebar", get(routes::sidebar))
         .route("/containers/{name}", get(routes::container))
         .route("/threads/{id}", get(routes::thread))
-        .route("/threads/{id}/container", post(routes::move_thread))
+        .route("/threads/{id}/container", post(move_routes::move_thread))
         .route("/threads/{id}/kaihuman", post(routes::promote))
         .route("/view/needs-action", get(routes::needs_action_view))
         .route("/view/label", get(routes::label_view))
         .route("/search", get(routes::search))
         .route("/screener/decide", post(routes::screener_decide))
+        .route("/rules", post(move_routes::save_rule))
         .route("/compose", get(compose::compose_form))
         .route("/contacts/suggest", get(compose::suggest_contacts))
         .route("/send", post(compose::send))
@@ -86,6 +92,8 @@ pub fn router(state: AppState) -> Router {
         .merge(rules_routes::router())
         .merge(state_routes::router())
         .merge(compose_extra::router())
+        .merge(trash_routes::router())
+        .merge(bulk_routes::router())
         .merge(ai_routes::routes())
         .fallback(routes::static_asset)
         .layer(middleware::from_fn_with_state(
