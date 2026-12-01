@@ -991,6 +991,9 @@ pub fn ingest(
         headers: parsed.headers,
     };
     let inserted = threads::upsert_message(conn, &nm, container)?;
+    if let Some(ics) = parsed.ics.as_deref() {
+        crate::ics::store(conn, gm_msgid, ics)?;
+    }
     if suggest_feed {
         threads::set_suggest_feed(conn, gm_thrid, true)?;
     }

@@ -1,0 +1,222 @@
+//! Phase 3 routes: AI assistant fragments, `.ics` RSVP, agenda strip.
+//! Every fragment renders empty when its feature is off, so the UI can
+//! always request it.
+
+use axum::extract::{Path, Query, State};
+use axum::http::{StatusCode, Uri};
+use axum::routing::{get, post};
+use axum::{Form, Router};
+use maud::{Markup, PreEscaped};
+use serde::Deserialize;
+
+use super::error::{AppError, AppResult};
+use super::{AppState, ai_templates as t, compose};
+use crate::db::{Container, now_unix, outbox, threads};
+use crate::ics::{self, PartStat};
+use crate::triage::ai::{self, AiError, KIND_EXTRACT, KIND_TRIAGE, TriageSuggestion};
+
+pub fn routes() -> Router<AppState> {
+    Router::new()
+        .route("/threads/{id}/ai", get(panel))
+        .route("/threads/{id}/ai/triage", post(triage))
+        .route("/threads/{id}/ai/extract", post(extract))
+        .route("/threads/{id}/ai/draft", post(draft))
+        .route("/threads/{id}/ai/reply", get(reply))
+        .route("/threads/{id}/invites", get(invites))
+        .route("/invites/{msgid}/rsvp", post(rsvp))
+        .route("/agenda", get(agenda))
+}
+
+fn ai_err(e: AiError) -> AppError {
+    match e {
+        AiError::Disabled => AppError(StatusCode::CONFLICT, "AI is not configured".into()),
+        AiError::NotFound(_) => AppError::not_found("thread not found"),
+        AiError::Db(e) => e.into(),
+        AiError::Refused => AppError(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "The model declined this thread".into(),
+        ),
+        e @ (AiError::Http(_) | AiError::Rejected(_) | AiError::BadOutput(_)) => {
+            tracing::warn!(error = %e, "AI request failed");
+            AppError(StatusCode::BAD_GATEWAY, "AI request failed".into())
+        }
+    }
+}
+
+/// `GET /threads/:id/ai`: cached suggestion/extraction + action buttons.
+async fn panel(State(s): State<AppState>, Path(id): Path<i64>) -> AppResult<Markup> {
+    if !ai::enabled(&s) {
+        return Ok(t::empty());
+    }
+    let th =
+        s.db.call(move |c| threads::get_thread(c, id))
+            .await?
+            .ok_or_else(|| AppError::not_found("thread not found"))?;
+    let screener = th.container == Container::Screener.as_str();
+    let sugg: Option<TriageSuggestion> = if screener {
+        ai::cached_fresh(&s, id, KIND_TRIAGE)
+            .await
+            .map_err(ai_err)?
+            .and_then(|v| serde_json::from_value(v).ok())
+    } else {
+        None
+    };
+    let ext = ai::cached_fresh(&s, id, KIND_EXTRACT)
+        .await
+        .map_err(ai_err)?;
+    Ok(t::ai_panel(id, screener, sugg.as_ref(), ext.as_ref()))
+}
+
+/// `POST /threads/:id/ai/triage`: compute the screener suggestion now.
+async fn triage(State(s): State<AppState>, Path(id): Path<i64>) -> AppResult<Markup> {
+    let sugg = ai::triage_thread(&s, id).await.map_err(ai_err)?;
+    let _ = s.ui_tx.send(super::UiEvent::ThreadUpdated { gm_thrid: id });
+    Ok(t::triage_hint(id, &sugg))
+}
+
+/// `POST /threads/:id/ai/extract`: structured summary (cached; sent to kaihuman).
+async fn extract(State(s): State<AppState>, Path(id): Path<i64>) -> AppResult<Markup> {
+    let v = ai::extract_thread(&s, id).await.map_err(ai_err)?;
+    Ok(t::extraction_view(&v))
+}
+
+#[derive(Deserialize)]
+struct DraftQuery {
+    #[serde(default)]
+    fresh: Option<String>,
+}
+
+/// `POST /threads/:id/ai/draft[?fresh=1]`: reply draft as a `body` textarea.
+async fn draft(
+    State(s): State<AppState>,
+    Path(id): Path<i64>,
+    Query(q): Query<DraftQuery>,
+) -> AppResult<Markup> {
+    let fresh = q.fresh.is_some_and(|f| !f.is_empty() && f != "0");
+    let text = ai::draft_reply(&s, id, fresh).await.map_err(ai_err)?;
+    Ok(t::draft(id, &text))
+}
+
+/// `GET /threads/:id/ai/reply`: the normal reply composer, body prefilled
+/// with the cached (or a new) draft.
+async fn reply(State(s): State<AppState>, Path(id): Path<i64>) -> AppResult<Markup> {
+    let text = ai::draft_reply(&s, id, false).await.map_err(ai_err)?;
+    let uri: Uri = format!("/compose?thread={id}")
+        .parse()
+        .map_err(|_| AppError::bad("bad thread id"))?;
+    let q = Query::try_from_uri(&uri).map_err(|e| AppError::bad(e.to_string()))?;
+    let form = compose::compose_form(State(s), q).await?.into_string();
+    Ok(PreEscaped(prefill_body(&form, &text)))
+}
+
+/// Put `text` (escaped) into the composer's empty `body` textarea.
+fn prefill_body(form: &str, text: &str) -> String {
+    const MARK: &str = "data-island=\"composer\"></textarea>";
+    let escaped = maud::html! { (text) }.into_string();
+    form.replacen(
+        MARK,
+        &format!("data-island=\"composer\">{escaped}</textarea>"),
+        1,
+    )
+}
+
+/// `GET /threads/:id/invites`: RSVP cards for `.ics` invites in the thread.
+async fn invites(State(s): State<AppState>, Path(id): Path<i64>) -> AppResult<Markup> {
+    let rows = s.db.call(move |c| ics::for_thread(c, id)).await?;
+    let cards: Vec<_> = rows
+        .into_iter()
+        .filter_map(|(msgid, text, rsvp)| ics::parse(&text).map(|inv| (msgid, inv, rsvp)))
+        .collect();
+    Ok(t::invite_cards(&cards))
+}
+
+#[derive(Deserialize)]
+struct RsvpForm {
+    answer: String,
+}
+
+/// `POST /invites/:gm_msgid/rsvp` (`answer` = accepted|tentative|declined):
+/// queue a `METHOD:REPLY` to the organizer through the outbox (undo applies).
+async fn rsvp(
+    State(s): State<AppState>,
+    Path(msgid): Path<i64>,
+    Form(f): Form<RsvpForm>,
+) -> AppResult<Markup> {
+    let answer = PartStat::parse(&f.answer).ok_or_else(|| AppError::bad("unknown answer"))?;
+    let (thrid, text, _) =
+        s.db.call(move |c| ics::get(c, msgid))
+            .await?
+            .ok_or_else(|| AppError::not_found("invite not found"))?;
+    let inv = ics::parse(&text)
+        .filter(|i| i.is_request())
+        .ok_or_else(|| AppError::bad("this invite cannot be answered"))?;
+    let msgs =
+        s.db.call(move |c| threads::thread_messages(c, thrid))
+            .await?;
+    let parent = msgs.iter().find(|m| m.gm_msgid == msgid);
+    let own = ics::own_attendee(&s.cfg, &inv);
+    let ident = own
+        .and_then(|a| s.cfg.identity(&a.email))
+        .or_else(|| s.cfg.identity(&compose::reply_identity(&s, &msgs)))
+        .or_else(|| s.cfg.default_identity())
+        .cloned()
+        .ok_or_else(|| AppError::bad("no sending identity configured"))?;
+    let attendee = own.map_or(ident.email.clone(), |a| a.email.clone());
+    let email = ics::rsvp_email(
+        &inv,
+        &ident.email,
+        &ident.name,
+        &attendee,
+        answer,
+        parent,
+        now_unix(),
+    )
+    .ok_or_else(|| AppError::bad("this invite cannot be answered"))?;
+    let payload = serde_json::to_string(&email).map_err(|e| AppError::bad(e.to_string()))?;
+    let send_at = now_unix() + outbox::UNDO_DELAY_SECS;
+    let from = ident.email;
+    let id =
+        s.db.call(move |c| {
+            let id = outbox::enqueue(c, &from, &payload, send_at)?;
+            ics::set_rsvp(c, msgid, answer, &id)?;
+            Ok(id)
+        })
+        .await?;
+    Ok(t::rsvp_sent(
+        msgid,
+        &inv,
+        answer.as_str(),
+        &id,
+        outbox::UNDO_DELAY_SECS,
+    ))
+}
+
+/// `GET /agenda`: next-days strip; empty when the calendar is not configured.
+async fn agenda(State(s): State<AppState>) -> Markup {
+    let cfg = &s.cfg.calendar;
+    if !crate::calendar::is_configured(cfg) {
+        return t::empty();
+    }
+    match crate::calendar::agenda(cfg).await {
+        Ok(ev) => {
+            let today = crate::calendar::rfc3339_utc(now_unix());
+            t::agenda(&ev, cfg.days.clamp(1, 31), &today[..10])
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "agenda unavailable");
+            t::agenda_error()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prefill_escapes_into_composer() {
+        let form = r#"<form><textarea name="body" data-island="composer"></textarea></form>"#;
+        let out = prefill_body(form, "Hi <b>&</b>");
+        assert!(out.contains(r#"data-island="composer">Hi &lt;b&gt;&amp;&lt;/b&gt;</textarea>"#));
+    }
+}

@@ -1,4 +1,4 @@
-//! Binary entry: config → SQLite → AppState → 3 tasks (IMAP sync, outbox, web).
+//! Binary entry: config → SQLite → AppState → tasks (IMAP sync, outbox, optional AI, web).
 
 use std::sync::Arc;
 
@@ -39,6 +39,7 @@ async fn main() -> anyhow::Result<()> {
 
     let imap_task = tokio::spawn(imap::run_sync(state.clone(), imap_rx));
     let outbox_task = tokio::spawn(sender::run_outbox_worker(state.clone()));
+    let ai_task = tokio::spawn(email_server::triage::ai::run_worker(state.clone()));
 
     let listener = tokio::net::TcpListener::bind(&cfg.server.bind)
         .await
@@ -48,6 +49,7 @@ async fn main() -> anyhow::Result<()> {
 
     imap_task.abort();
     outbox_task.abort();
+    ai_task.abort();
     Ok(())
 }
 

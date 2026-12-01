@@ -48,13 +48,16 @@ email = "you@domain-c.com"
 name = "Your Name"
 provider = "ses"
 
+# Optional AI (screener suggestions, reply drafts, kaihuman extraction). Off unless
+# enabled AND the key env var is set; never blocks sync. Results are cached in the DB.
 [ai]
 enabled = false
-provider = "openai_compatible"
-base_url = "https://api.anthropic.com/v1"
+provider = "anthropic"             # or "openai_compatible" (POST {base_url}/chat/completions)
+base_url = ""                      # empty: https://api.anthropic.com (openai: https://api.openai.com/v1)
 api_key_env = "AI_API_KEY"
-triage_model = "fast-model-id"
-draft_model = "quality-model-id"
+triage_model = "claude-haiku-5-5"  # screener suggestions + extraction
+draft_model = "claude-opus-5-5"    # reply drafts
+timeout_secs = 60
 
 [kaihuman]
 enabled = false
@@ -79,3 +82,13 @@ spam_limit = 100
 # subject = '\[(?P<proj>[A-Z]+)-\d+\]'
 # key = "jira:{proj}"
 # title = "Jira {proj}"
+
+# Optional read-only agenda strip (Google Calendar API). Needs a personal Google Cloud
+# OAuth client (consent screen "In production", scope calendar.readonly) and its refresh token.
+[calendar]
+enabled = false
+client_id_env = "GOOGLE_CLIENT_ID"
+client_secret_env = "GOOGLE_CLIENT_SECRET"
+refresh_token_env = "GOOGLE_REFRESH_TOKEN"
+calendar_id = "primary"
+days = 7
