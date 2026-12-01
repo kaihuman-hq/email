@@ -62,3 +62,20 @@ webhook_url = "http://127.0.0.1:9000/api/ingest/email"
 api_token_env = "KAIHUMAN_API_TOKEN"
 # Badge link in the thread header; {id} = returned entity id.
 entity_url = ""
+
+# Workflow (docs/workflow-api.md). All keys optional; defaults shown.
+[workflow]
+builtin_groups = true            # github per repo, npm / crates.io per package
+group_bulk_by_domain = true      # other bulk mail (List-Id / List-Unsubscribe) per sender domain
+needs_action_reasons = ["review_requested", "assign", "mention", "team_mention", "security_alert"]
+needs_action_body = ["requested your review", "review requested", "requested changes"]
+spam_limit = 100
+
+# Extra stacks, tried before the built-ins. Matchers are case-insensitive regexes;
+# named captures fill `key` / `title` (plus {domain} and {from}).
+# [[groups]]
+# kind = "jira"
+# from = '@jira\.example\.com$'
+# subject = '\[(?P<proj>[A-Z]+)-\d+\]'
+# key = "jira:{proj}"
+# title = "Jira {proj}"

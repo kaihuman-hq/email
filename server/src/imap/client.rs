@@ -224,7 +224,8 @@ pub fn quote(s: &str) -> String {
     format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
-/// Parenthesized X-GM-LABELS list. System labels (`\Inbox`) go bare, others quoted.
+/// Parenthesized X-GM-LABELS list. System labels (`\Inbox`) go bare, others are
+/// modified-UTF-7 encoded and quoted.
 pub fn label_list(labels: &[String]) -> String {
     let items: Vec<String> = labels
         .iter()
@@ -232,7 +233,7 @@ pub fn label_list(labels: &[String]) -> String {
             if l.starts_with('\\') && l[1..].chars().all(|c| c.is_ascii_alphanumeric()) {
                 l.clone()
             } else {
-                quote(l)
+                quote(&super::labels::encode(l))
             }
         })
         .collect();
@@ -341,8 +342,10 @@ pub async fn uid_search(session: &mut ImapSession, query: &str) -> anyhow::Resul
     Ok(uids)
 }
 
-/// `LIST "" "*"` and resolve the localized `\All` / `\Sent` mailbox names.
-pub async fn resolve_mailboxes(session: &mut ImapSession) -> anyhow::Result<super::Mailboxes> {
+/// `LIST "" "*"`: raw (wire-form) mailbox names with their attributes as strings.
+pub async fn list_mailboxes(
+    session: &mut ImapSession,
+) -> anyhow::Result<Vec<(String, Vec<String>)>> {
     use async_imap::types::NameAttribute as N;
     let names: Vec<_> = session
         .list(Some(""), Some("*"))
@@ -358,6 +361,12 @@ pub async fn resolve_mailboxes(session: &mut ImapSession) -> anyhow::Result<supe
                 .map(|a| match a {
                     N::All => "\\All".to_string(),
                     N::Sent => "\\Sent".to_string(),
+                    N::Junk => "\\Junk".to_string(),
+                    N::Trash => "\\Trash".to_string(),
+                    N::Drafts => "\\Drafts".to_string(),
+                    N::Flagged => "\\Flagged".to_string(),
+                    N::Archive => "\\Archive".to_string(),
+                    N::NoSelect => "\\Noselect".to_string(),
                     N::Extension(s) => s.to_string(),
                     _ => String::new(),
                 })
@@ -365,7 +374,21 @@ pub async fn resolve_mailboxes(session: &mut ImapSession) -> anyhow::Result<supe
             (n.name().to_string(), attrs)
         })
         .collect();
-    Ok(super::resolve_mailboxes(&list))
+    Ok(list)
+}
+
+/// `CREATE <label>` (modified UTF-7). A tagged NO (label exists) is [`Rejected`].
+pub async fn create_label(session: &mut ImapSession, label: &str) -> anyhow::Result<()> {
+    if label.contains(['\r', '\n']) {
+        return Err(Rejected("label must be a single line".into()).into());
+    }
+    match session.create(super::labels::encode(label)).await {
+        Ok(()) => Ok(()),
+        Err(e @ (async_imap::error::Error::No(_) | async_imap::error::Error::Bad(_))) => {
+            Err(Rejected(format!("CREATE failed: {e}")).into())
+        }
+        Err(e) => Err(e.into()),
+    }
 }
 
 /// `APPEND <sent mailbox> (\Seen) {raw}`.
@@ -477,6 +500,10 @@ mod tests {
         assert_eq!(
             label_list(&["\\Inbox".into(), "c/feed".into(), "a\"b".into()]),
             r#"(\Inbox "c/feed" "a\"b")"#
+        );
+        assert_eq!(
+            label_list(&["Gesch\u{e4}ft".into(), "R&D".into()]),
+            r#"("Gesch&AOQ-ft" "R&-D")"#
         );
         assert_eq!(quote(r"a\b"), r#""a\\b""#);
     }

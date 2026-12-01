@@ -248,13 +248,13 @@ async fn move_and_screener_decide() {
     assert_eq!(st, StatusCode::OK);
     assert_eq!(h["hx-trigger"], "mail-changed");
     match c.imap_rx.try_recv().unwrap() {
-        ImapCommand::SetContainer {
+        ImapCommand::SetLabels {
             gm_thrid,
             uids,
             add,
             remove,
         } => {
-            assert_eq!((gm_thrid, uids), (100, vec![7]));
+            assert_eq!((gm_thrid, uids), (Some(100), vec![7]));
             assert_eq!(add, vec!["c/waiting"]);
             for l in ["c/screener", "c/needs-answer", "c/feed", "c/paper-trail"] {
                 assert!(remove.contains(&l.to_string()), "{remove:?}");
@@ -272,7 +272,7 @@ async fn move_and_screener_decide() {
     )
     .await;
     match c.imap_rx.try_recv().unwrap() {
-        ImapCommand::SetContainer { add, remove, .. } => {
+        ImapCommand::SetLabels { add, remove, .. } => {
             assert!(add.is_empty(), "{add:?}");
             assert!(remove.contains(&"\\Inbox".to_string()) && remove.len() == 6);
         }
@@ -286,7 +286,7 @@ async fn move_and_screener_decide() {
     )
     .await;
     match c.imap_rx.try_recv().unwrap() {
-        ImapCommand::SetContainer { add, remove, .. } => {
+        ImapCommand::SetLabels { add, remove, .. } => {
             assert_eq!(add, vec!["c/waiting", "\\Inbox"]);
             assert_eq!(remove.len(), 4);
         }

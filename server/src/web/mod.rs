@@ -6,6 +6,8 @@ pub mod error;
 pub mod routes;
 pub mod sse;
 pub mod templates;
+pub mod workflow_routes;
+pub mod workflow_templates;
 
 use std::sync::Arc;
 
@@ -55,6 +57,7 @@ pub fn router(state: AppState) -> Router {
         .route("/send", post(compose::send))
         .route("/outbox/{id}", delete(compose::cancel))
         .route("/events", get(routes::events))
+        .merge(workflow_routes::router())
         .fallback(routes::static_asset)
         .layer(middleware::from_fn_with_state(
             state.clone(),

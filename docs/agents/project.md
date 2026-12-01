@@ -6,6 +6,7 @@ freely, template updates never touch it.
 - What this project is: single-binary personal web email client (Gmail IMAP store + Cloudflare/Resend/SES sending). Spec: `docs/spec.md`; Phase 1 decisions: `docs/phase1-plan.md`.
 - Commands beyond the CI steps in `AGENTS.md`: `pnpm install && pnpm build` in `web/` (embedded via rust-embed); `cascivo-web build landing --out landing/dist`; run server with `EMAIL_CONFIG=config.toml cargo run -p email-server`.
 - Conventions and decisions: crate `server/` (binary `email`); backend on Fly.io (`deploy/`), `web/` + `landing/` on Cloudflare Pages; outbox never re-sends after provider success (`sent_unarchived` = APPEND pending).
+- Workflow backend (stacks, needs-action, labels, spam, smart rules): `docs/workflow-api.md`; every local action is mirrored to Gmail via `ImapCommand::SetLabels` / `SetFlags`.
 
 ## Blocked
 

@@ -1,0 +1,627 @@
+//! Workflow logic without I/O: grouping ("stacks"), needs-action detection and
+//! smart-rule evaluation ([`smart`]). Storage lives in `db::workflow` / `db::smart_rules`.
+
+pub mod smart;
+
+use std::collections::BTreeMap;
+
+use regex::Regex;
+use serde::{Deserialize, Serialize};
+
+use crate::config::{Config, GroupRule};
+
+/// Stored message headers: lowercase name → unfolded value (first occurrence).
+pub type Headers = BTreeMap<String, String>;
+
+/// A thread's stack.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Group {
+    /// `github`, `npm`, `crates`, `bulk` or a configured kind.
+    pub kind: String,
+    /// Stable key, e.g. `github:owner/repo`, `npm:left-pad`, `domain:substack.com`.
+    pub key: String,
+    /// Display title, e.g. `owner/repo`.
+    pub title: String,
+}
+
+/// What grouping and needs-action look at for one message.
+#[derive(Debug, Clone, Copy)]
+pub struct Facts<'a> {
+    pub from_addr: &'a str,
+    pub subject: &'a str,
+    pub body: &'a str,
+    pub headers: &'a Headers,
+    /// No stored headers but known bulk (thread in `feed` / feed hint): legacy rows.
+    pub bulk_hint: bool,
+}
+
+impl Facts<'_> {
+    fn header(&self, name: &str) -> Option<&str> {
+        self.headers.get(name).map(String::as_str)
+    }
+
+    /// Mailing-list / bulk mail: `List-Id`, `List-Unsubscribe` or `Precedence: bulk|list|junk`.
+    pub fn is_bulk(&self) -> bool {
+        self.bulk_hint
+            || self.header("list-id").is_some()
+            || self.header("list-unsubscribe").is_some()
+            || self.header("precedence").is_some_and(|p| {
+                ["bulk", "list", "junk"].contains(&p.trim().to_ascii_lowercase().as_str())
+            })
+    }
+}
+
+#[derive(Debug, Clone)]
+struct CompiledGroup {
+    kind: String,
+    from: Option<Regex>,
+    list_id: Option<Regex>,
+    subject: Option<Regex>,
+    header: Option<(String, Option<Regex>)>,
+    key: String,
+    title: String,
+}
+
+/// Compiled grouping and needs-action configuration.
+#[derive(Debug, Clone, Default)]
+pub struct Engine {
+    groups: Vec<CompiledGroup>,
+    bulk_by_domain: bool,
+    reasons: Vec<String>,
+    body: Vec<Regex>,
+}
+
+/// Case-insensitive regex.
+pub fn ci_regex(pattern: &str) -> Result<Regex, String> {
+    Regex::new(&format!("(?i){pattern}")).map_err(|e| format!("invalid regex `{pattern}`: {e}"))
+}
+
+/// Built-in group rules (after user rules): GitHub per repo, npm / crates.io per package.
+pub fn builtin_group_rules() -> Vec<GroupRule> {
+    let r = |kind: &str,
+             from: Option<&str>,
+             list_id: Option<&str>,
+             subject: Option<&str>,
+             key: &str,
+             title: &str| GroupRule {
+        kind: kind.into(),
+        from: from.map(String::from),
+        list_id: list_id.map(String::from),
+        subject: subject.map(String::from),
+        header: None,
+        header_regex: None,
+        key: key.into(),
+        title: Some(title.into()),
+    };
+    vec![
+        // `List-ID: owner/repo <repo.owner.github.com>` (owners have no dots; repos may).
+        r(
+            "github",
+            None,
+            Some(r"<(?P<repo>[^<>]+)\.(?P<owner>[^.<>]+)\.github\.com>"),
+            None,
+            "github:{owner}/{repo}",
+            "{owner}/{repo}",
+        ),
+        // Legacy rows without headers: `[owner/repo] Title (#1)`.
+        r(
+            "github",
+            Some(r"@github\.com$"),
+            None,
+            Some(r"\[(?P<owner>[\w.-]+)/(?P<repo>[\w.-]+)\]"),
+            "github:{owner}/{repo}",
+            "{owner}/{repo}",
+        ),
+        r(
+            "npm",
+            Some(r"@(npmjs\.com|npmjs\.org)$"),
+            None,
+            Some(r"(?:^|[\s`'\x22(])(?P<pkg>@?[a-z0-9][\w.-]*(?:/[\w.-]+)?)@\d+\.\d+"),
+            "npm:{pkg}",
+            "npm · {pkg}",
+        ),
+        r(
+            "npm",
+            Some(r"@(npmjs\.com|npmjs\.org)$"),
+            None,
+            None,
+            "npm",
+            "npm",
+        ),
+        r(
+            "crates",
+            Some(r"@crates\.io$"),
+            None,
+            Some(r"(?:^|[\s`'\x22(])(?P<pkg>[a-z0-9][\w-]*)@\d+\.\d+"),
+            "crates:{pkg}",
+            "crates.io · {pkg}",
+        ),
+        r(
+            "crates",
+            Some(r"@crates\.io$"),
+            None,
+            None,
+            "crates",
+            "crates.io",
+        ),
+    ]
+}
+
+impl Engine {
+    /// Compile `[[groups]]` (+ built-ins) and `[workflow]` regexes.
+    pub fn from_config(cfg: &Config) -> Result<Self, String> {
+        let mut rules = cfg.groups.clone();
+        if cfg.workflow.builtin_groups {
+            rules.extend(builtin_group_rules());
+        }
+        let opt = |p: &Option<String>| p.as_deref().map(ci_regex).transpose();
+        let groups = rules
+            .iter()
+            .map(|g| {
+                if g.kind.trim().is_empty() || g.key.trim().is_empty() {
+                    return Err("[[groups]] needs non-empty `kind` and `key`".to_string());
+                }
+                if g.header_regex.is_some() && g.header.is_none() {
+                    return Err(format!("[[groups]] `{}`: header_regex needs header", g.key));
+                }
+                Ok(CompiledGroup {
+                    kind: g.kind.clone(),
+                    from: opt(&g.from)?,
+                    list_id: opt(&g.list_id)?,
+                    subject: opt(&g.subject)?,
+                    header: match &g.header {
+                        Some(h) => Some((h.trim().to_ascii_lowercase(), opt(&g.header_regex)?)),
+                        None => None,
+                    },
+                    key: g.key.clone(),
+                    title: g.title.clone().unwrap_or_else(|| g.key.clone()),
+                })
+            })
+            .collect::<Result<_, String>>()?;
+        Ok(Self {
+            groups,
+            bulk_by_domain: cfg.workflow.group_bulk_by_domain,
+            reasons: cfg
+                .workflow
+                .needs_action_reasons
+                .iter()
+                .map(|r| r.trim().to_ascii_lowercase())
+                .collect(),
+            body: cfg
+                .workflow
+                .needs_action_body
+                .iter()
+                .map(|p| ci_regex(p))
+                .collect::<Result<_, _>>()?,
+        })
+    }
+
+    /// The stack a message belongs to; `None` for personal mail.
+    pub fn classify(&self, f: &Facts<'_>) -> Option<Group> {
+        self.groups
+            .iter()
+            .find_map(|g| apply_group(g, f))
+            .or_else(|| {
+                (self.bulk_by_domain && f.is_bulk())
+                    .then(|| sender_domain(f.from_addr))
+                    .flatten()
+                    .map(|d| Group {
+                        kind: "bulk".into(),
+                        key: format!("domain:{d}"),
+                        title: d,
+                    })
+            })
+    }
+
+    /// GitHub mail that asks for the user's action: `X-GitHub-Reason` in the
+    /// configured list, or a body matching a configured pattern.
+    pub fn needs_action(&self, f: &Facts<'_>, group: Option<&Group>) -> bool {
+        let reason = f.header("x-github-reason");
+        let github = reason.is_some()
+            || group.is_some_and(|g| g.kind == "github")
+            || f.from_addr.to_ascii_lowercase().ends_with("@github.com");
+        if !github {
+            return false;
+        }
+        if let Some(r) = reason
+            && self
+                .reasons
+                .iter()
+                .any(|x| x == &r.trim().to_ascii_lowercase())
+        {
+            return true;
+        }
+        self.body.iter().any(|re| re.is_match(f.body))
+    }
+}
+
+fn apply_group(g: &CompiledGroup, f: &Facts<'_>) -> Option<Group> {
+    let mut caps: BTreeMap<String, String> = BTreeMap::new();
+    let mut check = |re: &Option<Regex>, text: Option<&str>| -> bool {
+        let Some(re) = re else { return true };
+        let Some(c) = text.and_then(|t| re.captures(t)) else {
+            return false;
+        };
+        for name in re.capture_names().flatten() {
+            if let Some(m) = c.name(name) {
+                caps.insert(name.to_string(), m.as_str().to_string());
+            }
+        }
+        true
+    };
+    if !check(&g.from, Some(f.from_addr))
+        || !check(&g.list_id, f.header("list-id"))
+        || !check(&g.subject, Some(f.subject))
+    {
+        return None;
+    }
+    if let Some((name, re)) = &g.header {
+        let value = f.header(name)?;
+        if !check(re, Some(value)) {
+            return None;
+        }
+    }
+    if let Some(d) = sender_domain(f.from_addr) {
+        caps.entry("domain".into()).or_insert(d);
+    }
+    caps.entry("from".into())
+        .or_insert_with(|| f.from_addr.trim().to_ascii_lowercase());
+    let key = fill(&g.key, &caps)?.to_lowercase();
+    let title = fill(&g.title, &caps)?;
+    Some(Group {
+        kind: g.kind.clone(),
+        key,
+        title,
+    })
+}
+
+/// Replace `{name}` placeholders; `None` when one has no value.
+fn fill(template: &str, caps: &BTreeMap<String, String>) -> Option<String> {
+    let mut out = String::with_capacity(template.len());
+    let mut rest = template;
+    while let Some(i) = rest.find('{') {
+        out.push_str(&rest[..i]);
+        let after = &rest[i + 1..];
+        let end = after.find('}')?;
+        out.push_str(caps.get(&after[..end])?);
+        rest = &after[end + 1..];
+    }
+    out.push_str(rest);
+    Some(out)
+}
+
+/// Registrable-ish domain of an address: last two labels, three for `co.uk`-style
+/// second-level suffixes. Lowercase; `None` without a domain.
+pub fn sender_domain(addr: &str) -> Option<String> {
+    let addr = addr.trim().to_ascii_lowercase();
+    let (_, domain) = addr.rsplit_once('@')?;
+    let labels: Vec<&str> = domain.split('.').filter(|l| !l.is_empty()).collect();
+    let n = labels.len();
+    if n == 0 {
+        return None;
+    }
+    let take = if n >= 3 && labels[n - 1].len() == 2 && labels[n - 2].len() <= 3 {
+        3
+    } else {
+        2.min(n)
+    };
+    Some(labels[n - take..].join("."))
+}
+
+/// Unfold and trim a raw header value (CRLF + WSP → single space).
+pub fn unfold(raw: &str) -> String {
+    raw.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Headers not kept (bulky / transport-only); everything else is stored, capped.
+const SKIP_HEADERS: &[&str] = &[
+    "received",
+    "dkim-signature",
+    "authentication-results",
+    "received-spf",
+    "x-received",
+    "x-google-smtp-source",
+    "x-gm-message-state",
+    "x-google-dkim-signature",
+    "domainkey-signature",
+    "content-type",
+    "content-transfer-encoding",
+    "mime-version",
+];
+const MAX_HEADER_VALUE: usize = 512;
+const MAX_HEADERS_TOTAL: usize = 8 * 1024;
+
+/// Build the stored header map from (name, raw value) pairs.
+pub fn collect_headers<'a>(pairs: impl IntoIterator<Item = (&'a str, &'a str)>) -> Headers {
+    let mut out = Headers::new();
+    let mut total = 0;
+    for (name, raw) in pairs {
+        let name = name.trim().to_ascii_lowercase();
+        if SKIP_HEADERS.contains(&name.as_str())
+            || name.starts_with("arc-")
+            || name.starts_with("x-ms-")
+            || out.contains_key(&name)
+        {
+            continue;
+        }
+        let mut value = unfold(raw);
+        if let Some((i, _)) = value.char_indices().nth(MAX_HEADER_VALUE) {
+            value.truncate(i);
+        }
+        total += name.len() + value.len();
+        if total > MAX_HEADERS_TOTAL {
+            break;
+        }
+        out.insert(name, value);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cfg(extra: &str) -> Config {
+        Config::from_toml_str(&format!("[gmail]\nusername = \"me@gmail.com\"\n{extra}")).unwrap()
+    }
+
+    fn h(pairs: &[(&str, &str)]) -> Headers {
+        collect_headers(pairs.iter().copied())
+    }
+
+    fn facts<'a>(
+        from: &'a str,
+        subject: &'a str,
+        body: &'a str,
+        headers: &'a Headers,
+    ) -> Facts<'a> {
+        Facts {
+            from_addr: from,
+            subject,
+            body,
+            headers,
+            bulk_hint: false,
+        }
+    }
+
+    #[test]
+    fn groups_github_by_repo() {
+        let e = cfg("").engine();
+        let hs = h(&[
+            (
+                "List-ID",
+                "kaihuman-hq/email <email.kaihuman-hq.github.com>",
+            ),
+            ("X-GitHub-Reason", "subscribed"),
+        ]);
+        let g = e
+            .classify(&facts(
+                "notifications@github.com",
+                "Re: [kaihuman-hq/email] Fix (#4)",
+                "",
+                &hs,
+            ))
+            .unwrap();
+        assert_eq!(
+            g,
+            Group {
+                kind: "github".into(),
+                key: "github:kaihuman-hq/email".into(),
+                title: "kaihuman-hq/email".into()
+            }
+        );
+        // Dotted repo name.
+        let hs = h(&[("List-Id", "o/a.b <a.b.o.github.com>")]);
+        let g = e
+            .classify(&facts("notifications@github.com", "x", "", &hs))
+            .unwrap();
+        assert_eq!(g.key, "github:o/a.b");
+        // Legacy row without headers: subject fallback.
+        let none = Headers::new();
+        let g = e
+            .classify(&facts(
+                "notifications@github.com",
+                "[Org/Repo] Issue (#1)",
+                "",
+                &none,
+            ))
+            .unwrap();
+        assert_eq!(
+            (g.key.as_str(), g.title.as_str()),
+            ("github:org/repo", "Org/Repo")
+        );
+    }
+
+    #[test]
+    fn groups_npm_and_crates() {
+        let e = cfg("").engine();
+        let none = Headers::new();
+        let g = e
+            .classify(&facts(
+                "support@npmjs.com",
+                "Successfully published left-pad@1.3.0",
+                "",
+                &none,
+            ))
+            .unwrap();
+        assert_eq!((g.kind.as_str(), g.key.as_str()), ("npm", "npm:left-pad"));
+        let g = e
+            .classify(&facts(
+                "support@npmjs.com",
+                "Successfully published @scope/pkg@2.0.0",
+                "",
+                &none,
+            ))
+            .unwrap();
+        assert_eq!(g.key, "npm:@scope/pkg");
+        let g = e
+            .classify(&facts("support@npmjs.com", "Your account", "", &none))
+            .unwrap();
+        assert_eq!(g.key, "npm");
+        let g = e
+            .classify(&facts(
+                "noreply@crates.io",
+                "crates.io: Successfully published `serde@1.0.1`",
+                "",
+                &none,
+            ))
+            .unwrap();
+        assert_eq!(
+            (g.kind.as_str(), g.key.as_str()),
+            ("crates", "crates:serde")
+        );
+        let g = e
+            .classify(&facts("noreply@crates.io", "Token expiry", "", &none))
+            .unwrap();
+        assert_eq!(g.key, "crates");
+    }
+
+    #[test]
+    fn bulk_per_domain_personal_none() {
+        let e = cfg("").engine();
+        let hs = h(&[("List-Unsubscribe", "<mailto:u@x>")]);
+        let g = e
+            .classify(&facts("news@mail.substack.com", "Weekly", "", &hs))
+            .unwrap();
+        assert_eq!(
+            (g.kind.as_str(), g.key.as_str(), g.title.as_str()),
+            ("bulk", "domain:substack.com", "substack.com")
+        );
+        let hs = h(&[("Precedence", "bulk")]);
+        let g = e
+            .classify(&facts("a@shop.example.co.uk", "Sale", "", &hs))
+            .unwrap();
+        assert_eq!(g.key, "domain:example.co.uk");
+        let none = Headers::new();
+        assert_eq!(
+            e.classify(&facts("friend@home.org", "Dinner", "", &none)),
+            None
+        );
+        let mut f = facts("x@feed.io", "Digest", "", &none);
+        f.bulk_hint = true;
+        assert_eq!(e.classify(&f).unwrap().key, "domain:feed.io");
+        let off = cfg("[workflow]\ngroup_bulk_by_domain = false\n").engine();
+        assert_eq!(
+            off.classify(&facts(
+                "news@mail.substack.com",
+                "W",
+                "",
+                &h(&[("List-Id", "x")])
+            )),
+            None
+        );
+    }
+
+    #[test]
+    fn user_rules_first_and_templates() {
+        let e = cfg(
+            "[[groups]]\nkind = 'jira'\nfrom = '@jira\\.corp\\.com$'\nsubject = '\\[(?P<proj>[A-Z]+)-\\d+\\]'\n\
+             key = 'jira:{proj}'\ntitle = 'Jira {proj}'\n\
+             [[groups]]\nkind = 'ci'\nheader = 'X-CI-Pipeline'\nheader_regex = '(?P<p>\\w+)'\nkey = 'ci:{p}:{domain}'\n\
+             [[groups]]\nkind = 'gh-override'\nfrom = '@github\\.com$'\nkey = 'gh'\n",
+        )
+        .engine();
+        let none = Headers::new();
+        let g = e
+            .classify(&facts("bot@jira.corp.com", "[ABC-12] Bug", "", &none))
+            .unwrap();
+        assert_eq!((g.key.as_str(), g.title.as_str()), ("jira:abc", "Jira ABC"));
+        let hs = h(&[("X-CI-Pipeline", "deploy")]);
+        let g = e.classify(&facts("ci@build.dev", "x", "", &hs)).unwrap();
+        assert_eq!(
+            (g.kind.as_str(), g.key.as_str()),
+            ("ci", "ci:deploy:build.dev")
+        );
+        // Header absent → rule skipped.
+        assert_eq!(e.classify(&facts("ci@build.dev", "x", "", &none)), None);
+        let g = e
+            .classify(&facts("notifications@github.com", "[a/b] x", "", &none))
+            .unwrap();
+        assert_eq!(g.key, "gh");
+        let no_builtin = cfg("[workflow]\nbuiltin_groups = false\n").engine();
+        assert_eq!(
+            no_builtin.classify(&facts("notifications@github.com", "[a/b] x", "", &none)),
+            None
+        );
+    }
+
+    #[test]
+    fn needs_action_github_only() {
+        let e = cfg("").engine();
+        let gh = |reason: &str| h(&[("X-GitHub-Reason", reason)]);
+        for r in [
+            "review_requested",
+            "assign",
+            "mention",
+            "team_mention",
+            "security_alert",
+        ] {
+            assert!(
+                e.needs_action(&facts("notifications@github.com", "", "", &gh(r)), None),
+                "{r}"
+            );
+        }
+        assert!(!e.needs_action(
+            &facts("notifications@github.com", "", "Merged.", &gh("subscribed")),
+            None
+        ));
+        assert!(e.needs_action(
+            &facts(
+                "notifications@github.com",
+                "",
+                "@bob requested changes on this pull request.",
+                &gh("author")
+            ),
+            None
+        ));
+        let none = Headers::new();
+        assert!(e.needs_action(
+            &facts(
+                "notifications@github.com",
+                "",
+                "@ann requested your review on: #3",
+                &none
+            ),
+            None
+        ));
+        // Not GitHub: body is ignored.
+        assert!(!e.needs_action(&facts("boss@corp.com", "", "review requested", &none), None));
+        let custom =
+            cfg("[workflow]\nneeds_action_reasons = ['ci_activity']\nneeds_action_body = []\n")
+                .engine();
+        assert!(custom.needs_action(&facts("n@github.com", "", "", &gh("ci_activity")), None));
+        assert!(!custom.needs_action(
+            &facts("n@github.com", "", "requested your review", &gh("mention")),
+            None
+        ));
+    }
+
+    #[test]
+    fn header_collection_and_domains() {
+        let hs = collect_headers([
+            ("Received", "from x"),
+            ("List-Id", "a\r\n  <b.c>"),
+            ("List-Id", "second"),
+            ("ARC-Seal", "x"),
+            ("X-GitHub-Reason", "mention"),
+        ]);
+        assert_eq!(hs.get("list-id").map(String::as_str), Some("a <b.c>"));
+        assert!(!hs.contains_key("received") && !hs.contains_key("arc-seal"));
+        assert_eq!(hs.len(), 2);
+        let long = "x".repeat(2000);
+        assert_eq!(
+            collect_headers([("Subject", long.as_str())])["subject"].len(),
+            MAX_HEADER_VALUE
+        );
+        assert_eq!(
+            sender_domain("A@News.Example.COM").as_deref(),
+            Some("example.com")
+        );
+        assert_eq!(sender_domain("a@localhost").as_deref(), Some("localhost"));
+        assert_eq!(sender_domain("nobody"), None);
+        assert_eq!(
+            fill("{a}-{b}", &BTreeMap::from([("a".into(), "1".into())])),
+            None
+        );
+    }
+}

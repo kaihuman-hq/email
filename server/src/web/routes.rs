@@ -289,8 +289,8 @@ pub async fn apply_container(
     let prev = prev.ok_or_else(|| AppError::not_found("thread not found"))?;
     if prev != target {
         let (add, remove) = crate::imap::sync::thread_move_delta(Some(prev), target);
-        let cmd = ImapCommand::SetContainer {
-            gm_thrid,
+        let cmd = ImapCommand::SetLabels {
+            gm_thrid: Some(gm_thrid),
             uids,
             add,
             remove,

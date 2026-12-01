@@ -43,6 +43,102 @@ pub struct Config {
     pub ai: AiConfig,
     #[serde(default)]
     pub kaihuman: KaihumanConfig,
+    /// Grouping ("stacks") rules, tried before the built-in defaults.
+    #[serde(default)]
+    pub groups: Vec<GroupRule>,
+    #[serde(default)]
+    pub workflow: WorkflowConfig,
+    /// Compiled grouping / needs-action regexes (built by `validate`).
+    #[serde(skip)]
+    engine: std::sync::OnceLock<std::sync::Arc<crate::workflow::Engine>>,
+}
+
+/// One `[[groups]]` rule: every given matcher (case-insensitive regex) must match;
+/// named captures (`(?P<repo>…)`) and `{domain}` / `{from}` fill `key` / `title`.
+#[derive(Debug, Clone, Default, Deserialize, serde::Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct GroupRule {
+    /// Group kind shown to the UI (`github`, `npm`, `crates`, `bulk`, or any name).
+    pub kind: String,
+    /// Regex on the sender address.
+    #[serde(default)]
+    pub from: Option<String>,
+    /// Regex on the `List-Id` header (must be present).
+    #[serde(default)]
+    pub list_id: Option<String>,
+    /// Regex on the subject.
+    #[serde(default)]
+    pub subject: Option<String>,
+    /// Header name that must be present (`header_regex` narrows its value).
+    #[serde(default)]
+    pub header: Option<String>,
+    #[serde(default)]
+    pub header_regex: Option<String>,
+    /// Group key template, e.g. `github:{owner}/{repo}` (stored lowercase).
+    pub key: String,
+    /// Display title template; defaults to the key.
+    #[serde(default)]
+    pub title: Option<String>,
+}
+
+/// `[workflow]`: grouping switches, needs-action triggers, spam fetch size.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkflowConfig {
+    /// Append the built-in github / npm / crates.io group rules.
+    #[serde(default = "default_true")]
+    pub builtin_groups: bool,
+    /// Group remaining bulk mail (List-Id / List-Unsubscribe / Precedence) per sender domain.
+    #[serde(default = "default_true")]
+    pub group_bulk_by_domain: bool,
+    /// `X-GitHub-Reason` values that set `needs_action`.
+    #[serde(default = "default_needs_action_reasons")]
+    pub needs_action_reasons: Vec<String>,
+    /// Case-insensitive regexes on GitHub mail bodies that set `needs_action`.
+    #[serde(default = "default_needs_action_body")]
+    pub needs_action_body: Vec<String>,
+    /// Newest spam messages fetched by `POST /spam/refresh`.
+    #[serde(default = "default_spam_limit")]
+    pub spam_limit: usize,
+}
+
+impl Default for WorkflowConfig {
+    fn default() -> Self {
+        Self {
+            builtin_groups: true,
+            group_bulk_by_domain: true,
+            needs_action_reasons: default_needs_action_reasons(),
+            needs_action_body: default_needs_action_body(),
+            spam_limit: default_spam_limit(),
+        }
+    }
+}
+
+fn default_true() -> bool {
+    true
+}
+fn default_needs_action_reasons() -> Vec<String> {
+    [
+        "review_requested",
+        "assign",
+        "mention",
+        "team_mention",
+        "security_alert",
+    ]
+    .map(String::from)
+    .to_vec()
+}
+fn default_needs_action_body() -> Vec<String> {
+    [
+        r"requested your review",
+        r"review requested",
+        r"requested changes",
+    ]
+    .map(String::from)
+    .to_vec()
+}
+fn default_spam_limit() -> usize {
+    100
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -240,7 +336,16 @@ impl Config {
                 "more than one identity has default = true".into(),
             ));
         }
+        let engine = crate::workflow::Engine::from_config(self).map_err(ConfigError::Invalid)?;
+        let _ = self.engine.set(std::sync::Arc::new(engine));
         Ok(())
+    }
+
+    /// Compiled grouping / needs-action engine (built at load; rebuilt if absent).
+    pub fn engine(&self) -> std::sync::Arc<crate::workflow::Engine> {
+        std::sync::Arc::clone(self.engine.get_or_init(|| {
+            std::sync::Arc::new(crate::workflow::Engine::from_config(self).unwrap_or_default())
+        }))
     }
 
     /// The `default = true` identity, else the first one.
@@ -341,6 +446,23 @@ mod tests {
         assert_eq!(cfg.gmail.app_password_env, "GMAIL_APP_PASSWORD");
         assert!(!cfg.ai.enabled);
         assert!(cfg.default_identity().is_none());
+    }
+
+    #[test]
+    fn parses_groups_and_workflow() {
+        let t = "[gmail]\nusername='a@b.c'\n[workflow]\nspam_limit = 20\nbuiltin_groups = false\n\
+                 [[groups]]\nkind = 'jira'\nfrom = '@jira\\.example\\.com$'\nsubject = '\\[(?P<proj>[A-Z]+)-'\n\
+                 key = 'jira:{proj}'\ntitle = 'Jira {proj}'\n";
+        let cfg = Config::from_toml_str(t).unwrap();
+        assert_eq!(cfg.workflow.spam_limit, 20);
+        assert!(!cfg.workflow.builtin_groups && cfg.workflow.group_bulk_by_domain);
+        assert_eq!(cfg.groups[0].key, "jira:{proj}");
+        assert_eq!(cfg.workflow.needs_action_reasons.len(), 5);
+        let bad = "[gmail]\nusername='a@b.c'\n[[groups]]\nkind='x'\nfrom='('\nkey='x'\n";
+        assert!(matches!(
+            Config::from_toml_str(bad),
+            Err(ConfigError::Invalid(_))
+        ));
     }
 
     #[test]

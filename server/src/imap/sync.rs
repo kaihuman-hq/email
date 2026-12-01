@@ -15,12 +15,15 @@ use tokio::sync::mpsc;
 
 use super::client::{self, FETCH_FLAGS, FETCH_FULL, FetchedMessage, ImapClient, ImapSession};
 use super::labels::{INBOX, is_inbox};
-use super::{ImapCommand, Mailboxes, parse};
+use super::{ImapCommand, Mailboxes, SpamAction, parse};
 use crate::config::Config;
 use crate::db::threads::{self, NewMessage, SyncState};
-use crate::db::{Container, DbResult, now_unix};
+use crate::db::workflow::{self as wf, GmailOp};
+use crate::db::{Container, DbResult, now_unix, smart_rules};
 use crate::triage::rules::decide;
 use crate::web::{AppState, UiEvent};
+use crate::workflow::Facts;
+use crate::workflow::smart::{self, RuleInput};
 
 /// UIDs per FETCH during backfill/delta (bounds memory: full RFC 822 bodies).
 const FETCH_CHUNK: usize = 50;
@@ -43,6 +46,17 @@ pub async fn run_sync(state: AppState, mut rx: mpsc::Receiver<ImapCommand>) {
         Ok(0) => {}
         Ok(n) => tracing::info!(threads = n, "re-triaged Inbox threads stored as done"),
         Err(e) => tracing::error!(error = %e, "inbox triage repair failed"),
+    }
+    let cfg = std::sync::Arc::clone(&state.cfg);
+    match state
+        .db
+        .call(move |c| Ok((wf::backfill(c, &cfg)?, wf::recompute_groups(c, &cfg)?)))
+        .await
+    {
+        Ok((flagged, regrouped)) => {
+            tracing::info!(flagged, regrouped, "workflow backfill / regrouping done")
+        }
+        Err(e) => tracing::error!(error = %e, "workflow backfill failed"),
     }
     let client = ImapClient::new(&state.cfg.gmail);
     let mut pending: VecDeque<ImapCommand> = VecDeque::new();
@@ -105,7 +119,16 @@ fn queue_offline(cmd: ImapCommand, pending: &mut VecDeque<ImapCommand>) {
         ImapCommand::SearchRaw { ack, .. } => {
             let _ = ack.send(Err("imap offline".into()));
         }
-        cmd @ (ImapCommand::SetContainer { .. } | ImapCommand::SetFlags { .. }) => {
+        ImapCommand::ListLabels { ack } => {
+            let _ = ack.send(Err("imap offline".into()));
+        }
+        ImapCommand::FetchSpam { ack, .. } => {
+            let _ = ack.send(Err("imap offline".into()));
+        }
+        ImapCommand::Spam { ack, .. } => {
+            let _ = ack.send(Err("imap offline".into()));
+        }
+        cmd @ (ImapCommand::SetLabels { .. } | ImapCommand::SetFlags { .. }) => {
             if pending.len() >= MAX_PENDING {
                 pending.pop_front();
             }
@@ -124,8 +147,18 @@ async fn session_loop(
     backoff: &mut Duration,
 ) -> anyhow::Result<()> {
     let mut s = client.connect(password).await?;
-    let boxes = match client::resolve_mailboxes(&mut s).await {
-        Ok(b) => b,
+    let boxes = match client::list_mailboxes(&mut s).await {
+        Ok(list) => {
+            let labels = super::labels::user_labels(&list);
+            if let Err(e) = state
+                .db
+                .call(move |c| wf::replace_gmail_labels(c, &labels))
+                .await
+            {
+                tracing::warn!(error = %e, "storing Gmail labels failed");
+            }
+            super::resolve_mailboxes(&list)
+        }
         Err(e) => {
             tracing::warn!(error = %format!("{e:#}"), "LIST failed; using default mailbox names");
             Mailboxes::default()
@@ -152,6 +185,7 @@ async fn session_loop(
         boxes,
         rx,
         pending,
+        junk_validity: 0,
     };
     sync.initial(&mut s, mailbox_modseq).await?;
 
@@ -241,6 +275,8 @@ struct Syncer<'a> {
     boxes: Mailboxes,
     rx: &'a mut mpsc::Receiver<ImapCommand>,
     pending: &'a mut VecDeque<ImapCommand>,
+    /// UIDVALIDITY of the spam mailbox at its last SELECT / EXAMINE.
+    junk_validity: u32,
 }
 
 impl Syncer<'_> {
@@ -419,6 +455,14 @@ impl Syncer<'_> {
                 return Err(e);
             }
         }
+        for op in out.ops.clone() {
+            if let Err(e) = self.run_op(s, op).await {
+                tracing::warn!(gm_thrid = out.gm_thrid, error = %format!("{e:#}"), "smart rule sync to Gmail failed");
+                if is_connection_error(&e) {
+                    return Err(e);
+                }
+            }
+        }
         if out.inserted && !backfill {
             let _ = self.state.ui_tx.send(UiEvent::NewMail {
                 gm_thrid: out.gm_thrid,
@@ -449,40 +493,60 @@ impl Syncer<'_> {
             return Ok(());
         }
         match cmd {
-            ImapCommand::SetContainer {
+            ImapCommand::SetLabels {
                 gm_thrid,
                 uids,
                 add,
                 remove,
             } => {
-                let target = if uids.is_empty() {
-                    match self
-                        .state
-                        .db
-                        .call(move |c| threads::thread_uids(c, gm_thrid))
-                        .await
-                    {
-                        Ok(u) => u,
-                        Err(e) => {
-                            tracing::warn!(gm_thrid, error = %e, "label sync: thread lookup failed");
-                            return Ok(());
-                        }
-                    }
-                } else {
-                    uids.clone()
+                let op = GmailOp::Labels {
+                    gm_thrid,
+                    uids,
+                    add,
+                    remove,
                 };
-                match client::store_labels(s, &target, &add, &remove).await {
+                match self.run_op(s, op.clone()).await {
                     Ok(()) => Ok(()),
                     Err(e) => {
-                        tracing::warn!(gm_thrid, error = %format!("{e:#}"), "label STORE failed");
-                        let retry = ImapCommand::SetContainer {
-                            gm_thrid,
-                            uids,
-                            add,
-                            remove,
-                        };
-                        fatal(e, Some(retry))
+                        tracing::warn!(?gm_thrid, error = %format!("{e:#}"), "label STORE failed");
+                        fatal(e, Some(op.into()))
                     }
+                }
+            }
+            ImapCommand::ListLabels { ack } => {
+                let res = self.list_labels(s).await;
+                let _ = ack.send(res.as_ref().map(Vec::clone).map_err(|e| format!("{e:#}")));
+                match res {
+                    Ok(_) => Ok(()),
+                    Err(e) => fatal(e, None),
+                }
+            }
+            ImapCommand::FetchSpam { limit, ack } => {
+                let res = match self.select_junk(s, true).await {
+                    Ok(()) => self.fetch_spam(s, limit).await,
+                    Err(e) => Err(e),
+                };
+                let res = self.reselect_all(s).await.and(res);
+                let _ = ack.send(res.as_ref().map(|n| *n).map_err(|e| format!("{e:#}")));
+                match res {
+                    Ok(_) => Ok(()),
+                    Err(e) => fatal(e, None),
+                }
+            }
+            ImapCommand::Spam {
+                gm_msgid,
+                action,
+                ack,
+            } => {
+                let res = match self.select_junk(s, false).await {
+                    Ok(()) => self.spam_action(s, gm_msgid, action).await,
+                    Err(e) => Err(e),
+                };
+                let res = self.reselect_all(s).await.and(res);
+                let _ = ack.send(res.as_ref().map(|_| ()).map_err(|e| format!("{e:#}")));
+                match res {
+                    Ok(_) => Ok(()),
+                    Err(e) => fatal(e, None),
                 }
             }
             ImapCommand::SetFlags { uids, add, remove } => {
@@ -528,6 +592,154 @@ impl Syncer<'_> {
                 }
             }
         }
+    }
+
+    /// Run one Gmail op. Added user labels unknown to `gmail_labels` are created first.
+    async fn run_op(&mut self, s: &mut ImapSession, op: GmailOp) -> anyhow::Result<()> {
+        match op {
+            GmailOp::Labels {
+                gm_thrid,
+                uids,
+                add,
+                remove,
+            } => {
+                let uids = match (uids.is_empty(), gm_thrid) {
+                    (true, Some(t)) => {
+                        self.state
+                            .db
+                            .call(move |c| threads::thread_uids(c, t))
+                            .await?
+                    }
+                    _ => uids,
+                };
+                self.ensure_labels(s, &add).await?;
+                client::store_labels(s, &uids, &add, &remove).await
+            }
+            GmailOp::Flags { uids, add, remove } => {
+                client::store_flags(s, &uids, &add, &remove).await
+            }
+        }
+    }
+
+    /// `CREATE` user labels not yet known locally (a NO means it already exists).
+    async fn ensure_labels(
+        &mut self,
+        s: &mut ImapSession,
+        labels: &[String],
+    ) -> anyhow::Result<()> {
+        for label in labels.iter().filter(|l| super::labels::is_user_label(l)) {
+            let l = label.clone();
+            if self
+                .state
+                .db
+                .call(move |c| wf::gmail_label_exists(c, &l))
+                .await?
+            {
+                continue;
+            }
+            match client::create_label(s, label).await {
+                Ok(()) => tracing::info!(%label, "created Gmail label"),
+                Err(e) if !is_connection_error(&e) => {
+                    tracing::debug!(%label, error = %format!("{e:#}"), "CREATE refused (exists?)")
+                }
+                Err(e) => return Err(e),
+            }
+            let l = label.clone();
+            self.state
+                .db
+                .call(move |c| wf::add_gmail_label(c, &l))
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// LIST → store user labels.
+    async fn list_labels(&mut self, s: &mut ImapSession) -> anyhow::Result<Vec<String>> {
+        let list = client::list_mailboxes(s).await?;
+        let labels = super::labels::user_labels(&list);
+        let stored = labels.clone();
+        self.state
+            .db
+            .call(move |c| wf::replace_gmail_labels(c, &stored))
+            .await?;
+        Ok(labels)
+    }
+
+    /// SELECT (or EXAMINE, read-only) the spam mailbox, remembering its UIDVALIDITY.
+    async fn select_junk(&mut self, s: &mut ImapSession, examine: bool) -> anyhow::Result<()> {
+        let junk = self.boxes.junk.clone();
+        let mb = if examine {
+            s.examine(&junk).await
+        } else {
+            s.select(&junk).await
+        }
+        .map_err(|e| anyhow::Error::from(e).context(format!("SELECT {junk}")))?;
+        self.junk_validity = mb.uid_validity.unwrap_or(0);
+        Ok(())
+    }
+
+    /// Re-select All Mail after visiting another mailbox. A failure is reported as
+    /// a connection error (forces a reconnect, so IDLE never runs on the wrong mailbox).
+    async fn reselect_all(&mut self, s: &mut ImapSession) -> anyhow::Result<()> {
+        let all = self.boxes.all.clone();
+        let back = if self.condstore {
+            s.select_condstore(&all).await.map(|_| ())
+        } else {
+            s.select(&all).await.map(|_| ())
+        };
+        back.map_err(|e| {
+            anyhow::Error::new(std::io::Error::other(format!(
+                "re-SELECT {all} failed: {e}"
+            )))
+        })
+    }
+
+    /// Newest `limit` messages of the selected spam mailbox → `spam_messages`.
+    async fn fetch_spam(&mut self, s: &mut ImapSession, limit: usize) -> anyhow::Result<usize> {
+        let uids = client::uid_search(s, "ALL").await?;
+        let newest = &uids[uids.len().saturating_sub(limit)..];
+        let mut rows = Vec::with_capacity(newest.len());
+        for chunk in newest.chunks(FETCH_CHUNK) {
+            for f in client::uid_fetch(s, &client::uid_set(chunk), FETCH_FULL).await? {
+                rows.push(spam_row(&f, self.junk_validity));
+            }
+        }
+        let n = rows.len();
+        self.state
+            .db
+            .call(move |c| wf::replace_spam(c, &rows))
+            .await?;
+        Ok(n)
+    }
+
+    /// Move one stored spam message to INBOX (not spam) or Trash (delete).
+    async fn spam_action(
+        &mut self,
+        s: &mut ImapSession,
+        gm_msgid: i64,
+        action: SpamAction,
+    ) -> anyhow::Result<()> {
+        let row = self
+            .state
+            .db
+            .call(move |c| wf::get_spam(c, gm_msgid))
+            .await?
+            .ok_or_else(|| client::Rejected("spam message not found".into()))?;
+        if row.uid_validity != self.junk_validity {
+            return Err(
+                client::Rejected("spam mailbox changed; refresh the spam view".into()).into(),
+            );
+        }
+        let target = match action {
+            SpamAction::NotSpam => "INBOX".to_string(),
+            SpamAction::Delete => self.boxes.trash.clone(),
+        };
+        s.uid_mv(row.uid.to_string(), &target).await?;
+        self.state
+            .db
+            .call(move |c| wf::delete_spam(c, gm_msgid))
+            .await?;
+        Ok(())
     }
 
     /// APPEND unless a sent copy with `message_id` already exists (a previous
@@ -588,6 +800,22 @@ impl Syncer<'_> {
     }
 }
 
+/// Spam snapshot row from a full FETCH in the spam mailbox.
+pub fn spam_row(f: &FetchedMessage, uid_validity: u32) -> wf::SpamRow {
+    let p = f.raw.as_deref().and_then(parse::parse).unwrap_or_default();
+    wf::SpamRow {
+        gm_msgid: f.gm_msgid as i64,
+        gm_thrid: f.gm_thrid as i64,
+        uid: f.uid,
+        uid_validity,
+        from_addr: p.from_addr,
+        from_name: p.from_name,
+        subject: p.subject,
+        snippet: threads::make_snippet(&p.body_text, 160),
+        received_at: f.internal_date.or(p.date).unwrap_or_else(now_unix),
+    }
+}
+
 /// `UID STORE` needed to make Gmail labels match the local container.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LabelChange {
@@ -603,6 +831,8 @@ pub struct Ingested {
     pub container: Container,
     pub container_changed: bool,
     pub labels: Option<LabelChange>,
+    /// Gmail ops from smart rules, run after `labels`.
+    pub ops: Vec<GmailOp>,
 }
 
 /// Gmail labels a message in `container` should have added / removed, given its
@@ -670,6 +900,7 @@ pub fn ingest(
             ..Default::default()
         });
     let known = threads::message_exists(conn, gm_msgid)?;
+    let own = cfg.is_own_address(&parsed.from_addr);
     let current: Option<Container> =
         threads::get_thread(conn, gm_thrid)?.and_then(|t| t.container.parse().ok());
     let label_container = f.labels.iter().find_map(|l| Container::from_gmail_label(l));
@@ -684,7 +915,6 @@ pub fn ingest(
     } else if backfill && prior.is_none() && (label_container.is_some() || !in_inbox) {
         label_container.unwrap_or(Container::Done)
     } else {
-        let own = cfg.is_own_address(&parsed.from_addr);
         let d = decide(
             conn,
             &parsed.from_addr,
@@ -715,11 +945,17 @@ pub fn ingest(
         has_attachments: parsed.has_attachments,
         has_ics: parsed.has_ics,
         received_at: f.internal_date.or(parsed.date).unwrap_or_else(now_unix),
+        headers: parsed.headers,
     };
     let inserted = threads::upsert_message(conn, &nm, container)?;
     if suggest_feed {
         threads::set_suggest_feed(conn, gm_thrid, true)?;
     }
+    let group = if own {
+        None
+    } else {
+        classify_message(conn, cfg, &nm, container, suggest_feed, !known)?
+    };
     let container_changed = current.is_some_and(|c| c != container);
     if container_changed {
         threads::set_container(conn, gm_thrid, container)?;
@@ -746,13 +982,79 @@ pub fn ingest(
             labels = None;
         }
     }
+    // Smart rules: live mail only (never rewrite history during backfill / search).
+    let mut container = container;
+    let mut container_changed = container_changed;
+    let mut ops = Vec::new();
+    if inserted && !backfill && !own {
+        let rules = smart_rules::load_enabled(conn)?;
+        if !rules.is_empty() {
+            let mut labels_now = wf::thread_labels(conn, gm_thrid)?;
+            labels_now.extend(
+                nm.labels
+                    .iter()
+                    .filter(|l| super::labels::is_user_label(l))
+                    .cloned(),
+            );
+            let to: Vec<String> = nm.to_addrs.iter().chain(&nm.cc_addrs).cloned().collect();
+            let input = RuleInput {
+                from_addr: &nm.from_addr,
+                from_name: &nm.from_name,
+                to: &to,
+                subject: &nm.subject,
+                headers: &nm.headers,
+                group_key: group.as_ref().map(|g| g.key.as_str()),
+                labels: &labels_now,
+            };
+            let (effects, hits) = smart::evaluate(&rules, &input);
+            if !effects.is_empty()
+                && let Some(applied) = wf::apply_effects(conn, gm_thrid, &effects)?
+            {
+                tracing::debug!(gm_thrid, ?hits, "smart rules applied");
+                if let Some(c) = effects.container {
+                    container = c;
+                }
+                container_changed |= applied.container_changed;
+                ops = applied.ops;
+            }
+        }
+    }
     Ok(Ingested {
         gm_thrid,
         inserted,
         container,
         container_changed,
         labels,
+        ops,
     })
+}
+
+/// Set the thread's stack (when this message yields one) and raise `needs_action`
+/// for a new message that asks for it. Returns the message's group.
+fn classify_message(
+    conn: &Connection,
+    cfg: &Config,
+    nm: &NewMessage,
+    container: Container,
+    suggest_feed: bool,
+    new_message: bool,
+) -> DbResult<Option<crate::workflow::Group>> {
+    let engine = cfg.engine();
+    let facts = Facts {
+        from_addr: &nm.from_addr,
+        subject: &nm.subject,
+        body: &nm.body_text,
+        headers: &nm.headers,
+        bulk_hint: nm.headers.is_empty() && (container == Container::Feed || suggest_feed),
+    };
+    let group = engine.classify(&facts);
+    if let Some(g) = &group {
+        wf::set_group(conn, nm.gm_thrid, Some(g))?;
+    }
+    if new_message && container != Container::Done && engine.needs_action(&facts, group.as_ref()) {
+        wf::set_needs_action(conn, nm.gm_thrid, true)?;
+    }
+    Ok(group)
 }
 
 /// Apply `CHANGEDSINCE` results to known messages. A message carrying a `c/*`
@@ -1059,6 +1361,116 @@ mod tests {
             Ok(())
         })
         .unwrap();
+    }
+
+    fn with_headers(mut f: FetchedMessage, headers: &str, body: &str) -> FetchedMessage {
+        let raw = String::from_utf8(f.raw.take().unwrap()).unwrap();
+        let (head, _) = raw.split_once("\r\n\r\n").unwrap();
+        f.raw = Some(format!("{headers}{head}\r\n\r\n{body}\r\n").into_bytes());
+        f
+    }
+
+    #[test]
+    fn ingest_groups_and_flags_needs_action() {
+        let db = Db::open_in_memory().unwrap();
+        let cfg = cfg();
+        db.with_conn(|c| {
+            let f = with_headers(
+                fetched(1, 11, 100, "notifications@github.com", &["\\Inbox"]),
+                "List-ID: o/r <r.o.github.com>\r\nX-GitHub-Reason: review_requested\r\n",
+                "please review",
+            );
+            ingest(c, &cfg, &f, false)?;
+            let t = wf::thread_info(c, 100)?.unwrap();
+            assert_eq!(t.group.unwrap().key, "github:o/r");
+            assert!(t.needs_action);
+            // Subscribed notification: grouped, no action needed.
+            let f = with_headers(
+                fetched(2, 12, 200, "notifications@github.com", &["\\Inbox"]),
+                "List-ID: o/r <r.o.github.com>\r\nX-GitHub-Reason: subscribed\r\n",
+                "merged",
+            );
+            ingest(c, &cfg, &f, false)?;
+            let t = wf::thread_info(c, 200)?.unwrap();
+            assert_eq!(
+                (t.group.unwrap().key.as_str(), t.needs_action),
+                ("github:o/r", false)
+            );
+            // Personal mail: no group; stored headers kept.
+            ingest(
+                c,
+                &cfg,
+                &fetched(3, 13, 300, "friend@home.org", &["\\Inbox"]),
+                false,
+            )?;
+            assert!(wf::thread_info(c, 300)?.unwrap().group.is_none());
+            let h: String = c.query_row(
+                "SELECT headers_json FROM messages WHERE gm_msgid = 13",
+                [],
+                |r| r.get(0),
+            )?;
+            assert!(h.contains("\"message-id\""));
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn smart_rules_apply_to_live_mail_only() {
+        use crate::db::smart_rules::{RuleInput as Def, create};
+        use crate::workflow::smart::Action;
+        let db = Db::open_in_memory().unwrap();
+        let cfg = cfg();
+        db.with_conn(|c| {
+            create(
+                c,
+                &Def {
+                    name: "news".into(),
+                    enabled: true,
+                    conditions: serde_json::from_str(
+                        r#"{"conditions":[{"field":"from","value":"@letter.com"}]}"#,
+                    )
+                    .unwrap(),
+                    actions: vec![
+                        Action::AddLabel { label: "News".into() },
+                        Action::Archive,
+                        Action::MarkRead,
+                    ],
+                },
+            )
+            .unwrap();
+            // Backfill: untouched.
+            let r = ingest(c, &cfg, &fetched(1, 11, 100, "a@letter.com", &["\\Inbox"]), true)?;
+            assert!(r.ops.is_empty());
+            assert_eq!(r.container, Container::Screener);
+            // Live: archived, labeled, read; Gmail ops emitted.
+            let r = ingest(c, &cfg, &fetched(2, 12, 200, "b@letter.com", &["\\Inbox"]), false)?;
+            assert_eq!(r.container, Container::Done);
+            assert_eq!(r.ops.len(), 3);
+            assert!(matches!(&r.ops[0], GmailOp::Labels { add, .. } if add == &vec!["News".to_string()]));
+            assert!(matches!(&r.ops[1], GmailOp::Labels { remove, .. } if remove.iter().any(|l| l == "\\Inbox")));
+            assert!(matches!(&r.ops[2], GmailOp::Flags { uids, .. } if uids == &vec![2]));
+            let t = wf::thread_info(c, 200)?.unwrap();
+            assert_eq!((t.thread.container.as_str(), t.thread.unread_count), ("done", 0));
+            assert_eq!(t.labels, vec!["News"]);
+            // Non-matching sender: no ops.
+            let r = ingest(c, &cfg, &fetched(3, 13, 300, "x@other.com", &["\\Inbox"]), false)?;
+            assert!(r.ops.is_empty());
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn spam_rows_from_fetch() {
+        let f = fetched(5, 55, 500, "Spammer <s@spam.biz>", &["\\Spam"]);
+        let r = spam_row(&f, 9);
+        assert_eq!((r.gm_msgid, r.uid, r.uid_validity), (55, 5, 9));
+        assert_eq!(
+            (r.from_addr.as_str(), r.subject.as_str()),
+            ("s@spam.biz", "s55")
+        );
+        assert_eq!(r.snippet, "body 55");
     }
 
     #[test]

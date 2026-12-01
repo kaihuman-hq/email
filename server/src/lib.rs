@@ -7,3 +7,4 @@ pub mod kaihuman;
 pub mod sender;
 pub mod triage;
 pub mod web;
+pub mod workflow;
