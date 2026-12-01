@@ -173,6 +173,7 @@ pub fn thread_rule_sources(conn: &Connection, cfg: &Config) -> DbResult<Vec<(i64
         "SELECT m.gm_thrid, m.from_addr, m.from_name, m.to_addrs, m.cc_addrs, m.subject,
                 m.headers_json, t.group_key
          FROM messages m JOIN threads t ON t.gm_thrid = m.gm_thrid
+         WHERE t.trashed_at IS NULL
          ORDER BY m.gm_thrid, m.received_at DESC, m.id DESC",
     )?;
     let rows = stmt.query_map([], |r| {

@@ -102,6 +102,9 @@ pub struct WorkflowConfig {
     /// Newest spam messages fetched by `POST /spam/refresh`.
     #[serde(default = "default_spam_limit")]
     pub spam_limit: usize,
+    /// Seconds a deleted thread stays undoable before it is moved to Gmail's Trash.
+    #[serde(default = "default_trash_delay")]
+    pub trash_delay_secs: u64,
 }
 
 impl Default for WorkflowConfig {
@@ -112,6 +115,7 @@ impl Default for WorkflowConfig {
             needs_action_reasons: default_needs_action_reasons(),
             needs_action_body: default_needs_action_body(),
             spam_limit: default_spam_limit(),
+            trash_delay_secs: default_trash_delay(),
         }
     }
 }
@@ -141,6 +145,9 @@ fn default_needs_action_body() -> Vec<String> {
 }
 fn default_spam_limit() -> usize {
     100
+}
+fn default_trash_delay() -> u64 {
+    10
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -597,6 +604,7 @@ mod tests {
         assert!(!cfg.workflow.builtin_groups && cfg.workflow.group_bulk_by_domain);
         assert_eq!(cfg.groups[0].key, "jira:{proj}");
         assert_eq!(cfg.workflow.needs_action_reasons.len(), 5);
+        assert_eq!(cfg.workflow.trash_delay_secs, 10);
         let bad = "[gmail]\nusername='a@b.c'\n[[groups]]\nkind='x'\nfrom='('\nkey='x'\n";
         assert!(matches!(
             Config::from_toml_str(bad),

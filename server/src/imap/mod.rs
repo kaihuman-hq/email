@@ -143,6 +143,35 @@ pub enum ImapCommand {
         action: SpamAction,
         ack: oneshot::Sender<Result<(), String>>,
     },
+    /// `UID MOVE` a stored thread's messages out of All Mail into `dest` (delete → Trash,
+    /// report spam → Junk). UIDs no longer in All Mail are skipped; none left is success.
+    /// Not replayed offline: the caller keeps its state and retries.
+    MoveOut {
+        gm_thrid: i64,
+        uids: Vec<u32>,
+        dest: MoveDest,
+        ack: oneshot::Sender<Result<(), String>>,
+    },
+}
+
+/// Special-use mailbox a [`ImapCommand::MoveOut`] moves into.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum MoveDest {
+    /// `\Trash` (Gmail purges it after 30 days).
+    Trash,
+    /// `\Junk` (Gmail's spam folder).
+    Junk,
+}
+
+impl MoveDest {
+    /// Resolved mailbox name for this destination.
+    pub fn mailbox(self, boxes: &Mailboxes) -> &str {
+        match self {
+            MoveDest::Trash => &boxes.trash,
+            MoveDest::Junk => &boxes.junk,
+        }
+    }
 }
 
 /// What to do with a spam message.

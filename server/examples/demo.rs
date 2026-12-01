@@ -9,6 +9,7 @@ use email_server::db::smart_rules::{self, RuleInput};
 use email_server::db::threads::{NewMessage, set_suggest_feed, upsert_message};
 use email_server::db::workflow::{self as wf, SpamRow};
 use email_server::db::{Container, Db, now_unix};
+use email_server::imap::ImapCommand;
 use email_server::sender::SenderRegistry;
 use email_server::web::{AppState, serve};
 use email_server::workflow::Headers;
@@ -778,7 +779,15 @@ async fn main() -> anyhow::Result<()> {
     let cfg = Arc::new(Config::from_toml_str(CFG)?);
     let (ui_tx, _) = broadcast::channel(16);
     let (imap_tx, mut imap_rx) = mpsc::channel(64);
-    tokio::spawn(async move { while imap_rx.recv().await.is_some() {} });
+    // Fake IMAP worker: label/flag changes are dropped; moves out of All Mail (delete)
+    // succeed so the demo shows the full trash flow.
+    tokio::spawn(async move {
+        while let Some(cmd) = imap_rx.recv().await {
+            if let ImapCommand::MoveOut { ack, .. } = cmd {
+                let _ = ack.send(Ok(()));
+            }
+        }
+    });
     let db = Db::open_in_memory()?;
     seed(&db)?;
     seed_workflow(&db, &cfg)?;

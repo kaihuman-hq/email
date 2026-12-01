@@ -13,7 +13,7 @@ import { initImages } from './images';
 import { initTheme } from './theme';
 import { localizeTimes } from './time';
 import { autoLoadImages, sizeFrames } from './images';
-import { archive, closeReader, markStackRead, openThread, waiting } from './islands/actions';
+import { archive, closeReader, markStackRead, openThread, trash, waiting } from './islands/actions';
 import { clearPicks, isHead, restore, setCursor, stackOf, toggleStack, togglePick } from './list';
 import { initView } from './view';
 import { initShellGuard } from './guard';
@@ -126,6 +126,7 @@ document.addEventListener('click', (e) => {
       case 'toggle': toggleStack(stackOf(row)); break;
       case 'done': archive(row); break;
       case 'waiting': waiting(row); break;
+      case 'trash': trash(row); break;
       case 'move': palette('move'); break;
       case 'label': palette('label'); break;
       case 'read': markStackRead(row); break;

@@ -348,7 +348,7 @@ pub fn list_container(
     offset: i64,
 ) -> DbResult<Vec<ThreadRow>> {
     let mut stmt = conn.prepare_cached(&format!(
-        "SELECT {THREAD_COLS} FROM threads t WHERE t.container = ?1
+        "SELECT {THREAD_COLS} FROM threads t WHERE t.container = ?1 AND t.trashed_at IS NULL
          ORDER BY t.last_message_at DESC LIMIT ?2 OFFSET ?3"
     ))?;
     let rows = stmt.query_map(
@@ -376,7 +376,7 @@ pub fn list_screener(conn: &Connection, limit: i64) -> DbResult<Vec<ScreenerRow>
              ORDER BY m.received_at DESC, m.id DESC LIMIT 1) AS from_addr,
             (SELECT m.from_name FROM messages m WHERE m.gm_thrid = t.gm_thrid
              ORDER BY m.received_at DESC, m.id DESC LIMIT 1) AS from_name
-         FROM threads t WHERE t.container = 'screener'
+         FROM threads t WHERE t.container = 'screener' AND t.trashed_at IS NULL
          ORDER BY t.last_message_at DESC LIMIT ?1"
     ))?;
     let rows = stmt.query_map([limit], |r| {
@@ -402,7 +402,7 @@ pub fn container_counts(conn: &Connection) -> DbResult<Vec<(Container, i64)>> {
     let mut out = Vec::with_capacity(Container::ALL.len());
     for c in Container::ALL {
         let n: i64 = conn.query_row(
-            "SELECT COUNT(*) FROM threads WHERE container = ?1",
+            "SELECT COUNT(*) FROM threads WHERE container = ?1 AND trashed_at IS NULL",
             [c.as_str()],
             |r| r.get(0),
         )?;
@@ -530,7 +530,7 @@ pub fn search(conn: &Connection, input: &str, limit: i64) -> DbResult<Vec<Search
         )
         SELECT {THREAD_COLS}, b.gm_msgid AS hit_msgid, b.excerpt AS excerpt
         FROM best b JOIN threads t ON t.gm_thrid = b.gm_thrid
-        WHERE b.rn = 1
+        WHERE b.rn = 1 AND t.trashed_at IS NULL
         ORDER BY b.rank, t.last_message_at DESC
         LIMIT ?2"
     ))?;

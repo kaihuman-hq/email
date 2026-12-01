@@ -168,6 +168,7 @@ pub fn icon(name: &str) -> Markup {
         }
         "x" => r#"<path d="M6 6l12 12M18 6L6 18"/>"#,
         "flag" => r#"<path d="M5 21V4M5 4h11l-2 4 2 4H5"/>"#,
+        "trash" => r#"<path d="M4 7h16M10 11v6M14 11v6"/><path d="M6 7l1 13h10l1-13M9 7V4h6v3"/>"#,
         _ => "",
     };
     html! { svg.icon viewBox="0 0 24 24" aria-hidden="true" focusable="false" { (PreEscaped(d)) } }
@@ -549,6 +550,7 @@ fn thread_row(
                     button.act type="button" data-act="label" title="Label (l)" aria-label="Label" { (icon("tag")) }
                     button.act type="button" data-act="done" title="Done (e)" aria-label="Mark done" { (icon("done")) }
                     button.act type="button" data-act="waiting" title="Waiting (w)" aria-label="Move to Waiting" { (icon("waiting")) }
+                    button.act type="button" data-act="trash" title="Delete (#)" aria-label="Delete" { (icon("trash")) }
                 }
             }
         }
@@ -1085,6 +1087,9 @@ pub fn thread_view(
                 }
                 button.btn type="button" data-act="label" title="Label (l)" {
                     (tool("tag", "Label", "l"))
+                }
+                button.btn type="button" data-act="trash" title="Delete (#)" {
+                    (tool("trash", "Delete", "#"))
                 }
                 button.btn data-action="promote" hx-post={"/threads/" (t.gm_thrid) "/kaihuman"}
                     hx-target="#kaihuman-badge" title="Send to kaihuman (p)" {

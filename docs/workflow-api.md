@@ -116,6 +116,27 @@ container labels `c` / `c/*`. Adding a label that Gmail does not know creates it
 Spam is a separate snapshot table. It is never mixed into containers, stacks or search.
 An action fails with `502` when the spam mailbox changed (UIDVALIDITY); refresh first.
 
+### Delete
+
+| Method | Path | Input | Output |
+|---|---|---|---|
+| POST | `/threads/{id}/trash` | none | note "Conversation deleted" (JSON: `{"gm_thrid", "trashed": true}`) |
+| POST | `/threads/{id}/untrash` | none | note "Delete undone" (JSON: `{"gm_thrid", "trashed": false}`); `409` once moved to Gmail's Trash |
+
+- Trash sets `threads.trashed_at` (migration 007). A trashed thread is hidden at once from
+  every list and count: containers, sidebar counts, screener, needs-you, label views and
+  label counts, stacks, search, smart-rule apply and AI triage.
+- After the undo window (`[workflow] trash_delay_secs`, default 10 s; the UI's undo toast
+  lives 8 s) a task moves the thread's stored messages out of All Mail into the `\Trash`
+  special-use mailbox (`ImapCommand::MoveOut { dest: MoveDest::Trash }`, a `UID MOVE` of the
+  UIDs still present; vanished UIDs are skipped). On success the thread is deleted locally
+  (messages, labels, FTS rows, AI cache and invites cascade); sync never re-ingests it, as
+  it only fetches UIDs above its cursor. Gmail purges Trash after 30 days.
+- A failed or offline move keeps the thread trashed (and undoable); a sweeper retries due
+  threads 15 s after start and then every minute.
+- `trash_committed` marks threads handed to Gmail; untrash answers `409` for them.
+- `MoveDest::Junk` is ready for "report spam" (same command, `\Junk` mailbox).
+
 ### Smart rules
 
 | Method | Path | Input | Output |
@@ -179,7 +200,8 @@ Evaluation:
   `needs_action` for rows stored before 004.
 
 IMAP commands added: `SetLabels` (generalizes the old `SetContainer`; creates missing
-labels), `ListLabels`, `FetchSpam`, `Spam` (`not-spam` / `delete`).
+labels), `ListLabels`, `FetchSpam`, `Spam` (`not-spam` / `delete`), `MoveOut` (thread to
+`\Trash` / `\Junk`, migration 007).
 
 ## Contacts
 

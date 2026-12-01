@@ -164,7 +164,7 @@ pub fn set_needs_action(conn: &Connection, gm_thrid: i64, on: bool) -> DbResult<
 pub fn needs_action_threads(conn: &Connection, limit: i64) -> DbResult<Vec<ThreadInfo>> {
     query_infos(
         conn,
-        "WHERE t.needs_action = 1 AND t.container != 'done'
+        "WHERE t.needs_action = 1 AND t.container != 'done' AND t.trashed_at IS NULL
          ORDER BY t.last_message_at DESC LIMIT ?1",
         [limit],
     )
@@ -196,7 +196,7 @@ pub fn list_groups(conn: &Connection, container: Option<Container>) -> DbResult<
     let mut stmt = conn.prepare_cached(&format!(
         "SELECT t.group_key, MAX(t.group_kind), MAX(t.group_title), COUNT(*),
                 SUM(t.unread_count > 0), SUM(t.needs_action), MAX(t.last_message_at)
-         FROM threads t WHERE t.group_key IS NOT NULL AND {filter}
+         FROM threads t WHERE t.group_key IS NOT NULL AND t.trashed_at IS NULL AND {filter}
          GROUP BY t.group_key ORDER BY MAX(t.last_message_at) DESC"
     ))?;
     let rows = stmt.query_map([value], |r| {
@@ -224,7 +224,7 @@ pub fn group_threads(
     query_infos(
         conn,
         &format!(
-            "WHERE t.group_key = ?1 AND {} ORDER BY t.last_message_at DESC LIMIT ?3",
+            "WHERE t.group_key = ?1 AND t.trashed_at IS NULL AND {} ORDER BY t.last_message_at DESC LIMIT ?3",
             filter.replace('?', "?2")
         ),
         params![key, value, limit],
@@ -239,7 +239,7 @@ pub fn group_thread_ids(
 ) -> DbResult<Vec<i64>> {
     let (filter, value) = container_filter(container);
     let mut stmt = conn.prepare_cached(&format!(
-        "SELECT t.gm_thrid FROM threads t WHERE t.group_key = ?1 AND {}",
+        "SELECT t.gm_thrid FROM threads t WHERE t.group_key = ?1 AND t.trashed_at IS NULL AND {}",
         filter.replace('?', "?2")
     ))?;
     let rows = stmt.query_map(params![key, value], |r| r.get(0))?;
@@ -295,7 +295,7 @@ pub fn list_labels(conn: &Connection) -> DbResult<Vec<LabelSummary>> {
          SELECT n.name, COUNT(t.gm_thrid), COALESCE(SUM(t.unread_count > 0), 0)
          FROM names n
          LEFT JOIN thread_labels tl ON tl.label = n.name
-         LEFT JOIN threads t ON t.gm_thrid = tl.gm_thrid
+         LEFT JOIN threads t ON t.gm_thrid = tl.gm_thrid AND t.trashed_at IS NULL
          GROUP BY n.name ORDER BY n.name COLLATE NOCASE",
     )?;
     let rows = stmt.query_map([], |r| {
@@ -342,6 +342,7 @@ pub fn label_threads(conn: &Connection, label: &str, limit: i64) -> DbResult<Vec
     query_infos(
         conn,
         "WHERE t.gm_thrid IN (SELECT gm_thrid FROM thread_labels WHERE label = ?1)
+           AND t.trashed_at IS NULL
          ORDER BY t.last_message_at DESC LIMIT ?2",
         params![label, limit],
     )

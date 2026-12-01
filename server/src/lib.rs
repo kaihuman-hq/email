@@ -7,6 +7,7 @@ pub mod ics;
 pub mod imap;
 pub mod kaihuman;
 pub mod sender;
+pub mod trash;
 pub mod triage;
 pub mod web;
 pub mod workflow;

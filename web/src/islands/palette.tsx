@@ -1,7 +1,7 @@
 import { For, createMemo, createSignal, onCleanup, onMount, Show } from 'solid-js';
 import { defineIsland } from '@cascivo/solid';
 import htmx from 'htmx.org';
-import { applyLabel, archive, closeReader, compose, currentThread, fetchLabels, hasLabel, kaihuman, moveTo, reply, sendersRules, subjectCount, toggleNeeds, undo } from './actions';
+import { applyLabel, archive, closeReader, compose, currentThread, fetchLabels, hasLabel, kaihuman, moveTo, reply, sendersRules, subjectCount, toggleNeeds, trash, undo } from './actions';
 import { targets } from '../list';
 import { loadVisibleImages } from '../images';
 import { toggleHelp, togglePreview } from '../view';
@@ -45,6 +45,8 @@ const moveCommands: Cmd[] = [
   { group: 'Move to', label: 'Feed', run: () => moveTo('feed') },
   { group: 'Move to', label: 'Records', run: () => moveTo('paper-trail') },
 ];
+// Applies to the same targets as the move commands (open thread, picked rows, cursor, stack).
+const deleteCommand: Cmd = { group: 'Conversation', label: 'Delete', key: '#', run: () => trash() };
 const threadCommands: Cmd[] = [
   { group: 'Conversation', label: 'Reply', key: 'r', run: reply },
   { group: 'Conversation', label: 'Label…', key: 'l', run: () => window.dispatchEvent(new CustomEvent('open-palette', { detail: { mode: 'label' } })) },
@@ -102,7 +104,7 @@ function Palette() {
       setAll(moveCommands);
       setHint(n === 1 ? 'Move conversation to…' : `Move ${n} conversations to…`);
     } else {
-      setAll([...(currentThread() ? threadCommands : []), ...(n ? moveCommands : []), ...commands]);
+      setAll([...(currentThread() ? threadCommands : []), ...(n ? [deleteCommand, ...moveCommands] : []), ...commands]);
       setHint('');
     }
     setMode(m);

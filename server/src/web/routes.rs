@@ -58,7 +58,7 @@ pub async fn index(State(s): State<AppState>) -> Response {
     let screener: i64 =
         s.db.call(|c| {
             Ok(c.query_row(
-                "SELECT COUNT(*) FROM threads WHERE container = 'screener'",
+                "SELECT COUNT(*) FROM threads WHERE container = 'screener' AND trashed_at IS NULL",
                 [],
                 |r| r.get(0),
             )?)
@@ -102,7 +102,8 @@ pub async fn sidebar(State(s): State<AppState>) -> AppResult<Markup> {
             let mut out = Vec::new();
             for (container, total) in threads::container_counts(c)? {
                 let unread: i64 = c.query_row(
-                    "SELECT COUNT(*) FROM threads WHERE container = ?1 AND unread_count > 0",
+                    "SELECT COUNT(*) FROM threads
+                     WHERE container = ?1 AND unread_count > 0 AND trashed_at IS NULL",
                     [container.as_str()],
                     |r| r.get(0),
                 )?;
@@ -113,7 +114,8 @@ pub async fn sidebar(State(s): State<AppState>) -> AppResult<Markup> {
                 });
             }
             let needs: i64 = c.query_row(
-                "SELECT COUNT(*) FROM threads WHERE needs_action = 1 AND container != 'done'",
+                "SELECT COUNT(*) FROM threads
+                 WHERE needs_action = 1 AND container != 'done' AND trashed_at IS NULL",
                 [],
                 |r| r.get(0),
             )?;
@@ -203,7 +205,7 @@ pub async fn container(State(s): State<AppState>, Path(name): Path<String>) -> A
     let total: i64 =
         s.db.call(move |c0| {
             Ok(c0.query_row(
-                "SELECT COUNT(*) FROM threads WHERE container = ?1",
+                "SELECT COUNT(*) FROM threads WHERE container = ?1 AND trashed_at IS NULL",
                 [c.as_str()],
                 |r| r.get(0),
             )?)

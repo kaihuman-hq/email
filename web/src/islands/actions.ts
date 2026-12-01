@@ -69,21 +69,25 @@ const refresh = () => {
 };
 const count = (n: number) => (n === 1 ? 'Conversation' : `${n} conversations`);
 
+/** What a move / delete applies to: the open thread, else the picked rows, the cursor row
+ * or a whole stack. `null` while compose or rules cover the list (single keys must not act
+ * on the hidden cursor row). */
+function actionScope(row?: HTMLElement | null): { items: Target[]; rows: HTMLElement[] } | null {
+  const art = row ? null : openArticle();
+  if (!row && !art && app()?.classList.contains('has-pane')) return null;
+  if (art?.dataset.thrid) {
+    const r = document.querySelector<HTMLElement>(`#list .thread-row[data-thrid="${CSS.escape(art.dataset.thrid)}"]`);
+    return { items: [{ id: art.dataset.thrid, from: art.dataset.container ?? '' }], rows: r ? [r] : [] };
+  }
+  return targets(row);
+}
+
 /** Move the open thread, the picked rows, the cursor row or a whole stack; offers undo. */
 export function moveTo(container: string, row?: HTMLElement | null): void {
-  const art = row ? null : openArticle();
-  // Compose or rules cover the list: single keys must not act on the hidden cursor row.
-  if (!row && !art && app()?.classList.contains('has-pane')) return;
-  let items: Target[];
-  let rs: HTMLElement[] = [];
-  if (art?.dataset.thrid) {
-    items = [{ id: art.dataset.thrid, from: art.dataset.container ?? '' }];
-    const r = document.querySelector<HTMLElement>(`#list .thread-row[data-thrid="${CSS.escape(art.dataset.thrid)}"]`);
-    if (r) rs = [r];
-  } else {
-    ({ items, rows: rs } = targets(row));
-  }
-  items = items.filter((t) => t.id && t.from !== container);
+  const scope = actionScope(row);
+  if (!scope) return;
+  const rs = scope.rows;
+  const items = scope.items.filter((t) => t.id && t.from !== container);
   if (!items.length) return;
   closeReader();
   removeRows(rs.filter((r) => items.some((t) => t.id === r.dataset.thrid)));
@@ -96,6 +100,29 @@ export function moveTo(container: string, row?: HTMLElement | null): void {
   toast(msg, () => {
     void Promise.all(items.map((t) => post(t.id, t.from))).then(refresh, refresh);
     toast(items.length === 1 ? 'Move undone' : `${items.length} moves undone`);
+  });
+}
+
+/** Delete (Gmail Trash after the undo window) the open thread, picked rows, cursor row or stack. */
+export function trash(row?: HTMLElement | null): void {
+  const scope = actionScope(row);
+  const ids = [...new Set(scope?.items.map((t) => t.id).filter(Boolean) ?? [])];
+  if (!scope || !ids.length) return;
+  closeReader();
+  removeRows(scope.rows.filter((r) => ids.includes(r.dataset.thrid ?? '')));
+  clearPicks();
+  const at = (id: string, what: string) => `/threads/${encodeURIComponent(id)}/${what}`;
+  void Promise.all(ids.map((id) => send(at(id, 'trash'), {}))).then(refresh, refresh);
+  const n = ids.length;
+  toast(n === 1 ? 'Conversation deleted' : `${n} conversations deleted`, () => {
+    void Promise.all(ids.map((id) => fetch(at(id, 'untrash'), { method: 'POST', headers: { 'HX-Request': 'true' } })
+      .then((r) => r.status).catch(() => 0)))
+      .then((codes) => {
+        refresh();
+        if (codes.some((c) => c === 409)) toast('Too late to undo: already in Gmail’s Trash.');
+        else if (codes.some((c) => c < 200 || c >= 300)) toast('That change could not be saved.');
+      });
+    toast(n === 1 ? 'Delete undone' : `${n} deletes undone`);
   });
 }
 

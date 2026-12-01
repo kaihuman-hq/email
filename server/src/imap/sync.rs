@@ -15,7 +15,7 @@ use tokio::sync::mpsc;
 
 use super::client::{self, FETCH_FLAGS, FETCH_FULL, FetchedMessage, ImapClient, ImapSession};
 use super::labels::{INBOX, is_inbox};
-use super::{ImapCommand, Mailboxes, SpamAction, parse};
+use super::{ImapCommand, Mailboxes, MoveDest, SpamAction, parse};
 use crate::config::Config;
 use crate::db::threads::{self, NewMessage, SyncState};
 use crate::db::workflow::{self as wf, GmailOp};
@@ -143,7 +143,7 @@ fn queue_offline(cmd: ImapCommand, pending: &mut VecDeque<ImapCommand>) {
         ImapCommand::FetchSpam { ack, .. } => {
             let _ = ack.send(Err("imap offline".into()));
         }
-        ImapCommand::Spam { ack, .. } => {
+        ImapCommand::Spam { ack, .. } | ImapCommand::MoveOut { ack, .. } => {
             let _ = ack.send(Err("imap offline".into()));
         }
         cmd @ (ImapCommand::SetLabels { .. } | ImapCommand::SetFlags { .. }) => {
@@ -285,8 +285,13 @@ pub fn sent_copy_query(message_id: &str) -> Option<String> {
 
 /// An APPEND whose caller stopped waiting (ack timed out): running it later
 /// would race the outbox's own APPEND retry and archive a duplicate copy.
+/// The same holds for a thread move: the caller already released it for a later retry.
 pub fn is_abandoned(cmd: &ImapCommand) -> bool {
-    matches!(cmd, ImapCommand::AppendSent { ack: Some(ack), .. } if ack.is_closed())
+    match cmd {
+        ImapCommand::AppendSent { ack: Some(ack), .. } => ack.is_closed(),
+        ImapCommand::MoveOut { ack, .. } => ack.is_closed(),
+        _ => false,
+    }
 }
 
 type CmdError = (anyhow::Error, Option<ImapCommand>);
@@ -561,6 +566,27 @@ impl Syncer<'_> {
                 let _ = ack.send(res.as_ref().map(|_| ()).map_err(|e| format!("{e:#}")));
                 self.after_junk(s, res.err()).await
             }
+            ImapCommand::MoveOut {
+                gm_thrid,
+                uids,
+                dest,
+                ack,
+            } => {
+                let res = self.move_out(s, &uids, dest).await;
+                match &res {
+                    Ok(n) => {
+                        tracing::info!(gm_thrid, moved = n, ?dest, "moved thread out of All Mail")
+                    }
+                    Err(e) => {
+                        tracing::warn!(gm_thrid, ?dest, error = %format!("{e:#}"), "UID MOVE failed")
+                    }
+                }
+                let _ = ack.send(res.as_ref().map(|_| ()).map_err(|e| format!("{e:#}")));
+                match res {
+                    Ok(_) => Ok(()),
+                    Err(e) => fatal(e, None),
+                }
+            }
             ImapCommand::SetFlags { uids, add, remove } => {
                 match client::store_flags(s, &uids, &add, &remove).await {
                     Ok(()) => Ok(()),
@@ -783,6 +809,30 @@ impl Syncer<'_> {
             .call(move |c| wf::delete_spam(c, gm_msgid))
             .await?;
         Ok(())
+    }
+
+    /// `UID MOVE` the given All Mail UIDs to `dest`. MOVE of a vanished UID answers OK and
+    /// does nothing, so only UIDs still present are moved; returns how many were.
+    async fn move_out(
+        &mut self,
+        s: &mut ImapSession,
+        uids: &[u32],
+        dest: MoveDest,
+    ) -> anyhow::Result<usize> {
+        let target = dest.mailbox(&self.boxes).to_string();
+        let mut moved = 0;
+        for set in client::uid_sets(uids) {
+            let present = client::uid_search(s, &format!("UID {set}")).await?;
+            let present: Vec<u32> = present.into_iter().filter(|u| uids.contains(u)).collect();
+            if present.is_empty() {
+                continue;
+            }
+            s.uid_mv(client::uid_set(&present), &target)
+                .await
+                .map_err(|e| anyhow::Error::from(e).context(format!("UID MOVE to {target}")))?;
+            moved += present.len();
+        }
+        Ok(moved)
     }
 
     /// APPEND unless a sent copy with `message_id` already exists (a previous

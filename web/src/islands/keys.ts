@@ -1,4 +1,4 @@
-import { archive, closeReader, compose, kaihuman, markStackRead, openCursor, reply, toggleNeeds, undo, waiting } from './actions';
+import { archive, closeReader, compose, kaihuman, markStackRead, openCursor, reply, toggleNeeds, trash, undo, waiting } from './actions';
 import { clearPicks, cursor, isHead, move, pickAll, rows, setCursor, stackOf, toggleStack, togglePick } from '../list';
 import { loadVisibleImages } from '../images';
 import { toggleHelp, togglePreview } from '../view';
@@ -82,6 +82,7 @@ export function keys(): void {
       case 'u': closeReader(); break;
       case 'e': archive(); break;
       case 'w': waiting(); break;
+      case '#': case 'Delete': e.preventDefault(); trash(); break;
       case 'm': e.preventDefault(); palette('move'); break;
       case 'l': e.preventDefault(); palette('label'); break;
       case 'n': toggleNeeds(); break;

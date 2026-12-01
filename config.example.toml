@@ -73,6 +73,8 @@ group_bulk_by_domain = true      # other bulk mail (List-Id / List-Unsubscribe) 
 needs_action_reasons = ["review_requested", "assign", "mention", "team_mention", "security_alert"]
 needs_action_body = ["requested your review", "review requested", "requested changes"]
 spam_limit = 100
+# Seconds a deleted conversation can be undone before it moves to Gmail's Trash.
+trash_delay_secs = 10
 
 # Extra stacks, tried before the built-ins. Matchers are case-insensitive regexes;
 # named captures fill `key` / `title` (plus {domain} and {from}).
