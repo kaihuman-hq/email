@@ -7,6 +7,7 @@ import './motion.css';
 import './brand.css';
 import './state.css';
 import './compose-extra.css';
+import './github-export.css';
 import htmx from 'htmx.org';
 import { install as installCascivoHtmx } from '@cascivo/elements/htmx';
 import { mountIslands } from './islands/mount';
@@ -16,7 +17,7 @@ import { initTheme } from './theme';
 import { localizeTimes } from './time';
 import { autoLoadImages, sizeFrames } from './images';
 import { archive, closeReader, markStackRead, openThread, trash, waiting } from './islands/actions';
-import { exportSelected, markRead, reportSpam } from './islands/bulk';
+import { exportSelected, exportSelectedToGithub, markRead, reportSpam } from './islands/bulk';
 import { clearPicks, isHead, pickAll, restore, setCursor, stackOf, toggleStack, togglePick } from './list';
 import { initView } from './view';
 import { initShellGuard } from './guard';
@@ -26,12 +27,14 @@ import { initSent } from './sent';
 import { initMotion, refresh, wasMorph } from './motion';
 import { initLocalAI } from './local-ai';
 import { initExport } from './export';
+import { initGithubExport } from './github-export';
 import { initRules } from './rules';
 
 (window as unknown as { htmx: typeof htmx }).htmx = htmx;
 installCascivoHtmx();
 initMotion();
 initExport();
+initGithubExport();
 initRules();
 
 document.body.addEventListener('htmx:responseError', (e) => {
@@ -166,6 +169,7 @@ document.addEventListener('click', (e) => {
       case 'mark-unread': markRead(false, row); break;
       case 'spam': reportSpam(row); break;
       case 'export': exportSelected(row); break;
+      case 'export-github': exportSelectedToGithub(row); break;
     }
     return;
   }

@@ -43,6 +43,9 @@ pub struct Config {
     pub ai: AiConfig,
     #[serde(default)]
     pub kaihuman: KaihumanConfig,
+    /// `[github]`: export conversations into a repository.
+    #[serde(default)]
+    pub github: GithubConfig,
     /// Grouping ("stacks") rules, tried before the built-in defaults.
     #[serde(default)]
     pub groups: Vec<GroupRule>,
@@ -460,6 +463,59 @@ pub struct KaihumanConfig {
     /// stored `kaihuman_ref` (e.g. `https://kaihuman.example/items/{id}`).
     #[serde(default)]
     pub entity_url: String,
+}
+
+/// `[github]`: export to a GitHub repository (docs/kaihuman-integration.md). The token
+/// comes from the kaihuman sign-in (`login_url`, kept in server memory) or from the env
+/// var named by `token_env`. Off when neither is available.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GithubConfig {
+    /// Env var with a GitHub token (fine-grained PAT, Contents: read and write).
+    #[serde(default = "default_github_token_env")]
+    pub token_env: String,
+    /// kaihuman auth-worker login URL (e.g. `https://auth.kaihuman.com/login?client=mail`).
+    /// Empty: no sign-in button.
+    #[serde(default)]
+    pub login_url: String,
+    /// kaihuman auth-worker refresh URL (`https://auth.kaihuman.com/refresh`); empty: an
+    /// expired sign-in token means signing in again.
+    #[serde(default)]
+    pub refresh_url: String,
+    /// Prefilled target: `owner/name`, branch (empty: the repo's default) and folder.
+    #[serde(default)]
+    pub repo: String,
+    #[serde(default)]
+    pub branch: String,
+    #[serde(default = "default_github_path")]
+    pub path: String,
+    /// Override for tests / GitHub Enterprise.
+    #[serde(default = "default_github_api_base")]
+    pub api_base: String,
+}
+
+impl Default for GithubConfig {
+    fn default() -> Self {
+        Self {
+            token_env: default_github_token_env(),
+            login_url: String::new(),
+            refresh_url: String::new(),
+            repo: String::new(),
+            branch: String::new(),
+            path: default_github_path(),
+            api_base: default_github_api_base(),
+        }
+    }
+}
+
+fn default_github_token_env() -> String {
+    "GITHUB_TOKEN".into()
+}
+fn default_github_path() -> String {
+    "emails".into()
+}
+fn default_github_api_base() -> String {
+    "https://api.github.com".into()
 }
 
 impl Config {

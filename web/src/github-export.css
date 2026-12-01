@@ -1,0 +1,16 @@
+/* Export-to-GitHub dialog: a compose-style sheet in a native <dialog>. */
+dialog.gh-export { width: min(480px, calc(100vw - 32px)); margin: 14vh auto auto; padding: 0; border: 0; background: transparent; color: var(--fg); overflow: visible; }
+dialog.gh-export::backdrop { background: oklch(0.2 0.02 262 / 0.3); }
+dialog.gh-export .sheet { box-shadow: var(--shadow-lg); border-radius: 12px; overflow: hidden; }
+.gh-head { display: flex; align-items: baseline; gap: 10px; padding: 12px 14px; border-bottom: 1px solid var(--line); }
+.gh-head span { color: var(--mut); font-size: 12.5px; }
+.gh-body .row[hidden] { display: none; }
+.gh-note { margin: 0; padding: 12px 14px; color: var(--mut); font-size: 13px; line-height: 1.5; }
+.gh-note.error { color: var(--danger); }
+.gh-note code { font-size: 12px; }
+dialog.gh-export .sheet-foot { justify-content: flex-end; }
+.gh-who { margin-right: auto; color: var(--mut); font-size: 12.5px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gh-link { padding: 0; border: 0; background: none; color: var(--acc-text); font: inherit; cursor: pointer; }
+.gh-link:hover { text-decoration: underline; }
+/* The selection bar is full: the GitHub export stays icon-only (title + aria-label name it). */
+#selbar [data-act=export-github] .label { display: none; }

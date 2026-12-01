@@ -45,6 +45,21 @@ fn parse_format(s: &str) -> AppResult<Format> {
     }
 }
 
+/// Comma-separated gm_thrid list, duplicates dropped, order kept.
+pub(super) fn parse_ids(raw: &str) -> AppResult<Vec<i64>> {
+    let mut seen = HashSet::new();
+    let mut ids = Vec::new();
+    for p in raw.split(',').map(str::trim).filter(|p| !p.is_empty()) {
+        let id: i64 = p
+            .parse()
+            .map_err(|_| AppError::bad(format!("bad thread id `{p}`")))?;
+        if seen.insert(id) {
+            ids.push(id);
+        }
+    }
+    Ok(ids)
+}
+
 #[derive(Deserialize)]
 pub struct IdsForm {
     ids: String,
@@ -55,16 +70,7 @@ pub struct IdsForm {
 /// `POST /export/threads`: `ids` = comma-separated gm_thrid list.
 async fn export_ids(State(s): State<AppState>, Form(f): Form<IdsForm>) -> AppResult<Response> {
     let format = parse_format(&f.format)?;
-    let mut seen = HashSet::new();
-    let mut ids = Vec::new();
-    for p in f.ids.split(',').map(str::trim).filter(|p| !p.is_empty()) {
-        let id: i64 = p
-            .parse()
-            .map_err(|_| AppError::bad(format!("bad thread id `{p}`")))?;
-        if seen.insert(id) {
-            ids.push(id);
-        }
-    }
+    let ids = parse_ids(&f.ids)?;
     threads_response(s, ids, format).await
 }
 

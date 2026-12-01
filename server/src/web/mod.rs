@@ -11,6 +11,7 @@ pub mod dev_routes;
 pub mod error;
 pub mod export_routes;
 pub mod filter_templates;
+pub mod github_routes;
 pub mod help;
 pub mod move_routes;
 pub mod routes;
@@ -88,6 +89,7 @@ pub fn router(state: AppState) -> Router {
         .route("/events", get(routes::events))
         .merge(workflow_routes::router())
         .merge(export_routes::router())
+        .merge(github_routes::router())
         .merge(dev_routes::router())
         .merge(rules_routes::router())
         .merge(state_routes::router())

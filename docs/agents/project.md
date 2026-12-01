@@ -25,6 +25,8 @@ freely, template updates never touch it.
   Code: `db/thread_state.rs`, `web/state_*.rs`, `workflow/timers.rs` (30 s tick; snooze wake, reminders), `web/compose_extra*.rs`, `db/snippets.rs`, `unsubscribe.rs`; browser: `islands/state.ts`, `islands/compose-extra.ts`, `when.ts` (all times are computed in the browser, the server has no time zone). Migrations 007 (thread state) and 008 (snippets); v4-b has 006 (dev), v4-a 009-011 (sender index, trash).
   Skipped: thread notes, VIP senders, bundles digest (lower value here, or overlap with stacks / "needs you"). Gaps: a star set in Gmail does not pin locally; Snoozed / Set aside / Scheduled are reached through the palette (no sidebar entries; the `Snoozed` Gmail label does show under Labels); a reminder undo clears rather than restores an earlier one.
 
+- UX v5-b: export to a GitHub repo (`github.rs`, `web/github_routes.rs`, `web/src/github-export.ts`; `[github]` config). Token = kaihuman sign-in handed to `/github/callback` (process memory only, static in `github.rs`, so no `AppState` field) or `github.token_env`. kaihuman-side worker change still open: `docs/kaihuman-integration.md`. Demo: `DEMO_GITHUB_API=<mock url>`.
+
 ## Blocked
 
 Release hook: `scripts/release-pre.sh` (seed) runs in the `publish` job before `hoist release publish

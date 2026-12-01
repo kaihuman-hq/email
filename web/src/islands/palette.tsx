@@ -4,12 +4,13 @@ import htmx from 'htmx.org';
 import { applyLabel, archive, closeReader, compose, currentThread, devEnabled, fetchLabels, goDev, hasLabel, kaihuman, moveContext, moveTo, moveToDev, reply, sendersRules, subjectCount, toggleNeeds, trash, undo } from './actions';
 import { ALWAYS_TARGETS, MOVE_TARGETS } from './move-targets';
 import { pickAll, targets } from '../list';
-import { exportSelected, markRead, reportSpam } from './bulk';
+import { exportSelected, exportSelectedToGithub, markRead, reportSpam } from './bulk';
 import { stateCount, stateThreadCommands, stateViews, whenHint, whenItems } from './state';
 import { loadVisibleImages } from '../images';
 import { toggleHelp, togglePreview } from '../view';
 import { toggleTheme } from '../theme';
 import { exportContacts, exportThreads, exportView } from '../export';
+import { exportToGithub } from '../github-export';
 import { openScheduled, openSnippets, unsubscribe } from './compose-extra';
 
 interface Cmd {
@@ -87,6 +88,7 @@ const bulkCommands: Cmd[] = [
   { group: 'Conversation', label: 'Mark read', key: '⇧I', run: () => markRead(true) },
   { group: 'Conversation', label: 'Mark unread', key: '⇧U', run: () => markRead(false) },
   { group: 'Conversation', label: 'Export selected', run: () => exportSelected() },
+  { group: 'Conversation', label: 'Export selected to GitHub…', run: () => exportSelectedToGithub() },
 ];
 const threadCommands: Cmd[] = [
   { group: 'Conversation', label: 'Reply', key: 'r', run: reply },
@@ -95,6 +97,7 @@ const threadCommands: Cmd[] = [
   { group: 'Conversation', label: 'Move to Dev', dev: true, run: moveToDev },
   { group: 'Conversation', label: 'Send to kaihuman', key: 'p', run: kaihuman },
   { group: 'Export', label: 'Export this conversation (Markdown)', run: () => { const t = currentThread(); if (t) exportThreads([t.id], 'combined'); } },
+  { group: 'Export', label: 'Export this conversation to GitHub…', run: () => { const t = currentThread(); if (t) void exportToGithub([t.id]); } },
   ...stateThreadCommands,
   { group: 'Conversation', label: 'Unsubscribe', key: 'O', run: () => void unsubscribe() },
 ];

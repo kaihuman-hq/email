@@ -835,7 +835,11 @@ fn seed(db: &Db) -> anyhow::Result<()> {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    let cfg = Arc::new(Config::from_toml_str(CFG)?);
+    // `DEMO_GITHUB_API=http://127.0.0.1:9911` points the GitHub export at a mock API.
+    let github = std::env::var("DEMO_GITHUB_API")
+        .map(|api| format!("\n[github]\napi_base = \"{api}\"\ntoken_env = \"DEMO_TOKEN\"\n"))
+        .unwrap_or_default();
+    let cfg = Arc::new(Config::from_toml_str(&format!("{CFG}{github}"))?);
     let (ui_tx, _) = broadcast::channel(16);
     let (imap_tx, mut imap_rx) = mpsc::channel(64);
     // Fake IMAP worker: label/flag changes are logged and dropped; moves out of All Mail (delete)
