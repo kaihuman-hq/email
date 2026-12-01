@@ -750,6 +750,25 @@ fn seed_workflow(db: &Db, cfg: &Config) -> anyhow::Result<()> {
         db.with_conn(|conn| Ok(smart_rules::create(conn, r)))?
             .map_err(|e| anyhow::anyhow!("demo rule `{}`: {e}", r.name))?;
     }
+    // Sender rules (the "Sender rules" tab): a few domains, both decisions.
+    use email_server::db::rules::{RuleAction, upsert_rule};
+    db.with_conn(|conn| {
+        for (p, a, c) in [
+            ("@news.example.com", RuleAction::Allow, Container::Feed),
+            (
+                "digest@news.example.com",
+                RuleAction::Allow,
+                Container::PaperTrail,
+            ),
+            ("@spam.biz", RuleAction::Block, Container::Done),
+            ("promo@spam.biz", RuleAction::Block, Container::Done),
+            ("boss@acme.co", RuleAction::Allow, Container::NeedsAnswer),
+            ("@github.com", RuleAction::Allow, Container::Feed),
+        ] {
+            upsert_rule(conn, p, a, c)?;
+        }
+        Ok(())
+    })?;
     Ok(())
 }
 

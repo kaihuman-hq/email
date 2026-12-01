@@ -8,6 +8,8 @@ pub mod dev_routes;
 pub mod error;
 pub mod export_routes;
 pub mod routes;
+pub mod rules_routes;
+pub mod rules_templates;
 pub mod sse;
 pub mod templates;
 pub mod workflow_routes;
@@ -69,8 +71,6 @@ pub fn router(state: AppState) -> Router {
         .route("/view/label", get(routes::label_view))
         .route("/search", get(routes::search))
         .route("/screener/decide", post(routes::screener_decide))
-        .route("/rules", get(routes::rules_view))
-        .route("/rules/{pattern}", delete(routes::delete_rule))
         .route("/compose", get(compose::compose_form))
         .route("/contacts/suggest", get(compose::suggest_contacts))
         .route("/send", post(compose::send))
@@ -79,6 +79,7 @@ pub fn router(state: AppState) -> Router {
         .merge(workflow_routes::router())
         .merge(export_routes::router())
         .merge(dev_routes::router())
+        .merge(rules_routes::router())
         .merge(ai_routes::routes())
         .fallback(routes::static_asset)
         .layer(middleware::from_fn_with_state(

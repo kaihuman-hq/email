@@ -196,6 +196,24 @@ Evaluation:
 - A rule needs a name, at least one condition and one action. Regexes must compile, and
   labels must be user labels.
 
+### Sender rules
+
+`server/src/web/rules_routes.rs`, markup `rules_templates.rs`; storage `server/src/db/rules.rs`. HTML only.
+
+| Method | Path | Input | Output |
+|---|---|---|---|
+| GET | `/rules` | `?q=` (substring of pattern or a sender display name), `&domain=` (exact), `&decision=allow\|block`, `&group=domain` | Rules page. With `HX-Target: rules-body` only the list part (search box keeps focus; the UI debounces 250 ms). `400` on a bad decision |
+| POST | `/rules/bulk` | repeated `pattern`, `action=set\|delete`; for `set`: `decision=allow\|block`, optional `target` container (allow only; default: the rule's own, `needs-answer` after a block). Optional echo fields `q`, `domain`, `filter`, `group` | Refreshed page + `HX-Trigger: mail-changed`; `400` without patterns / bad action. Unknown patterns are skipped. `set` re-routes screener threads the rules cover (same as `POST /screener/decide`) |
+| DELETE | `/rules/{pattern}` | none | Refreshed page; `404` if unknown |
+
+Keys: `/` focuses the rules search box while the view is open.
+
+### Plain-words smart rules (client only)
+
+`web/src/local-ai/rule.ts` (schema, prompt, pure `normalize`), glue in `local-ai/ui.ts`. Chrome's Prompt
+API turns a description into a draft rule on the device; the draft only fills the editor (with the live
+dry-run count) and is saved through the normal `POST /smart-rules`. Hidden when the API is unavailable.
+
 ## Storage (migration 004)
 
 - `messages.headers_json`: top-level headers (lowercase names, unfolded, capped 512 chars

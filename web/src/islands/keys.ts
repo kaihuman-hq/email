@@ -101,7 +101,7 @@ export function keys(): void {
       case 'v': togglePreview(); break;
       case 'c': compose(); break;
       case '?': toggleHelp(); break;
-      case '/': e.preventDefault(); document.getElementById('q')?.focus(); break;
+      case '/': e.preventDefault(); (document.getElementById('rules-q') ?? document.getElementById('q'))?.focus(); break;
       case '1': case '2': case '3': case '4': case '5': case '6':
         document.querySelectorAll<HTMLElement>('#sidebar .container-link')[Number(e.key) - 1]?.click();
         break;
