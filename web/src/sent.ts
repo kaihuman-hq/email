@@ -7,7 +7,7 @@ import { toast } from './toast';
 interface Detail { elt?: Element; target?: Element; successful?: boolean; xhr?: XMLHttpRequest }
 
 let before = ''; // thread open in the pane when compose replaced it ('' = the list)
-let draft: HTMLFormElement | null = null;
+const drafts = new Map<string, HTMLFormElement>(); // outbox id → form of a send that can still be undone
 
 const pane = () => document.getElementById('pane');
 const back = (): void => (before ? openThread(before) : closeReader());
@@ -23,7 +23,8 @@ export function initSent(): void {
     const form = d.elt;
     if (!(form instanceof HTMLFormElement) || form.id !== 'compose') return;
     if (!d.successful) return toast(d.xhr?.status === 400 ? 'Check the recipients: the message was not sent.' : 'The message could not be sent.');
-    draft = form;
+    const id = /data-outbox-id="([^"]+)"/.exec(d.xhr?.responseText ?? '')?.[1];
+    if (id) drafts.set(id, form);
     form.remove();
     back();
   });
@@ -32,17 +33,19 @@ export function initSent(): void {
     const form = (e.target as Element | null)?.closest?.('#compose');
     if (e.key === 'Escape' && form && !form.isConnected) back();
   });
-  window.addEventListener('outbox-cancelled', () => {
+  window.addEventListener('outbox-cancelled', (e) => {
+    const id = (e as CustomEvent<{ id?: string }>).detail?.id ?? '';
+    const form = drafts.get(id);
     const p = pane();
-    if (!draft || !p) return;
-    p.replaceChildren(draft);
+    drafts.delete(id);
+    if (!form || !p) return;
+    p.replaceChildren(form);
     document.getElementById('app')?.classList.add('has-pane');
     document.getElementById('list')?.setAttribute('inert', '');
-    draft.querySelector<HTMLTextAreaElement>('textarea[name=body]')?.focus();
-    draft = null;
+    form.querySelector<HTMLTextAreaElement>('textarea[name=body]')?.focus();
   });
   window.addEventListener('outbox-status', (e) => {
-    const s = (e as CustomEvent<{ status?: string }>).detail?.status;
-    if (s === 'sent' || s === 'sent_unarchived') draft = null;
+    const d = (e as CustomEvent<{ id?: string; status?: string }>).detail;
+    if (d?.id && d.status !== 'queued') drafts.delete(d.id);
   });
 }

@@ -66,7 +66,7 @@ pub fn shell() -> Markup {
             head { (head("Mail")) }
             body {
                 div #app {
-                    aside #sidebar hx-get="/sidebar" hx-trigger="load, mail-changed from:body" hx-swap="morph" {}
+                    aside #sidebar hx-get="/sidebar" hx-trigger="load, mail-changed from:body" hx-swap="morph" hx-disinherit="hx-swap" {}
                     section #list hx-get="/containers/needs-answer" hx-trigger="load" {}
                     main #pane {}
                 }

@@ -94,10 +94,12 @@ document.body.addEventListener('htmx:afterSwap', (e) => {
     else a.removeAttribute('aria-current');
   });
   if (target?.id === 'list') {
-    if (wasMorph(target)) fresh = false;
-    restore(fresh);
-    if (!fresh && list) list.scrollTop = top;
-    fresh = false;
+    // A morph is a refresh of the same view; it must not use up the `fresh` of a view change in flight.
+    const refreshed = wasMorph(target);
+    const isNew = fresh && !refreshed;
+    restore(isNew);
+    if (!isNew && list) list.scrollTop = top;
+    if (!refreshed) fresh = false;
   }
   // A thread, compose or rules page opens in place, over the list.
   if (target?.id === 'pane') {
