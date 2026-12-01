@@ -72,9 +72,14 @@ pub async fn index(State(s): State<AppState>) -> Response {
     })
 }
 
-/// Embedded asset, else the index (client-side fallback).
-pub async fn static_asset(uri: Uri) -> Response {
+/// Embedded asset, else the index (client-side fallback, direct navigation only).
+pub async fn static_asset(uri: Uri, headers: HeaderMap) -> Response {
     let path = uri.path().trim_start_matches('/');
+    // A fragment request (htmx) for an unknown path must not get the shell: it would be
+    // swapped into the page and nest a second app inside it.
+    if headers.contains_key("hx-request") && Assets::get(path).is_none() {
+        return vary_hx(StatusCode::NOT_FOUND.into_response());
+    }
     match Assets::get(path) {
         Some(file) => (
             [(header::CONTENT_TYPE, file.metadata.mimetype().to_string())],
@@ -82,7 +87,7 @@ pub async fn static_asset(uri: Uri) -> Response {
         )
             .into_response(),
         None if path.contains('.') => StatusCode::NOT_FOUND.into_response(),
-        None => html_response(shell_html()),
+        None => vary_hx(html_response(shell_html())),
     }
 }
 

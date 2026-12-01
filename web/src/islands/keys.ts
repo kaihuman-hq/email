@@ -1,15 +1,22 @@
 import { archive, closeReader, compose, kaihuman, markStackRead, openCursor, reply, toggleNeeds, undo, waiting } from './actions';
-import { clearPicks, cursor, isHead, move, pickAll, setCursor, stackOf, toggleStack, togglePick } from '../list';
+import { clearPicks, cursor, isHead, move, pickAll, rows, setCursor, stackOf, toggleStack, togglePick } from '../list';
+import { loadVisibleImages } from '../images';
 import { toggleHelp, togglePreview } from '../view';
 
 const typing = (t: EventTarget | null): boolean => {
   const el = t as HTMLElement | null;
   return !!el && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable);
 };
+const control = (t: EventTarget | null): boolean => !!(t as Element | null)?.closest?.('a[href], button, summary, [role=menuitem]');
 const reading = () => !!document.getElementById('app')?.classList.contains('has-pane');
 const palette = (mode?: string) => window.dispatchEvent(new CustomEvent('open-palette', { detail: { mode } }));
 
+let bound = false;
+
 export function keys(): void {
+  // One listener per page, however many mount points end up in the document.
+  if (bound) return;
+  bound = true;
   const step = (d: number) => {
     if (reading()) {
       if (!document.querySelector('#pane article[data-thrid]')) return;
@@ -54,11 +61,20 @@ export function keys(): void {
       case 'j': case 'k': e.preventDefault(); step(e.key === 'j' || e.key === 'ArrowDown' ? 1 : -1); break;
       case 'o':
       case 'Enter': {
-        // Enter on a focused control (button, link) keeps its native action.
-        if (e.key === 'Enter' && e.target !== document.body) return;
+        // Enter on a focused control (button, link) keeps its native action; focus left on a
+        // row or the list by a click must not swallow it.
+        if (e.key === 'Enter' && control(e.target)) return;
         if (reading()) return;
         e.preventDefault();
         open();
+        break;
+      }
+      case 'Home': case 'End': {
+        if (reading()) return;
+        const r = rows();
+        if (!r.length) return;
+        e.preventDefault();
+        setCursor(r[e.key === 'Home' ? 0 : r.length - 1]!);
         break;
       }
       case 'ArrowRight': if (!reading()) expand(true); break;
@@ -74,6 +90,7 @@ export function keys(): void {
       case 'r': reply(); break;
       case 'p': kaihuman(); break;
       case 'x': { const c = cursor(); if (c && !reading()) togglePick(c); break; }
+      case 'i': loadVisibleImages(); break;
       case 'v': togglePreview(); break;
       case 'c': compose(); break;
       case '?': toggleHelp(); break;

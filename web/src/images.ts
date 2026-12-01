@@ -1,20 +1,49 @@
-// "Load remote images": un-defer data-src on <img> in the sibling sandboxed iframe's srcdoc.
+// "Load remote images": un-defer data-src on <img> in the sandboxed iframe's srcdoc.
+const KEY = 'img-senders';
+const senders = (): string[] => {
+  try { return JSON.parse(localStorage.getItem(KEY) ?? '[]') as string[]; } catch { return []; }
+};
+
+function loadFrame(box: Element): void {
+  const frame = box.querySelector('iframe');
+  if (!frame) return;
+  const doc = frame.getAttribute('srcdoc') ?? '';
+  const next = doc.replace(/<img\b[^>]*>/gi, (tag) => tag.replace(/\ssrc=("[^"]*"|'[^']*'|[^\s>]+)/gi, '').replace(/\bdata-src=/gi, 'src='));
+  frame.removeAttribute('srcdoc');
+  frame.setAttribute('srcdoc', next);
+  box.querySelector('.img-banner')?.remove();
+}
+
+/** Load blocked images in the open thread (or the preview pane); returns whether any were blocked. */
+export function loadVisibleImages(): boolean {
+  const scope = document.querySelector('#pane article[data-thrid]') ?? document.querySelector('#preview article');
+  const boxes = [...(scope?.querySelectorAll('.msg-frame:has(.img-banner)') ?? [])];
+  boxes.forEach(loadFrame);
+  return boxes.length > 0;
+}
+
+/** Auto-load for senders the user opted in ("always from this sender"). */
+export function autoLoadImages(root: ParentNode): void {
+  const ok = senders();
+  if (!ok.length) return;
+  root.querySelectorAll('.msg-frame:has(.img-banner)').forEach((box) => {
+    const who = box.querySelector('iframe')?.dataset.sender ?? '';
+    if (ok.includes(who)) loadFrame(box);
+  });
+}
+
 export function initImages(): void {
   document.addEventListener('click', (e) => {
-    const btn = (e.target as Element).closest('button.load-images');
+    const el = e.target as Element;
+    const always = el.closest<HTMLElement>('button.load-images-always');
+    const btn = always ?? el.closest('button.load-images');
     if (!btn) return;
-    const scope = btn.parentElement;
-    const frame =
-      (btn.nextElementSibling instanceof HTMLIFrameElement ? btn.nextElementSibling : null) ??
-      (btn.previousElementSibling instanceof HTMLIFrameElement ? btn.previousElementSibling : null) ??
-      scope?.querySelector('iframe') ??
-      null;
-    if (!frame) return;
-    const doc = frame.getAttribute('srcdoc') ?? '';
-    const next = doc.replace(/<img\b[^>]*>/gi, (tag) => tag.replace(/\ssrc=("[^"]*"|'[^']*'|[^\s>]+)/gi, '').replace(/\bdata-src=/gi, 'src='));
-    frame.removeAttribute('srcdoc');
-    frame.setAttribute('srcdoc', next);
-    btn.remove();
+    const box = btn.closest('.msg-frame');
+    if (!box) return;
+    if (always?.dataset.sender) {
+      try { localStorage.setItem(KEY, JSON.stringify([...new Set([...senders(), always.dataset.sender])])); } catch { /* storage off */ }
+    }
+    loadFrame(box);
   });
 }
 

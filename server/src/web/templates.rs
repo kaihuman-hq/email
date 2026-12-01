@@ -19,6 +19,8 @@ fn head(title: &str) -> Markup {
         meta name="viewport" content="width=device-width, initial-scale=1";
         meta name="color-scheme" content="light dark";
         title { (title) }
+        link rel="icon" href="/favicon.svg" type="image/svg+xml";
+        link rel="apple-touch-icon" href="/apple-touch-icon.png";
         link rel="stylesheet" href=(super::asset_url("assets/app.css"));
     }
 }
@@ -64,7 +66,7 @@ pub fn shell() -> Markup {
             head { (head("Mail")) }
             body {
                 div #app {
-                    aside #sidebar hx-get="/sidebar" hx-trigger="load, mail-changed from:body" {}
+                    aside #sidebar hx-get="/sidebar" hx-trigger="load, mail-changed from:body" hx-swap="morph" hx-disinherit="hx-swap" {}
                     section #list hx-get="/containers/needs-answer" hx-trigger="load" {}
                     main #pane {}
                 }
@@ -83,7 +85,7 @@ pub fn login(error: Option<&str>) -> Markup {
             head { (head("Sign in")) }
             body.login {
                 form.login-card method="post" action="/login" {
-                    div.brand { span.brand-mark { "m" } "mail" }
+                    div.brand { img.brand-mark src="/favicon.svg" alt="" width="24" height="24"; "mail" }
                     p.muted { "Enter your access token to continue." }
                     @if let Some(e) = error { p.error role="alert" { (e) } }
                     label.field {
@@ -525,6 +527,11 @@ fn label_chips(labels: &[String]) -> Markup {
     }
 }
 
+/// DOM id of a thread's list item: refreshes are morphed by id, so a row keeps its node.
+fn row_id(t: &ThreadRow) -> String {
+    format!("t-{}", t.gm_thrid)
+}
+
 /// One thread row. `actions` adds the pick box and hover actions (not in the Screener).
 fn thread_row(
     t: &ThreadRow,
@@ -704,7 +711,7 @@ fn stack_item(
         .join(" · ");
     let ts = rows[newest[0]].0.last_message_at;
     html! {
-        li.stack data-stack=(g.key) data-source=(g.kind) data-container=(container) {
+        li.stack id={"s-" (g.key)} data-stack=(g.key) data-source=(g.kind) data-container=(container) {
             div class={"thread-row stack-head" @if n_unread > 0 { " unread" } @if n_needs > 0 { " needs" }}
                 role="button" tabindex="-1" aria-expanded="false" {
                 span.lead {
@@ -730,7 +737,7 @@ fn stack_item(
             }
             ul.stack-items {
                 @for &i in members {
-                    li class=[rows[i].1.needs_action.then_some("needs")] { (thread_row(&rows[i].0, &rows[i].1, None, now, true)) }
+                    li id=(row_id(&rows[i].0)) class=[rows[i].1.needs_action.then_some("needs")] { (thread_row(&rows[i].0, &rows[i].1, None, now, true)) }
                 }
             }
         }
@@ -806,7 +813,7 @@ fn screener_row(r: &ScreenerRow, now: i64) -> Markup {
         ..RowMeta::default()
     };
     html! {
-        li.screener-row {
+        li.screener-row id=(row_id(t)) {
             div.screener-who {
                 input.pick type="checkbox" name="gm_thrid" value=(t.gm_thrid) form="screener-bulk"
                     aria-label={"Select " (who) " for bulk decision"};
@@ -870,7 +877,7 @@ fn list_items(rows: &[(ThreadRow, RowMeta)], container: &str, stacked: bool, now
     html! {
         @for slot in group(&cands) {
             @match slot {
-                Slot::One(i) => { li { (thread_row(&rows[i].0, &rows[i].1, None, now, true)) } }
+                Slot::One(i) => { li id=(row_id(&rows[i].0)) { (thread_row(&rows[i].0, &rows[i].1, None, now, true)) } }
                 Slot::Stack(_, ms) => {
                     @if let Some(g) = rows[ms[0]].1.group.as_ref() {
                         (stack_item(g, &ms, rows, &devs, container, now))
@@ -1002,7 +1009,7 @@ pub fn search_results(q: &str, hits: &[(SearchHit, RowMeta)], gmail_note: bool) 
             (empty_state("search", "No local results", "Try fewer or different words, or search Gmail instead."))
         }
         ul #threads {
-            @for (h, m) in hits { li { (thread_row(&h.thread, m, Some(&h.excerpt), now, true)) } }
+            @for (h, m) in hits { li id=(row_id(&h.thread)) { (thread_row(&h.thread, m, Some(&h.excerpt), now, true)) } }
         }
         @if !q.is_empty() && !gmail_note {
             div.list-foot {
@@ -1048,6 +1055,33 @@ fn frame_hints(h: &str) -> (usize, usize, bool) {
         .sum();
     let rich = lower.contains("<img") || lower.contains("<table");
     (chars, blocks, rich)
+}
+
+/// Sandboxed HTML body plus, when remote images were blocked, a banner above it with the
+/// one-click "load" button (`i`) and a per-sender opt-in.
+fn message_frame(who: &str, from_addr: &str, h: &str, compact: bool) -> Markup {
+    let (chars, blocks, rich) = frame_hints(h);
+    let blocked = block_remote_images(h) != h;
+    html! {
+        div.msg-frame {
+            @if blocked {
+                div.img-banner role="status" {
+                    span.img-banner-text { (icon("image")) "Remote images are blocked." }
+                    button.btn.btn-sm.load-images type="button" title="Load remote images (i)" {
+                        "Load remote images" kbd aria-hidden="true" { "i" }
+                    }
+                    button.btn.btn-ghost.btn-sm.load-images-always type="button" data-sender=(from_addr.to_ascii_lowercase()) {
+                        "Always from this sender"
+                    }
+                }
+            }
+            iframe sandbox="allow-popups allow-popups-to-escape-sandbox"
+                title={"Message from " (who)}
+                data-chars=(chars) data-blocks=(blocks) data-rich=(u8::from(rich))
+                data-compact=[compact.then_some("1")] data-sender=(from_addr.to_ascii_lowercase())
+                srcdoc=(message_doc(h)) {}
+        }
+    }
 }
 
 pub(super) fn back_button() -> Markup {
@@ -1137,14 +1171,7 @@ pub fn thread_view(
                         (link_warning(m))
                         @match m.body_html_clean.as_deref() {
                             Some(h) if !h.trim().is_empty() => {
-                                @let (chars, blocks, rich) = frame_hints(h);
-                                iframe sandbox="allow-popups allow-popups-to-escape-sandbox"
-                                    title={"Message from " (who)}
-                                    data-chars=(chars) data-blocks=(blocks) data-rich=(u8::from(rich))
-                                    srcdoc=(message_doc(h)) {}
-                                @if h.contains(" data-src=\"") || block_remote_images(h) != h {
-                                    button.btn.btn-ghost.btn-sm.load-images type="button" { (icon("image")) "Load remote images" }
-                                }
+                                (message_frame(who, &m.from_addr, h, false))
                             }
                             _ => { div.body-text { (m.body_text) } }
                         }
@@ -1156,7 +1183,7 @@ pub fn thread_view(
     }
 }
 
-/// Read-only preview of a thread (latest message, plain text); does not mark it read.
+/// Read-only preview of a thread (latest message, sanitized HTML in the sandboxed frame, else text); does not mark it read.
 pub fn thread_preview(t: &ThreadRow, messages: &[MessageRow]) -> Markup {
     let now = crate::db::now_unix();
     let latest = messages.last();
@@ -1180,7 +1207,10 @@ pub fn thread_preview(t: &ThreadRow, messages: &[MessageRow]) -> Markup {
                 }
             }
             @if let Some(m) = latest { (link_warning(m)) }
-            div.preview-body { (body) @if cut { "…" } }
+            @match latest.and_then(|m| m.body_html_clean.as_deref().filter(|h| !h.trim().is_empty()).map(|h| (m, h))) {
+                Some((m, h)) => { div.preview-body.preview-html { (message_frame(display_name(&m.from_name, &m.from_addr), &m.from_addr, h, true)) } }
+                None => { div.preview-body { (body) @if cut { "…" } } }
+            }
             footer.preview-foot.muted.small {
                 kbd { "↵" } " open · " kbd { "e" } " done · " kbd { "v" } " hide preview"
             }
@@ -1238,8 +1268,9 @@ pub fn compose(identities: &[Identity], init: &ComposeInit<'_>) -> Markup {
                         }
                     }
                 }
-                label.row { span { "To" } input name="to" type="text" value=(init.to) autocomplete="off" required; }
-                label.row { span { "Cc" } input name="cc" type="text" autocomplete="off"; }
+                label.row { span { "To" } input name="to" type="text" value=(init.to) autocomplete="off" data-recipients required; }
+                label.row { span { "Cc" } input name="cc" type="text" autocomplete="off" data-recipients; }
+                label.row { span { "Bcc" } input name="bcc" type="text" autocomplete="off" data-recipients; }
                 label.row { span { "Subject" } input name="subject" type="text" value=(init.subject); }
                 textarea name="body" rows="14" placeholder="Write your message. Markdown works." aria-label="Message" data-island="composer" {}
                 footer.sheet-foot {
@@ -1275,6 +1306,11 @@ mod tests {
     fn head_links_versioned_css() {
         let h = head("x").into_string();
         assert!(h.contains("/assets/app.css"), "{h}");
+        assert!(h.contains(r#"rel="icon" href="/favicon.svg""#), "{h}");
+        assert!(
+            h.contains(r#"rel="apple-touch-icon" href="/apple-touch-icon.png""#),
+            "{h}"
+        );
         if super::super::Assets::get("assets/app.css").is_some() {
             assert!(h.contains("/assets/app.css?v="), "{h}");
         }
@@ -1414,7 +1450,7 @@ mod tests {
         ];
         let h = thread_list(Container::NeedsAnswer, &rows, 3).into_string();
         assert!(
-            h.contains(r#"<li class="stack" data-stack="github:a/b" data-source="github" data-container="needs-answer">"#),
+            h.contains(r#"<li class="stack" id="s-github:a/b" data-stack="github:a/b" data-source="github" data-container="needs-answer">"#),
             "{h}"
         );
         assert!(h.contains("thread-row stack-head unread needs"), "{h}");
@@ -1423,7 +1459,7 @@ mod tests {
             h.contains(r#"GitHub <span class="sep">·</span> a/b"#),
             "{h}"
         );
-        assert!(h.contains(r#"<li class="needs">"#), "{h}");
+        assert!(h.contains(r#"" class="needs">"#), "{h}");
         assert!(h.contains(r#"class="thread-row unread needs dev""#), "{h}");
         assert!(h.contains(r#"data-needs="1""#), "{h}");
         assert!(
@@ -1525,6 +1561,45 @@ mod tests {
         assert!(h.contains("…") && h.contains("<kbd>v</kbd>"));
         m.body_text = "short".into();
         assert!(!thread_preview(&t, &[m]).into_string().contains('…'));
+    }
+
+    #[test]
+    fn preview_renders_sandboxed_html_with_banner() {
+        let m = MessageRow {
+            id: 1,
+            gm_msgid: 1,
+            gm_thrid: 1,
+            imap_uid: 1,
+            message_id_header: String::new(),
+            in_reply_to: None,
+            references_header: None,
+            from_addr: "a@x.com".into(),
+            from_name: "Ann".into(),
+            to_addrs: Vec::new(),
+            cc_addrs: Vec::new(),
+            subject: "S".into(),
+            body_text: "plain".into(),
+            body_html_clean: Some(r#"<p>hi</p><img src="https://t.x/p.gif">"#.into()),
+            labels: Vec::new(),
+            is_read: true,
+            has_attachments: false,
+            has_ics: false,
+            received_at: 0,
+        };
+        let h = thread_preview(&row(1, "S", "", 0), &[m]).into_string();
+        assert!(h.contains("<iframe sandbox="), "{h}");
+        assert!(
+            h.contains("data-src=&quot;https://t.x/p.gif")
+                || h.contains("data-src=\"https://t.x/p.gif"),
+            "{h}"
+        );
+        assert!(
+            h.contains("load-images")
+                && h.contains("Load remote images")
+                && h.contains("data-sender=\"a@x.com\""),
+            "{h}"
+        );
+        assert!(h.contains("data-compact"));
     }
 
     #[test]

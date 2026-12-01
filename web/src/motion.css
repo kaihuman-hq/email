@@ -1,0 +1,3 @@
+/* Motion helpers (web/src/motion.ts). Height and opacity are animated from script. */
+#threads li.leaving, #threads li.entering { overflow: hidden; }
+#threads li.leaving { pointer-events: none; }

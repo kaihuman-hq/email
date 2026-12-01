@@ -3,6 +3,8 @@
 import '@cascivo/themes/light-dark.css';
 import '@cascivo/elements/elements.css';
 import './app.css';
+import './motion.css';
+import './brand.css';
 import htmx from 'htmx.org';
 import { install as installCascivoHtmx } from '@cascivo/elements/htmx';
 import { mountIslands } from './islands/mount';
@@ -10,13 +12,19 @@ import { initLiveUpdates } from './live';
 import { initImages } from './images';
 import { initTheme } from './theme';
 import { localizeTimes } from './time';
-import { sizeFrames } from './images';
+import { autoLoadImages, sizeFrames } from './images';
 import { archive, closeReader, markStackRead, openThread, waiting } from './islands/actions';
 import { clearPicks, isHead, restore, setCursor, stackOf, toggleStack, togglePick } from './list';
 import { initView } from './view';
+import { initShellGuard } from './guard';
+import { initScreener } from './screener';
+import { initSent } from './sent';
+import { initMotion, refresh, wasMorph } from './motion';
+import { initLocalAI } from './local-ai';
 
 (window as unknown as { htmx: typeof htmx }).htmx = htmx;
 installCascivoHtmx();
+initMotion();
 
 document.body.addEventListener('htmx:responseError', (e) => {
   const xhr = (e as CustomEvent).detail?.xhr as XMLHttpRequest | undefined;
@@ -55,7 +63,8 @@ document.body.addEventListener('htmx:beforeRequest', (e) => {
 });
 
 // Moves, live events: re-fetch the current list; cursor, picks and open stacks are restored.
-document.body.addEventListener('list-stale', () => void htmx.ajax('get', state.listUrl, '#list'));
+// Morphed in place: unchanged rows are not touched, so nothing blinks.
+document.body.addEventListener('list-stale', () => refresh(state.listUrl, '#list'));
 
 q?.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && q.value) {
@@ -86,9 +95,12 @@ document.body.addEventListener('htmx:afterSwap', (e) => {
     else a.removeAttribute('aria-current');
   });
   if (target?.id === 'list') {
-    restore(fresh);
-    if (!fresh && list) list.scrollTop = top;
-    fresh = false;
+    // A morph is a refresh of the same view; it must not use up the `fresh` of a view change in flight.
+    const refreshed = wasMorph(target);
+    const isNew = fresh && !refreshed;
+    restore(isNew);
+    if (!isNew && list) list.scrollTop = top;
+    if (!refreshed) fresh = false;
   }
   // A thread, compose or rules page opens in place, over the list.
   if (target?.id === 'pane') {
@@ -97,6 +109,7 @@ document.body.addEventListener('htmx:afterSwap', (e) => {
     target.scrollTop = 0;
   }
   localizeTimes(target ?? document);
+  autoLoadImages(target ?? document);
   sizeFrames(target ?? document);
 });
 
@@ -148,12 +161,17 @@ document.addEventListener('click', (e) => {
   }
 });
 
+initShellGuard();
+initScreener();
+initSent();
 initTheme();
 initView();
 initLiveUpdates();
 initImages();
+initLocalAI();
 mountIslands();
 localizeTimes(document);
+autoLoadImages(document);
 sizeFrames(document);
 addEventListener('resize', () => sizeFrames(document));
 // Relative times ("10min ago") age while the page stays open.

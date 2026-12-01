@@ -5,6 +5,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
     <title>mail</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <meta name="theme-color" content="#3f4fc6" />
     <script>
       (function () {
         var t = null;
@@ -19,7 +22,7 @@
     <a class="skip" href="#list">Skip to conversations</a>
     <div id="app">
       <header id="bar">
-        <span class="brand"><span class="brand-mark" aria-hidden="true">m</span><span class="label">mail</span></span>
+        <span class="brand"><img class="brand-mark" src="/favicon.svg" alt="" width="24" height="24" /><span class="label">mail</span></span>
         <label class="search">
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
           <input id="q" name="q" type="search" placeholder="Search mail" aria-label="Search mail" autocomplete="off"
@@ -38,7 +41,7 @@
           </button>
         </div>
       </header>
-      <aside id="sidebar" hx-get="/sidebar" hx-trigger="load, mail-changed from:body"></aside>
+      <aside id="sidebar" hx-get="/sidebar" hx-trigger="load, mail-changed from:body" hx-swap="morph" hx-disinherit="hx-swap"></aside>
       <div id="main">
         <section id="list" aria-label="Conversations" hx-get="/containers/needs-answer" hx-trigger="load"></section>
         <aside id="preview" aria-label="Preview"></aside>
@@ -52,7 +55,7 @@
           <button type="button" data-act="clear">Clear <kbd>Esc</kbd></button>
         </div>
         <footer id="hints" aria-hidden="true">
-          <span><kbd>j</kbd><kbd>k</kbd> move</span>
+          <span><kbd>↑</kbd><kbd>↓</kbd> move</span>
           <span><kbd>↵</kbd> open</span>
           <span><kbd>e</kbd> done</span>
           <span><kbd>x</kbd> select</span>
@@ -70,7 +73,8 @@
       <div class="keys">
         <h3>Move around</h3>
         <dl>
-        <div><dt><kbd>j</kbd><kbd>k</kbd></dt><dd>Next / previous</dd></div>
+        <div><dt><kbd>↓</kbd><kbd>↑</kbd> <kbd>j</kbd><kbd>k</kbd></dt><dd>Next / previous</dd></div>
+        <div><dt><kbd>Home</kbd><kbd>End</kbd></dt><dd>First / last</dd></div>
         <div><dt><kbd>↵</kbd></dt><dd>Open conversation or stack</dd></div>
         <div><dt><kbd>→</kbd><kbd>←</kbd></dt><dd>Expand / collapse stack</dd></div>
         <div><dt><kbd>Esc</kbd></dt><dd>Back to the list</dd></div>

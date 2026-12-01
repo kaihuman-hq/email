@@ -1,9 +1,11 @@
 // List state that must survive fragment swaps: cursor row, picked rows, open stacks.
+import { leave } from './motion';
+
 const list = () => document.getElementById('list');
 
-/** Rows the cursor can land on: visible thread rows and stack heads. */
+/** Rows the cursor can land on: visible thread rows and stack heads (not rows on their way out). */
 export const rows = (): HTMLElement[] =>
-  [...document.querySelectorAll<HTMLElement>('#list .thread-row')].filter((r) => r.offsetParent !== null);
+  [...document.querySelectorAll<HTMLElement>('#list .thread-row')].filter((r) => r.offsetParent !== null && !r.closest('.leaving'));
 export const cursor = (): HTMLElement | null => document.querySelector<HTMLElement>('#list .thread-row.selected');
 export const isHead = (r: Element | null): boolean => !!r?.classList.contains('stack-head');
 export const stackOf = (r: Element | null): HTMLElement | null => r?.closest<HTMLElement>('li.stack') ?? null;
@@ -51,8 +53,9 @@ export function toggleStack(li: HTMLElement | null, open?: boolean): void {
   if (!on && c && c.offsetParent === null && head) setCursor(head as HTMLElement);
 }
 
+const LIVE = '.stack-items li:not(.leaving) .thread-row';
 export const members = (row: HTMLElement): HTMLElement[] =>
-  isHead(row) ? [...(stackOf(row)?.querySelectorAll<HTMLElement>('.stack-items .thread-row') ?? [])] : [row];
+  isHead(row) ? [...(stackOf(row)?.querySelectorAll<HTMLElement>(LIVE) ?? [])] : [row];
 
 function paintPicks(): void {
   const l = list();
@@ -137,18 +140,19 @@ export function removeRows(rs: HTMLElement[]): void {
   for (const r of rs) {
     if (r.dataset.thrid) picked.delete(r.dataset.thrid);
     const st = stackOf(r);
-    r.closest('li')?.remove();
-    if (st && !st.querySelector('.stack-items .thread-row')) {
+    const li = r.closest('li');
+    if (li) leave(li);
+    if (st && !st.querySelector(LIVE)) {
       if (next && st.contains(next)) next = null;
-      st.remove();
+      leave(st);
     } else if (st) {
       const n = st.querySelector('.stack-n');
-      if (n) n.textContent = String(st.querySelectorAll('.stack-items .thread-row').length);
+      if (n) n.textContent = String(st.querySelectorAll(LIVE).length);
     }
   }
   paintPicks();
   if (next?.isConnected) setCursor(next);
-  else if (!cursor()) setCursor(rows()[Math.min(cursorIndex, rows().length - 1)] ?? null);
+  else if (!cursor() || cursor()?.closest('.leaving')) setCursor(rows()[Math.min(cursorIndex, rows().length - 1)] ?? null);
 }
 
 /** Re-apply state after the list fragment was swapped. `fresh` = another view: start at the top. */

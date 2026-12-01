@@ -754,7 +754,7 @@ async fn preview_does_not_mark_read_or_sync() {
     assert!(
         body.contains("class=\"preview\"")
             && body.contains("preview-body")
-            && !body.contains("<iframe"),
+            && body.contains("<iframe sandbox="),
         "{body}"
     );
     assert!(unread(&c) > 0, "preview must not mark read");
@@ -810,7 +810,7 @@ async fn workflow_lists_sidebar_and_thread_hooks() {
 
     let (_, body, _) = call(&c.app, hx(get("/containers/needs-answer")), true).await;
     assert!(
-        body.contains(r#"<li class="stack" data-stack="github:o/r" data-source="github" data-container="needs-answer">"#),
+        body.contains(r#"<li class="stack" id="s-github:o/r" data-stack="github:o/r" data-source="github" data-container="needs-answer">"#),
         "{body}"
     );
     assert!(
@@ -884,4 +884,56 @@ async fn workflow_lists_sidebar_and_thread_hooks() {
         body.contains("nav class=\"tabs\"") && body.contains("hx-get=\"/smart-rules\""),
         "{body}"
     );
+}
+
+#[tokio::test]
+async fn unknown_fragment_request_is_not_answered_with_the_shell() {
+    let c = ctx("");
+    // Direct navigation to an unknown path: client-side fallback shell.
+    let (st, body, _) = call(&c.app, get("/nope"), true).await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(body.contains("id=\"sidebar\""), "{body}");
+    // An htmx fragment request must never get the shell (it would nest inside the page).
+    let (st, body, h) = call(&c.app, hx(get("/nope")), true).await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+    assert!(!body.contains("id=\"sidebar\""), "{body}");
+    assert_eq!(h[header::VARY], "HX-Request");
+}
+
+/// Cloudflare Pages serves `index.html` for every path its Function does not take: all
+/// backend routes must go through the Function, or a fragment request gets the whole shell.
+#[test]
+fn pages_routes_send_everything_but_static_files_to_the_backend() {
+    let raw = include_str!("../../web/public/_routes.json");
+    let v: serde_json::Value = serde_json::from_str(raw).unwrap();
+    assert_eq!(v["include"], serde_json::json!(["/*"]), "{raw}");
+    let ex: Vec<&str> = v["exclude"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x.as_str().unwrap())
+        .collect();
+    assert!(ex.contains(&"/assets/*"), "{raw}");
+    assert!(
+        ex.iter()
+            .all(|p| p.starts_with("/assets/") || p.contains('.')),
+        "only static files: {raw}"
+    );
+}
+
+/// List refreshes are morphed by id: every list item needs a stable one.
+#[tokio::test]
+async fn list_rows_carry_stable_ids() {
+    let c = ctx("");
+    add_msg(&c.state, 7, 700, "new@sender.com", Container::Screener);
+    add_msg(&c.state, 8, 800, "a@b.com", Container::NeedsAnswer);
+    let (_, body, _) = call(&c.app, hx(get("/containers/screener")), true).await;
+    assert!(
+        body.contains(r#"<li class="screener-row" id="t-700">"#),
+        "{body}"
+    );
+    let (_, body, _) = call(&c.app, hx(get("/containers/needs-answer")), true).await;
+    assert!(body.contains(r#"<li id="t-800">"#), "{body}");
+    let (_, body, _) = call(&c.app, hx(get("/search?q=subject")), true).await;
+    assert!(body.contains(r#"<li id="t-800">"#), "{body}");
 }
