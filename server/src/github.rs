@@ -152,6 +152,11 @@ impl Client {
         }
     }
 
+    /// End the sign-in session if this client's token is (still) the session's.
+    pub fn forget_session(&self) {
+        clear_session_if(&self.token);
+    }
+
     fn req(&self, method: reqwest::Method, path: &str) -> reqwest::RequestBuilder {
         self.http
             .request(method, format!("{}{path}", self.base))
@@ -362,41 +367,107 @@ pub fn clear_session() {
     }
 }
 
+/// Forget the sign-in session, but only when `access_token` is still the stored one (a
+/// late 401 for an old token must not end a session that was renewed meanwhile).
+pub fn clear_session_if(access_token: &str) {
+    if let Ok(mut g) = SESSION.lock()
+        && g.as_ref().is_some_and(|s| s.access_token == access_token)
+    {
+        *g = None;
+    }
+}
+
+// The sign-in a browser started and has not finished: (state, unix expiry). Kept here,
+// not in a cookie: a sibling `*.kaihuman.com` site could plant a cookie, not this.
+static PENDING: Mutex<Option<(String, u64)>> = Mutex::new(None);
+const PENDING_SECS: u64 = 600;
+
+/// Start a sign-in: a fresh random `state`, valid once for 10 minutes.
+pub fn begin_login() -> String {
+    let state = uuid::Uuid::new_v4().simple().to_string();
+    if let Ok(mut g) = PENDING.lock() {
+        *g = Some((state.clone(), now() + PENDING_SECS));
+    }
+    state
+}
+
+/// `true` when `state` is the pending sign-in. Any attempt uses it up.
+pub fn finish_login(state: &str) -> bool {
+    let pending = PENDING.lock().ok().and_then(|mut g| g.take());
+    matches!(pending, Some((s, until)) if until > now() && !state.is_empty() && s == state)
+}
+
+enum Refreshed {
+    Ok(Session),
+    /// The worker refused the refresh token: sign in again.
+    Rejected,
+    /// Network or worker trouble: keep the session, try again later.
+    Unavailable,
+}
+
 /// `POST refresh_url {"refresh_token"}` → new pair (the worker holds the client secret).
-async fn refresh(url: &str, refresh_token: &str) -> Option<Session> {
-    let resp = crate::sender::http_client()
+async fn refresh(url: &str, refresh_token: &str) -> Refreshed {
+    let sent = crate::sender::http_client()
         .post(url)
         .json(&serde_json::json!({ "refresh_token": refresh_token }))
         .send()
-        .await
-        .ok()?;
-    if !resp.status().is_success() {
-        return None;
+        .await;
+    let Ok(resp) = sent else {
+        return Refreshed::Unavailable;
+    };
+    if resp.status().is_client_error() {
+        return Refreshed::Rejected;
     }
-    let s: Session = resp.json().await.ok()?;
-    (!s.access_token.is_empty()).then_some(s)
+    if !resp.status().is_success() {
+        return Refreshed::Unavailable;
+    }
+    match resp.json::<Session>().await {
+        Ok(s) if !s.access_token.is_empty() => Refreshed::Ok(s),
+        _ => Refreshed::Unavailable,
+    }
 }
 
-/// The token to use now: sign-in session first (refreshed when it is about to expire),
-/// then the env token. `None`: not connected.
+// GitHub refresh tokens are single use: one refresh at a time.
+static REFRESHING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+fn fresh(s: &Session) -> bool {
+    s.expires_at.is_none_or(|t| t > now() + 60)
+}
+
+/// The sign-in token, renewed when it is about to expire.
+async fn session_token(cfg: &GithubConfig) -> Option<String> {
+    let s = session()?;
+    if fresh(&s) {
+        return Some(s.access_token);
+    }
+    let _one = REFRESHING.lock().await;
+    // Another request may have renewed it while this one waited.
+    let s = session()?;
+    if fresh(&s) {
+        return Some(s.access_token);
+    }
+    let renewed = match (&s.refresh_token, cfg.refresh_url.is_empty()) {
+        (Some(r), false) => refresh(&cfg.refresh_url, r).await,
+        _ => Refreshed::Rejected,
+    };
+    match renewed {
+        Refreshed::Ok(n) => {
+            let access = n.access_token.clone();
+            set_session(n);
+            Some(access)
+        }
+        Refreshed::Rejected => {
+            clear_session_if(&s.access_token);
+            None
+        }
+        Refreshed::Unavailable => None,
+    }
+}
+
+/// The token to use now: sign-in session first, then the env token. `None`: not connected.
 pub async fn token(cfg: &GithubConfig) -> Option<(String, Source)> {
-    if let Some(s) = session() {
-        let fresh = s.expires_at.is_none_or(|t| t > now() + 60);
-        if fresh {
-            return Some((s.access_token, Source::Kaihuman));
-        }
-        let renewed = match (&s.refresh_token, cfg.refresh_url.is_empty()) {
-            (Some(r), false) => refresh(&cfg.refresh_url, r).await,
-            _ => None,
-        };
-        match renewed {
-            Some(n) => {
-                let access = n.access_token.clone();
-                set_session(n);
-                return Some((access, Source::Kaihuman));
-            }
-            None => clear_session(),
-        }
+    if let Some(t) = session_token(cfg).await {
+        return Some((t, Source::Kaihuman));
     }
     resolve_secret(&cfg.token_env)
         .ok()

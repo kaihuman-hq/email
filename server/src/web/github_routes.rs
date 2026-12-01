@@ -16,11 +16,10 @@ use super::AppState;
 use super::export_routes::{MAX_THREADS, parse_ids};
 use crate::db::threads;
 use crate::export::markdown::{file_name, thread_markdown};
-use crate::github::{self, Committed, GithubError, Session, Source};
+use crate::github::{self, Committed, GithubError, Session};
 
 /// Most files (= commits) of one "one file per conversation" export.
 pub const MAX_FILES: usize = 50;
-const STATE_COOKIE: &str = "gh_oauth_state";
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -28,7 +27,7 @@ pub fn router() -> Router<AppState> {
         .route("/github/repos", get(repos))
         .route("/github/branches", get(branches))
         .route("/github/login", get(login))
-        .route("/github/callback", get(callback_get).post(callback_post))
+        .route("/github/callback", post(callback))
         .route("/github/logout", post(logout))
         .route("/export/github", post(export))
 }
@@ -37,12 +36,10 @@ fn fail(status: StatusCode, msg: impl Into<String>) -> Response {
     (status, Json(json!({ "error": msg.into() }))).into_response()
 }
 
-fn gh_fail(e: GithubError, src: Source) -> Response {
+fn gh_fail(e: GithubError, client: &github::Client) -> Response {
     let status = match e {
         GithubError::Unauthorized => {
-            if src == Source::Kaihuman {
-                github::clear_session();
-            }
+            client.forget_session();
             StatusCode::FORBIDDEN
         }
         GithubError::Invalid(_) => StatusCode::BAD_REQUEST,
@@ -72,30 +69,6 @@ fn same_origin(s: &AppState, headers: &HeaderMap) -> bool {
             .is_some_and(|(_, h)| !host.is_empty() && h == host)
 }
 
-fn secure(s: &AppState) -> &'static str {
-    if s.cfg.server.base_url.starts_with("https") {
-        "; Secure"
-    } else {
-        ""
-    }
-}
-
-fn state_cookie(s: &AppState, value: &str, max_age: u32) -> Option<HeaderValue> {
-    HeaderValue::from_str(&format!(
-        "{STATE_COOKIE}={value}; HttpOnly; SameSite=Lax; Path=/github; Max-Age={max_age}{}",
-        secure(s)
-    ))
-    .ok()
-}
-
-fn read_cookie(headers: &HeaderMap, name: &str) -> Option<String> {
-    let raw = headers.get(header::COOKIE)?.to_str().ok()?;
-    raw.split(';')
-        .filter_map(|p| p.trim().split_once('='))
-        .find(|(k, _)| *k == name)
-        .map(|(_, v)| v.to_string())
-}
-
 /// `GET /github/status`: what the export dialog needs before it asks GitHub anything.
 async fn status(State(s): State<AppState>) -> Response {
     let cfg = &s.cfg.github;
@@ -104,7 +77,7 @@ async fn status(State(s): State<AppState>) -> Response {
     if let Some((client, src)) = github::client(cfg).await {
         match client.login().await {
             Ok(login) => connected = Some((login, src)),
-            Err(GithubError::Unauthorized) if src == Source::Kaihuman => github::clear_session(),
+            Err(GithubError::Unauthorized) => client.forget_session(),
             Err(e) => tracing::warn!(error = %e, "github status"),
         }
     }
@@ -123,12 +96,12 @@ async fn status(State(s): State<AppState>) -> Response {
 
 /// `GET /github/repos`: `[{full_name, default_branch}]`.
 async fn repos(State(s): State<AppState>) -> Response {
-    let Some((client, src)) = github::client(&s.cfg.github).await else {
+    let Some((client, _)) = github::client(&s.cfg.github).await else {
         return not_connected();
     };
     match client.repos().await {
         Ok(list) => Json(list).into_response(),
-        Err(e) => gh_fail(e, src),
+        Err(e) => gh_fail(e, &client),
     }
 }
 
@@ -139,30 +112,26 @@ struct RepoQuery {
 
 /// `GET /github/branches?repo=owner/name`: `["main", …]`.
 async fn branches(State(s): State<AppState>, Query(q): Query<RepoQuery>) -> Response {
-    let Some((client, src)) = github::client(&s.cfg.github).await else {
+    let Some((client, _)) = github::client(&s.cfg.github).await else {
         return not_connected();
     };
     match client.branches(&q.repo).await {
         Ok(list) => Json(list).into_response(),
-        Err(e) => gh_fail(e, src),
+        Err(e) => gh_fail(e, &client),
     }
 }
 
 /// `GET /github/login`: start the kaihuman GitHub sign-in. The random `state` is kept in
-/// an HttpOnly cookie and must come back on the callback (no login CSRF: nobody else can
+/// server memory and must come back on the callback (no login CSRF: nobody else can
 /// attach their GitHub account to this mailbox).
 async fn login(State(s): State<AppState>) -> Response {
     let url = &s.cfg.github.login_url;
     if url.is_empty() {
         return fail(StatusCode::NOT_FOUND, "GitHub sign-in is not configured");
     }
-    let state = uuid::Uuid::new_v4().simple().to_string();
+    let state = github::begin_login();
     let sep = if url.contains('?') { '&' } else { '?' };
-    let mut res = Redirect::to(&format!("{url}{sep}state={state}")).into_response();
-    if let Some(c) = state_cookie(&s, &state, 600) {
-        res.headers_mut().insert(header::SET_COOKIE, c);
-    }
-    res
+    Redirect::to(&format!("{url}{sep}state={state}")).into_response()
 }
 
 #[derive(Deserialize)]
@@ -178,29 +147,11 @@ struct Callback {
     expires_in: Option<String>,
 }
 
-async fn callback_get(
-    State(s): State<AppState>,
-    headers: HeaderMap,
-    Query(c): Query<Callback>,
-) -> Response {
-    callback(&s, &headers, c)
-}
-
-async fn callback_post(
-    State(s): State<AppState>,
-    headers: HeaderMap,
-    Form(c): Form<Callback>,
-) -> Response {
-    callback(&s, &headers, c)
-}
-
-/// `GET|POST /github/callback`: the auth-worker hands over the token pair (POST form
-/// preferred: the token stays out of URLs). Stored in server memory, then a clean redirect.
-fn callback(s: &AppState, headers: &HeaderMap, c: Callback) -> Response {
-    let expected = read_cookie(headers, STATE_COOKIE).unwrap_or_default();
-    let ok = !s.cfg.github.login_url.is_empty()
-        && expected.len() >= 32
-        && expected == c.state
+/// `POST /github/callback`: the auth-worker's self-submitting form hands over the token
+/// pair (never in a URL). Stored in server memory, then a clean redirect.
+async fn callback(State(s): State<AppState>, Form(c): Form<Callback>) -> Response {
+    let ok = github::finish_login(&c.state)
+        && !s.cfg.github.login_url.is_empty()
         && !c.access_token.is_empty();
     if ok {
         github::set_session(Session::new(
@@ -215,15 +166,8 @@ fn callback(s: &AppState, headers: &HeaderMap, c: Callback) -> Response {
         "/?github=failed"
     };
     let mut res = Redirect::to(to).into_response();
-    if let Some(c) = state_cookie(s, "", 0) {
-        res.headers_mut().insert(header::SET_COOKIE, c);
-    }
     res.headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    res.headers_mut().insert(
-        header::REFERRER_POLICY,
-        HeaderValue::from_static("no-referrer"),
-    );
     res
 }
 
@@ -310,7 +254,7 @@ async fn export(
             format!("too many conversations ({}); at most {cap} here", ids.len()),
         );
     }
-    let Some((client, src)) = github::client(&s.cfg.github).await else {
+    let Some((client, _)) = github::client(&s.cfg.github).await else {
         return not_connected();
     };
     let checked = github::check_repo(&f.repo)
@@ -327,12 +271,12 @@ async fn export(
         });
     let (dir, combined_name) = match checked {
         Ok(x) => x,
-        Err(e) => return gh_fail(e, src),
+        Err(e) => return gh_fail(e, &client),
     };
     let branch = match f.branch.trim() {
         "" => match client.default_branch(&f.repo).await {
             Ok(b) => b,
-            Err(e) => return gh_fail(e, src),
+            Err(e) => return gh_fail(e, &client),
         },
         b => b.to_string(),
     };
@@ -399,7 +343,7 @@ async fn export(
         {
             Ok(c) => done.push(c),
             Err(e) => {
-                let mut res = gh_fail(e, src);
+                let mut res = gh_fail(e, &client);
                 if !done.is_empty() {
                     let status = res.status();
                     let err = format!("stopped after {} of {n} files", done.len());

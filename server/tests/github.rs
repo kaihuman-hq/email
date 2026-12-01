@@ -449,10 +449,6 @@ async fn export_validates_input_and_reports_not_connected() {
     assert_eq!(v["path"], "emails");
 }
 
-fn set_cookie(r: &Res) -> String {
-    r.headers[header::SET_COOKIE].to_str().unwrap().to_string()
-}
-
 #[tokio::test]
 async fn sign_in_stores_the_token_only_when_the_state_matches() {
     let _g = SERIAL.lock().await;
@@ -466,43 +462,49 @@ async fn sign_in_stores_the_token_only_when_the_state_matches() {
 
     let r = call(&app, get("/github/login"), &auth).await;
     assert_eq!(r.status, StatusCode::SEE_OTHER);
-    let cookie = set_cookie(&r);
-    assert!(
-        cookie.contains("HttpOnly") && cookie.contains("SameSite=Lax") && cookie.contains("Secure")
-    );
-    let state = cookie
-        .strip_prefix("gh_oauth_state=")
-        .unwrap()
-        .split(';')
-        .next()
+    let location = r.headers[header::LOCATION].to_str().unwrap().to_string();
+    let state = location
+        .strip_prefix("https://auth.test/login?client=mail&state=")
         .unwrap()
         .to_string();
-    assert_eq!(
-        r.headers[header::LOCATION],
-        format!("https://auth.test/login?client=mail&state={state}")
+    assert_eq!(state.len(), 32);
+    assert!(
+        !r.headers.contains_key(header::SET_COOKIE),
+        "state stays on the server"
     );
-    let both = format!("{auth}; gh_oauth_state={state}");
 
-    // Wrong state, missing cookie, or no app session: nothing is stored.
+    // No app session: refused before the handler. Wrong state: nothing stored, and the
+    // pending sign-in is used up (even a planted cookie cannot help).
+    let good = format!("state={state}&access_token=evil");
+    let r = call(&app, post("/github/callback", &good), "").await;
+    assert_eq!(r.headers[header::LOCATION], "/login");
     for (body, cookies) in [
-        ("state=attacker&access_token=evil".to_string(), both.clone()),
-        (format!("state={state}&access_token=evil"), auth.clone()),
         (
-            format!("state={state}&access_token=evil"),
-            format!("gh_oauth_state={state}"),
+            "state=attacker&access_token=evil".to_string(),
+            format!("{auth}; gh_oauth_state=attacker"),
         ),
+        (good.clone(), auth.clone()),
     ] {
         let r = call(&app, post("/github/callback", &body), &cookies).await;
-        assert_eq!(r.status, StatusCode::SEE_OTHER);
-        assert_ne!(r.headers[header::LOCATION], "/?github=connected");
+        assert_eq!(r.headers[header::LOCATION], "/?github=failed");
         let v = call(&app, get("/github/status"), &auth).await.json();
         assert_eq!(v["connected"], false);
     }
+    // The token is never accepted in a URL.
+    let r = call(&app, get(&format!("/github/callback?{good}")), &auth).await;
+    assert_eq!(r.status, StatusCode::METHOD_NOT_ALLOWED);
 
+    let r = call(&app, get("/github/login"), &auth).await;
+    let state = r.headers[header::LOCATION]
+        .to_str()
+        .unwrap()
+        .rsplit('=')
+        .next()
+        .unwrap()
+        .to_string();
     let body = format!("state={state}&access_token=gho_abc&refresh_token=ghr_x&expires_in=28800");
-    let r = call(&app, post("/github/callback", &body), &both).await;
+    let r = call(&app, post("/github/callback", &body), &auth).await;
     assert_eq!(r.headers[header::LOCATION], "/?github=connected");
-    assert!(set_cookie(&r).contains("Max-Age=0"));
     assert_eq!(r.headers[header::CACHE_CONTROL], "no-store");
     let r = call(&app, get("/github/status"), &auth).await;
     let v = r.json();
@@ -530,6 +532,9 @@ async fn expired_sign_in_token_is_refreshed_through_the_worker() {
             200,
             json!({ "access_token": "gho_new", "refresh_token": "ghr_new", "expires_in": 28800 }),
         ),
+        "/refresh" if s.body["refresh_token"] == "ghr_down" => {
+            (502, json!({ "error": "github_unavailable" }))
+        }
         "/refresh" => (401, json!({ "error": "bad_refresh_token" })),
         _ => (200, json!({ "login": "octo" })),
     })
@@ -550,6 +555,20 @@ async fn expired_sign_in_token_is_refreshed_through_the_worker() {
     // Fresh now: no second refresh.
     assert_eq!(github::token(&cfg.github).await.unwrap().0, "gho_new");
     assert_eq!(seen.lock().unwrap().len(), 1);
+    // Worker trouble: no token now, but the session survives for a later try.
+    github::set_session(github::Session::new(
+        "gho_y".into(),
+        Some("ghr_down".into()),
+        Some(0),
+    ));
+    assert!(github::token(&cfg.github).await.is_none());
+    assert_eq!(seen.lock().unwrap().len(), 2);
+    assert!(github::token(&cfg.github).await.is_none());
+    assert_eq!(seen.lock().unwrap().len(), 3, "still tries: session kept");
+    // A late 401 for an old token does not end a newer session.
+    github::clear_session_if("gho_other");
+    assert!(github::token(&cfg.github).await.is_none());
+    assert_eq!(seen.lock().unwrap().len(), 4);
     // A rejected refresh token ends the session.
     github::set_session(github::Session::new(
         "gho_x".into(),
@@ -558,5 +577,10 @@ async fn expired_sign_in_token_is_refreshed_through_the_worker() {
     ));
     assert!(github::token(&cfg.github).await.is_none());
     assert!(github::token(&cfg.github).await.is_none());
+    assert_eq!(
+        seen.lock().unwrap().len(),
+        5,
+        "rejected once, then no session"
+    );
     github::clear_session();
 }

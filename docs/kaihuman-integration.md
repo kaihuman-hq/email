@@ -16,8 +16,8 @@ palette ("Export selected to GitHub…", "Export this conversation to GitHub…"
 | `GET /github/repos` | `[{full_name, default_branch}]`, pushable, most recently pushed first (100) |
 | `GET /github/branches?repo=` | `["main", …]` (100) |
 | `POST /export/github` | form `ids, repo, branch?, path?, format=files\|combined, name?, message?` → `{repo, branch, files: [{path, url, updated}]}` |
-| `GET /github/login` | 303 to `github.login_url` + `state`, sets the `gh_oauth_state` cookie (10 minutes) |
-| `GET\|POST /github/callback` | takes `state, access_token, refresh_token?, expires_in?`; 303 to `/?github=connected\|failed` |
+| `GET /github/login` | 303 to `github.login_url` + `state` (kept in server memory, single use, 10 minutes) |
+| `POST /github/callback` | form; `state, access_token, refresh_token?, expires_in?`; 303 to `/?github=connected\|failed` |
 | `POST /github/logout` | forgets the sign-in token |
 
 Limits: 50 conversations as separate files (the contents API makes one commit per file), 500 as
@@ -58,9 +58,10 @@ Options considered:
 
 Security of the chosen flow:
 
-- **Login CSRF**: the mail server creates `state`, keeps it in an `HttpOnly; SameSite=Lax;
-  Secure` cookie (`Path=/github`) and accepts the callback only when both match. Nobody can
-  attach *their* GitHub account to this mailbox (which would send exported mail to their repo).
+- **Login CSRF**: the mail server creates `state`, keeps it in its own memory (single use, 10
+  minutes) and accepts the callback only with that value. A cookie is not used: a sibling
+  `*.kaihuman.com` site could plant one. Nobody can attach *their* GitHub account to this
+  mailbox (which would send exported mail to their repo).
 - The callback also needs the mail session cookie.
 - `POST /export/github` and `/github/logout` refuse a foreign `Origin`: `SameSite=Lax` alone does
   not stop sibling `*.kaihuman.com` sites.
@@ -92,8 +93,7 @@ All in `apps/auth-worker/src/index.ts` plus one var in `wrangler.jsonc`:
 
    Headers: `Cache-Control: no-store`, `Referrer-Policy: no-referrer`, a CSP that allows only
    this inline script and `form-action ${MAIL_URL}`; clear the state cookie as today.
-   (A plain 302 to `${MAIL_URL}/github/callback?state=…&access_token=…` also works with the mail
-   side as built, like the console flow, but puts the token in a URL.)
+   The mail side accepts only this POST; a token in a query string is refused (405).
 4. Tests in `index.test.ts`: `client=mail` round trip, bad `state` format, state mismatch.
 5. `/refresh` needs no change (the mail server calls it server to server; it has no CORS need).
 
