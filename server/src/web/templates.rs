@@ -19,7 +19,7 @@ fn head(title: &str) -> Markup {
         meta name="viewport" content="width=device-width, initial-scale=1";
         meta name="color-scheme" content="light dark";
         title { (title) }
-        link rel="stylesheet" href="/assets/app.css";
+        link rel="stylesheet" href=(super::asset_url("assets/app.css"));
     }
 }
 
@@ -70,7 +70,7 @@ pub fn shell() -> Markup {
                 }
                 div #toast-root {}
                 div #palette-root {}
-                script type="module" src="/assets/app.js" {}
+                script type="module" src=(super::asset_url("assets/app.js")) {}
             }
         }
     }
@@ -1270,6 +1270,15 @@ pub fn note(msg: &str) -> Markup {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn head_links_versioned_css() {
+        let h = head("x").into_string();
+        assert!(h.contains("/assets/app.css"), "{h}");
+        if super::super::Assets::get("assets/app.css").is_some() {
+            assert!(h.contains("/assets/app.css?v="), "{h}");
+        }
+    }
 
     #[test]
     fn time_format() {

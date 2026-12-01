@@ -40,6 +40,18 @@ pub struct AppState {
 #[allow_missing = true]
 pub struct Assets;
 
+/// URL of an embedded asset with a content-hash query, so browsers drop stale cached copies.
+pub fn asset_url(path: &str) -> String {
+    match Assets::get(path) {
+        Some(f) => {
+            let h = f.metadata.sha256_hash();
+            let v: String = h[..6].iter().map(|b| format!("{b:02x}")).collect();
+            format!("/{path}?v={v}")
+        }
+        None => format!("/{path}"),
+    }
+}
+
 /// Full application router (spec §8 + `/login`, `/healthz`).
 pub fn router(state: AppState) -> Router {
     Router::new()
