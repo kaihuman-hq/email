@@ -1,0 +1,429 @@
+//! Smart rules: conditions over a message + thread, actions folded into [`Effects`].
+//!
+//! JSON shapes (stored in `smart_rules.conditions_json` / `actions_json`):
+//! conditions `{"match":"all"|"any","conditions":[{"field":"from","op":"contains","value":"x"}]}`,
+//! actions `[{"type":"add_label","label":"Work"},{"type":"archive"}]`.
+
+use regex::Regex;
+use serde::{Deserialize, Serialize};
+
+use super::{Headers, ci_regex};
+use crate::db::Container;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MatchMode {
+    #[default]
+    All,
+    Any,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Field {
+    /// Sender address or display name.
+    From,
+    /// Any To / Cc address.
+    To,
+    Subject,
+    ListId,
+    /// Header named by `header`.
+    Header,
+    GroupKey,
+    /// Any user label on the thread.
+    HasLabel,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Op {
+    /// Case-insensitive substring.
+    #[default]
+    Contains,
+    /// Case-insensitive equality.
+    Equals,
+    /// Case-insensitive regex.
+    Regex,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Condition {
+    pub field: Field,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub header: Option<String>,
+    #[serde(default)]
+    pub op: Op,
+    pub value: String,
+    /// Invert the result.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub negate: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Conditions {
+    #[serde(default, rename = "match")]
+    pub mode: MatchMode,
+    pub conditions: Vec<Condition>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Action {
+    AddLabel {
+        label: String,
+    },
+    RemoveLabel {
+        label: String,
+    },
+    /// Remove `\Inbox` and every `c/*` label (container `done`).
+    Archive,
+    Move {
+        container: Container,
+    },
+    MarkRead,
+    SetNeedsAction {
+        value: bool,
+    },
+}
+
+/// Accumulated result of every matching rule, applied by `db::workflow::apply_effects`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct Effects {
+    pub add_labels: Vec<String>,
+    pub remove_labels: Vec<String>,
+    pub container: Option<Container>,
+    pub mark_read: bool,
+    pub needs_action: Option<bool>,
+}
+
+impl Effects {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Fold one action in; later actions win over earlier ones.
+    pub fn push(&mut self, a: &Action) {
+        match a {
+            Action::AddLabel { label } => {
+                self.remove_labels.retain(|l| l != label);
+                if !self.add_labels.contains(label) {
+                    self.add_labels.push(label.clone());
+                }
+            }
+            Action::RemoveLabel { label } => {
+                self.add_labels.retain(|l| l != label);
+                if !self.remove_labels.contains(label) {
+                    self.remove_labels.push(label.clone());
+                }
+            }
+            Action::Archive => self.container = Some(Container::Done),
+            Action::Move { container } => self.container = Some(*container),
+            Action::MarkRead => self.mark_read = true,
+            Action::SetNeedsAction { value } => self.needs_action = Some(*value),
+        }
+    }
+}
+
+/// What a rule is evaluated against.
+#[derive(Debug, Clone, Copy)]
+pub struct RuleInput<'a> {
+    pub from_addr: &'a str,
+    pub from_name: &'a str,
+    /// To + Cc.
+    pub to: &'a [String],
+    pub subject: &'a str,
+    pub headers: &'a Headers,
+    pub group_key: Option<&'a str>,
+    /// User labels of the thread (and of the message being ingested).
+    pub labels: &'a [String],
+}
+
+#[derive(Debug, Clone)]
+enum Matcher {
+    Contains(String),
+    Equals(String),
+    Regex(Regex),
+}
+
+impl Matcher {
+    fn is_match(&self, text: &str) -> bool {
+        match self {
+            Matcher::Contains(v) => text.to_lowercase().contains(v),
+            Matcher::Equals(v) => text.trim().to_lowercase() == *v,
+            Matcher::Regex(re) => re.is_match(text),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+struct CompiledCondition {
+    field: Field,
+    header: String,
+    matcher: Matcher,
+    negate: bool,
+}
+
+/// A validated, compiled rule.
+#[derive(Debug, Clone)]
+pub struct CompiledRule {
+    pub id: i64,
+    mode: MatchMode,
+    conditions: Vec<CompiledCondition>,
+    pub actions: Vec<Action>,
+}
+
+/// Check a rule definition; the message names the first problem.
+pub fn validate(conditions: &Conditions, actions: &[Action]) -> Result<(), String> {
+    compile(0, conditions, actions).map(|_| ())
+}
+
+pub fn compile(
+    id: i64,
+    conditions: &Conditions,
+    actions: &[Action],
+) -> Result<CompiledRule, String> {
+    if conditions.conditions.is_empty() {
+        return Err("a rule needs at least one condition".into());
+    }
+    if actions.is_empty() {
+        return Err("a rule needs at least one action".into());
+    }
+    for a in actions {
+        if let Action::AddLabel { label } | Action::RemoveLabel { label } = a
+            && !crate::imap::labels::is_user_label(label.trim())
+        {
+            return Err(format!("`{label}` is not a user label"));
+        }
+    }
+    let compiled = conditions
+        .conditions
+        .iter()
+        .map(|c| {
+            let header = match (c.field, c.header.as_deref().map(str::trim)) {
+                (Field::Header, Some(h)) if !h.is_empty() => h.to_ascii_lowercase(),
+                (Field::Header, _) => return Err("a header condition needs `header`".to_string()),
+                _ => String::new(),
+            };
+            let matcher = match c.op {
+                Op::Contains if c.value.is_empty() => return Err("empty `contains` value".into()),
+                Op::Contains => Matcher::Contains(c.value.to_lowercase()),
+                Op::Equals => Matcher::Equals(c.value.trim().to_lowercase()),
+                Op::Regex => Matcher::Regex(ci_regex(&c.value)?),
+            };
+            Ok(CompiledCondition {
+                field: c.field,
+                header,
+                matcher,
+                negate: c.negate,
+            })
+        })
+        .collect::<Result<_, String>>()?;
+    Ok(CompiledRule {
+        id,
+        mode: conditions.mode,
+        conditions: compiled,
+        actions: actions.to_vec(),
+    })
+}
+
+impl CompiledRule {
+    pub fn matches(&self, m: &RuleInput<'_>) -> bool {
+        let test = |c: &CompiledCondition| {
+            let hit = match c.field {
+                Field::From => c.matcher.is_match(m.from_addr) || c.matcher.is_match(m.from_name),
+                Field::To => m.to.iter().any(|t| c.matcher.is_match(t)),
+                Field::Subject => c.matcher.is_match(m.subject),
+                Field::ListId => m
+                    .headers
+                    .get("list-id")
+                    .is_some_and(|v| c.matcher.is_match(v)),
+                Field::Header => m
+                    .headers
+                    .get(&c.header)
+                    .is_some_and(|v| c.matcher.is_match(v)),
+                Field::GroupKey => m.group_key.is_some_and(|k| c.matcher.is_match(k)),
+                Field::HasLabel => m.labels.iter().any(|l| c.matcher.is_match(l)),
+            };
+            hit != c.negate
+        };
+        match self.mode {
+            MatchMode::All => self.conditions.iter().all(test),
+            MatchMode::Any => self.conditions.iter().any(test),
+        }
+    }
+}
+
+/// Fold the actions of every matching rule, in order.
+pub fn evaluate(rules: &[CompiledRule], m: &RuleInput<'_>) -> (Effects, Vec<i64>) {
+    let mut eff = Effects::default();
+    let mut hits = Vec::new();
+    for r in rules.iter().filter(|r| r.matches(m)) {
+        hits.push(r.id);
+        for a in &r.actions {
+            eff.push(a);
+        }
+    }
+    (eff, hits)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cond(json: &str) -> Conditions {
+        serde_json::from_str(json).unwrap()
+    }
+
+    fn input<'a>(headers: &'a Headers, labels: &'a [String], to: &'a [String]) -> RuleInput<'a> {
+        RuleInput {
+            from_addr: "News@Letter.com",
+            from_name: "The Letter",
+            to,
+            subject: "Weekly digest #12",
+            headers,
+            group_key: Some("domain:letter.com"),
+            labels,
+        }
+    }
+
+    #[test]
+    fn json_shapes_roundtrip() {
+        let c = cond(
+            r#"{"match":"any","conditions":[{"field":"header","header":"X-Foo","op":"regex","value":"^a"},
+                {"field":"subject","value":"x","negate":true}]}"#,
+        );
+        assert_eq!(c.mode, MatchMode::Any);
+        assert_eq!(c.conditions[1].op, Op::Contains);
+        let acts: Vec<Action> = serde_json::from_str(
+            r#"[{"type":"add_label","label":"News"},{"type":"archive"},{"type":"move","container":"paper-trail"},
+                {"type":"mark_read"},{"type":"set_needs_action","value":true}]"#,
+        )
+        .unwrap();
+        assert_eq!(
+            acts[2],
+            Action::Move {
+                container: Container::PaperTrail
+            }
+        );
+        assert_eq!(
+            serde_json::to_string(&acts[0]).unwrap(),
+            r#"{"type":"add_label","label":"News"}"#
+        );
+        assert!(serde_json::from_str::<Vec<Action>>(r#"[{"type":"explode"}]"#).is_err());
+    }
+
+    #[test]
+    fn validation() {
+        let ok = cond(r#"{"conditions":[{"field":"from","value":"x"}]}"#);
+        assert!(validate(&ok, &[Action::Archive]).is_ok());
+        assert!(validate(&ok, &[]).is_err());
+        assert!(validate(&cond(r#"{"conditions":[]}"#), &[Action::Archive]).is_err());
+        let bad_re = cond(r#"{"conditions":[{"field":"from","op":"regex","value":"("}]}"#);
+        assert!(validate(&bad_re, &[Action::Archive]).is_err());
+        let no_header = cond(r#"{"conditions":[{"field":"header","value":"x"}]}"#);
+        assert!(validate(&no_header, &[Action::Archive]).is_err());
+        let sys = Action::AddLabel {
+            label: "\\Inbox".into(),
+        };
+        assert!(validate(&ok, &[sys]).is_err());
+        let c = Action::AddLabel {
+            label: "c/feed".into(),
+        };
+        assert!(validate(&ok, &[c]).is_err());
+    }
+
+    #[test]
+    fn matching_fields_and_modes() {
+        let headers = super::super::collect_headers([
+            ("List-Id", "Letter <list.letter.com>"),
+            ("X-Kind", "promo"),
+        ]);
+        let labels = vec!["Reading".to_string()];
+        let to = vec!["me@x.com".to_string(), "team@corp.com".to_string()];
+        let m = input(&headers, &labels, &to);
+        let rule = |json: &str| compile(1, &cond(json), &[Action::MarkRead]).unwrap();
+        assert!(rule(r#"{"conditions":[{"field":"from","value":"letter.com"}]}"#).matches(&m));
+        assert!(
+            rule(r#"{"conditions":[{"field":"from","op":"equals","value":"the letter"}]}"#)
+                .matches(&m)
+        );
+        assert!(
+            rule(r#"{"conditions":[{"field":"to","op":"equals","value":"TEAM@corp.com"}]}"#)
+                .matches(&m)
+        );
+        assert!(
+            rule(r#"{"conditions":[{"field":"subject","op":"regex","value":"digest #\\d+$"}]}"#)
+                .matches(&m)
+        );
+        assert!(rule(r#"{"conditions":[{"field":"list_id","value":"list.letter"}]}"#).matches(&m));
+        assert!(rule(r#"{"conditions":[{"field":"header","header":"x-kind","op":"equals","value":"PROMO"}]}"#).matches(&m));
+        assert!(
+            !rule(r#"{"conditions":[{"field":"header","header":"x-none","value":"a"}]}"#)
+                .matches(&m)
+        );
+        assert!(
+            rule(r#"{"conditions":[{"field":"group_key","op":"regex","value":"^domain:"}]}"#)
+                .matches(&m)
+        );
+        assert!(
+            rule(r#"{"conditions":[{"field":"has_label","op":"equals","value":"reading"}]}"#)
+                .matches(&m)
+        );
+        assert!(
+            !rule(r#"{"conditions":[{"field":"subject","value":"digest","negate":true}]}"#)
+                .matches(&m)
+        );
+        let all = r#"{"conditions":[{"field":"from","value":"letter"},{"field":"subject","value":"nope"}]}"#;
+        assert!(!rule(all).matches(&m));
+        let any = r#"{"match":"any","conditions":[{"field":"from","value":"letter"},{"field":"subject","value":"nope"}]}"#;
+        assert!(rule(any).matches(&m));
+    }
+
+    #[test]
+    fn effects_fold_in_order() {
+        let c = cond(r#"{"conditions":[{"field":"from","value":"letter"}]}"#);
+        let miss = cond(r#"{"conditions":[{"field":"from","value":"zzz"}]}"#);
+        let r1 = compile(
+            1,
+            &c,
+            &[
+                Action::AddLabel {
+                    label: "News".into(),
+                },
+                Action::Move {
+                    container: Container::Feed,
+                },
+            ],
+        )
+        .unwrap();
+        let r2 = compile(2, &miss, &[Action::MarkRead]).unwrap();
+        let r3 = compile(
+            3,
+            &c,
+            &[
+                Action::Archive,
+                Action::RemoveLabel {
+                    label: "News".into(),
+                },
+                Action::SetNeedsAction { value: false },
+            ],
+        )
+        .unwrap();
+        let headers = Headers::new();
+        let (eff, hits) = evaluate(&[r1, r2, r3], &input(&headers, &[], &[]));
+        assert_eq!(hits, vec![1, 3]);
+        assert_eq!(
+            eff,
+            Effects {
+                add_labels: vec![],
+                remove_labels: vec!["News".into()],
+                container: Some(Container::Done),
+                mark_read: false,
+                needs_action: Some(false),
+            }
+        );
+        assert!(!eff.is_empty() && Effects::default().is_empty());
+    }
+}

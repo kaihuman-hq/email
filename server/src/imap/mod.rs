@@ -13,6 +13,10 @@ pub use sync::run_sync;
 pub const ALL_MAIL: &str = "[Gmail]/All Mail";
 /// Fallback name of the sent mailbox (English UI).
 pub const SENT_MAIL: &str = "[Gmail]/Sent Mail";
+/// Fallback name of the spam mailbox (English UI).
+pub const SPAM: &str = "[Gmail]/Spam";
+/// Fallback name of the trash mailbox (English UI).
+pub const TRASH: &str = "[Gmail]/Trash";
 
 /// Resolved (possibly localized) special-use mailbox names.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -21,6 +25,10 @@ pub struct Mailboxes {
     pub all: String,
     /// Mailbox receiving APPENDed sent copies (`\Sent`).
     pub sent: String,
+    /// Spam mailbox (`\Junk`).
+    pub junk: String,
+    /// Trash mailbox (`\Trash`): target of "delete" for spam.
+    pub trash: String,
 }
 
 impl Default for Mailboxes {
@@ -28,6 +36,8 @@ impl Default for Mailboxes {
         Self {
             all: ALL_MAIL.into(),
             sent: SENT_MAIL.into(),
+            junk: SPAM.into(),
+            trash: TRASH.into(),
         }
     }
 }
@@ -44,6 +54,8 @@ pub fn resolve_mailboxes(list: &[(String, Vec<String>)]) -> Mailboxes {
     Mailboxes {
         all: find("\\All").unwrap_or(d.all),
         sent: find("\\Sent").unwrap_or(d.sent),
+        junk: find("\\Junk").unwrap_or(d.junk),
+        trash: find("\\Trash").unwrap_or(d.trash),
     }
 }
 
@@ -61,8 +73,12 @@ mod tests {
             e("INBOX", &["\\HasNoChildren"]),
             e("[Gmail]/Alle Nachrichten", &["\\HasNoChildren", "\\All"]),
             e("[Gmail]/Gesendet", &["\\HasNoChildren", "\\Sent"]),
+            e("[Gmail]/Spam", &["\\HasNoChildren", "\\Junk"]),
+            e("[Gmail]/Papierkorb", &["\\Trash"]),
         ];
         let m = resolve_mailboxes(&l);
+        assert_eq!(m.junk, "[Gmail]/Spam");
+        assert_eq!(m.trash, "[Gmail]/Papierkorb");
         assert_eq!(m.all, "[Gmail]/Alle Nachrichten");
         assert_eq!(m.sent, "[Gmail]/Gesendet");
     }
@@ -79,9 +95,12 @@ mod tests {
 /// Outbound IMAP mutations, consumed by the sync worker (breaks IDLE to run them).
 #[derive(Debug)]
 pub enum ImapCommand {
-    /// `UID STORE <uids> +X-GM-LABELS (add)` / `-X-GM-LABELS (remove)` on All Mail.
-    SetContainer {
-        gm_thrid: i64,
+    /// `UID STORE <uids> +X-GM-LABELS (add)` / `-X-GM-LABELS (remove)` on All Mail
+    /// (containers `c/*`, `\Inbox` and user labels). Added user labels unknown to
+    /// `gmail_labels` are created first (`CREATE`). Empty `uids` with a `gm_thrid`
+    /// means "every stored message of that thread".
+    SetLabels {
+        gm_thrid: Option<i64>,
         uids: Vec<u32>,
         add: Vec<String>,
         remove: Vec<String>,
@@ -108,4 +127,50 @@ pub enum ImapCommand {
         query: String,
         ack: oneshot::Sender<Result<Vec<i64>, String>>,
     },
+    /// `LIST "" "*"` → replace the stored user labels (`gmail_labels`); `ack` gets them.
+    ListLabels {
+        ack: oneshot::Sender<Result<Vec<String>, String>>,
+    },
+    /// Fetch the newest `limit` messages of the `\Junk` mailbox into `spam_messages`
+    /// (replacing the previous snapshot); `ack` gets the stored count.
+    FetchSpam {
+        limit: usize,
+        ack: oneshot::Sender<Result<usize, String>>,
+    },
+    /// Act on one stored spam message: move it to INBOX (not spam) or to Trash.
+    Spam {
+        gm_msgid: i64,
+        action: SpamAction,
+        ack: oneshot::Sender<Result<(), String>>,
+    },
+}
+
+/// What to do with a spam message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SpamAction {
+    /// `UID MOVE` to `INBOX` (Gmail marks it not-spam; normal sync ingests it).
+    NotSpam,
+    /// `UID MOVE` to Trash (recoverable for 30 days in Gmail).
+    Delete,
+}
+
+impl From<crate::db::workflow::GmailOp> for ImapCommand {
+    fn from(op: crate::db::workflow::GmailOp) -> Self {
+        use crate::db::workflow::GmailOp;
+        match op {
+            GmailOp::Labels {
+                gm_thrid,
+                uids,
+                add,
+                remove,
+            } => ImapCommand::SetLabels {
+                gm_thrid,
+                uids,
+                add,
+                remove,
+            },
+            GmailOp::Flags { uids, add, remove } => ImapCommand::SetFlags { uids, add, remove },
+        }
+    }
 }

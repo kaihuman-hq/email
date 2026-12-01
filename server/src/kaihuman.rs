@@ -1,5 +1,5 @@
-//! kaihuman webhook client (spec §7.5). `promote` is implemented in Phase 1
-//! by the web/kaihuman session; bootstrap ships the payload type + signature.
+//! kaihuman webhook client (spec §7.5). `extracted` comes from the optional AI
+//! extraction (cached; `null` when AI is off or fails).
 
 use serde::{Deserialize, Serialize};
 
@@ -47,6 +47,7 @@ pub async fn promote(state: &AppState, gm_thrid: i64) -> Result<String, Kaihuman
         })
         .await?;
     let thread = thread.ok_or(KaihumanError::NotFound(gm_thrid))?;
+    let extracted = crate::triage::ai::extract_for_promote(state, gm_thrid).await;
     let payload = PromotePayload {
         source: "email_client".into(),
         gm_thrid: gm_thrid.to_string(),
@@ -57,8 +58,7 @@ pub async fn promote(state: &AppState, gm_thrid: i64) -> Result<String, Kaihuman
         subject: thread.subject,
         from: latest.map(|m| m.from_addr).unwrap_or_default(),
         snippet: thread.snippet,
-        // Phase 3 fills this via `triage::ai::extract`.
-        extracted: None,
+        extracted,
     };
     let mut req = reqwest::Client::new().post(&cfg.webhook_url).json(&payload);
     if !cfg.api_token_env.is_empty() {

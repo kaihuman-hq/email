@@ -88,7 +88,7 @@ pub struct ThreadRow {
 }
 
 impl ThreadRow {
-    fn from_row(r: &Row<'_>) -> rusqlite::Result<Self> {
+    pub(crate) fn from_row(r: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
             gm_thrid: r.get("gm_thrid")?,
             subject: r.get("subject")?,
@@ -102,7 +102,7 @@ impl ThreadRow {
     }
 }
 
-const THREAD_COLS: &str = "t.gm_thrid, t.subject, t.snippet, t.last_message_at, t.unread_count, t.container, t.kaihuman_ref, t.suggest_feed";
+pub(crate) const THREAD_COLS: &str = "t.gm_thrid, t.subject, t.snippet, t.last_message_at, t.unread_count, t.container, t.kaihuman_ref, t.suggest_feed";
 
 /// Message as produced by IMAP ingestion.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -125,6 +125,9 @@ pub struct NewMessage {
     pub has_attachments: bool,
     pub has_ics: bool,
     pub received_at: i64,
+    /// Top-level headers (lowercase names), stored as `headers_json`.
+    #[serde(default)]
+    pub headers: crate::workflow::Headers,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -155,7 +158,7 @@ fn json_vec(s: String) -> Vec<String> {
 }
 
 impl MessageRow {
-    fn from_row(r: &Row<'_>) -> rusqlite::Result<Self> {
+    pub(crate) fn from_row(r: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
             id: r.get("id")?,
             gm_msgid: r.get("gm_msgid")?,
@@ -225,8 +228,9 @@ pub fn upsert_message(
     tx.execute(
         "INSERT INTO messages (gm_msgid, gm_thrid, imap_uid, message_id_header, in_reply_to,
             references_header, from_addr, from_name, to_addrs, cc_addrs, subject, body_text,
-            body_html_clean, labels_json, is_read, has_attachments, has_ics, received_at)
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18)
+            body_html_clean, labels_json, is_read, has_attachments, has_ics, received_at,
+            headers_json)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19)
          ON CONFLICT(gm_msgid) DO UPDATE SET
             gm_thrid = excluded.gm_thrid,
             imap_uid = excluded.imap_uid,
@@ -236,7 +240,9 @@ pub fn upsert_message(
             from_name = excluded.from_name,
             subject = excluded.subject,
             body_text = excluded.body_text,
-            body_html_clean = excluded.body_html_clean",
+            body_html_clean = excluded.body_html_clean,
+            headers_json = CASE WHEN excluded.headers_json = '{}' THEN messages.headers_json
+                                ELSE excluded.headers_json END",
         params![
             m.gm_msgid,
             m.gm_thrid,
@@ -255,7 +261,8 @@ pub fn upsert_message(
             m.is_read,
             m.has_attachments,
             m.has_ics,
-            m.received_at
+            m.received_at,
+            serde_json::to_string(&m.headers)?
         ],
     )?;
     refresh_thread(&tx, m.gm_thrid)?;
@@ -285,6 +292,7 @@ pub fn refresh_thread(conn: &Connection, gm_thrid: i64) -> DbResult<()> {
          WHERE gm_thrid = ?1",
         params![gm_thrid, at, make_snippet(&body, SNIPPET_LEN), subject],
     )?;
+    super::workflow::refresh_thread_labels(conn, gm_thrid)?;
     Ok(())
 }
 

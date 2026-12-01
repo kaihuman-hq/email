@@ -43,6 +43,104 @@ pub struct Config {
     pub ai: AiConfig,
     #[serde(default)]
     pub kaihuman: KaihumanConfig,
+    /// Grouping ("stacks") rules, tried before the built-in defaults.
+    #[serde(default)]
+    pub groups: Vec<GroupRule>,
+    #[serde(default)]
+    pub workflow: WorkflowConfig,
+    /// Compiled grouping / needs-action regexes (built by `validate`).
+    #[serde(default)]
+    pub calendar: CalendarConfig,
+    #[serde(skip)]
+    engine: std::sync::OnceLock<std::sync::Arc<crate::workflow::Engine>>,
+}
+
+/// One `[[groups]]` rule: every given matcher (case-insensitive regex) must match;
+/// named captures (`(?P<repo>…)`) and `{domain}` / `{from}` fill `key` / `title`.
+#[derive(Debug, Clone, Default, Deserialize, serde::Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct GroupRule {
+    /// Group kind shown to the UI (`github`, `npm`, `crates`, `bulk`, or any name).
+    pub kind: String,
+    /// Regex on the sender address.
+    #[serde(default)]
+    pub from: Option<String>,
+    /// Regex on the `List-Id` header (must be present).
+    #[serde(default)]
+    pub list_id: Option<String>,
+    /// Regex on the subject.
+    #[serde(default)]
+    pub subject: Option<String>,
+    /// Header name that must be present (`header_regex` narrows its value).
+    #[serde(default)]
+    pub header: Option<String>,
+    #[serde(default)]
+    pub header_regex: Option<String>,
+    /// Group key template, e.g. `github:{owner}/{repo}` (stored lowercase).
+    pub key: String,
+    /// Display title template; defaults to the key.
+    #[serde(default)]
+    pub title: Option<String>,
+}
+
+/// `[workflow]`: grouping switches, needs-action triggers, spam fetch size.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkflowConfig {
+    /// Append the built-in github / npm / crates.io group rules.
+    #[serde(default = "default_true")]
+    pub builtin_groups: bool,
+    /// Group remaining bulk mail (List-Id / List-Unsubscribe / Precedence) per sender domain.
+    #[serde(default = "default_true")]
+    pub group_bulk_by_domain: bool,
+    /// `X-GitHub-Reason` values that set `needs_action`.
+    #[serde(default = "default_needs_action_reasons")]
+    pub needs_action_reasons: Vec<String>,
+    /// Case-insensitive regexes on GitHub mail bodies that set `needs_action`.
+    #[serde(default = "default_needs_action_body")]
+    pub needs_action_body: Vec<String>,
+    /// Newest spam messages fetched by `POST /spam/refresh`.
+    #[serde(default = "default_spam_limit")]
+    pub spam_limit: usize,
+}
+
+impl Default for WorkflowConfig {
+    fn default() -> Self {
+        Self {
+            builtin_groups: true,
+            group_bulk_by_domain: true,
+            needs_action_reasons: default_needs_action_reasons(),
+            needs_action_body: default_needs_action_body(),
+            spam_limit: default_spam_limit(),
+        }
+    }
+}
+
+fn default_true() -> bool {
+    true
+}
+fn default_needs_action_reasons() -> Vec<String> {
+    [
+        "review_requested",
+        "assign",
+        "mention",
+        "team_mention",
+        "security_alert",
+    ]
+    .map(String::from)
+    .to_vec()
+}
+fn default_needs_action_body() -> Vec<String> {
+    [
+        r"requested your review",
+        r"review requested",
+        r"requested changes",
+    ]
+    .map(String::from)
+    .to_vec()
+}
+fn default_spam_limit() -> usize {
+    100
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -145,21 +243,150 @@ pub struct Identity {
     pub default: bool,
 }
 
+/// Optional LLM features (spec §9 Phase 3). Active only when `enabled` and the
+/// key in `api_key_env` resolves; every feature degrades to "off" otherwise.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AiConfig {
     #[serde(default)]
     pub enabled: bool,
+    /// `anthropic` (Messages API, default) or `openai_compatible` (chat completions).
     #[serde(default)]
     pub provider: String,
+    /// API root; empty = provider default (`https://api.anthropic.com` /
+    /// `https://api.openai.com/v1`).
     #[serde(default)]
     pub base_url: String,
     #[serde(default)]
     pub api_key_env: String,
+    /// Screener suggestions + extraction; empty = `claude-haiku-5-5`.
     #[serde(default)]
     pub triage_model: String,
+    /// Reply drafts; empty = `claude-opus-5-5`.
     #[serde(default)]
     pub draft_model: String,
+    /// Per-request timeout; 0 = 60 s.
+    #[serde(default)]
+    pub timeout_secs: u64,
+}
+
+pub const DEFAULT_TRIAGE_MODEL: &str = "claude-haiku-5-5";
+pub const DEFAULT_DRAFT_MODEL: &str = "claude-opus-5-5";
+
+/// LLM wire protocol.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AiProvider {
+    Anthropic,
+    OpenAiCompatible,
+}
+
+impl AiConfig {
+    pub fn provider_kind(&self) -> AiProvider {
+        match self.provider.trim().to_ascii_lowercase().as_str() {
+            "openai" | "openai_compatible" | "openai-compatible" => AiProvider::OpenAiCompatible,
+            _ => AiProvider::Anthropic,
+        }
+    }
+
+    pub fn base_url(&self) -> String {
+        let b = self.base_url.trim().trim_end_matches('/');
+        if !b.is_empty() {
+            return b.to_string();
+        }
+        match self.provider_kind() {
+            AiProvider::Anthropic => "https://api.anthropic.com".into(),
+            AiProvider::OpenAiCompatible => "https://api.openai.com/v1".into(),
+        }
+    }
+
+    pub fn triage_model(&self) -> &str {
+        non_blank(&self.triage_model).unwrap_or(DEFAULT_TRIAGE_MODEL)
+    }
+
+    pub fn draft_model(&self) -> &str {
+        non_blank(&self.draft_model).unwrap_or(DEFAULT_DRAFT_MODEL)
+    }
+
+    pub fn timeout(&self) -> std::time::Duration {
+        std::time::Duration::from_secs(if self.timeout_secs == 0 {
+            60
+        } else {
+            self.timeout_secs
+        })
+    }
+
+    /// API key when AI is enabled and configured; `None` = AI off.
+    pub fn api_key(&self) -> Option<String> {
+        if !self.enabled {
+            return None;
+        }
+        resolve_secret(&self.api_key_env).ok()
+    }
+}
+
+fn non_blank(s: &str) -> Option<&str> {
+    Some(s.trim()).filter(|s| !s.is_empty())
+}
+
+/// Optional read-only Google Calendar agenda strip (spec §7.6 v2). Uses a
+/// personal OAuth client's long-lived refresh token.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CalendarConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "default_gcal_client_id_env")]
+    pub client_id_env: String,
+    #[serde(default = "default_gcal_client_secret_env")]
+    pub client_secret_env: String,
+    #[serde(default = "default_gcal_refresh_token_env")]
+    pub refresh_token_env: String,
+    #[serde(default = "default_calendar_id")]
+    pub calendar_id: String,
+    #[serde(default = "default_agenda_days")]
+    pub days: u32,
+    /// Overrides for tests / proxies.
+    #[serde(default = "default_gcal_token_url")]
+    pub token_url: String,
+    #[serde(default = "default_gcal_api_base")]
+    pub api_base: String,
+}
+
+impl Default for CalendarConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            client_id_env: default_gcal_client_id_env(),
+            client_secret_env: default_gcal_client_secret_env(),
+            refresh_token_env: default_gcal_refresh_token_env(),
+            calendar_id: default_calendar_id(),
+            days: default_agenda_days(),
+            token_url: default_gcal_token_url(),
+            api_base: default_gcal_api_base(),
+        }
+    }
+}
+
+fn default_gcal_client_id_env() -> String {
+    "GOOGLE_CLIENT_ID".into()
+}
+fn default_gcal_client_secret_env() -> String {
+    "GOOGLE_CLIENT_SECRET".into()
+}
+fn default_gcal_refresh_token_env() -> String {
+    "GOOGLE_REFRESH_TOKEN".into()
+}
+fn default_calendar_id() -> String {
+    "primary".into()
+}
+fn default_agenda_days() -> u32 {
+    7
+}
+fn default_gcal_token_url() -> String {
+    "https://oauth2.googleapis.com/token".into()
+}
+fn default_gcal_api_base() -> String {
+    "https://www.googleapis.com/calendar/v3".into()
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -240,7 +467,16 @@ impl Config {
                 "more than one identity has default = true".into(),
             ));
         }
+        let engine = crate::workflow::Engine::from_config(self).map_err(ConfigError::Invalid)?;
+        let _ = self.engine.set(std::sync::Arc::new(engine));
         Ok(())
+    }
+
+    /// Compiled grouping / needs-action engine (built at load; rebuilt if absent).
+    pub fn engine(&self) -> std::sync::Arc<crate::workflow::Engine> {
+        std::sync::Arc::clone(self.engine.get_or_init(|| {
+            std::sync::Arc::new(crate::workflow::Engine::from_config(self).unwrap_or_default())
+        }))
     }
 
     /// The `default = true` identity, else the first one.
@@ -340,7 +576,32 @@ mod tests {
         assert_eq!(cfg.server.bind, "127.0.0.1:8080");
         assert_eq!(cfg.gmail.app_password_env, "GMAIL_APP_PASSWORD");
         assert!(!cfg.ai.enabled);
+        assert!(cfg.ai.api_key().is_none());
+        assert_eq!(cfg.ai.provider_kind(), AiProvider::Anthropic);
+        assert_eq!(cfg.ai.base_url(), "https://api.anthropic.com");
+        assert_eq!(cfg.ai.triage_model(), DEFAULT_TRIAGE_MODEL);
+        assert_eq!(cfg.ai.draft_model(), DEFAULT_DRAFT_MODEL);
+        assert!(!cfg.calendar.enabled);
+        assert_eq!(cfg.calendar.days, 7);
+        assert_eq!(cfg.calendar.calendar_id, "primary");
         assert!(cfg.default_identity().is_none());
+    }
+
+    #[test]
+    fn parses_groups_and_workflow() {
+        let t = "[gmail]\nusername='a@b.c'\n[workflow]\nspam_limit = 20\nbuiltin_groups = false\n\
+                 [[groups]]\nkind = 'jira'\nfrom = '@jira\\.example\\.com$'\nsubject = '\\[(?P<proj>[A-Z]+)-'\n\
+                 key = 'jira:{proj}'\ntitle = 'Jira {proj}'\n";
+        let cfg = Config::from_toml_str(t).unwrap();
+        assert_eq!(cfg.workflow.spam_limit, 20);
+        assert!(!cfg.workflow.builtin_groups && cfg.workflow.group_bulk_by_domain);
+        assert_eq!(cfg.groups[0].key, "jira:{proj}");
+        assert_eq!(cfg.workflow.needs_action_reasons.len(), 5);
+        let bad = "[gmail]\nusername='a@b.c'\n[[groups]]\nkind='x'\nfrom='('\nkey='x'\n";
+        assert!(matches!(
+            Config::from_toml_str(bad),
+            Err(ConfigError::Invalid(_))
+        ));
     }
 
     #[test]

@@ -23,7 +23,7 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0) | 1 |
 | MIT | 56 |
 | MIT AND BSD-3-Clause | 1 |
-| MIT OR Apache-2.0 | 150 |
+| MIT OR Apache-2.0 | 151 |
 | MIT OR Apache-2.0 OR LGPL-2.1-or-later | 1 |
 | MIT OR Apache-2.0 OR Zlib | 1 |
 | MIT OR Zlib OR Apache-2.0 | 1 |
@@ -199,6 +199,7 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | rand_core | 0.10.1 | MIT OR Apache-2.0 | no | no | https://github.com/rust-random/rand_core |
 | cargo | rand_pcg | 0.10.3 | MIT OR Apache-2.0 | no | no | https://github.com/rust-random/rngs |
 | cargo | redox_syscall | 0.5.18 | MIT | no | no | https://gitlab.redox-os.org/redox-os/syscall |
+| cargo | regex | 1.13.2 | MIT OR Apache-2.0 | yes | no | https://github.com/rust-lang/regex |
 | cargo | regex-automata | 0.4.19 | MIT OR Apache-2.0 | no | no | https://github.com/rust-lang/regex |
 | cargo | regex-syntax | 0.8.12 | MIT OR Apache-2.0 | no | no | https://github.com/rust-lang/regex |
 | cargo | reqwest | 0.13.5 | MIT OR Apache-2.0 | yes | no | https://github.com/seanmonstar/reqwest |
