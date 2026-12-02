@@ -42,6 +42,7 @@ freely, template updates never touch it.
 
 - UX v8-a: row polish. Two-line rows use fixed tracks (`grid-template-rows: 22px 19px`, `align-items: center`) so sender, subject, chips and time share one center line; lead centered across both. Stack head: count pill `.stack-n` sits inside `.sender` (after `.sender-name`), line 2 = newest member subjects starting under the name (`.stack-head > .line` spans columns 2-5). Label chips `chip-label tinted` carry `--h` = sidebar hue (`label_chip` in `templates.rs`; tint per theme in `app.css`). Zen selection = list tint + short 3px accent mark (no radius, no inset rule). Row snippets go through `templates/snippet.rs::clean` (drops `=====`-style runs, URLs shown as `host/…`); search excerpts are untouched.
 - UX v8-b: "Double-check" (`web/templates/services.rs`) uses per-brand domain sets incl. country TLDs, `c.gle`, `googlemail.com`, `aws.com`/`amazonaws.com`/`awsapps.com`; lookalikes (`paypal-secure.xyz`, `paypal.de.evil.example`) still flagged. Auth-Results is not stored, so no DKIM/SPF shortcut.
+- UX v9-b: thread-header brand avatar (`.message .avatar.svc[data-svc]{font-size:0}` hides the `gh` fallback text that overrode the logo mask); message iframe base CSS (`message_doc`) uses `overflow-wrap:break-word` + `word-break:normal`, not `anywhere`, so narrow table columns (GitHub Actions "Status") keep their min-content width.
 
 ## Blocked
 
