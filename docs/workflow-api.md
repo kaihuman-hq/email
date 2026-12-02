@@ -492,3 +492,26 @@ the rows the list loaded. `view` is a container except `screener` (`400`).
 - UI: `* a` / Ctrl/⌘ A select all rows (stack members included; overview: the focused quadrant), `* n`
   selects none; the selection bar has "Done all" / "Delete all", the palette "Done all in this list…" /
   "Delete all in this list…". All ask first with the server count, then offer undo (`z`).
+
+## Reply view: mode and quote (v10-a)
+
+`GET /compose?thread={id}&mode=reply|all|forward` (default `reply`): reply view with the mode
+switch, the quote choice, a card of the message answered (latest of the thread) and its text in a
+collapsed, editable "Quoted text" box. Reply all = sender + To minus own addresses, Cc minus own;
+Forward = empty To, `Fwd:` subject (still threaded: In-Reply-To / References as for a reply).
+
+`POST /send` takes, besides the fields above:
+
+| field | meaning |
+|-------|---------|
+| `mode` | `reply` (default), `all`, `forward`; only `forward` changes the body (forward block) |
+| `quote` | `below` (default), `selection`, `none`; ignored for `forward` |
+| `quote_body` | quoted text as shown in the form; equal to the original = unedited (the HTML part then keeps the original sanitized HTML), else the plain text replaces it (selection / edits) |
+| `tz` | browser offset east of UTC in minutes, for the `On <date>, <who> wrote:` line (default 0 = UTC) |
+
+Body = the user's Markdown (text + rendered HTML), then the quote: text `On …, Name <a@b> wrote:`
++ `> ` lines; HTML `div.gmail_quote` > `div.gmail_attr` + `blockquote.gmail_quote` (Gmail's own
+markup, so Gmail collapses it). Forward: `---------- Forwarded message ---------` header block
+(From, Date, Subject, To, Cc) and the original; original attachments are not re-sent (a note says
+so). A signature goes between the user's part and the quote (`sender/quote.rs::assemble`).
+Code: `sender/quote.rs`, `web/compose.rs`, `web/reply_templates.rs`, `web/src/islands/reply*.ts`.

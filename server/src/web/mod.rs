@@ -17,6 +17,7 @@ pub mod help;
 pub mod move_routes;
 pub mod notify_routes;
 pub mod overview;
+pub mod reply_templates;
 pub mod routes;
 pub mod rules_routes;
 pub mod rules_templates;

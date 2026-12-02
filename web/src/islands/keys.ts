@@ -133,6 +133,8 @@ export function keys(): void {
       case '*': if (!reading()) { e.preventDefault(); star = Date.now(); } break;
       case 'z': undo(); break;
       case 'r': reply(); break;
+      case 'a': reply('all'); break;
+      case 'F': if (!e.shiftKey) return; reply('forward'); break;
       case 'p': kaihuman(); break;
       case 'x': { const c = cursor(); if (c && !reading()) togglePick(c); break; }
       case 'i': loadVisibleImages(); break;

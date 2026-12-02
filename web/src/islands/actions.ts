@@ -292,9 +292,20 @@ export function kaihuman(): void {
     .then(() => (open ? undefined : toast('Sent to kaihuman')));
 }
 
-export function reply(): void {
+/** Text selected in the open conversation when the reply started (quote "Selection only"). */
+let selection = '';
+export const takeReplySelection = (): string => { const s = selection; selection = ''; return s; };
+
+/** Reply view: `reply` (r), `all` (a), `forward` (Shift F). */
+export function reply(mode: 'reply' | 'all' | 'forward' = 'reply'): void {
   const c = currentThread();
-  if (c) void htmx.ajax('get', `/compose?thread=${encodeURIComponent(c.id)}`, '#pane');
+  if (!c) return;
+  const sel = window.getSelection();
+  const node = sel?.anchorNode;
+  const el = node instanceof Element ? node : node?.parentElement;
+  selection = sel && el?.closest('#pane .thread') && !el.closest('form') ? sel.toString().trim() : '';
+  const m = mode === 'reply' ? '' : `&mode=${mode}`;
+  void htmx.ajax('get', `/compose?thread=${encodeURIComponent(c.id)}${m}`, '#pane');
 }
 
 export const compose = (): void => void htmx.ajax('get', '/compose', '#pane');

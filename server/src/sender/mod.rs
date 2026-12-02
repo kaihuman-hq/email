@@ -4,6 +4,7 @@
 mod b64;
 pub mod cloudflare;
 pub mod gmail;
+pub mod quote;
 pub mod resend;
 pub mod ses;
 pub mod worker;

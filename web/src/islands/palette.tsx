@@ -99,7 +99,9 @@ const bulkCommands: Cmd[] = [
   { group: 'Conversation', label: 'Export selected to GitHub…', run: () => exportSelectedToGithub() },
 ];
 const threadCommands: Cmd[] = [
-  { group: 'Conversation', label: 'Reply', key: 'r', run: reply },
+  { group: 'Conversation', label: 'Reply', key: 'r', run: () => reply() },
+  { group: 'Conversation', label: 'Reply all', key: 'a', run: () => reply('all') },
+  { group: 'Conversation', label: 'Forward', key: '⇧F', run: () => reply('forward') },
   { group: 'Conversation', label: 'Label…', key: 'l', run: () => window.dispatchEvent(new CustomEvent('open-palette', { detail: { mode: 'label' } })) },
   { group: 'Conversation', label: 'Flag or unflag “needs you”', key: 'n', run: toggleNeeds },
   { group: 'Conversation', label: 'Move to Dev', dev: true, run: moveToDev },

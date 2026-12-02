@@ -1135,3 +1135,102 @@ async fn rows_show_sender_mail_count() {
     );
     assert!(!body.contains("1 emails from this sender"), "{body}");
 }
+
+async fn sent_mail(c: &Ctx, body: &str) -> email_server::sender::OutgoingEmail {
+    let (st, res, _) = call(&c.app, form("POST", "/send", body), true).await;
+    assert_eq!(st, StatusCode::OK, "{res}");
+    let id = res
+        .split("data-outbox-id=\"")
+        .nth(1)
+        .unwrap()
+        .split('"')
+        .next()
+        .unwrap()
+        .to_string();
+    let row = c
+        .state
+        .db
+        .with_conn(|conn| email_server::db::outbox::get(conn, &id))
+        .unwrap()
+        .unwrap();
+    serde_json::from_str(&row.payload_json).unwrap()
+}
+
+#[tokio::test]
+async fn reply_view_modes_and_quotes() {
+    let c = ctx("");
+    let (_, body, _) = call(&c.app, get("/compose?thread=100"), true).await;
+    assert!(
+        body.contains(r#"name="mode" value="reply" checked"#),
+        "{body}"
+    );
+    assert!(
+        body.contains(r#"name="quote" value="below" checked"#),
+        "{body}"
+    );
+    assert!(body.contains("data-reply-ctx"), "{body}");
+    assert!(body.contains("please pay the pineapple invoice"), "{body}");
+    assert!(body.contains("data-send-summary"), "{body}");
+    assert!(body.contains("threaded in Gmail"), "{body}");
+    let (_, body, _) = call(&c.app, get("/compose?thread=100&mode=forward"), true).await;
+    assert!(
+        body.contains(r#"name="mode" value="forward" checked"#),
+        "{body}"
+    );
+    assert!(body.contains(r#"value="Fwd: Invoice pineapple""#), "{body}");
+
+    // Default: Gmail-style quote below, in the browser's offset; HTML keeps the original.
+    let orig = "please+pay+the+pineapple+invoice";
+    let m = sent_mail(
+        &c,
+        &format!(
+            "to=alice%40x.com&subject=Re&body=yo&thread=100&tz=60&quote=below&quote_body={orig}"
+        ),
+    )
+    .await;
+    assert_eq!(
+        m.text,
+        "yo\n\nOn Tue, 14 Nov 2023 at 23:13, Alice <alice@x.com> wrote:\n\n> please pay the pineapple invoice\n"
+    );
+    let html = m.html.unwrap();
+    assert!(html.contains("<blockquote class=\"gmail_quote\""), "{html}");
+    assert!(html.contains("<p>hi</p>"), "{html}");
+    assert_eq!(m.in_reply_to.as_deref(), Some("<m1@x.com>"));
+
+    // No quote: only the reply.
+    let m = sent_mail(&c, "to=alice%40x.com&body=yo&thread=100&quote=none").await;
+    assert_eq!(m.text, "yo");
+    assert!(!m.html.unwrap().contains("gmail_quote"));
+
+    // Edited quote / selection: plain text replaces the original.
+    let m = sent_mail(
+        &c,
+        "to=alice%40x.com&body=yo&thread=100&quote=selection&quote_body=the+pineapple",
+    )
+    .await;
+    assert!(
+        m.text.ends_with("wrote:\n\n> the pineapple\n"),
+        "{}",
+        m.text
+    );
+    assert!(!m.html.unwrap().contains("<p>hi</p>"));
+
+    // Forward: header block, still threaded.
+    let m = sent_mail(
+        &c,
+        "to=bo%40y.com&subject=Fwd&body=fyi&thread=100&mode=forward",
+    )
+    .await;
+    assert!(
+        m.text.starts_with(
+            "fyi\n\n---------- Forwarded message ---------\nFrom: Alice <alice@x.com>\n"
+        ),
+        "{}",
+        m.text
+    );
+    assert!(
+        m.text.contains("please pay the pineapple invoice"),
+        "{}",
+        m.text
+    );
+}

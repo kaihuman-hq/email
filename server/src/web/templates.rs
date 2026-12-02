@@ -271,7 +271,7 @@ pub fn sidebar(
 }
 
 /// Civil date (UTC) for a day count since the epoch (Howard Hinnant).
-fn civil(days: i64) -> (i64, i64, i64) {
+pub(crate) fn civil(days: i64) -> (i64, i64, i64) {
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z.rem_euclid(146_097);
@@ -295,7 +295,7 @@ pub fn fmt_time(ts: i64) -> String {
 }
 
 /// Unix seconds → ISO 8601 (`YYYY-MM-DDTHH:MMZ`) for `<time datetime>`.
-fn iso(ts: i64) -> String {
+pub(super) fn iso(ts: i64) -> String {
     format!("{}Z", fmt_time(ts).replacen(' ', "T", 1))
 }
 
@@ -1351,8 +1351,11 @@ pub fn kaihuman_badge(reference: &str, url_template: &str) -> Markup {
 pub struct ComposeInit<'a> {
     pub from: &'a str,
     pub to: &'a str,
+    pub cc: &'a str,
     pub subject: &'a str,
     pub thread: Option<i64>,
+    /// Reply view extras (mode, quote, context); `None` for a new message.
+    pub reply: Option<&'a super::reply_templates::ReplyCtx<'a>>,
 }
 
 /// "Sends via Gmail SMTP as x; lands in Gmail Sent" for one identity.
@@ -1379,11 +1382,26 @@ pub fn compose(
         .iter()
         .find(|i| i.email.eq_ignore_ascii_case(init.from))
         .or(identities.first());
-    let title = if init.thread.is_some() {
-        "Reply"
-    } else {
-        "New message"
+    use super::reply_templates as rt;
+    use crate::sender::quote::{Mode, Quote};
+    let title = match init.reply.map(|r| r.mode) {
+        Some(Mode::Forward) => "Forward",
+        Some(Mode::ReplyAll) => "Reply all",
+        Some(Mode::Reply) => "Reply",
+        None => "New message",
     };
+    let whose = init.reply.map(|r| {
+        let own = identities
+            .iter()
+            .any(|i| i.email.eq_ignore_ascii_case(r.last.from_addr.trim()));
+        rt::whose(r, own)
+    });
+    let summary = rt::summary(
+        init.reply.map_or(Mode::Reply, |r| r.mode),
+        Quote::Below,
+        whose.as_deref(),
+        init.reply.is_some_and(|r| r.last.has_attachments),
+    );
     html! {
         form #compose.pane-page hx-post="/send" hx-target="#toast-root" hx-swap="innerHTML" {
             header.pane-head {
@@ -1392,6 +1410,7 @@ pub fn compose(
             }
             div.sheet {
                 @if let Some(t) = init.thread { input type="hidden" name="thread" value=(t); }
+                @if let (Some(r), Some(w)) = (init.reply, &whose) { (rt::head(r, w)) }
                 label.row { span { "From" }
                     select name="from" {
                         @for i in identities {
@@ -1407,14 +1426,17 @@ pub fn compose(
                     p.muted.small data-from-hint { (from_hint(i, providers)) }
                 }
                 label.row { span { "To" } input name="to" type="text" value=(init.to) autocomplete="off" data-recipients required; }
-                label.row { span { "Cc" } input name="cc" type="text" autocomplete="off" data-recipients; }
+                label.row { span { "Cc" } input name="cc" type="text" value=(init.cc) autocomplete="off" data-recipients; }
                 label.row { span { "Bcc" } input name="bcc" type="text" autocomplete="off" data-recipients; }
                 label.row { span { "Subject" } input name="subject" type="text" value=(init.subject); }
                 @if init.thread.is_some() { (super::state_templates::remind_row()) }
                 textarea name="body" rows="14" placeholder="Write your message. Markdown works." aria-label="Message" data-island="composer" {}
+                // Signature slot (UI): a signature block goes here, between the body and the quote.
+                @if let Some(r) = init.reply { (rt::quote_box(r)) }
                 footer.sheet-foot {
                     button.btn.btn-primary type="submit" { (icon("send")) "Send" }
                     (super::compose_extra_templates::send_later())
+                    (rt::summary_line(&summary))
                     span.muted.small { kbd { "Ctrl/⌘ ↵" } " send · " kbd { "Esc" } " discard · undo for a few seconds after sending" }
                 }
             }
@@ -1466,8 +1488,10 @@ mod tests {
         let init = ComposeInit {
             from: &cfg.default_identity().unwrap().email,
             to: "",
+            cc: "",
             subject: "",
             thread: None,
+            reply: None,
         };
         let h = compose(&cfg.identities, &cfg.providers, &init).into_string();
         assert!(h.contains("me@gmail.com&gt; · via Gmail"), "{h}");
