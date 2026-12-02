@@ -39,6 +39,8 @@ freely, template updates never touch it.
 
 - UX v7-d: two-line rows, CSS, plus the dev `.ref` moved into `.subject` (block `@media (min-width: 721px)` in `web/src/app.css` before the 720px block). `.thread-row` is a 2-row grid, height `--row2` (60px, zen 66px): row 1 = sender, `.line` (subject, with the dev `.ref` inside it), chips (`.meta`), time; row 2 = muted `.snippet` (inside `.line`, a subgrid spanning subject..time columns, so it runs full width under the chips). `.lead` spans both rows, centered. Applies to the list, stack heads/members (collapsed needs-you members too), `.quad` rows, zen rows. Screener rows and phones (<=720px) keep their own layouts.
 
+- UX v8-b: "Double-check" (`web/templates/services.rs`) uses per-brand domain sets incl. country TLDs, `c.gle`, `googlemail.com`, `aws.com`/`amazonaws.com`/`awsapps.com`; lookalikes (`paypal-secure.xyz`, `paypal.de.evil.example`) still flagged. Auth-Results is not stored, so no DKIM/SPF shortcut.
+
 ## Blocked
 
 Release hook: `scripts/release-pre.sh` (seed) runs in the `publish` job before `hoist release publish

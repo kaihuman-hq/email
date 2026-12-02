@@ -60,6 +60,19 @@ const SERVICES: &[Service] = &[
             "amazon.com.au",
             "amazon.com.br",
             "amazon.com.mx",
+            "amazon.at",
+            "amazon.ch",
+            "amazon.be",
+            "amazon.ie",
+            "amazon.ae",
+            "amazon.sa",
+            "amazon.sg",
+            "amazon.eg",
+            "amazon.com.tr",
+            "amazon.co.za",
+            "aws.com",
+            "amazonaws.com",
+            "awsapps.com",
             "amazonpay.com",
             "primevideo.com",
             "amzn.to",
@@ -73,7 +86,28 @@ const SERVICES: &[Service] = &[
         "P",
         "#003087",
         "#fff",
-        &["paypal.com", "paypal.me", "paypalobjects.com"],
+        &[
+            "paypal.com",
+            "paypal.me",
+            "paypalobjects.com",
+            "paypal.de",
+            "paypal.at",
+            "paypal.ch",
+            "paypal.fr",
+            "paypal.it",
+            "paypal.es",
+            "paypal.nl",
+            "paypal.be",
+            "paypal.pl",
+            "paypal.ie",
+            "paypal.co.uk",
+            "paypal.com.au",
+            "paypal.ca",
+            "paypal.in",
+            "paypal.com.br",
+            "paypal.com.mx",
+            "paypal.co.jp",
+        ],
     ),
     svc(
         "Google",
@@ -81,7 +115,19 @@ const SERVICES: &[Service] = &[
         "G",
         "#4285f4",
         "#fff",
-        &["google.com", "youtube.com", "goo.gl", "g.co"],
+        &[
+            "google.com",
+            "youtube.com",
+            "goo.gl",
+            "g.co",
+            "c.gle",
+            "googlemail.com",
+            "withgoogle.com",
+            "google.de",
+            "google.co.uk",
+            "google.at",
+            "google.ch",
+        ],
     ),
     svc(
         "Apple",
@@ -399,5 +445,71 @@ mod tests {
             )
             .is_none()
         );
+    }
+
+    #[test]
+    fn brand_domain_sets_cover_legit_senders() {
+        // PayPal country domains, Google's c.gle, AWS domains: never flagged.
+        assert!(
+            check(
+                "PayPal",
+                "service@paypal.de",
+                None,
+                "https://www.paypal.com/x"
+            )
+            .is_none()
+        );
+        assert!(
+            check(
+                "PayPal",
+                "service@mail.paypal.ch",
+                None,
+                "https://paypal.at/x"
+            )
+            .is_none()
+        );
+        assert!(
+            check(
+                "Google Payments",
+                "x@c.gle",
+                None,
+                "https://pay.google.com/x"
+            )
+            .is_none()
+        );
+        assert!(check("Google Cloud", "x@c.gle", None, "https://c.gle/abc").is_none());
+        assert!(check("Google", "x@googlemail.com", None, "https://goo.gl/a").is_none());
+        assert!(
+            check(
+                "Amazon Web Services",
+                "no-reply@aws.com",
+                None,
+                "https://aws.amazon.com/x"
+            )
+            .is_none()
+        );
+        assert!(
+            check(
+                "Amazon Web Services",
+                "x@amazonaws.com",
+                None,
+                "https://console.aws.com/x"
+            )
+            .is_none()
+        );
+        assert!(check("Amazon Web Services", "x@signin.awsapps.com", None, "").is_none());
+        assert!(check("Amazon", "x@amazon.at", None, "https://amazon.ch/x").is_none());
+        // Real lookalikes still flagged.
+        assert!(
+            check(
+                "PayPal",
+                "service@paypal-secure.xyz",
+                None,
+                "https://paypal-secure.xyz/l"
+            )
+            .is_some()
+        );
+        assert!(check("PayPal", "x@paypal.de.evil.example", None, "").is_some());
+        assert!(check("Amazon Web Services", "x@aws.com.evil.example", None, "").is_some());
     }
 }
