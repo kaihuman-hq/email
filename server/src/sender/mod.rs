@@ -238,11 +238,55 @@ pub fn build_mime(email: &OutgoingEmail) -> Vec<u8> {
     })
 }
 
-/// Render the Markdown composer body to (text, html).
-pub fn render_markdown(md: &str) -> (String, String) {
-    let parser = pulldown_cmark::Parser::new(md);
+/// Byte range `(start, end)` of the signature block in a composer body: it starts at a line
+/// that is exactly `-- ` (the standard delimiter) and runs to the quoted original (a line
+/// starting with `>` or `On … wrote:`) or the end. `start` is the delimiter line's start.
+pub fn signature_span(body: &str) -> Option<(usize, usize)> {
+    let mut pos = 0;
+    let mut start = None;
+    for line in body.split_inclusive('\n') {
+        let l = line.trim_end_matches(['\n', '\r']);
+        if start.is_none() {
+            if l == "-- " {
+                start = Some(pos);
+            }
+        } else if l.starts_with('>') || (l.starts_with("On ") && l.ends_with("wrote:")) {
+            return start.map(|s| (s, pos));
+        }
+        pos += line.len();
+    }
+    start.map(|s| (s, body.len()))
+}
+
+fn md_html(md: &str) -> String {
     let mut html = String::new();
-    pulldown_cmark::html::push_html(&mut html, parser);
+    pulldown_cmark::html::push_html(&mut html, pulldown_cmark::Parser::new(md));
+    html
+}
+
+/// Render the Markdown composer body to (text, html). The signature block (see
+/// [`signature_span`]) becomes `<div class="signature">-- <br>…</div>` in the HTML part; the
+/// text part keeps the body as typed, so it carries the `-- ` delimiter and the signature.
+pub fn render_markdown(md: &str) -> (String, String) {
+    let html = match signature_span(md) {
+        Some((a, b)) => {
+            let sig = md[a..b].split_once('\n').map_or("", |(_, r)| r).trim_end();
+            let sig_html = md_html(sig);
+            let sig_html = sig_html.trim_end().replace("</p>\n<p>", "<br><br>");
+            let sig_html = sig_html
+                .strip_prefix("<p>")
+                .and_then(|h| h.strip_suffix("</p>"))
+                .unwrap_or(&sig_html)
+                .replace('\n', "<br>\n");
+            format!(
+                "{}<div class=\"signature\">-- <br>\n{}</div>\n{}",
+                md_html(&md[..a]),
+                sig_html,
+                md_html(&md[b..])
+            )
+        }
+        None => md_html(md),
+    };
     (md.to_string(), html)
 }
 
@@ -318,6 +362,43 @@ pub(crate) mod testutil {
 mod tests {
     use super::*;
 
+    #[test]
+    fn signature_in_text_and_html_parts() {
+        let body = "Hi there\n\n-- \n**Me**\nCEO, Acme\n\n> quoted\n";
+        let (text, html) = render_markdown(body);
+        assert!(text.contains("\n-- \n**Me**"), "{text}");
+        assert!(html.contains("<p>Hi there</p>"), "{html}");
+        assert!(
+            html.contains(
+                "<div class=\"signature\">-- <br>\n<strong>Me</strong><br>\nCEO, Acme</div>"
+            ),
+            "{html}"
+        );
+        assert!(
+            html.find("signature").unwrap() < html.find("quoted").unwrap(),
+            "{html}"
+        );
+        let mut e = email();
+        (e.text, e.html) = (text, Some(html));
+        let mime = String::from_utf8(build_mime(&e)).unwrap();
+        assert!(
+            mime.contains("--=20\r\n**Me**") || mime.contains("--=20\n**Me**"),
+            "{mime}"
+        );
+        assert!(mime.contains("<div class=\"signature\">"), "{mime}");
+    }
+
+    #[test]
+    fn signature_span_cases() {
+        assert_eq!(signature_span("a\nb"), None);
+        assert_eq!(signature_span("a\n-- x\nb"), None);
+        assert_eq!(signature_span("a\n-- \ns"), Some((2, 7)));
+        let b = "a\n-- \ns\nOn Mon, X wrote:\n> q";
+        let (s, e) = signature_span(b).unwrap();
+        assert_eq!(&b[s..e], "-- \ns\n");
+        assert_eq!(signature_span("-- \ns"), Some((0, 5)));
+    }
+
     fn email() -> OutgoingEmail {
         OutgoingEmail {
             from: "me@domain-a.com".into(),
@@ -359,6 +440,7 @@ mod tests {
             name: "Me".into(),
             provider: "cf".into(),
             default: true,
+            signature: None,
         }]);
         assert!(matches!(
             reg.send(&email()).await,

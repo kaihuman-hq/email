@@ -492,3 +492,12 @@ the rows the list loaded. `view` is a container except `screener` (`400`).
 - UI: `* a` / Ctrl/⌘ A select all rows (stack members included; overview: the focused quadrant), `* n`
   selects none; the selection bar has "Done all" / "Delete all", the palette "Done all in this list…" /
   "Delete all in this list…". All ask first with the server count, then offer undo (`z`).
+
+## Signatures
+
+Per sending address (an identity from config). Markdown, at most 2 KiB. Without a saved row an identity uses its config `signature` (both toggles on).
+
+- `GET /signatures`: settings page; with `Accept: application/json` `[{"address","name","body","on_new","on_reply"}]`, one per identity.
+- `POST /signatures` (form `address`, `body`, `on_new`, `on_reply`; a checkbox field present = on): upsert, then the same answer as GET and `HX-Trigger: signatures-changed`. 400 for an unknown address or a body over 2 KiB.
+- `POST /signatures/preview` (`body`): the HTML fragment as sent.
+- Body convention: the composer holds `-- ` (delimiter line, trailing space) followed by the signature, ending at the quoted original or the end. `POST /send` renders that block as `<div class="signature">-- <br>…</div>` in the HTML part; the text part is the body as typed.

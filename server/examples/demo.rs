@@ -30,6 +30,13 @@ email = "me@example.com"
 name = "Sam Example"
 provider = "cf"
 default = true
+signature = """**Sam Example**
+Design lead, [Example Co](https://example.com)"""
+[[identities]]
+email = "sam@work.example"
+name = "Sam at Work"
+provider = "cf"
+signature = "Sam · Example Co\nsam@work.example"
 "#;
 
 struct Sample {
