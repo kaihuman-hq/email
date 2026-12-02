@@ -744,3 +744,9 @@ body.login { display: grid; place-items: center; padding: 16px; background: var(
 .rule-words { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 12px; }
 .rule-words .input { flex: 1 1 280px; }
 .rule-words[hidden] { display: none; }
+
+/* Confirm dialog for "Done all" / "Delete all". */
+dialog.confirm-all { border: 1px solid var(--line2); border-radius: var(--r); background: var(--card); color: var(--fg); padding: 18px 20px; max-width: min(420px, calc(100vw - 32px)); box-shadow: var(--shadow-lg); }
+dialog.confirm-all::backdrop { background: color-mix(in oklab, #000 40%, transparent); }
+dialog.confirm-all p { margin: 0 0 14px; }
+.confirm-foot { display: flex; justify-content: flex-end; gap: 8px; }

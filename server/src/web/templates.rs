@@ -1187,6 +1187,11 @@ pub fn thread_view(
     let dev = messages
         .first()
         .and_then(|m| devmail::parse(&m.from_addr, &m.subject, &t.snippet));
+    let blocked_images = messages.iter().any(|m| {
+        m.body_html_clean
+            .as_deref()
+            .is_some_and(|h| !h.trim().is_empty() && block_remote_images(h) != h)
+    });
     html! {
         article.thread data-thrid=(t.gm_thrid) data-container=(t.container) data-from=(reply_from)
             data-labels=(labels_json(labels)) data-needs=[needs.then_some("1")] {
@@ -1220,6 +1225,11 @@ pub fn thread_view(
                 }
                 button.btn type="button" data-act="trash" title="Delete (#)" {
                     (tool("trash", "Delete", "#"))
+                }
+                @if blocked_images {
+                    button.btn type="button" data-act="load-images" title="Load remote images (i)" {
+                        (tool("image", "Load images", "i"))
+                    }
                 }
                 button.btn data-action="promote" hx-post={"/threads/" (t.gm_thrid) "/kaihuman"}
                     hx-target="#kaihuman-badge" title="Send to kaihuman (p)" {
@@ -1750,6 +1760,40 @@ mod tests {
             "{h}"
         );
         assert!(h.contains("data-compact"));
+    }
+
+    #[test]
+    fn thread_toolbar_offers_load_images_only_when_blocked() {
+        let mk = |html: &str| MessageRow {
+            id: 1,
+            gm_msgid: 1,
+            gm_thrid: 1,
+            imap_uid: 1,
+            message_id_header: String::new(),
+            in_reply_to: None,
+            references_header: None,
+            from_addr: "a@x.com".into(),
+            from_name: "Ann".into(),
+            to_addrs: Vec::new(),
+            cc_addrs: Vec::new(),
+            subject: "S".into(),
+            body_text: "plain".into(),
+            body_html_clean: Some(html.into()),
+            labels: Vec::new(),
+            is_read: true,
+            has_attachments: false,
+            has_ics: false,
+            received_at: 0,
+        };
+        let t = row(1, "S", "", 0);
+        let view = |m: MessageRow| thread_view(&t, &[m], "me@x.com", "", &[], false).into_string();
+        let with = view(mk(r#"<p>hi</p><img src="https://t.x/p.gif">"#));
+        assert!(
+            with.contains(r#"data-act="load-images""#) && with.contains("Load images"),
+            "{with}"
+        );
+        let without = view(mk("<p>hi</p>"));
+        assert!(!without.contains(r#"data-act="load-images""#), "{without}");
     }
 
     #[test]

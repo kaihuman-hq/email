@@ -1,7 +1,7 @@
 // Bulk actions of the selection bar that are not moves: mark read / unread, report spam,
 // export. Each applies to the open thread, else the picked rows, the cursor row or a stack
 // (same scope as move / delete) and offers an undo that restores exactly what changed.
-import { actionScope, closeReader, refresh } from './actions';
+import { actionScope, closeReader, refresh, send } from './actions';
 import { clearPicks, removeRows } from '../list';
 import { toast } from '../toast';
 
@@ -89,4 +89,83 @@ export function exportSelectedToGithub(row?: HTMLElement | null): void {
   const ids = [...new Set(actionScope(row)?.items.map((t) => t.id).filter(Boolean) ?? [])];
   if (!ids.length) return;
   window.dispatchEvent(new CustomEvent('bulk-export-github', { detail: { ids } }));
+}
+
+// ── Whole list ("Done all" / "Delete all") ─────────────────────────────────
+// Applies to every thread of the current container under the pressed quick filters, beyond
+// the rows the list loaded: the server counts, the user confirms, the server applies.
+function bulkScope(): { view: string; f: string } | null {
+  const quad = document.querySelector<HTMLElement>('#list .quad.focus');
+  const view = quad?.dataset.quad || document.querySelector<HTMLElement>('#list #threads:not(.screener)')?.dataset.container || '';
+  if (!view || view === 'screener') return null;
+  const f = [...document.querySelectorAll<HTMLElement>('#list nav.filters [aria-pressed=true][data-f]')].map((b) => b.dataset.f).join(',');
+  return { view, f: quad ? '' : f };
+}
+
+function confirmDialog(text: string, ok: string, danger: boolean): Promise<boolean> {
+  return new Promise((resolve) => {
+    const dlg = document.createElement('dialog');
+    dlg.className = 'confirm-all';
+    const p = document.createElement('p');
+    p.textContent = text;
+    const cancel = document.createElement('button');
+    cancel.type = 'button';
+    cancel.className = 'btn';
+    cancel.textContent = 'Cancel';
+    const go = document.createElement('button');
+    go.type = 'button';
+    go.className = danger ? 'btn btn-primary btn-danger' : 'btn btn-primary';
+    go.textContent = ok;
+    const foot = document.createElement('div');
+    foot.className = 'confirm-foot';
+    foot.append(cancel, go);
+    dlg.append(p, foot);
+    document.body.append(dlg);
+    const end = (v: boolean) => { dlg.close(); dlg.remove(); resolve(v); };
+    cancel.onclick = () => end(false);
+    go.onclick = () => end(true);
+    dlg.addEventListener('cancel', (e) => { e.preventDefault(); end(false); });
+    dlg.showModal();
+    cancel.focus();
+  });
+}
+
+interface BulkOut { threads: number; ids: number[]; moved: { gm_thrid: number; previous: string }[] }
+const NAME: Record<string, string> = { 'needs-answer': 'Needs answer', waiting: 'Waiting', feed: 'Feed', 'paper-trail': 'Records', done: 'Done' };
+
+/** Done / delete every thread of the current list (with its quick filters), after a confirm. */
+export async function bulkAll(action: 'done' | 'trash'): Promise<void> {
+  const sc = bulkScope();
+  if (!sc || (action === 'done' && sc.view === 'done')) {
+    toast('Not available in this view');
+    return;
+  }
+  const url = `/view/${encodeURIComponent(sc.view)}/bulk`;
+  let n = 0;
+  try {
+    n = ((await (await fetch(`${url}?f=${encodeURIComponent(sc.f)}`, { headers: { Accept: 'application/json' } })).json()) as { count: number }).count;
+  } catch { toast('That change could not be saved.'); return; }
+  if (!n) { toast('Nothing to do here'); return; }
+  const where = `${NAME[sc.view] ?? sc.view}${sc.f ? ' (filtered)' : ''}`;
+  const verb = action === 'done' ? 'Mark done' : 'Delete';
+  const ok = await confirmDialog(`${verb} ${n === 1 ? '1 conversation' : `all ${n} conversations`} in ${where}?`, `${verb} ${n}`, action === 'trash');
+  if (!ok) return;
+  closeReader();
+  let out: BulkOut;
+  try {
+    const r = await fetch(url, { method: 'POST', headers: { 'HX-Request': 'true', Accept: 'application/json' }, body: new URLSearchParams({ action, f: sc.f }) });
+    if (!r.ok) throw new Error(String(r.status));
+    out = (await r.json()) as BulkOut;
+  } catch { toast('That change could not be saved.'); refresh(); return; }
+  clearPicks();
+  refresh();
+  const t = out.threads;
+  toast(action === 'done' ? many(t, 'Conversation done', '# conversations done') : many(t, 'Conversation deleted', '# conversations deleted'), () => {
+    const undone = action === 'done'
+      ? Promise.allSettled(out.moved.map((m) => send(`/threads/${m.gm_thrid}/container`, { container: m.previous })))
+      : Promise.all(out.ids.map((id) => fetch(`/threads/${id}/untrash`, { method: 'POST', headers: { 'HX-Request': 'true' } }).then((r) => r.status).catch(() => 0)))
+        .then((codes) => { if (codes.some((c) => c === 409)) toast('Too late to undo: already in Gmail’s Trash.'); });
+    void undone.then(refresh);
+    toast('Undone');
+  });
 }

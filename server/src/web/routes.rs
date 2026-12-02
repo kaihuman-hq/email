@@ -212,11 +212,11 @@ pub(crate) fn my_addrs(s: &AppState) -> Vec<String> {
 #[derive(Deserialize, Default)]
 pub struct FilterQuery {
     #[serde(default)]
-    f: String,
+    pub(super) f: String,
 }
 
 /// Load the filter context (known senders only when needed) inside a db call.
-fn list_filter(
+pub(super) fn list_filter(
     c: &rusqlite::Connection,
     f: &str,
     me: &[String],

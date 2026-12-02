@@ -474,3 +474,21 @@ without it, every container but `done` is covered.
   rule and leaves any stack rule untouched: deleting is a one-off clean-up, silently trashing future
   mail would be destructive, and blocking a sender already exists as an explicit action. Mail that
   arrives later revives a deleted thread, as for single threads.
+
+## Whole-folder bulk
+
+"Done all" / "Delete all" act on every thread of a container under the current quick filters, beyond
+the rows the list loaded. `view` is a container except `screener` (`400`).
+
+| Method | Path | Fields | Result |
+|---|---|---|---|
+| GET | `/view/{view}/bulk` | `f` (quick filters, optional) | `{view, count}`: what "all" would touch (shown in the confirm dialog) |
+| POST | `/view/{view}/bulk` | `action` (`done` or `trash`), `f` | `{view, action, threads, moved: [{gm_thrid, previous}], ids}`; `400` bad action / view |
+
+- `done` mirrors like `POST /threads/{id}/container` (`apply_bulk`: `c/*` labels, `\Inbox`); undo =
+  `POST /threads/{id}/container` per `moved` entry with its `previous`. On `done` itself it is a no-op.
+- `trash` hides the threads and schedules the Gmail Trash like `/threads/{id}/trash`; undo =
+  `POST /threads/{id}/untrash` per `ids` (`409` once committed).
+- UI: `* a` / Ctrl/⌘ A select all rows (stack members included; overview: the focused quadrant), `* n`
+  selects none; the selection bar has "Done all" / "Delete all", the palette "Done all in this list…" /
+  "Delete all in this list…". All ask first with the server count, then offer undo (`z`).

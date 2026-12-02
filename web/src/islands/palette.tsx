@@ -3,8 +3,8 @@ import { defineIsland } from '@cascivo/solid';
 import htmx from 'htmx.org';
 import { GOTO, applyLabel, archive, closeReader, compose, currentThread, devEnabled, fetchLabels, goDev, goList, hasLabel, kaihuman, moveContext, moveTo, moveToDev, reply, sendersRules, stackContext, subjectCount, toggleNeeds, trash, undo } from './actions';
 import { ALWAYS_TARGETS, MOVE_TARGETS } from './move-targets';
-import { pickAll, targets } from '../list';
-import { exportSelected, exportSelectedToGithub, markRead, reportSpam } from './bulk';
+import { clearPicks, pickAll, targets } from '../list';
+import { bulkAll, exportSelected, exportSelectedToGithub, markRead, reportSpam } from './bulk';
 import { stateCount, stateThreadCommands, stateViews, whenHint, whenItems } from './state';
 import { loadVisibleImages } from '../images';
 import { toggleHelp, togglePreview } from '../view';
@@ -55,7 +55,10 @@ const commands: Cmd[] = [
   { group: 'Export', label: 'Export all contacts CSV', run: () => exportContacts('all') },
   { group: 'Go to', label: 'Scheduled', run: openScheduled },
   ...stateViews,
-  { group: 'Actions', label: 'Select all in list', key: '*', run: pickAll },
+  { group: 'Actions', label: 'Select all in list', key: '* a', run: () => pickAll() },
+  { group: 'Actions', label: 'Select none', key: '* n', run: () => { clearPicks(); } },
+  { group: 'Actions', label: 'Done all in this list…', run: () => void bulkAll('done') },
+  { group: 'Actions', label: 'Delete all in this list…', run: () => void bulkAll('trash') },
   { group: 'View', label: 'Load remote images', key: 'i', run: loadVisibleImages },
   { group: 'View', label: 'Toggle preview pane', key: 'v', run: togglePreview },
   { group: 'View', label: 'Zen mode: this list', key: 'Shift Z', run: toggleZen },
