@@ -74,10 +74,10 @@
 html, body { margin: 0; height: 100%; }
 html { background: var(--bg); background-image: none; zoom: var(--ui-zoom); }
 /* UX v7-a: scale the whole UI on larger screens (px sizes included); phones and <1280px stay 1x. */
-@media (min-width: 1280px) { :root { --ui-zoom: 1.12; } }
-@media (min-width: 1600px) { :root { --ui-zoom: 1.25; } }
-@media (min-width: 2000px) { :root { --ui-zoom: 1.45; } }
-@media (min-width: 2800px) { :root { --ui-zoom: 1.8; } }
+@media (min-width: 1280px) { :root { --ui-zoom: 1.04; } }
+@media (min-width: 1600px) { :root { --ui-zoom: 1.15; } }
+@media (min-width: 2000px) { :root { --ui-zoom: 1.34; } }
+@media (min-width: 2800px) { :root { --ui-zoom: 1.66; } }
 body { background: var(--bg); background-image: none; color: var(--fg); font: var(--fs)/1.5 var(--font); -webkit-font-smoothing: antialiased; overflow: hidden; }
 a { color: inherit; text-decoration: none; }
 h1, h2, p { margin: 0; }
@@ -416,8 +416,18 @@ button.fact:hover .icon, button.fact:hover strong { color: inherit; }
 .back { margin-left: -38px; }
 .badge { font-size: 12px; color: var(--mut); }
 .badge a { color: var(--acc-text); text-decoration: underline; text-underline-offset: 2px; }
-.toolbar { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 0 14px; border-bottom: 1px solid var(--line); margin-bottom: 16px; }
-.toolbar .more { margin-left: auto; }
+/* v9-a: one row; as the toolbar narrows, container queries drop secondary labels, then key hints, then the secondary group (still in More / palette), then primary labels. */
+.toolbar { container: tb / inline-size; display: flex; flex-wrap: nowrap; align-items: center; gap: 6px; padding: 0 0 14px; border-bottom: 1px solid var(--line); margin-bottom: 16px; }
+.tb-main, .tb-extra { flex: none; display: flex; flex-wrap: nowrap; align-items: center; gap: 6px; }
+.tb-extra { gap: 4px; }
+.toolbar .btn { flex: none; }
+.tb-sep { flex: none; width: 1px; height: 18px; margin: 0 4px; background: var(--line2); }
+.tb-extra .btn, .toolbar .more { padding: 0 9px; color: var(--fg2); }
+.tb-extra .btn:hover, .toolbar .more:hover { color: var(--fg); }
+@container tb (max-width: 950px) { .tb-extra .label { display: none; } .tb-extra .btn { padding: 0 8px; } }
+@container tb (max-width: 770px) { .tb-main kbd { display: none; } }
+@container tb (max-width: 620px) { .tb-extra, .tb-sep { display: none; } }
+@container tb (max-width: 500px) { .tb-main .btn:not(.btn-primary) .label, .toolbar .more .label { display: none; } .tb-main .btn { padding: 0 10px; } }
 .messages { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
 .message { padding: 4px 0 18px; }
 .message + .message { border-top: 1px solid var(--line); padding-top: 14px; }

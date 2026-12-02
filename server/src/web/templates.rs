@@ -1219,34 +1219,39 @@ pub fn thread_view(
                 }
             }
             div.toolbar role="toolbar" aria-label="Thread actions" {
-                button.btn.btn-primary data-action="reply" hx-get={"/compose?thread=" (t.gm_thrid)} hx-target="#pane" title="Reply (r)" {
-                    (tool("reply", "Reply", "r"))
-                }
-                button.btn type="button" data-action="archive" data-act="done" title="Mark done (e)" {
-                    (tool("done", "Done", "e"))
-                }
-                button.btn type="button" data-action="waiting" data-act="waiting" title="Move to Waiting (w)" {
-                    (tool("waiting", "Waiting", "w"))
-                }
-                button.btn type="button" data-act="label" title="Label (l)" {
-                    (tool("tag", "Label", "l"))
-                }
-                button.btn type="button" data-act="trash" title="Delete (#)" {
-                    (tool("trash", "Delete", "#"))
-                }
-                @if blocked_images {
-                    button.btn type="button" data-act="load-images" title="Load remote images (i)" {
-                        (tool("image", "Load images", "i"))
+                div.tb-main {
+                    button.btn.btn-primary data-action="reply" hx-get={"/compose?thread=" (t.gm_thrid)} hx-target="#pane" title="Reply (r)" {
+                        (tool("reply", "Reply", "r"))
+                    }
+                    button.btn type="button" data-action="archive" data-act="done" title="Mark done (e)" {
+                        (tool("done", "Done", "e"))
+                    }
+                    button.btn type="button" data-action="waiting" data-act="waiting" title="Move to Waiting (w)" {
+                        (tool("waiting", "Waiting", "w"))
+                    }
+                    button.btn type="button" data-act="label" title="Label (l)" {
+                        (tool("tag", "Label", "l"))
+                    }
+                    button.btn type="button" data-act="trash" title="Delete (#)" {
+                        (tool("trash", "Delete", "#"))
                     }
                 }
-                button.btn data-action="promote" hx-post={"/threads/" (t.gm_thrid) "/kaihuman"}
-                    hx-target="#kaihuman-badge" title="Send to kaihuman (p)" {
-                    (tool("out", "To kaihuman", "p"))
+                span.tb-sep aria-hidden="true" {}
+                div.tb-extra {
+                    button.btn.btn-ghost data-action="promote" hx-post={"/threads/" (t.gm_thrid) "/kaihuman"}
+                        hx-target="#kaihuman-badge" title="Send to kaihuman (p)" aria-label="Send to kaihuman" {
+                        (icon("out")) span.label { "kaihuman" }
+                    }
+                    button.btn.btn-ghost type="button" data-act="export-github" title="Export to a GitHub repository" aria-label="Export to GitHub" {
+                        (icon("git")) span.label { "GitHub" }
+                    }
+                    @if blocked_images {
+                        button.btn.btn-ghost type="button" data-act="load-images" title="Load remote images (i)" aria-label="Load remote images" {
+                            (icon("image")) span.label { "Images" }
+                        }
+                    }
                 }
-                button.btn type="button" data-act="export-github" title="Export to a GitHub repository" {
-                    (icon("git")) span.label { "To GitHub" }
-                }
-                button.btn.btn-ghost.more type="button" data-palette title="More actions (Ctrl/Cmd+K)" {
+                button.btn.btn-ghost.more type="button" data-palette title="More actions (Ctrl/Cmd+K)" aria-label="More actions" {
                     (icon("command")) span.label { "More" }
                 }
             }
@@ -1798,9 +1803,24 @@ mod tests {
         let view = |m: MessageRow| thread_view(&t, &[m], "me@x.com", "", &[], false).into_string();
         let with = view(mk(r#"<p>hi</p><img src="https://t.x/p.gif">"#));
         assert!(
-            with.contains(r#"data-act="load-images""#) && with.contains("Load images"),
+            with.contains(r#"data-act="load-images""#) && with.contains("Images"),
             "{with}"
         );
+        // One row: primary group, divider, secondary group, then More right after it.
+        let main = with.find(r#"class="tb-main""#).expect("primary group");
+        let sep = with.find(r#"class="tb-sep""#).expect("divider");
+        let extra = with.find(r#"class="tb-extra""#).expect("secondary group");
+        let more = with.find("data-palette").expect("More");
+        assert!(main < sep && sep < extra && extra < more, "{with}");
+        let sec = &with[extra..more];
+        for act in [
+            r#"data-action="promote""#,
+            r#"data-act="export-github""#,
+            r#"data-act="load-images""#,
+        ] {
+            assert!(sec.contains(act), "{act} not secondary: {sec}");
+        }
+        assert!(with[main..sep].contains(r#"data-act="trash""#), "{with}");
         let without = view(mk("<p>hi</p>"));
         assert!(!without.contains(r#"data-act="load-images""#), "{without}");
     }
