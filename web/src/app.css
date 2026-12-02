@@ -365,7 +365,7 @@ button.fact:hover .icon, button.fact:hover strong { color: inherit; }
 /* Selection bar: floats over the list while conversations are picked. */
 #selbar { position: absolute; left: 50%; bottom: 44px; z-index: 6; translate: -50% 0; display: flex; align-items: center; gap: 2px; max-width: calc(100% - 16px); overflow-x: auto; scrollbar-width: none; padding: 5px 6px 5px 14px; background: var(--fg); color: var(--bg); border-radius: 11px; box-shadow: var(--shadow-lg); white-space: nowrap; animation: rise .12s ease-out; }
 #selbar[hidden] { display: none; }
-#selbar strong { font-weight: 600; margin-right: 8px; font-variant-numeric: tabular-nums; }
+#selbar strong { flex: none; font-weight: 600; margin-right: 8px; font-variant-numeric: tabular-nums; }
 #selbar button { flex: none; display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 8px; border: 0; border-radius: 7px; background: transparent; color: inherit; font-weight: 500; cursor: pointer; }
 #selbar button:hover { background: color-mix(in oklab, var(--bg) 16%, transparent); }
 #selbar kbd { background: transparent; color: inherit; opacity: .7; border-color: color-mix(in oklab, var(--bg) 40%, transparent); }
