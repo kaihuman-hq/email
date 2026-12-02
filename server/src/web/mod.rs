@@ -26,6 +26,7 @@ pub mod state_routes;
 pub mod state_templates;
 pub mod templates;
 pub mod trash_routes;
+mod view_bulk_routes;
 pub mod workflow_routes;
 pub mod workflow_templates;
 pub mod zen;
@@ -103,6 +104,7 @@ pub fn router(state: AppState) -> Router {
         .merge(trash_routes::router())
         .merge(stack_routes::router())
         .merge(bulk_routes::router())
+        .merge(view_bulk_routes::router())
         .merge(empty::router())
         .merge(overview::router())
         .merge(zen::router())

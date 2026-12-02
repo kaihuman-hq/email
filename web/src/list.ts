@@ -164,10 +164,10 @@ export function extendPick(d: number): void {
 
 const pickable = (): HTMLElement[] => [...document.querySelectorAll<HTMLElement>('#list :is(#threads:not(.screener), .quad.focus .quad-list) .thread-row[data-thrid]')];
 
-/** Select every row of the list (Ctrl/⌘+A, `*`); when all already are, clear instead. */
-export function pickAll(): void {
+/** Select every row of the list (Ctrl/⌘+A, `* a`); `toggle`: when all already are, clear instead. */
+export function pickAll(toggle = false): void {
   const all = pickable();
-  if (all.length && all.every((r) => picked.has(r.dataset.thrid!))) {
+  if (toggle && all.length && all.every((r) => picked.has(r.dataset.thrid!))) {
     clearPicks();
     return;
   }
