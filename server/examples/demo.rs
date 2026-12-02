@@ -859,6 +859,16 @@ fn seed(db: &Db) -> anyhow::Result<()> {
                         x.ago_min,
                     ),
                 ]
+            } else if x.thrid == 62 {
+                // GitHub Actions style run summary: narrow table columns must not wrap per letter.
+                let t = "<table style=\"border-collapse:collapse\"><tr><th align=\"left\">Status</th><th align=\"left\">Workflow</th><th align=\"left\">Commit</th></tr><tr><td>Failure</td><td>CI</td><td>a1b2c3d</td></tr></table>";
+                vec![(
+                    x.from.0.into(),
+                    x.from.1.into(),
+                    x.body.into(),
+                    Some(format!("<p>Run failed for main.</p>{t}")),
+                    x.ago_min,
+                )]
             } else {
                 vec![(x.from.0.into(), x.from.1.into(), x.body.into(), None, x.ago_min)]
             };

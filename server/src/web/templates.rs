@@ -1117,8 +1117,8 @@ pub fn block_remote_images(html_in: &str) -> String {
 fn message_doc(h: &str) -> String {
     format!(
         "<!doctype html><meta charset=utf-8><base target=_blank>\
-         <style>body{{font:15px/1.6 system-ui,-apple-system,'Segoe UI',sans-serif;margin:16px 20px;color:#1d1f23;background:#fff;overflow-wrap:anywhere}}\
-         img{{max-width:100%;height:auto}}a{{color:#0b6b57}}</style>{}",
+         <style>body{{font:15px/1.6 system-ui,-apple-system,'Segoe UI',sans-serif;margin:16px 20px;color:#1d1f23;background:#fff;word-break:normal;overflow-wrap:break-word}}\
+         th,td{{overflow-wrap:normal;min-width:min-content}}img{{max-width:100%;height:auto}}a{{color:#0b6b57}}</style>{}",
         block_remote_images(h)
     )
 }
@@ -1823,6 +1823,16 @@ mod tests {
         assert!(with[main..sep].contains(r#"data-act="trash""#), "{with}");
         let without = view(mk("<p>hi</p>"));
         assert!(!without.contains(r#"data-act="load-images""#), "{without}");
+    }
+
+    #[test]
+    fn message_doc_keeps_table_columns_readable() {
+        let d = message_doc("<table><tr><th>Status</th></tr></table>");
+        assert!(!d.contains("overflow-wrap:anywhere"), "{d}");
+        assert!(
+            d.contains("word-break:normal") && d.contains("overflow-wrap:break-word"),
+            "{d}"
+        );
     }
 
     #[test]

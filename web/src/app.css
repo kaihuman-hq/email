@@ -433,6 +433,7 @@ button.fact:hover .icon, button.fact:hover strong { color: inherit; }
 .message + .message { border-top: 1px solid var(--line); padding-top: 14px; }
 .message .meta { display: flex; align-items: center; gap: 10px; padding: 0 0 10px; }
 .message .avatar { width: 30px; height: 30px; font-size: 13px; }
+.message .avatar.svc[data-svc] { font-size: 0; }
 .message .who strong { font-size: 14px; }
 .when { display: flex; align-items: center; gap: 8px; color: var(--mut); font-size: 12.5px; white-space: nowrap; }
 .message iframe { display: block; width: 100%; border: 1px solid var(--line); border-radius: var(--r); background: #fff; height: 320px; }
