@@ -291,6 +291,7 @@ mod tests {
             name: "Me".into(),
             provider: "p".into(),
             default: true,
+            signature: None,
         }]);
         reg.insert(
             "p",

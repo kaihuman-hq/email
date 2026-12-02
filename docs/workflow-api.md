@@ -515,3 +515,12 @@ markup, so Gmail collapses it). Forward: `---------- Forwarded message ---------
 (From, Date, Subject, To, Cc) and the original; original attachments are not re-sent (a note says
 so). A signature goes between the user's part and the quote (`sender/quote.rs::assemble`).
 Code: `sender/quote.rs`, `web/compose.rs`, `web/reply_templates.rs`, `web/src/islands/reply*.ts`.
+
+## Signatures
+
+Per sending address (an identity from config). Markdown, at most 2 KiB. Without a saved row an identity uses its config `signature` (both toggles on).
+
+- `GET /signatures`: settings page; with `Accept: application/json` `[{"address","name","body","on_new","on_reply"}]`, one per identity.
+- `POST /signatures` (form `address`, `body`, `on_new`, `on_reply`; a checkbox field present = on): upsert, then the same answer as GET and `HX-Trigger: signatures-changed`. 400 for an unknown address or a body over 2 KiB.
+- `POST /signatures/preview` (`body`): the HTML fragment as sent.
+- Body convention: the composer holds `-- ` (delimiter line, trailing space) followed by the signature, ending at the quoted original or the end. `POST /send` renders that block as `<div class="signature">-- <br>…</div>` in the HTML part; the text part is the body as typed.

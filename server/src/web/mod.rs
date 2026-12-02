@@ -21,6 +21,7 @@ pub mod reply_templates;
 pub mod routes;
 pub mod rules_routes;
 pub mod rules_templates;
+pub mod signature_routes;
 pub mod sse;
 pub mod stack_routes;
 pub mod state_routes;
@@ -102,6 +103,7 @@ pub fn router(state: AppState) -> Router {
         .merge(state_routes::router())
         .merge(notify_routes::router())
         .merge(compose_extra::router())
+        .merge(signature_routes::router())
         .merge(trash_routes::router())
         .merge(stack_routes::router())
         .merge(bulk_routes::router())

@@ -1423,7 +1423,8 @@ pub fn compose(
                     }
                 }
                 @if let Some(i) = current {
-                    p.muted.small data-from-hint { (from_hint(i, providers)) }
+                    p.muted.small data-from-hint data-island="signature" data-reply=(init.thread.is_some()) { (from_hint(i, providers)) }
+                    a.muted.small.sig-link href="/signatures" hx-get="/signatures" hx-target="#pane" { "Signatures" }
                 }
                 label.row { span { "To" } input name="to" type="text" value=(init.to) autocomplete="off" data-recipients required; }
                 label.row { span { "Cc" } input name="cc" type="text" value=(init.cc) autocomplete="off" data-recipients; }
