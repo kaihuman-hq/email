@@ -12,6 +12,9 @@ function loadFrame(box: Element): void {
   frame.removeAttribute('srcdoc');
   frame.setAttribute('srcdoc', next);
   box.querySelector('.img-banner')?.remove();
+  // Toolbar button goes once nothing is blocked any more.
+  const art = box.closest('article');
+  if (art && !art.querySelector('.img-banner')) art.querySelector('[data-act=load-images]')?.remove();
 }
 
 /** Load blocked images in the open thread (or the preview pane); returns whether any were blocked. */

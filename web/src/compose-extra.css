@@ -1,6 +1,10 @@
 /* Compose extras: send later, scheduled list, snippets, unsubscribe. */
 .send-later { display: inline-flex; align-items: center; gap: 8px; margin-left: 8px; font-size: 12.5px; color: var(--mut); }
-.send-later select { width: auto; height: 30px; padding: 0 24px 0 6px; }
+.send-later .when { display: inline-flex; align-items: center; gap: 2px; height: 32px; padding: 0 0 0 9px; border: 1px solid var(--line2); border-radius: 7px; color: var(--fg2); cursor: pointer; }
+.send-later .when:hover { background: var(--hover); }
+.send-later .when:focus-within { border-color: var(--acc); }
+.send-later .when svg { width: 15px; height: 15px; flex: none; }
+.sheet .send-later select { width: auto; height: 30px; padding: 0 26px 0 5px; color: var(--fg); font-size: 12.5px; cursor: pointer; background-position: calc(100% - 14px) 13px, calc(100% - 10px) 13px; }
 .send-later [data-when-input] { width: 170px; height: 30px; border: 1px solid var(--line2); border-radius: 6px; padding: 0 8px; }
 .send-later .bad { color: var(--danger, #c0392b); }
 .sched-list { list-style: none; margin: 0; padding: 0 14px; }
@@ -17,3 +21,15 @@
 .snip-list { list-style: none; margin: 0; padding: 0 14px; }
 .snip-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
 .snip-body { margin: 4px 0 0; white-space: pre-wrap; font: inherit; color: var(--mut); font-size: 12.5px; max-height: 6em; overflow: hidden; }
+
+/* Signatures page (/signatures) */
+.sig-form { display: grid; gap: 8px; padding: 0 14px 16px; }
+.sig-form h2 { font-size: 1em; margin: 8px 0 0; }
+.sig-edit { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.sig-edit textarea { border: 1px solid var(--line2); border-radius: 6px; padding: 6px 8px; background: transparent; font: inherit; }
+.sig-preview { border: 1px dashed var(--line2); border-radius: 6px; padding: 6px 10px; overflow: auto; }
+.sig-preview .signature { color: var(--muted, inherit); }
+.sig-opts { display: flex; gap: 14px; align-items: center; }
+.sig-opts button { margin-left: auto; }
+
+@media (max-width: 720px) { .sig-edit { grid-template-columns: 1fr; } }

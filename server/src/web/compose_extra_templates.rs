@@ -121,7 +121,10 @@ pub fn unsubscribed(method: &str, url: Option<&str>) -> Markup {
 pub fn send_later() -> Markup {
     html! {
         span.send-later data-island="compose-extra" {
-            label { "Send " select aria-label="Send time" { option value="now" selected { "now" } option value="custom" { "custom…" } } }
+            label.when title="When to send (Ctrl/⌘ Shift ↵)" {
+                (super::templates::icon("clock"))
+                select aria-label="When to send" { option value="now" selected { "Now" } option value="custom" { "Pick a time…" } }
+            }
             input type="text" data-when-input hidden placeholder="3h, fri 9, 2026-12-24" aria-label="Custom send time" autocomplete="off";
             span.muted.small data-when-note {}
             input type="hidden" name="send_at" value="";

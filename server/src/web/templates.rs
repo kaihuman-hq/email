@@ -4,6 +4,7 @@ use maud::{DOCTYPE, Markup, PreEscaped, html};
 
 mod devmail;
 mod services;
+mod snippet;
 use devmail::{DevInfo, Kind, Status};
 
 use super::filter_templates::{self, FilterBar};
@@ -270,7 +271,7 @@ pub fn sidebar(
 }
 
 /// Civil date (UTC) for a day count since the epoch (Howard Hinnant).
-fn civil(days: i64) -> (i64, i64, i64) {
+pub(crate) fn civil(days: i64) -> (i64, i64, i64) {
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z.rem_euclid(146_097);
@@ -294,7 +295,7 @@ pub fn fmt_time(ts: i64) -> String {
 }
 
 /// Unix seconds → ISO 8601 (`YYYY-MM-DDTHH:MMZ`) for `<time datetime>`.
-fn iso(ts: i64) -> String {
+pub(super) fn iso(ts: i64) -> String {
     format!("{}Z", fmt_time(ts).replacen(' ', "T", 1))
 }
 
@@ -498,10 +499,15 @@ fn labels_json(labels: &[String]) -> String {
     serde_json::to_string(labels).unwrap_or_else(|_| "[]".into())
 }
 
+/// A label chip tinted with the label's sidebar hue.
+fn label_chip(l: &str) -> Markup {
+    html! { span.chip.chip-label.tinted style={"--h:" (hue(l))} { (l) } }
+}
+
 /// First two label chips, then `+N`.
 fn label_chips(labels: &[String]) -> Markup {
     html! {
-        @for l in labels.iter().take(2) { span.chip.chip-label { (l) } }
+        @for l in labels.iter().take(2) { (label_chip(l)) }
         @if labels.len() > 2 { span.chip.chip-label { "+" (labels.len() - 2) } }
     }
 }
@@ -558,7 +564,7 @@ fn thread_row(
                     @if unread { span.sr-only { "Unread: " } }
                     (subject)
                 }
-                span.snippet { (excerpt.unwrap_or(&t.snippet)) }
+                span.snippet { @if let Some(e) = excerpt { (e) } @else { (snippet::clean(&t.snippet)) } }
             }
             span.meta {
                 @if let Some(w) = &m.warn {
@@ -709,9 +715,11 @@ fn stack_item(
                     span.src { (icon(src_icon(&g.kind))) }
                     span.pick-box aria-hidden="true" { (icon("check")) }
                 }
-                span.sender { (stack_label(g)) }
-                span.line {
+                span.sender {
+                    span.sender-name { (stack_label(g)) }
                     span.stack-n title="Conversations in stack" { (members.len()) }
+                }
+                span.line {
                     span.snippet { (snippet) }
                 }
                 span.meta {
@@ -1109,8 +1117,8 @@ pub fn block_remote_images(html_in: &str) -> String {
 fn message_doc(h: &str) -> String {
     format!(
         "<!doctype html><meta charset=utf-8><base target=_blank>\
-         <style>body{{font:15px/1.6 system-ui,-apple-system,'Segoe UI',sans-serif;margin:16px 20px;color:#1d1f23;background:#fff;overflow-wrap:anywhere}}\
-         img{{max-width:100%;height:auto}}a{{color:#0b6b57}}</style>{}",
+         <style>body{{font:15px/1.6 system-ui,-apple-system,'Segoe UI',sans-serif;margin:16px 20px;color:#1d1f23;background:#fff;word-break:normal;overflow-wrap:break-word}}\
+         th,td{{overflow-wrap:normal;min-width:min-content}}img{{max-width:100%;height:auto}}a{{color:#0b6b57}}</style>{}",
         block_remote_images(h)
     )
 }
@@ -1187,6 +1195,11 @@ pub fn thread_view(
     let dev = messages
         .first()
         .and_then(|m| devmail::parse(&m.from_addr, &m.subject, &t.snippet));
+    let blocked_images = messages.iter().any(|m| {
+        m.body_html_clean
+            .as_deref()
+            .is_some_and(|h| !h.trim().is_empty() && block_remote_images(h) != h)
+    });
     html! {
         article.thread data-thrid=(t.gm_thrid) data-container=(t.container) data-from=(reply_from)
             data-labels=(labels_json(labels)) data-needs=[needs.then_some("1")] {
@@ -1197,7 +1210,7 @@ pub fn thread_view(
                     p.muted {
                         @if let Some(c) = cont { span.chip { (icon(c.as_str())) (label(c)) } }
                         (dev_chip(dev.as_ref(), needs))
-                        @for l in labels { span.chip.chip-label { (l) } }
+                        @for l in labels { (label_chip(l)) }
                         span { (messages.len()) @if messages.len() == 1 { " message" } @else { " messages" } }
                         span #kaihuman-badge {
                             @if let Some(r) = &t.kaihuman_ref { (kaihuman_badge(r, kaihuman_url)) }
@@ -1206,29 +1219,39 @@ pub fn thread_view(
                 }
             }
             div.toolbar role="toolbar" aria-label="Thread actions" {
-                button.btn.btn-primary data-action="reply" hx-get={"/compose?thread=" (t.gm_thrid)} hx-target="#pane" title="Reply (r)" {
-                    (tool("reply", "Reply", "r"))
+                div.tb-main {
+                    button.btn.btn-primary data-action="reply" hx-get={"/compose?thread=" (t.gm_thrid)} hx-target="#pane" title="Reply (r)" {
+                        (tool("reply", "Reply", "r"))
+                    }
+                    button.btn type="button" data-action="archive" data-act="done" title="Mark done (e)" {
+                        (tool("done", "Done", "e"))
+                    }
+                    button.btn type="button" data-action="waiting" data-act="waiting" title="Move to Waiting (w)" {
+                        (tool("waiting", "Waiting", "w"))
+                    }
+                    button.btn type="button" data-act="label" title="Label (l)" {
+                        (tool("tag", "Label", "l"))
+                    }
+                    button.btn type="button" data-act="trash" title="Delete (#)" {
+                        (tool("trash", "Delete", "#"))
+                    }
                 }
-                button.btn type="button" data-action="archive" data-act="done" title="Mark done (e)" {
-                    (tool("done", "Done", "e"))
+                span.tb-sep aria-hidden="true" {}
+                div.tb-extra {
+                    button.btn.btn-ghost data-action="promote" hx-post={"/threads/" (t.gm_thrid) "/kaihuman"}
+                        hx-target="#kaihuman-badge" title="Send to kaihuman (p)" aria-label="Send to kaihuman" {
+                        (icon("out")) span.label { "kaihuman" }
+                    }
+                    button.btn.btn-ghost type="button" data-act="export-github" title="Export to a GitHub repository" aria-label="Export to GitHub" {
+                        (icon("git")) span.label { "GitHub" }
+                    }
+                    @if blocked_images {
+                        button.btn.btn-ghost type="button" data-act="load-images" title="Load remote images (i)" aria-label="Load remote images" {
+                            (icon("image")) span.label { "Images" }
+                        }
+                    }
                 }
-                button.btn type="button" data-action="waiting" data-act="waiting" title="Move to Waiting (w)" {
-                    (tool("waiting", "Waiting", "w"))
-                }
-                button.btn type="button" data-act="label" title="Label (l)" {
-                    (tool("tag", "Label", "l"))
-                }
-                button.btn type="button" data-act="trash" title="Delete (#)" {
-                    (tool("trash", "Delete", "#"))
-                }
-                button.btn data-action="promote" hx-post={"/threads/" (t.gm_thrid) "/kaihuman"}
-                    hx-target="#kaihuman-badge" title="Send to kaihuman (p)" {
-                    (tool("out", "To kaihuman", "p"))
-                }
-                button.btn type="button" data-act="export-github" title="Export to a GitHub repository" {
-                    (icon("git")) span.label { "To GitHub" }
-                }
-                button.btn.btn-ghost.more type="button" data-palette title="More actions (Ctrl/Cmd+K)" {
+                button.btn.btn-ghost.more type="button" data-palette title="More actions (Ctrl/Cmd+K)" aria-label="More actions" {
                     (icon("command")) span.label { "More" }
                 }
             }
@@ -1328,8 +1351,11 @@ pub fn kaihuman_badge(reference: &str, url_template: &str) -> Markup {
 pub struct ComposeInit<'a> {
     pub from: &'a str,
     pub to: &'a str,
+    pub cc: &'a str,
     pub subject: &'a str,
     pub thread: Option<i64>,
+    /// Reply view extras (mode, quote, context); `None` for a new message.
+    pub reply: Option<&'a super::reply_templates::ReplyCtx<'a>>,
 }
 
 /// "Sends via Gmail SMTP as x; lands in Gmail Sent" for one identity.
@@ -1356,11 +1382,26 @@ pub fn compose(
         .iter()
         .find(|i| i.email.eq_ignore_ascii_case(init.from))
         .or(identities.first());
-    let title = if init.thread.is_some() {
-        "Reply"
-    } else {
-        "New message"
+    use super::reply_templates as rt;
+    use crate::sender::quote::{Mode, Quote};
+    let title = match init.reply.map(|r| r.mode) {
+        Some(Mode::Forward) => "Forward",
+        Some(Mode::ReplyAll) => "Reply all",
+        Some(Mode::Reply) => "Reply",
+        None => "New message",
     };
+    let whose = init.reply.map(|r| {
+        let own = identities
+            .iter()
+            .any(|i| i.email.eq_ignore_ascii_case(r.last.from_addr.trim()));
+        rt::whose(r, own)
+    });
+    let summary = rt::summary(
+        init.reply.map_or(Mode::Reply, |r| r.mode),
+        Quote::Below,
+        whose.as_deref(),
+        init.reply.is_some_and(|r| r.last.has_attachments),
+    );
     html! {
         form #compose.pane-page hx-post="/send" hx-target="#toast-root" hx-swap="innerHTML" {
             header.pane-head {
@@ -1369,6 +1410,7 @@ pub fn compose(
             }
             div.sheet {
                 @if let Some(t) = init.thread { input type="hidden" name="thread" value=(t); }
+                @if let (Some(r), Some(w)) = (init.reply, &whose) { (rt::head(r, w)) }
                 label.row { span { "From" }
                     select name="from" {
                         @for i in identities {
@@ -1381,17 +1423,23 @@ pub fn compose(
                     }
                 }
                 @if let Some(i) = current {
-                    p.muted.small data-from-hint { (from_hint(i, providers)) }
+                    div.from-hint {
+                        p.muted.small data-from-hint data-island="signature" data-reply=(init.thread.is_some()) { (from_hint(i, providers)) }
+                        a.muted.small.sig-link href="/signatures" hx-get="/signatures" hx-target="#pane" { "Edit signatures" }
+                    }
                 }
                 label.row { span { "To" } input name="to" type="text" value=(init.to) autocomplete="off" data-recipients required; }
-                label.row { span { "Cc" } input name="cc" type="text" autocomplete="off" data-recipients; }
+                label.row { span { "Cc" } input name="cc" type="text" value=(init.cc) autocomplete="off" data-recipients; }
                 label.row { span { "Bcc" } input name="bcc" type="text" autocomplete="off" data-recipients; }
                 label.row { span { "Subject" } input name="subject" type="text" value=(init.subject); }
                 @if init.thread.is_some() { (super::state_templates::remind_row()) }
                 textarea name="body" rows="14" placeholder="Write your message. Markdown works." aria-label="Message" data-island="composer" {}
+                // Signature slot (UI): a signature block goes here, between the body and the quote.
+                @if let Some(r) = init.reply { (rt::quote_box(r)) }
                 footer.sheet-foot {
                     button.btn.btn-primary type="submit" { (icon("send")) "Send" }
                     (super::compose_extra_templates::send_later())
+                    (rt::summary_line(&summary))
                     span.muted.small { kbd { "Ctrl/⌘ ↵" } " send · " kbd { "Esc" } " discard · undo for a few seconds after sending" }
                 }
             }
@@ -1443,8 +1491,10 @@ mod tests {
         let init = ComposeInit {
             from: &cfg.default_identity().unwrap().email,
             to: "",
+            cc: "",
             subject: "",
             thread: None,
+            reply: None,
         };
         let h = compose(&cfg.identities, &cfg.providers, &init).into_string();
         assert!(h.contains("me@gmail.com&gt; · via Gmail"), "{h}");
@@ -1606,7 +1656,7 @@ mod tests {
         );
         assert!(h.contains("1 need you") && h.contains("1 new"), "{h}");
         assert!(
-            h.contains(r#"GitHub <span class="sep">·</span> a/b"#),
+            h.contains(r#"<span class="sender"><span class="sender-name">GitHub <span class="sep">·</span> a/b</span><span class="stack-n" title="Conversations in stack">2</span></span>"#),
             "{h}"
         );
         assert!(h.contains(r#"" class="needs">"#), "{h}");
@@ -1617,7 +1667,8 @@ mod tests {
             "{h}"
         );
         assert!(
-            h.contains(r#"<span class="chip chip-label">Work</span><span class="chip chip-label">OSS</span><span class="chip chip-label">+1</span>"#),
+            h.contains(r#"<span class="chip chip-label tinted" style="--h:"#)
+                && h.contains(r#"<span class="chip chip-label">+1</span>"#),
             "{h}"
         );
         assert!(h.contains(r#"<span class="ref">#1</span>"#), "{h}");
@@ -1750,6 +1801,65 @@ mod tests {
             "{h}"
         );
         assert!(h.contains("data-compact"));
+    }
+
+    #[test]
+    fn thread_toolbar_offers_load_images_only_when_blocked() {
+        let mk = |html: &str| MessageRow {
+            id: 1,
+            gm_msgid: 1,
+            gm_thrid: 1,
+            imap_uid: 1,
+            message_id_header: String::new(),
+            in_reply_to: None,
+            references_header: None,
+            from_addr: "a@x.com".into(),
+            from_name: "Ann".into(),
+            to_addrs: Vec::new(),
+            cc_addrs: Vec::new(),
+            subject: "S".into(),
+            body_text: "plain".into(),
+            body_html_clean: Some(html.into()),
+            labels: Vec::new(),
+            is_read: true,
+            has_attachments: false,
+            has_ics: false,
+            received_at: 0,
+        };
+        let t = row(1, "S", "", 0);
+        let view = |m: MessageRow| thread_view(&t, &[m], "me@x.com", "", &[], false).into_string();
+        let with = view(mk(r#"<p>hi</p><img src="https://t.x/p.gif">"#));
+        assert!(
+            with.contains(r#"data-act="load-images""#) && with.contains("Images"),
+            "{with}"
+        );
+        // One row: primary group, divider, secondary group, then More right after it.
+        let main = with.find(r#"class="tb-main""#).expect("primary group");
+        let sep = with.find(r#"class="tb-sep""#).expect("divider");
+        let extra = with.find(r#"class="tb-extra""#).expect("secondary group");
+        let more = with.find("data-palette").expect("More");
+        assert!(main < sep && sep < extra && extra < more, "{with}");
+        let sec = &with[extra..more];
+        for act in [
+            r#"data-action="promote""#,
+            r#"data-act="export-github""#,
+            r#"data-act="load-images""#,
+        ] {
+            assert!(sec.contains(act), "{act} not secondary: {sec}");
+        }
+        assert!(with[main..sep].contains(r#"data-act="trash""#), "{with}");
+        let without = view(mk("<p>hi</p>"));
+        assert!(!without.contains(r#"data-act="load-images""#), "{without}");
+    }
+
+    #[test]
+    fn message_doc_keeps_table_columns_readable() {
+        let d = message_doc("<table><tr><th>Status</th></tr></table>");
+        assert!(!d.contains("overflow-wrap:anywhere"), "{d}");
+        assert!(
+            d.contains("word-break:normal") && d.contains("overflow-wrap:break-word"),
+            "{d}"
+        );
     }
 
     #[test]

@@ -318,6 +318,9 @@ pub struct Identity {
     pub provider: String,
     #[serde(default)]
     pub default: bool,
+    /// Default signature (markdown) until one is saved on `/signatures`.
+    #[serde(default)]
+    pub signature: Option<String>,
 }
 
 /// Optional LLM features (spec §9 Phase 3). Active only when `enabled` and the
@@ -619,6 +622,7 @@ impl Config {
                 name: String::new(),
                 provider: GMAIL_PROVIDER.to_string(),
                 default: want_default,
+                signature: None,
             },
         );
     }

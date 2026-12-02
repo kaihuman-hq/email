@@ -3,8 +3,8 @@ import { defineIsland } from '@cascivo/solid';
 import htmx from 'htmx.org';
 import { GOTO, applyLabel, archive, closeReader, compose, currentThread, devEnabled, fetchLabels, goDev, goList, hasLabel, kaihuman, moveContext, moveTo, moveToDev, reply, sendersRules, stackContext, subjectCount, toggleNeeds, trash, undo } from './actions';
 import { ALWAYS_TARGETS, MOVE_TARGETS } from './move-targets';
-import { pickAll, targets } from '../list';
-import { exportSelected, exportSelectedToGithub, markRead, reportSpam } from './bulk';
+import { clearPicks, pickAll, targets } from '../list';
+import { bulkAll, exportSelected, exportSelectedToGithub, markRead, reportSpam } from './bulk';
 import { stateCount, stateThreadCommands, stateViews, whenHint, whenItems } from './state';
 import { loadVisibleImages } from '../images';
 import { toggleHelp, togglePreview } from '../view';
@@ -14,6 +14,7 @@ import { toggleNotifications } from '../notify';
 import { exportContacts, exportThreads, exportView } from '../export';
 import { exportToGithub } from '../github-export';
 import { openScheduled, openSnippets, unsubscribe } from './compose-extra';
+import { openSignatures } from './signature';
 
 interface Cmd {
   group: string;
@@ -43,6 +44,7 @@ const commands: Cmd[] = [
   { group: 'Actions', label: 'Search mail', key: '/', run: () => document.getElementById('q')?.focus() },
   { group: 'Actions', label: 'Rules', run: sendersRules },
   { group: 'Actions', label: 'Snippets', run: openSnippets },
+  { group: 'Actions', label: 'Signatures', run: openSignatures },
   { group: 'Go to', label: 'Overview (four lists at once)', key: 'g o', run: () => goList('/overview') },
   { group: 'Go to', label: 'Needs you', key: 'g n', run: () => goList('/view/needs-action') },
   { group: 'Go to', label: 'Dev', key: 'g d', dev: true, run: goDev },
@@ -55,7 +57,10 @@ const commands: Cmd[] = [
   { group: 'Export', label: 'Export all contacts CSV', run: () => exportContacts('all') },
   { group: 'Go to', label: 'Scheduled', run: openScheduled },
   ...stateViews,
-  { group: 'Actions', label: 'Select all in list', key: '*', run: pickAll },
+  { group: 'Actions', label: 'Select all in list', key: '* a', run: () => pickAll() },
+  { group: 'Actions', label: 'Select none', key: '* n', run: () => { clearPicks(); } },
+  { group: 'Actions', label: 'Done all in this list…', run: () => void bulkAll('done') },
+  { group: 'Actions', label: 'Delete all in this list…', run: () => void bulkAll('trash') },
   { group: 'View', label: 'Load remote images', key: 'i', run: loadVisibleImages },
   { group: 'View', label: 'Toggle preview pane', key: 'v', run: togglePreview },
   { group: 'View', label: 'Zen mode: this list', key: 'Shift Z', run: toggleZen },
@@ -96,7 +101,9 @@ const bulkCommands: Cmd[] = [
   { group: 'Conversation', label: 'Export selected to GitHub…', run: () => exportSelectedToGithub() },
 ];
 const threadCommands: Cmd[] = [
-  { group: 'Conversation', label: 'Reply', key: 'r', run: reply },
+  { group: 'Conversation', label: 'Reply', key: 'r', run: () => reply() },
+  { group: 'Conversation', label: 'Reply all', key: 'a', run: () => reply('all') },
+  { group: 'Conversation', label: 'Forward', key: '⇧F', run: () => reply('forward') },
   { group: 'Conversation', label: 'Label…', key: 'l', run: () => window.dispatchEvent(new CustomEvent('open-palette', { detail: { mode: 'label' } })) },
   { group: 'Conversation', label: 'Flag or unflag “needs you”', key: 'n', run: toggleNeeds },
   { group: 'Conversation', label: 'Move to Dev', dev: true, run: moveToDev },

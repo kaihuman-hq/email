@@ -474,3 +474,53 @@ without it, every container but `done` is covered.
   rule and leaves any stack rule untouched: deleting is a one-off clean-up, silently trashing future
   mail would be destructive, and blocking a sender already exists as an explicit action. Mail that
   arrives later revives a deleted thread, as for single threads.
+
+## Whole-folder bulk
+
+"Done all" / "Delete all" act on every thread of a container under the current quick filters, beyond
+the rows the list loaded. `view` is a container except `screener` (`400`).
+
+| Method | Path | Fields | Result |
+|---|---|---|---|
+| GET | `/view/{view}/bulk` | `f` (quick filters, optional) | `{view, count}`: what "all" would touch (shown in the confirm dialog) |
+| POST | `/view/{view}/bulk` | `action` (`done` or `trash`), `f` | `{view, action, threads, moved: [{gm_thrid, previous}], ids}`; `400` bad action / view |
+
+- `done` mirrors like `POST /threads/{id}/container` (`apply_bulk`: `c/*` labels, `\Inbox`); undo =
+  `POST /threads/{id}/container` per `moved` entry with its `previous`. On `done` itself it is a no-op.
+- `trash` hides the threads and schedules the Gmail Trash like `/threads/{id}/trash`; undo =
+  `POST /threads/{id}/untrash` per `ids` (`409` once committed).
+- UI: `* a` / Ctrl/⌘ A select all rows (stack members included; overview: the focused quadrant), `* n`
+  selects none; the selection bar has "Done all" / "Delete all", the palette "Done all in this list…" /
+  "Delete all in this list…". All ask first with the server count, then offer undo (`z`).
+
+## Reply view: mode and quote (v10-a)
+
+`GET /compose?thread={id}&mode=reply|all|forward` (default `reply`): reply view with the mode
+switch, the quote choice, a card of the message answered (latest of the thread) and its text in a
+collapsed, editable "Quoted text" box. Reply all = sender + To minus own addresses, Cc minus own;
+Forward = empty To, `Fwd:` subject (still threaded: In-Reply-To / References as for a reply).
+
+`POST /send` takes, besides the fields above:
+
+| field | meaning |
+|-------|---------|
+| `mode` | `reply` (default), `all`, `forward`; only `forward` changes the body (forward block) |
+| `quote` | `below` (default), `selection`, `none`; ignored for `forward` |
+| `quote_body` | quoted text as shown in the form; equal to the original = unedited (the HTML part then keeps the original sanitized HTML), else the plain text replaces it (selection / edits) |
+| `tz` | browser offset east of UTC in minutes, for the `On <date>, <who> wrote:` line (default 0 = UTC) |
+
+Body = the user's Markdown (text + rendered HTML), then the quote: text `On …, Name <a@b> wrote:`
++ `> ` lines; HTML `div.gmail_quote` > `div.gmail_attr` + `blockquote.gmail_quote` (Gmail's own
+markup, so Gmail collapses it). Forward: `---------- Forwarded message ---------` header block
+(From, Date, Subject, To, Cc) and the original; original attachments are not re-sent (a note says
+so). A signature goes between the user's part and the quote (`sender/quote.rs::assemble`).
+Code: `sender/quote.rs`, `web/compose.rs`, `web/reply_templates.rs`, `web/src/islands/reply*.ts`.
+
+## Signatures
+
+Per sending address (an identity from config). Markdown, at most 2 KiB. Without a saved row an identity uses its config `signature` (both toggles on).
+
+- `GET /signatures`: settings page; with `Accept: application/json` `[{"address","name","body","on_new","on_reply"}]`, one per identity.
+- `POST /signatures` (form `address`, `body`, `on_new`, `on_reply`; a checkbox field present = on): upsert, then the same answer as GET and `HX-Trigger: signatures-changed`. 400 for an unknown address or a body over 2 KiB.
+- `POST /signatures/preview` (`body`): the HTML fragment as sent.
+- Body convention: the composer holds `-- ` (delimiter line, trailing space) followed by the signature, ending at the quoted original or the end. `POST /send` renders that block as `<div class="signature">-- <br>…</div>` in the HTML part; the text part is the body as typed.

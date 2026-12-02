@@ -11,6 +11,7 @@ use super::{AppState, templates};
 use crate::db::threads::{self, MessageRow};
 use crate::db::{contacts, thread_state};
 use crate::db::{now_unix, outbox};
+use crate::sender::quote::{self, Mode, Original, Quote};
 use crate::sender::{OutgoingEmail, generate_message_id, render_markdown};
 
 /// Identity (as `From`) matching the address the thread's latest message was
@@ -42,6 +43,47 @@ fn split_addrs(s: &str) -> Vec<String> {
 #[derive(Deserialize)]
 pub struct ComposeQuery {
     thread: Option<i64>,
+    /// `reply` (default), `all` or `forward`.
+    #[serde(default)]
+    mode: String,
+}
+
+/// Recipients per reply mode: (reply To, reply-all To, reply-all Cc).
+fn reply_recipients(s: &AppState, last: &MessageRow) -> (String, String, String) {
+    let own = |a: &String| s.cfg.is_own_address(&bare_addr(a));
+    if own(&last.from_addr) {
+        // Replying to our own message → its recipients.
+        let to = last.to_addrs.join(", ");
+        return (to.clone(), to, last.cc_addrs.join(", "));
+    }
+    let mut seen = vec![bare_addr(&last.from_addr).to_ascii_lowercase()];
+    let mut keep = |v: &[String]| -> Vec<String> {
+        v.iter()
+            .filter(|a| !own(a))
+            .filter(|a| {
+                let b = bare_addr(a).to_ascii_lowercase();
+                let new = !seen.contains(&b);
+                seen.push(b);
+                new
+            })
+            .cloned()
+            .collect()
+    };
+    let mut all = vec![last.from_addr.clone()];
+    all.extend(keep(&last.to_addrs));
+    let cc = keep(&last.cc_addrs);
+    (last.from_addr.clone(), all.join(", "), cc.join(", "))
+}
+
+fn prefixed(prefix: &str, subject: &str) -> String {
+    if subject
+        .to_ascii_lowercase()
+        .starts_with(&prefix.to_ascii_lowercase())
+    {
+        subject.to_string()
+    } else {
+        format!("{prefix} {subject}")
+    }
 }
 
 pub async fn compose_form(
@@ -57,8 +99,10 @@ pub async fn compose_form(
         let init = templates::ComposeInit {
             from: &default_from,
             to: "",
+            cc: "",
             subject: "",
             thread: None,
+            reply: None,
         };
         return Ok(templates::compose(
             &s.cfg.identities,
@@ -76,23 +120,32 @@ pub async fn compose_form(
         .await?;
     let t = t.ok_or_else(|| AppError::not_found("thread not found"))?;
     let from = reply_identity(&s, &msgs);
-    let last = msgs.last();
-    // Replying to our own message → reply to its recipients.
-    let to = match last {
-        Some(m) if s.cfg.is_own_address(&m.from_addr) => m.to_addrs.join(", "),
-        Some(m) => m.from_addr.clone(),
-        None => String::new(),
+    let Some(last) = msgs.last() else {
+        return Err(AppError::not_found("thread has no messages"));
     };
-    let subject = if t.subject.to_ascii_lowercase().starts_with("re:") {
-        t.subject.clone()
-    } else {
-        format!("Re: {}", t.subject)
+    let mode = Mode::parse(&q.mode);
+    let (reply_to, all_to, all_cc) = reply_recipients(&s, last);
+    let ctx = super::reply_templates::ReplyCtx {
+        mode,
+        reply_to: &reply_to,
+        all_to: &all_to,
+        all_cc: &all_cc,
+        re_subject: prefixed("Re:", &t.subject),
+        fwd_subject: prefixed("Fwd:", &t.subject),
+        last,
+    };
+    let (to, cc, subject) = match mode {
+        Mode::Reply => (reply_to.as_str(), "", ctx.re_subject.as_str()),
+        Mode::ReplyAll => (all_to.as_str(), all_cc.as_str(), ctx.re_subject.as_str()),
+        Mode::Forward => ("", "", ctx.fwd_subject.as_str()),
     };
     let init = templates::ComposeInit {
         from: &from,
-        to: &to,
-        subject: &subject,
+        to,
+        cc,
+        subject,
         thread: Some(id),
+        reply: Some(&ctx),
     };
     Ok(templates::compose(
         &s.cfg.identities,
@@ -139,6 +192,48 @@ pub struct SendForm {
     /// Unix seconds, computed in the browser (send later); empty means now.
     #[serde(default, deserialize_with = "super::compose_extra::empty_as_none")]
     send_at: Option<i64>,
+    /// `reply` / `all` / `forward` (only `forward` changes the body).
+    #[serde(default)]
+    mode: String,
+    /// `below` (default), `selection`, `none`.
+    #[serde(default)]
+    quote: String,
+    /// Quoted text as shown (and maybe edited) in the form; equal to the original = unedited.
+    #[serde(default)]
+    quote_body: Option<String>,
+    /// Browser offset east of UTC in minutes, for the attribution date.
+    #[serde(default, deserialize_with = "super::compose_extra::empty_as_none")]
+    tz: Option<i64>,
+}
+
+/// The user's text plus the quote / forward block chosen in the form.
+fn reply_body(f: &SendForm, last: Option<&MessageRow>) -> (String, String) {
+    let (text, html) = render_markdown(&f.body);
+    let Some(m) = last else { return (text, html) };
+    let norm = |s: &str| s.replace("\r\n", "\n").trim().to_string();
+    let edited = f
+        .quote_body
+        .as_deref()
+        .filter(|q| norm(q) != norm(&m.body_text));
+    let o = Original {
+        from_name: &m.from_name,
+        from_addr: &m.from_addr,
+        to: &m.to_addrs,
+        cc: &m.cc_addrs,
+        subject: &m.subject,
+        date: m.received_at,
+        text: &m.body_text,
+        html: m.body_html_clean.as_deref(),
+        has_attachments: m.has_attachments,
+    };
+    let q = quote::build(
+        Mode::parse(&f.mode),
+        Quote::parse(&f.quote),
+        &o,
+        edited,
+        f.tz.unwrap_or(0),
+    );
+    quote::assemble(&text, &html, q.as_ref())
 }
 
 pub async fn send(State(s): State<AppState>, Form(f): Form<SendForm>) -> AppResult<Markup> {
@@ -154,9 +249,10 @@ pub async fn send(State(s): State<AppState>, Form(f): Form<SendForm>) -> AppResu
         .ok_or_else(|| AppError::bad("no sending identity configured"))?;
 
     let (mut in_reply_to, mut references) = (None, Vec::new());
+    let mut last = None;
     if let Some(id) = f.thread {
-        let last = s.db.call(move |c| threads::latest_message(c, id)).await?;
-        if let Some(m) = last {
+        last = s.db.call(move |c| threads::latest_message(c, id)).await?;
+        if let Some(m) = &last {
             references = m
                 .references_header
                 .as_deref()
@@ -165,10 +261,10 @@ pub async fn send(State(s): State<AppState>, Form(f): Form<SendForm>) -> AppResu
                 .map(str::to_string)
                 .collect();
             references.push(m.message_id_header.clone());
-            in_reply_to = Some(m.message_id_header);
+            in_reply_to = Some(m.message_id_header.clone());
         }
     }
-    let (text, html) = render_markdown(&f.body);
+    let (text, html) = reply_body(&f, last.as_ref());
     let email = OutgoingEmail {
         from: ident.email.clone(),
         from_name: ident.name.clone(),

@@ -10,6 +10,7 @@ pub mod outbox;
 pub mod read_state;
 pub mod rules;
 pub mod sender_counts;
+pub mod signatures;
 pub mod smart_rules;
 pub mod snippets;
 pub mod thread_state;
@@ -37,6 +38,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (9, include_str!("../../migrations/009_sender_index.sql")),
     (10, include_str!("../../migrations/010_trash.sql")),
     (11, include_str!("../../migrations/011_trash_dest.sql")),
+    (12, include_str!("../../migrations/012_signatures.sql")),
 ];
 
 #[derive(Debug, thiserror::Error)]

@@ -4,9 +4,11 @@ import { composer } from './composer';
 import { undoToast } from './undo-toast';
 import { ruleEditor } from './rule-editor';
 import { composeExtra } from './compose-extra';
+import { replyView } from './reply';
+import { signature } from './signature';
 
 type Mount = (el: HTMLElement) => void;
-const registry: Record<string, Mount> = { keys, palette, composer, 'undo-toast': undoToast, 'rule-editor': ruleEditor, 'compose-extra': composeExtra };
+const registry: Record<string, Mount> = { keys, palette, composer, 'undo-toast': undoToast, 'rule-editor': ruleEditor, 'compose-extra': composeExtra, reply: replyView, signature };
 
 function scan(root: ParentNode): void {
   root.querySelectorAll<HTMLElement>('[data-island]').forEach((el) => {

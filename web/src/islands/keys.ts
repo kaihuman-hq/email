@@ -2,7 +2,7 @@ import { GOTO, archive, closeReader, compose, goDev, goList, kaihuman, markStack
 import { clearPicks, cursor, extendPick, isHead, move, moveQuad, pickAll, quads, rows, setCursor, stackOf, stepQuad, toggleStack, togglePick } from '../list';
 import { remindPicker, snoozePicker, toggleMute, togglePin } from './state';
 import { unsubscribe } from './compose-extra';
-import { markRead, reportSpam } from './bulk';
+import { bulkAll, markRead, reportSpam } from './bulk';
 import { loadVisibleImages } from '../images';
 import { toggleHelp, togglePreview } from '../view';
 import { enterZen, exitZen, peeking, toggleZen, togglePeek, zenOn } from '../zen';
@@ -17,6 +17,7 @@ const palette = (mode?: string) => window.dispatchEvent(new CustomEvent('open-pa
 
 let bound = false;
 let goto = 0; // `g` pressed: the next key picks a view
+let star = 0; // `*` pressed: `a` selects all, `n` selects none
 
 export function keys(): void {
   // One listener per page, however many mount points end up in the document.
@@ -73,6 +74,14 @@ export function keys(): void {
       if (url) { e.preventDefault(); goList(url); return; }
     }
     goto = 0;
+    if (star && Date.now() - star < 1500) {
+      star = 0;
+      if (e.key === 'a' || e.key === 'n') {
+        e.preventDefault();
+        if (e.key === 'a') pickAll(); else clearPicks();
+        return;
+      }
+    }
     // Shift+↓/↑ and Shift+J/K extend the selection from the cursor.
     if (!reading() && ((e.shiftKey && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) || e.key === 'J' || e.key === 'K')) {
       e.preventDefault();
@@ -121,9 +130,11 @@ export function keys(): void {
       case 'I': if (!markStackRead()) markRead(true); break;
       case 'U': markRead(false); break;
       case '!': e.preventDefault(); reportSpam(); break;
-      case '*': if (!reading()) { e.preventDefault(); pickAll(); } break;
+      case '*': if (!reading()) { e.preventDefault(); star = Date.now(); } break;
       case 'z': undo(); break;
       case 'r': reply(); break;
+      case 'a': reply('all'); break;
+      case 'F': if (!e.shiftKey) return; reply('forward'); break;
       case 'p': kaihuman(); break;
       case 'x': { const c = cursor(); if (c && !reading()) togglePick(c); break; }
       case 'i': loadVisibleImages(); break;
