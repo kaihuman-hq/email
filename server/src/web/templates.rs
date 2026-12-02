@@ -4,6 +4,7 @@ use maud::{DOCTYPE, Markup, PreEscaped, html};
 
 mod devmail;
 mod services;
+mod snippet;
 use devmail::{DevInfo, Kind, Status};
 
 use super::filter_templates::{self, FilterBar};
@@ -498,10 +499,15 @@ fn labels_json(labels: &[String]) -> String {
     serde_json::to_string(labels).unwrap_or_else(|_| "[]".into())
 }
 
+/// A label chip tinted with the label's sidebar hue.
+fn label_chip(l: &str) -> Markup {
+    html! { span.chip.chip-label.tinted style={"--h:" (hue(l))} { (l) } }
+}
+
 /// First two label chips, then `+N`.
 fn label_chips(labels: &[String]) -> Markup {
     html! {
-        @for l in labels.iter().take(2) { span.chip.chip-label { (l) } }
+        @for l in labels.iter().take(2) { (label_chip(l)) }
         @if labels.len() > 2 { span.chip.chip-label { "+" (labels.len() - 2) } }
     }
 }
@@ -558,7 +564,7 @@ fn thread_row(
                     @if unread { span.sr-only { "Unread: " } }
                     (subject)
                 }
-                span.snippet { (excerpt.unwrap_or(&t.snippet)) }
+                span.snippet { @if let Some(e) = excerpt { (e) } @else { (snippet::clean(&t.snippet)) } }
             }
             span.meta {
                 @if let Some(w) = &m.warn {
@@ -709,9 +715,11 @@ fn stack_item(
                     span.src { (icon(src_icon(&g.kind))) }
                     span.pick-box aria-hidden="true" { (icon("check")) }
                 }
-                span.sender { (stack_label(g)) }
-                span.line {
+                span.sender {
+                    span.sender-name { (stack_label(g)) }
                     span.stack-n title="Conversations in stack" { (members.len()) }
+                }
+                span.line {
                     span.snippet { (snippet) }
                 }
                 span.meta {
@@ -1197,7 +1205,7 @@ pub fn thread_view(
                     p.muted {
                         @if let Some(c) = cont { span.chip { (icon(c.as_str())) (label(c)) } }
                         (dev_chip(dev.as_ref(), needs))
-                        @for l in labels { span.chip.chip-label { (l) } }
+                        @for l in labels { (label_chip(l)) }
                         span { (messages.len()) @if messages.len() == 1 { " message" } @else { " messages" } }
                         span #kaihuman-badge {
                             @if let Some(r) = &t.kaihuman_ref { (kaihuman_badge(r, kaihuman_url)) }
@@ -1606,7 +1614,7 @@ mod tests {
         );
         assert!(h.contains("1 need you") && h.contains("1 new"), "{h}");
         assert!(
-            h.contains(r#"GitHub <span class="sep">·</span> a/b"#),
+            h.contains(r#"<span class="sender"><span class="sender-name">GitHub <span class="sep">·</span> a/b</span><span class="stack-n" title="Conversations in stack">2</span></span>"#),
             "{h}"
         );
         assert!(h.contains(r#"" class="needs">"#), "{h}");
@@ -1617,7 +1625,8 @@ mod tests {
             "{h}"
         );
         assert!(
-            h.contains(r#"<span class="chip chip-label">Work</span><span class="chip chip-label">OSS</span><span class="chip chip-label">+1</span>"#),
+            h.contains(r#"<span class="chip chip-label tinted" style="--h:"#)
+                && h.contains(r#"<span class="chip chip-label">+1</span>"#),
             "{h}"
         );
         assert!(h.contains(r#"<span class="ref">#1</span>"#), "{h}");

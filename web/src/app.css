@@ -273,9 +273,9 @@ input[type=checkbox] { width: 15px; height: 15px; accent-color: var(--acc); marg
 .thread-row.needs:not(.stack-head)::before { content: ''; position: absolute; left: 7px; top: 50%; width: 6px; height: 6px; margin-top: -3px; border-radius: 50%; background: var(--warn-line); }
 
 /* Stacks: one row for many related threads. Collapsed, only members that need you stay visible. */
-.stack-head .sender { font-weight: 600; color: var(--fg); }
+.stack-head .sender { display: flex; align-items: center; gap: 8px; min-width: 0; font-weight: 600; color: var(--fg); }
 .stack-head .line { align-items: center; }
-.stack-n { flex: none; min-width: 20px; padding: 0 6px; font-size: 11.5px; font-weight: 600; line-height: 18px; text-align: center; color: var(--fg2); background: color-mix(in oklab, var(--fg) 8%, transparent); border-radius: 6px; font-variant-numeric: tabular-nums; }
+.stack-n { flex: none; min-width: 20px; padding: 0 6px; font-size: 11px; font-weight: 650; line-height: 17px; text-align: center; color: var(--fg2); background: color-mix(in oklab, var(--fg) 8%, transparent); border-radius: 999px; font-variant-numeric: tabular-nums; }
 .src { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 6px; color: var(--fg2); background: var(--card); border: 1px solid var(--line2); box-shadow: 2px 2px 0 -1px var(--card), 2px 2px 0 0 var(--line2); }
 .src .icon { width: 13px; height: 13px; }
 .stack-head .avatar { border-radius: 6px; box-shadow: 2px 2px 0 -1px var(--bg), 2px 2px 0 0 var(--line2); }
@@ -468,6 +468,11 @@ button.fact:hover .icon, button.fact:hover strong { color: inherit; }
 .label-dot { flex: none; width: 8px; height: 8px; margin: 0 4px; border-radius: 3px; background: oklch(0.68 0.12 var(--h)); }
 .count-needs { color: var(--warn); font-weight: 680; }
 .chip-label { color: var(--fg2); background: none; box-shadow: inset 0 0 0 1px var(--line2); font-weight: 500; }
+/* A label chip in its sidebar hue: tinted fill, colored dot and text (v8-a). */
+.chip-label.tinted { color: oklch(0.45 0.11 var(--h)); background: oklch(0.68 0.12 var(--h) / 0.14); box-shadow: none; font-weight: 560; }
+.chip-label.tinted::before { content: ''; flex: none; width: 6px; height: 6px; border-radius: 2px; background: oklch(0.62 0.14 var(--h)); }
+:root[data-theme='dark'] .chip-label.tinted { color: oklch(0.86 0.08 var(--h)); background: oklch(0.68 0.12 var(--h) / 0.2); }
+:root[data-theme='dark'] .chip-label.tinted::before { background: oklch(0.74 0.13 var(--h)); }
 #agenda:empty { display: none; }
 #agenda { margin-top: 10px; padding: 10px 9px 0; border-top: 1px solid var(--line); font-size: 12px; }
 .agenda-title { font-size: 11px; font-weight: 600; color: var(--mut); letter-spacing: .02em; margin-bottom: 4px; }
@@ -635,27 +640,33 @@ body.login { display: grid; place-items: center; padding: 16px; background: var(
   .thread-row { grid-template-columns: 24px 148px minmax(0, 1fr) auto 100px; }
   .back { margin-left: -6px; }
 }
-/* Two-line rows (UX v7-d): line 1 = sender, subject, chips, time; line 2 = muted snippet. Lead column is centered across both. */
+/* Two-line rows (UX v7-d, aligned in v8-a): fixed tracks (22px line 1, 19px line 2); every line-1 item is centered
+   in its track, so sender, subject, chips and time share one center line; the lead is centered across both. */
 @media (min-width: 721px) {
-  .thread-row { grid-template-rows: auto auto; row-gap: 1px; align-content: center; height: var(--row2); padding-block: 0; }
+  .thread-row { grid-template-rows: 22px 19px; row-gap: 3px; align-content: center; align-items: center; height: var(--row2); padding-block: 0; }
   .thread-row > .lead { grid-row: 1 / 3; align-self: center; }
-  .thread-row > .sender { grid-row: 1; align-self: end; }
-  .thread-row > .line { grid-row: 1 / 3; grid-column: 3 / 6; display: grid; grid-template-columns: subgrid; grid-template-rows: subgrid; align-items: baseline; }
-  .thread-row > .meta, .thread-row > time { grid-row: 1; align-self: end; }
+  .thread-row > .sender { grid-row: 1; line-height: 22px; }
+  .thread-row > .line { grid-row: 1 / 3; grid-column: 3 / 6; display: grid; grid-template-columns: subgrid; grid-template-rows: subgrid; gap: normal; align-items: center; }
+  .thread-row > .meta, .thread-row > time { grid-row: 1; align-self: center; }
   .thread-row > .meta { grid-column: 4; }
-  .thread-row > time { grid-column: 5; }
-  .line > .subject { grid-row: 1; grid-column: 1; min-width: 0; }
-  .line > .snippet { grid-row: 2; grid-column: 1 / -1; font-size: 13px; line-height: 1.35; }
-  .line > .stack-n { grid-row: 1; grid-column: 1 / -1; justify-self: start; }
+  .thread-row > time { grid-column: 5; line-height: 22px; }
+  .line > .subject { grid-row: 1; grid-column: 1; min-width: 0; line-height: 22px; }
+  .line > .snippet { grid-row: 2; grid-column: 1 / -1; font-size: 13px; line-height: 19px; }
   .thread-row.needs:not(.stack-head)::before { top: 50%; }
+  /* Stack head: line 1 = name + count pill, chips, time; line 2 = newest member subjects, from under the name. */
+  .stack-head > .sender { grid-column: 2 / 4; }
+  .stack-head > .line { grid-row: 2; grid-column: 2 / 6; display: block; }
+  .stack-head > .line > .snippet { display: block; }
   .stack-items .thread-row { grid-template-columns: 24px minmax(0, 1fr) auto 100px; }
   .stack-items .thread-row > .line { grid-column: 2 / 5; }
   .stack-items .thread-row > .meta { grid-column: 3; }
   .stack-items .thread-row > time { grid-column: 4; }
   .stack:not(.open) .stack-items .thread-row { height: var(--row2); }
   .quad .thread-row > .line { grid-column: 3 / 6; }
+  .quad .stack-head > .line { grid-column: 2 / 6; }
   .thread-row > .meta { min-width: 0; }
   #app.zen .quad .thread-row { grid-template-columns: 24px 104px minmax(0, 1fr) auto auto; }
+  .screener .thread-row { grid-template-rows: auto; }
   .screener .thread-row > .line { grid-column: 1; grid-row: auto; display: flex; }
   .screener .thread-row > .meta { grid-column: 2; grid-row: auto; align-self: center; }
   .screener .thread-row > time { grid-column: 3; grid-row: auto; align-self: center; }

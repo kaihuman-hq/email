@@ -39,6 +39,8 @@ freely, template updates never touch it.
 
 - UX v7-d: two-line rows, CSS, plus the dev `.ref` moved into `.subject` (block `@media (min-width: 721px)` in `web/src/app.css` before the 720px block). `.thread-row` is a 2-row grid, height `--row2` (60px, zen 66px): row 1 = sender, `.line` (subject, with the dev `.ref` inside it), chips (`.meta`), time; row 2 = muted `.snippet` (inside `.line`, a subgrid spanning subject..time columns, so it runs full width under the chips). `.lead` spans both rows, centered. Applies to the list, stack heads/members (collapsed needs-you members too), `.quad` rows, zen rows. Screener rows and phones (<=720px) keep their own layouts.
 
+- UX v8-a: row polish. Two-line rows use fixed tracks (`grid-template-rows: 22px 19px`, `align-items: center`) so sender, subject, chips and time share one center line; lead centered across both. Stack head: count pill `.stack-n` sits inside `.sender` (after `.sender-name`), line 2 = newest member subjects starting under the name (`.stack-head > .line` spans columns 2-5). Label chips `chip-label tinted` carry `--h` = sidebar hue (`label_chip` in `templates.rs`; tint per theme in `app.css`). Zen selection = list tint + short 3px accent mark (no radius, no inset rule). Row snippets go through `templates/snippet.rs::clean` (drops `=====`-style runs, URLs shown as `host/…`); search excerpts are untouched.
+
 ## Blocked
 
 Release hook: `scripts/release-pre.sh` (seed) runs in the `publish` job before `hoist release publish
