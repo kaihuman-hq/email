@@ -31,5 +31,5 @@
 .sig-preview .signature { color: var(--muted, inherit); }
 .sig-opts { display: flex; gap: 14px; align-items: center; }
 .sig-opts button { margin-left: auto; }
-.sig-link { margin-left: 8px; }
+
 @media (max-width: 720px) { .sig-edit { grid-template-columns: 1fr; } }

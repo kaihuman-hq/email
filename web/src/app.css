@@ -460,8 +460,10 @@ button.fact:hover .icon, button.fact:hover strong { color: inherit; }
 .sheet select { padding-right: 28px; background-position: calc(100% - 14px) 17px, calc(100% - 10px) 17px; }
 .sheet input:focus, .sheet select:focus, .sheet textarea:focus { outline: none; }
 .sheet .row:focus-within { box-shadow: inset 2px 0 var(--acc); }
-.sheet .row:has(+ [data-from-hint]) { border-bottom: 0; }
-.sheet [data-from-hint] { margin: 0; padding: 0 14px 7px 82px; border-bottom: 1px solid var(--line); }
+.sheet .row:has(+ .from-hint) { border-bottom: 0; }
+.sheet .from-hint { display: flex; align-items: baseline; gap: 12px; padding: 0 14px 7px 82px; border-bottom: 1px solid var(--line); }
+.sheet .from-hint [data-from-hint] { margin: 0; min-width: 0; }
+.sheet .from-hint .sig-link { margin-left: auto; flex: none; }
 .sheet textarea { display: block; width: 100%; min-height: 280px; padding: 14px; border: 0; background: transparent; resize: none; font-size: 14.5px; line-height: 1.6; }
 .sheet-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 10px 14px; border-top: 1px solid var(--line); background: var(--side); }
 .sheet-foot .btn { height: 34px; padding: 0 16px; }
