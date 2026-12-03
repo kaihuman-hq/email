@@ -36,7 +36,7 @@ pub fn page(groups: &[Group]) -> Markup {
     let now = crate::db::now_unix();
     html! {
         header.list-head.zen-head {
-            div { h2 { "Everything but Done" } }
+            div { h1 { "Everything but Done" } }
         }
         div #threads data-container="" data-zen-all {
             @for (c, rows) in groups {

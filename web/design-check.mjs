@@ -37,6 +37,8 @@ async function snapshot(width) {
   const html = await page.evaluate((origin) => {
     const d = document.documentElement.cloneNode(true);
     d.querySelectorAll('script').forEach((s) => s.remove());
+    // A file:// snapshot cannot load `crossorigin` stylesheets (no CORS header): drop the attribute.
+    d.querySelectorAll('[crossorigin]').forEach((e) => e.removeAttribute('crossorigin'));
     const b = document.createElement('base');
     b.href = origin;
     d.querySelector('head').prepend(b);

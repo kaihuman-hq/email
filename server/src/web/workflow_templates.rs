@@ -186,7 +186,7 @@ pub fn spam(rows: &[SpamRow]) -> Markup {
         section.wf-spam {
             header.list-head {
                 div {
-                    h2 { "Spam " span.list-n { (rows.len()) } }
+                    h1 { "Spam " span.list-n { (rows.len()) } }
                     p.muted { (help::spam().subtitle) }
                 }
                 button.btn.btn-sm hx-post="/spam/refresh" hx-target="closest section" hx-swap="outerHTML" { "Fetch from Gmail" }

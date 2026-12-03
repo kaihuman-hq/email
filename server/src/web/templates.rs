@@ -749,7 +749,7 @@ fn list_head(title: &str, sub: &str, n: i64) -> Markup {
     html! {
         header.list-head {
             div {
-                h2 { (title) @if n > 0 { " " span.list-n { (n) } } }
+                h1 { (title) @if n > 0 { " " span.list-n { (n) } } }
                 p.muted { (sub) }
             }
         }
@@ -761,7 +761,7 @@ fn list_head_filtered(title: &str, sub: &str, bar: &FilterBar) -> Markup {
     html! {
         header.list-head {
             div {
-                h2 { (title) (filter_templates::count(bar)) }
+                h1 { (title) (filter_templates::count(bar)) }
                 p.muted { (sub) }
             }
         }
@@ -1089,7 +1089,7 @@ fn search_results_in(
     html! {
         header.list-head {
             div {
-                h2 { "Results" @if !hits.is_empty() { " " span.list-n title="Newest first unless sorted otherwise" { (hits.len()) } } }
+                h1 { "Results" @if !hits.is_empty() { " " span.list-n title="Newest first unless sorted otherwise" { (hits.len()) } } }
                 p.muted { "for “" (q) "”" }
             }
         }
