@@ -1107,6 +1107,12 @@ fn search_results_in(
     }
 }
 
+/// True when `h` has remote images that are (or would be) blocked. Stored HTML is already
+/// sanitized at ingest (`src` moved to `data-src`), so check for that form as well.
+pub fn has_blocked_images(h: &str) -> bool {
+    h.contains(" data-src=\"") || block_remote_images(h) != h
+}
+
 /// Block remote images: `src="http…"` → `data-src="http…"` (restored by the toggle).
 pub fn block_remote_images(html_in: &str) -> String {
     html_in
@@ -1119,7 +1125,7 @@ fn message_doc(h: &str) -> String {
         "<!doctype html><meta charset=utf-8><base target=_blank>\
          <style>body{{font:15px/1.6 system-ui,-apple-system,'Segoe UI',sans-serif;margin:16px 20px;color:#1d1f23;background:#fff;word-break:normal;overflow-wrap:break-word}}\
          th,td{{overflow-wrap:normal;min-width:min-content}}img{{max-width:100%;height:auto}}a{{color:#0b6b57}}</style>{}",
-        block_remote_images(h)
+        block_remote_images(&crate::imap::parse::scrub_for_frame(h))
     )
 }
 
@@ -1148,7 +1154,7 @@ fn frame_hints(h: &str) -> (usize, usize, bool) {
 /// one-click "load" button (`i`) and a per-sender opt-in.
 fn message_frame(who: &str, from_addr: &str, h: &str, compact: bool) -> Markup {
     let (chars, blocks, rich) = frame_hints(h);
-    let blocked = block_remote_images(h) != h;
+    let blocked = has_blocked_images(h);
     html! {
         div.msg-frame {
             @if blocked {
@@ -1198,7 +1204,7 @@ pub fn thread_view(
     let blocked_images = messages.iter().any(|m| {
         m.body_html_clean
             .as_deref()
-            .is_some_and(|h| !h.trim().is_empty() && block_remote_images(h) != h)
+            .is_some_and(|h| !h.trim().is_empty() && has_blocked_images(h))
     });
     html! {
         article.thread data-thrid=(t.gm_thrid) data-container=(t.container) data-from=(reply_from)
@@ -1848,6 +1854,12 @@ mod tests {
             assert!(sec.contains(act), "{act} not secondary: {sec}");
         }
         assert!(with[main..sep].contains(r#"data-act="trash""#), "{with}");
+        // Stored (ingest-sanitized) form: src already moved to data-src.
+        let stored = view(mk(
+            r#"<p>hi</p><img src="data:image/gif;base64,AAA" data-src="https://t.x/p.gif">"#,
+        ));
+        assert!(stored.contains(r#"data-act="load-images""#), "{stored}");
+        assert!(stored.contains("img-banner"), "{stored}");
         let without = view(mk("<p>hi</p>"));
         assert!(!without.contains(r#"data-act="load-images""#), "{without}");
     }

@@ -19,7 +19,9 @@ function loadFrame(box: Element): void {
 
 /** Load blocked images in the open thread (or the preview pane); returns whether any were blocked. */
 export function loadVisibleImages(): boolean {
-  const scope = document.querySelector('#pane article[data-thrid]') ?? document.querySelector('#preview article');
+  // A closed thread can linger in #pane while the quick preview is open: use what is on screen.
+  const shown = (el: Element | null) => (el && el.getClientRects().length ? el : null);
+  const scope = shown(document.querySelector('#preview article')) ?? shown(document.querySelector('#pane article[data-thrid]'));
   const boxes = [...(scope?.querySelectorAll('.msg-frame:has(.img-banner)') ?? [])];
   boxes.forEach(loadFrame);
   return boxes.length > 0;

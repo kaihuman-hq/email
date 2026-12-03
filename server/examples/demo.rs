@@ -873,7 +873,11 @@ fn seed(db: &Db) -> anyhow::Result<()> {
                     x.from.0.into(),
                     x.from.1.into(),
                     x.body.into(),
-                    Some(format!("<p>Run failed for main.</p>{t}")),
+                    Some(format!(
+                        "<p>Run failed for main.</p>{t}<script>alert(1)</script><a href=\"javascript:alert(2)\" onclick=\"alert(3)\">js link</a>\
+                         <img src='https://example.invalid/a.png' onerror=\"alert(4)\"><svg onload=\"alert(5)\"></svg>\
+                         <meta http-equiv=refresh content=\"0;url=javascript:alert(6)\"><noscript><img src=https://example.invalid/n.png></noscript>"
+                    )),
                     x.ago_min,
                 )]
             } else {
@@ -891,7 +895,7 @@ fn seed(db: &Db) -> anyhow::Result<()> {
                     to_addrs: vec!["Sam Example <me@example.com>".into()],
                     subject: x.subject.into(),
                     body_text: text,
-                    body_html_clean: html,
+                    body_html_clean: html.map(|h| email_server::imap::parse::sanitize_html(&h)),
                     is_read: x.read,
                     has_attachments: x.attach,
                     labels: labels_for(x.thrid),

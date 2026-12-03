@@ -143,8 +143,22 @@ fn attachment_meta(p: &MessagePart<'_>) -> AttachmentMeta {
 pub const IMG_PLACEHOLDER: &str =
     "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
 
-static CLEANER: LazyLock<ammonia::Builder<'static>> = LazyLock::new(|| {
+static CLEANER: LazyLock<ammonia::Builder<'static>> = LazyLock::new(|| base_cleaner(false));
+
+/// Render-time scrub for the sandboxed message frame: same rules as ingest, but keeps the
+/// `data-src` of blocked images. Stored HTML never reaches `srcdoc` with active content.
+static FRAME_CLEANER: LazyLock<ammonia::Builder<'static>> = LazyLock::new(|| base_cleaner(true));
+
+/// Strip anything executable (scripts, `on*` handlers, `javascript:` URLs) from stored HTML.
+pub fn scrub_for_frame(html: &str) -> String {
+    FRAME_CLEANER.clean(html).to_string()
+}
+
+fn base_cleaner(keep_data_src: bool) -> ammonia::Builder<'static> {
     let mut b = ammonia::Builder::default();
+    if keep_data_src {
+        b.add_tag_attributes("img", ["data-src"]);
+    }
     b.add_url_schemes(["cid", "data"])
         .add_generic_attributes([
             "style",
@@ -161,7 +175,7 @@ static CLEANER: LazyLock<ammonia::Builder<'static>> = LazyLock::new(|| {
         ])
         .attribute_filter(filter_attribute);
     b
-});
+}
 
 fn filter_attribute<'u>(element: &str, attribute: &str, value: &'u str) -> Option<Cow<'u, str>> {
     let lower = value.trim_start().to_ascii_lowercase();
@@ -385,6 +399,19 @@ JVBERi0=\r\n\
         assert!(html.contains("src=\"cid:logo1\""));
         assert!(html.contains("data-src=\"https://t.example/p.gif?u=1\""));
         assert!(!html.contains(" src=\"https://"));
+    }
+
+    #[test]
+    fn frame_scrub_drops_active_content_keeps_blocked_images() {
+        let stored = r#"<p onclick="x()">a</p><script>alert(1)</script><a href="javascript:alert(2)">l</a><img src="data:image/gif;base64,AAA" data-src="https://t.example/p.gif" onerror="y()">"#;
+        let out = scrub_for_frame(stored);
+        for bad in ["<script", "onclick", "onerror", "javascript:"] {
+            assert!(!out.contains(bad), "{bad}: {out}");
+        }
+        assert!(
+            out.contains(r#"data-src="https://t.example/p.gif""#),
+            "{out}"
+        );
     }
 
     #[test]
