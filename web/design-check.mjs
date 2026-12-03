@@ -34,8 +34,17 @@ async function snapshot(width) {
   // An open preview can keep the network busy: do not fail on it.
   await page.waitForLoadState('networkidle', { timeout: 3000 }).catch(() => {});
   const origin = new URL(url).origin + '/';
-  const html = await page.evaluate((origin) => {
+  const html = await page.evaluate(async (origin) => {
     const d = document.documentElement.cloneNode(true);
+    // Inline same-origin stylesheets: a file:// snapshot cannot read cross-origin `cssRules`, so
+    // the check would miss the page's own `:root` tokens (every token rule would misfire).
+    for (const l of d.querySelectorAll('link[rel=stylesheet][href]')) {
+      const r = await fetch(l.href).catch(() => null);
+      if (!r?.ok) continue;
+      const s = document.createElement('style');
+      s.textContent = await r.text();
+      l.replaceWith(s);
+    }
     d.querySelectorAll('script').forEach((s) => s.remove());
     // A file:// snapshot cannot load `crossorigin` stylesheets (no CORS header): drop the attribute.
     d.querySelectorAll('[crossorigin]').forEach((e) => e.removeAttribute('crossorigin'));

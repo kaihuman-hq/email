@@ -7,7 +7,7 @@
 #app.zen.zen-peek #main { grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); grid-template-areas: 'zbar zbar' 'list preview'; }
 #app.zen.zen-peek #preview { display: block; border-left: 1px solid var(--line); }
 
-#app.zen #zen-bar { grid-area: zbar; display: flex; align-items: center; gap: 14px; padding: 14px 24px 10px; color: var(--mut); font-size: 12.5px; }
+#app.zen #zen-bar { grid-area: zbar; display: flex; align-items: center; gap: 14px; padding: 14px 24px 10px; color: var(--mut); font-size: var(--fs-12_5); }
 #zen-bar .zen-view { color: var(--fg); font-weight: 650; font-size: 14px; letter-spacing: -0.01em; }
 #zen-bar .zen-left { font-variant-numeric: tabular-nums; padding: 1px 8px; border-radius: 999px; background: color-mix(in oklab, var(--acc) 12%, transparent); color: var(--acc); }
 #zen-bar .zen-keys { margin-left: auto; display: flex; gap: 14px; white-space: nowrap; overflow: hidden; }
@@ -19,11 +19,11 @@
 #app.zen #list :is(nav.filters, .empty) { display: none; }
 /* Zen hides the list head visually but keeps its <h1> for assistive tech. */
 #app.zen #list .list-head { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-#app.zen #list :is(#threads:not(.screener), .zen-group) .thread-row { height: 66px; font-size: 14.5px; }
+#app.zen #list :is(#threads:not(.screener), .zen-group) .thread-row { height: 66px; font-size: var(--fs); }
 /* Selection: the list's tint, no full-height rule or glow; a short accent mark at the left edge. */
 #app.zen #list .thread-row.selected { box-shadow: none; background: linear-gradient(var(--acc), var(--acc)) 0 50% / 3px 22px no-repeat, var(--acc-sub); }
 #app.zen.zen-peek #list > *, #app.zen #list:has(.screener) > * { max-width: none; }
-.zen-group-head { display: flex; align-items: center; gap: 8px; margin: 18px 0 6px; padding: 0 20px; color: var(--mut); font-size: 11.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; }
+.zen-group-head { display: flex; align-items: center; gap: 8px; margin: 18px 0 6px; padding: 0 20px; color: var(--mut); font-size: var(--fs-11_5); font-weight: 600; text-transform: uppercase; letter-spacing: .06em; }
 .zen-group-head .icon { width: 14px; height: 14px; }
 .zen-group ul { list-style: none; margin: 0; padding: 0; }
 .zen-group:not(:has(li:not(.leaving))) { display: none; }
@@ -35,7 +35,7 @@
 #app.zen .zen-done:not([hidden]) { position: absolute; inset: 0; z-index: 3; display: grid; place-content: center; justify-items: center; gap: 8px; text-align: center; pointer-events: none; }
 #app.zen.has-pane .zen-done { display: none; }
 .zen-done-ring { width: 64px; height: 64px; margin-bottom: 8px; border-radius: 50%; border: 2px solid color-mix(in oklab, var(--acc) 40%, transparent); box-shadow: 0 0 0 10px color-mix(in oklab, var(--acc) 7%, transparent), 0 0 0 22px color-mix(in oklab, var(--acc) 4%, transparent); }
-.zen-done-title { font-size: 18px; font-weight: 650; letter-spacing: -0.01em; color: var(--fg); }
+.zen-done-title { font-size: var(--fs-18); font-weight: 650; letter-spacing: -0.01em; color: var(--fg); }
 @media (max-width: 980px) {
   #app.zen.zen-peek #main { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) minmax(0, 1.3fr); grid-template-areas: 'zbar' 'list' 'preview'; }
   #app.zen #zen-bar .zen-keys { display: none; }
