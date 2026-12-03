@@ -180,7 +180,7 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | phf_shared | 0.14.0 | MIT | no | no | https://github.com/rust-phf/rust-phf |
 | cargo | pin-project | 1.2.0 | Apache-2.0 OR MIT | no | no | https://github.com/taiki-e/pin-project |
 | cargo | pin-project-internal | 1.2.0 | Apache-2.0 OR MIT | no | no | https://github.com/taiki-e/pin-project |
-| cargo | pin-project-lite | 0.2.18 | Apache-2.0 OR MIT | no | no | https://github.com/taiki-e/pin-project-lite |
+| cargo | pin-project-lite | 0.2.19 | Apache-2.0 OR MIT | no | no | https://github.com/taiki-e/pin-project-lite |
 | cargo | pin-utils | 0.1.1 | MIT OR Apache-2.0 | no | no | https://github.com/rust-lang/pin-utils |
 | cargo | pkg-config | 0.3.34 | MIT OR Apache-2.0 | no | no | https://github.com/rust-lang/pkg-config-rs |
 | cargo | potential_utf | 0.1.6 | Unicode-3.0 | no | no | https://github.com/unicode-org/icu4x |
