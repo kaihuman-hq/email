@@ -31,7 +31,8 @@ async function snapshot(width) {
     else throw new Error(`unknown step ${kind}`);
     await page.waitForTimeout(150);
   }
-  await page.waitForLoadState('networkidle');
+  // An open preview can keep the network busy: do not fail on it.
+  await page.waitForLoadState('networkidle', { timeout: 3000 }).catch(() => {});
   const origin = new URL(url).origin + '/';
   const html = await page.evaluate((origin) => {
     const d = document.documentElement.cloneNode(true);
