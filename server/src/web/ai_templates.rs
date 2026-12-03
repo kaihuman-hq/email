@@ -142,7 +142,7 @@ pub fn invite_card(gm_msgid: i64, inv: &Invite, rsvp: Option<&str>) -> Markup {
         article.invite data-method=(inv.method.to_ascii_lowercase()) data-msgid=(gm_msgid) {
             header {
                 span.invite-kind { (method_label(&inv.method)) }
-                h3 { (title) }
+                h2 { (title) }
             }
             p.invite-when {
                 (inv.start)
@@ -155,7 +155,7 @@ pub fn invite_card(gm_msgid: i64, inv: &Invite, rsvp: Option<&str>) -> Markup {
                 }
             }
             @if !inv.attendees.is_empty() {
-                p.invite-guests { (inv.attendees.len()) " guest(s)" }
+                p.invite-guests { (inv.attendees.len()) @if inv.attendees.len() == 1 { " guest" } @else { " guests" } }
             }
             @if inv.is_request() {
                 @if let Some(r) = rsvp { p.invite-rsvp { "You replied: " strong { (rsvp_label(r)) } } }
