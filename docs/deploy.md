@@ -33,3 +33,15 @@ The image sets `EMAIL_BIND=0.0.0.0:8080` and `EMAIL_DB_PATH=/data/mail.db`; they
 - The Fly host is not shown to users; only Pages talks to it.
 - Default sending is Gmail SMTP (smtp.gmail.com:587, same app password); Gmail files the mail in Sent and the app skips its own IMAP APPEND. No DNS needed.
 - Optional own sending domains: add the SPF/DKIM/DMARC records your provider (Cloudflare Email / Resend / SES) gives you. Inbound: Cloudflare Email Routing forwards to Gmail.
+
+## Local demo / mock mode (v12)
+
+Fake data on an in-memory DB, nothing is synced or sent. Mock mode skips the login (design review):
+
+```bash
+(cd web && pnpm install && pnpm build)
+DEMO_MOCK=1 cargo run -p email-server --example demo   # or: ... --example demo -- --mock
+# open http://127.0.0.1:8099 (DEMO_ADDR to change)
+```
+
+Without `DEMO_MOCK` the demo asks for a token: `DEMO_TOKEN=demo cargo run -p email-server --example demo`.
