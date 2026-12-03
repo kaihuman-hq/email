@@ -14,6 +14,7 @@ pub mod export_routes;
 pub mod filter_templates;
 pub mod github_routes;
 pub mod help;
+pub mod mock;
 pub mod move_routes;
 pub mod notify_routes;
 pub mod overview;
@@ -75,8 +76,20 @@ pub fn asset_url(path: &str) -> String {
     }
 }
 
-/// Full application router (spec §8 + `/login`, `/healthz`).
+/// Full application router (spec §8 + `/login`, `/healthz`), behind the token auth.
 pub fn router(state: AppState) -> Router {
+    routes()
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            auth::require_auth,
+        ))
+        .layer(tower_http::trace::TraceLayer::new_for_http())
+        .with_state(state)
+}
+
+/// Every route, without auth or tracing layers. `router` adds the auth; only the demo
+/// example's mock mode (`mock::router`) serves it without.
+fn routes() -> Router<AppState> {
     Router::new()
         .route("/healthz", get(routes::healthz))
         .route("/", get(routes::index))
@@ -114,12 +127,6 @@ pub fn router(state: AppState) -> Router {
         .merge(zen::router())
         .merge(ai_routes::routes())
         .fallback(routes::static_asset)
-        .layer(middleware::from_fn_with_state(
-            state.clone(),
-            auth::require_auth,
-        ))
-        .layer(tower_http::trace::TraceLayer::new_for_http())
-        .with_state(state)
 }
 
 /// Task 3: serve HTTP until `shutdown` resolves.

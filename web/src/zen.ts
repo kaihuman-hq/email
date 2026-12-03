@@ -108,7 +108,7 @@ function count(): void {
     raf = 0;
     const b = bar();
     const n = left();
-    const view = list()?.querySelector('.list-head h2')?.firstChild?.textContent?.trim() ?? '';
+    const view = list()?.querySelector('.list-head h1')?.firstChild?.textContent?.trim() ?? '';
     b.querySelector('.zen-view')!.textContent = view ? `Zen · ${view}` : 'Zen';
     b.querySelector('.zen-left')!.textContent = n ? `${n} left` : 'all clear';
     const done = document.querySelector<HTMLElement>('.zen-done');

@@ -9,7 +9,7 @@ use crate::db::rules::{SenderRule, domain_counts_of, group_by_domain};
 fn row(r: &SenderRule) -> Markup {
     html! {
         tr {
-            td.pick { input type="checkbox" name="pattern" value=(r.pattern) aria-label={"Select " (r.pattern)}; }
+            td.pick { label.pick-hit { input type="checkbox" name="pattern" value=(r.pattern) aria-label={"Select " (r.pattern)}; } }
             td { code { (r.pattern) } }
             td { span class={"chip chip-" (r.action.as_str())} { (r.action.as_str()) } }
             td { (label(r.target_container)) }

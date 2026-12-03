@@ -4,7 +4,7 @@
 .seg[hidden] { display: none; }
 .seg-opt { position: relative; display: inline-flex; }
 .sheet .seg-opt input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
-.seg-opt span { display: inline-flex; align-items: center; height: 28px; padding: 0 11px; border-radius: 6px; font-size: 12.5px; color: var(--fg2); white-space: nowrap; }
+.seg-opt span { display: inline-flex; align-items: center; height: 28px; padding: 0 12px; border-radius: 6px; font-size: var(--fs-12_5); color: var(--fg2); white-space: nowrap; }
 .seg-opt:hover span { background: var(--hover); color: var(--fg); }
 .seg-opt input:checked + span { background: var(--acc-sub); color: var(--acc-text); font-weight: 600; }
 .seg-opt input:focus-visible + span { outline: 2px solid var(--acc); outline-offset: -2px; }
@@ -14,24 +14,27 @@
 .reply-ctx { border-bottom: 1px solid var(--line); padding: 0 14px; }
 .reply-ctx summary { display: flex; align-items: center; gap: 10px; height: 44px; cursor: pointer; list-style: none; }
 .reply-ctx summary::-webkit-details-marker { display: none; }
-.reply-ctx summary .avatar { width: 24px; height: 24px; font-size: 11px; flex: none; }
-.reply-ctx .ctx-who { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.reply-ctx summary .avatar { width: 24px; height: 24px; font-size: var(--fs-11); flex: none; }
+.reply-ctx .ctx-who { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-13); }
 .reply-ctx summary time { margin-left: auto; flex: none; }
 .reply-ctx summary::after { content: ''; width: 7px; height: 7px; flex: none; border: solid var(--mut); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg) translate(-2px, -2px); transition: transform 0.15s; }
 .reply-ctx:not([open]) summary::after { transform: rotate(-45deg); }
-.ctx-lines { margin: 0 0 10px 34px; padding-left: 10px; border-left: 2px solid var(--line2); color: var(--fg2); font-size: 13px; line-height: 1.5; white-space: pre-line;
-  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.ctx-lines { margin: 0 0 10px 34px; padding-left: 10px; border-left: 2px solid var(--line2); color: var(--fg2); font-size: var(--fs-13); line-height: 1.5; white-space: pre-line;
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; max-inline-size: 65ch; }
 
 .quote-box { margin: 0 14px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--pane); }
 .quote-box[hidden] { display: none; }
-.quote-box summary { display: flex; align-items: center; gap: 10px; min-height: 34px; padding: 4px 10px; cursor: pointer; list-style: none; font-size: 12.5px; color: var(--fg2); }
+.quote-box summary { display: flex; align-items: center; gap: 10px; min-height: 34px; padding: 4px 10px; cursor: pointer; list-style: none; font-size: var(--fs-12_5); color: var(--fg2); }
 .quote-box summary::-webkit-details-marker { display: none; }
 .quote-box summary > span:nth-child(2) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .quote-box summary .muted { margin-left: auto; flex: none; }
-.quote-box .dots { flex: none; padding: 0 6px; border-radius: 5px; background: var(--hover); color: var(--mut); font-weight: 700; letter-spacing: 1px; line-height: 16px; }
-.sheet .quote-box textarea { min-height: 120px; margin: 0 10px 10px; width: calc(100% - 20px); padding: 8px 12px; border-left: 3px solid var(--line2); border-radius: 0; color: var(--fg2); font-size: 13px; line-height: 1.5; resize: vertical; }
+.quote-box .dots { flex: none; padding: 0 6px; border-radius: 4px; background: var(--hover); color: var(--mut); font-weight: 700; letter-spacing: 1px; line-height: 16px; }
+.sheet .quote-box textarea { min-height: 120px; margin: 0 10px 10px; width: calc(100% - 20px); padding: 8px 12px; border-left: 3px solid var(--line2); border-radius: 0; color: var(--fg2); font-size: var(--fs-13); line-height: 1.5; resize: vertical; }
 .quote-box [data-att-note] { margin: -4px 12px 10px; }
 
 .send-summary { margin: 0; display: inline-flex; align-items: center; gap: 6px; }
 .send-summary::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--ok); flex: none; }
 .sheet-foot .send-summary + span.muted { margin-left: auto; }
+
+/* Touch: 44px targets for the mode switch and the quoted-text toggle. */
+@media (max-width: 720px), (pointer: coarse) { .seg-opt span { height: 44px; } .quote-box summary { min-height: 44px; } }
