@@ -89,7 +89,7 @@ pub fn login(error: Option<&str>) -> Markup {
             head { (head("Sign in")) }
             body.login {
                 form.login-card method="post" action="/login" {
-                    div.brand { img.brand-mark src="/favicon.svg" alt="" width="24" height="24"; "mail" }
+                    h1.brand { img.brand-mark src="/favicon.svg" alt="" width="24" height="24"; "mail" }
                     p.muted { "Enter your access token to continue." }
                     @if let Some(e) = error { p.error role="alert" { (e) } }
                     label.field {
