@@ -44,7 +44,7 @@ fn quad(q: &Quad, now: i64) -> Markup {
         section.quad data-quad=(c.as_str()) aria-label=(label(c)) {
             header.quad-head {
                 (icon(c.as_str()))
-                h3 { (label(c)) @if q.total > 0 { " " span.list-n { (q.total) } } }
+                h2 { (label(c)) @if q.total > 0 { " " span.list-n { (q.total) } } }
                 button.btn.btn-ghost.btn-sm.quad-open type="button" hx-get=(open) hx-target="#list"
                     title={"Open " (label(c)) " (" (empty::go_key(c)) ")"} { "Open" kbd { (empty::go_key(c)) } }
             }

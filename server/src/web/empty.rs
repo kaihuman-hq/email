@@ -114,7 +114,7 @@ pub fn filtered(base: &str) -> Markup {
             p.empty-title { "Nothing matches these filters" }
             p.muted { "Turn a filter off or clear them all." }
             div.empty-acts {
-                button.btn type="button" hx-get=(base) hx-target="#list" { (icon("x")) "Clear filters" kbd { "f x" } }
+                button.btn.btn-primary type="button" hx-get=(base) hx-target="#list" { (icon("x")) "Clear filters" kbd { "f x" } }
             }
         }
     }
