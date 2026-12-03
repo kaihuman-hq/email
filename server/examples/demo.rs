@@ -1,8 +1,13 @@
 //! UI demo: serve the app on an in-memory DB seeded with sample (fake) mail.
 //! No IMAP, no sending. `DEMO_TOKEN=demo cargo run -p email-server --example demo`
 //! then open http://127.0.0.1:8099 and sign in with the token.
+//! Mock mode (design review, no login, "Mock data" badge):
+//! `DEMO_MOCK=1 cargo run -p email-server --example demo` (or `-- --mock`).
 
 use std::sync::Arc;
+
+#[path = "demo/extra.rs"]
+mod extra;
 
 use email_server::config::Config;
 use email_server::db::smart_rules::{self, RuleInput};
@@ -37,6 +42,8 @@ email = "sam@work.example"
 name = "Sam at Work"
 provider = "cf"
 signature = "Sam · Example Co\nsam@work.example"
+[dev]
+extra_senders = ["builds.example.org"]
 "#;
 
 struct Sample {
@@ -828,9 +835,13 @@ fn seed_workflow(db: &Db, cfg: &Config) -> anyhow::Result<()> {
                 RuleAction::Allow,
                 Container::PaperTrail,
             ),
-            ("@spam.biz", RuleAction::Block, Container::Done),
-            ("promo@spam.biz", RuleAction::Block, Container::Done),
-            ("boss@acme.co", RuleAction::Allow, Container::NeedsAnswer),
+            ("@spam.example", RuleAction::Block, Container::Done),
+            ("promo@spam.example", RuleAction::Block, Container::Done),
+            (
+                "boss@acme.example",
+                RuleAction::Allow,
+                Container::NeedsAnswer,
+            ),
             ("@github.com", RuleAction::Allow, Container::Feed),
         ] {
             upsert_rule(conn, p, a, c)?;
@@ -929,6 +940,12 @@ fn seed(db: &Db) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// `DEMO_MOCK=1` or `--mock`: serve without the login (only this example can).
+fn mock_mode() -> bool {
+    std::env::var("DEMO_MOCK").is_ok_and(|v| !v.is_empty() && v != "0")
+        || std::env::args().any(|a| a == "--mock")
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     // `DEMO_GITHUB_API=http://127.0.0.1:9911` points the GitHub export at a mock API.
@@ -951,6 +968,7 @@ async fn main() -> anyhow::Result<()> {
     let db = Db::open_in_memory()?;
     seed(&db)?;
     seed_workflow(&db, &cfg)?;
+    extra::seed(&db, &cfg)?;
     let state = AppState {
         senders: Arc::new(SenderRegistry::new(cfg.identities.clone())),
         cfg,
@@ -999,10 +1017,22 @@ async fn main() -> anyhow::Result<()> {
     }
     let addr = std::env::var("DEMO_ADDR").unwrap_or_else(|_| "127.0.0.1:8099".into());
     let listener = tokio::net::TcpListener::bind(&addr).await?;
-    println!("demo on http://{addr}");
-    serve(state, listener, async {
+    let shutdown = async {
         let _ = tokio::signal::ctrl_c().await;
-    })
-    .await?;
+    };
+    if mock_mode() {
+        // No login: keep it on this machine unless explicitly allowed.
+        let local = listener.local_addr()?.ip().is_loopback();
+        if !local && std::env::var("DEMO_MOCK_ALLOW_REMOTE").as_deref() != Ok("1") {
+            anyhow::bail!(
+                "mock mode has no login: bind a loopback DEMO_ADDR (or DEMO_MOCK_ALLOW_REMOTE=1)"
+            );
+        }
+        println!("demo (mock mode, no login) on http://{addr}");
+        email_server::web::mock::serve(state, listener, shutdown).await?;
+    } else {
+        println!("demo on http://{addr}");
+        serve(state, listener, shutdown).await?;
+    }
     Ok(())
 }
