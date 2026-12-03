@@ -170,7 +170,7 @@ function Palette() {
       setHint(k === 1 ? 'Label conversation…' : `Label ${k} conversations…`);
       void fetchLabels().then((names) => setAll(names.map((name) => {
         const on = hasLabel(name);
-        return { group: 'Labels', label: name, key: on ? '✓' : undefined, run: () => applyLabel(name, on ? 'remove' : 'add') };
+        return { group: 'Labels', label: name, desc: on ? 'applied' : undefined, key: on ? '✓' : undefined, run: () => applyLabel(name, on ? 'remove' : 'add') };
       })));
     } else if (m === 'snooze' || m === 'remind') {
       if (!stateCount()) return;
@@ -268,7 +268,7 @@ function Palette() {
           </ul>
           <Show
             when={mode() === 'move'}
-            fallback={<div class="palette-foot"><span><kbd>↑</kbd> <kbd>↓</kbd> move</span><span><kbd>↵</kbd> run</span><span><kbd>Esc</kbd> close</span></div>}
+            fallback={<div class="palette-foot"><span><kbd>↑</kbd> <kbd>↓</kbd> move</span><span><kbd>↵</kbd> {mode() === 'label' ? 'toggle' : 'run'}</span><span><kbd>Esc</kbd> close</span></div>}
           >
             <div class="palette-foot">
               <span><kbd>1</kbd>–<kbd>6</kbd> pick</span>
@@ -277,7 +277,7 @@ function Palette() {
                 <span classList={{ on: always() }} title="Also send future mail from this sender there (Needs answer, Feed, Records)">
                   <kbd>Tab</kbd> {always() ? '✓ ' : ''}always for {alwaysWho()}
                 </span>
-                <span><kbd>⇧↵</kbd> + always</span>
+                <span><kbd>⇧↵</kbd> move + always</span>
               </Show>
             </div>
           </Show>

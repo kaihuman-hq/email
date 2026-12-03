@@ -51,7 +51,7 @@ export function snoozeUntil(d: Date): void {
 }
 
 // ── Pickers (palette modes) ──────────────────────────────────────────────────
-export const whenHint = (mode: string): string => (mode === 'snooze' ? 'Snooze until… (3h, 2d, fri 9, 2026-12-24)' : 'Remind me if no reply… (3d, 1w, fri)');
+export const whenHint = (mode: string): string => (mode === 'snooze' ? 'Snooze until… e.g. 3h, fri 9' : 'Remind if no reply… e.g. 3d, fri');
 
 /** Items of the `snooze` / `remind` pickers: typed time first (when it parses), then presets. */
 export function whenItems(mode: string, q: string): PaletteCmd[] {
