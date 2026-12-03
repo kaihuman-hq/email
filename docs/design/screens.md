@@ -14,7 +14,7 @@ From `web/`: `node design-check.mjs '<url>' [--width 390,1280] [--steps '<steps>
 - Keyboard/click states: `--steps` (`key:<Playwright key>`, `type:<text>`, `click:<selector>`,
   `wait:<selector>`, `ms:<n>`, `;`-separated) opens the page in Playwright, runs the steps, saves
   the DOM (scripts removed, `<base>` = the server, so CSS loads) and checks that snapshot. Caveat:
-  the snapshot has no JS, so JS-only layout (e.g. computed sizes) is frozen at the step's state.
+  the snapshot has no JS, so JS-only layout (e.g. computed sizes) is frozen at the step's state, and snapshot rows score the same at 390 and 1280 (a viewport-independent snapshot); treat them as approximate. Palette: `type:X;key:Enter` runs the first fuzzy match, so click the option.
 - Look: `npx cascivo design see <url> --width 390` (text digest of a screenshot).
 - Thread ids (seed): 10 two messages + attachment, 340 long newsletter HTML + blocked images,
   62 hostile HTML (sanitized), 330 `.ics` invite. No multi-message long thread exists in the seed.
@@ -59,11 +59,11 @@ Search moved from G1 to G3 to balance the groups (17 / 16 / 13).
 | T14 | Move picker | `U/threads/10` + `key:m;ms:300` | G2 |
 | T15 | Bell popover (notifications) | `U/` + `click:[data-notify];ms:300` | G2 |
 | T16 | Selection bar (all picked) | `U/#done` + `key:j;key:*;key:a;ms:300` | G2 |
-| P01 | Smart rules | `U/` + palette `key:Control+k;type:Rules;key:Enter;ms:600` | G3 |
+| P01 | Smart rules | `U/` + `key:Control+k;type:Rules;ms:300;click:#palette-list [role=option]:has-text("Rules");ms:600` | G3 |
 | P02 | Sender rules | P01 + `click:text=Sender rules;ms:600` | G3 |
-| P03 | Snippets | `U/` + `key:Control+k;type:Snippets;key:Enter;ms:600` | G3 |
-| P04 | Signatures | `U/` + `key:Control+k;type:Signatures;key:Enter;ms:600` | G3 |
-| P05 | Scheduled outbox | `U/` + `key:Control+k;type:Scheduled;key:Enter;ms:600` | G3 |
+| P03 | Snippets | `U/` + `key:Control+k;type:Snippets;ms:300;click:#palette-list [role=option]:has-text("Snippets");ms:600` | G3 |
+| P04 | Signatures | `U/` + `key:Control+k;type:Signatures;ms:300;click:#palette-list [role=option]:has-text("Signatures");ms:600` | G3 |
+| P05 | Scheduled outbox | `U/` + `key:Control+k;type:Scheduled;ms:300;click:#palette-list [role=option]:has-text("Scheduled");ms:600` | G3 |
 | P06 | Login page (normal demo) | `http://127.0.0.1:8098/login` | G3 |
 | P07 | Search prompt (empty query) | `U/#search` | G3 |
 | P08 | Search hits | `U/#search?q=invoice` | G3 |
