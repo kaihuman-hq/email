@@ -456,6 +456,8 @@ async fn events_stream_emits() {
         .send(email_server::web::UiEvent::NewMail { gm_thrid: 5 })
         .unwrap();
     let mut body = res.into_body();
+    let hello = body.frame().await.unwrap().unwrap();
+    assert!(String::from_utf8_lossy(hello.data_ref().unwrap()).contains("event: hello"));
     let frame = body.frame().await.unwrap().unwrap();
     let text = String::from_utf8_lossy(frame.data_ref().unwrap()).into_owned();
     assert!(

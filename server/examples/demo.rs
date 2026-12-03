@@ -873,7 +873,11 @@ fn seed(db: &Db) -> anyhow::Result<()> {
                     x.from.0.into(),
                     x.from.1.into(),
                     x.body.into(),
-                    Some(format!("<p>Run failed for main.</p>{t}")),
+                    Some(format!(
+                        "<p>Run failed for main.</p>{t}<script>alert(1)</script><a href=\"javascript:alert(2)\" onclick=\"alert(3)\">js link</a>\
+                         <img src='https://example.invalid/a.png' onerror=\"alert(4)\"><svg onload=\"alert(5)\"></svg>\
+                         <meta http-equiv=refresh content=\"0;url=javascript:alert(6)\"><noscript><img src=https://example.invalid/n.png></noscript>"
+                    )),
                     x.ago_min,
                 )]
             } else {
@@ -891,7 +895,7 @@ fn seed(db: &Db) -> anyhow::Result<()> {
                     to_addrs: vec!["Sam Example <me@example.com>".into()],
                     subject: x.subject.into(),
                     body_text: text,
-                    body_html_clean: html,
+                    body_html_clean: html.map(|h| email_server::imap::parse::sanitize_html(&h)),
                     is_read: x.read,
                     has_attachments: x.attach,
                     labels: labels_for(x.thrid),
@@ -900,6 +904,21 @@ fn seed(db: &Db) -> anyhow::Result<()> {
                     ..Default::default()
                 };
                 upsert_message(conn, &m, x.c)?;
+                if x.attach {
+                    // `filename:` search: a plausible file name per attachment thread.
+                    let words: Vec<String> = x
+                        .subject
+                        .split(|c: char| !c.is_alphanumeric())
+                        .filter(|w| !w.is_empty())
+                        .take(3)
+                        .map(str::to_lowercase)
+                        .collect();
+                    email_server::db::search::set_attachment_names(
+                        conn,
+                        id,
+                        &[format!("{}.pdf", words.join("-"))],
+                    )?;
+                }
             }
             if x.thrid == 2 {
                 set_suggest_feed(conn, 2, true)?;
@@ -940,6 +959,44 @@ async fn main() -> anyhow::Result<()> {
         imap_tx,
     };
     tokio::spawn(email_server::workflow::timers::run_worker(state.clone()));
+    tokio::spawn(email_server::push::run_dispatcher(state.clone()));
+    // `DEMO_NEW_MAIL_EVERY=<secs>`: a new unread Screener message every N seconds.
+    if let Some(every) = std::env::var("DEMO_NEW_MAIL_EVERY")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|n| *n > 0)
+    {
+        let st = state.clone();
+        tokio::spawn(async move {
+            for k in 1_i64..=1_000_000 {
+                tokio::time::sleep(std::time::Duration::from_secs(every)).await;
+                let id = 9_000_000 + k;
+                let m = NewMessage {
+                    gm_msgid: id,
+                    gm_thrid: id,
+                    imap_uid: id as u32,
+                    message_id_header: format!("<demo-new-{k}@example.org>"),
+                    from_addr: "nora@example.org".into(),
+                    from_name: "Nora Notify".into(),
+                    subject: format!("Demo new mail #{k}"),
+                    body_text: "A freshly arrived demo message.".into(),
+                    labels: vec!["\\Inbox".into()],
+                    received_at: email_server::db::now_unix(),
+                    ..Default::default()
+                };
+                if st
+                    .db
+                    .call(move |c| upsert_message(c, &m, Container::Screener))
+                    .await
+                    .is_ok()
+                {
+                    let _ = st
+                        .ui_tx
+                        .send(email_server::web::UiEvent::NewMail { gm_thrid: id });
+                }
+            }
+        });
+    }
     let addr = std::env::var("DEMO_ADDR").unwrap_or_else(|_| "127.0.0.1:8099".into());
     let listener = tokio::net::TcpListener::bind(&addr).await?;
     println!("demo on http://{addr}");

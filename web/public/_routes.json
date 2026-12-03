@@ -1,1 +1,1 @@
-{"version":1,"include":["/*"],"exclude":["/assets/*","/favicon.svg","/apple-touch-icon.png"]}
+{"version":1,"include":["/*"],"exclude":["/assets/*","/favicon.svg","/apple-touch-icon.png","/sw.js"]}

@@ -1,0 +1,22 @@
+/* UX v11-c: bell popover (opt-in, scope, push, test, diagnostics). */
+.notify-pop {
+  position: fixed; inset: 52px 12px auto auto; margin: 0; width: min(340px, calc(100vw - 24px));
+  padding: 14px; border: 1px solid var(--line2); border-radius: 10px; background: var(--bg); color: var(--fg);
+  box-shadow: var(--shadow-lg); font-size: var(--fs, 14px);
+}
+.notify-pop:popover-open { display: grid; gap: 10px; }
+.np-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.np-state { font-size: 0.85em; padding: 1px 8px; border-radius: 99px; border: 1px solid var(--line2); color: var(--fg2); }
+.np-state[data-v='on'] { color: var(--ok); border-color: color-mix(in oklab, var(--ok) 45%, transparent); }
+.np-state[data-v='blocked'] { color: var(--danger); border-color: color-mix(in oklab, var(--danger) 45%, transparent); }
+.np-row { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; cursor: pointer; }
+.np-row small { color: var(--fg2); }
+.np-row:has(input:disabled) { opacity: 0.55; cursor: default; }
+.np-test { justify-self: start; }
+.np-diag { margin: 0; padding-top: 8px; border-top: 1px solid var(--line); color: var(--fg2); font-size: 0.85em; line-height: 1.4; }
+[data-notify] { position: relative; }
+[data-notify][data-state='blocked'] { color: var(--danger); }
+[data-notify][data-state='on']::after {
+  content: ''; position: absolute; top: 6px; right: 6px; width: 6px; height: 6px; border-radius: 50%; background: var(--ok);
+}
+[data-notify][data-live='reconnecting'][data-state='on']::after { background: var(--danger); }

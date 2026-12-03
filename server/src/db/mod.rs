@@ -7,8 +7,11 @@
 pub mod contacts;
 pub mod filters;
 pub mod outbox;
+pub mod push;
 pub mod read_state;
 pub mod rules;
+pub mod search;
+pub mod search_query;
 pub mod sender_counts;
 pub mod signatures;
 pub mod smart_rules;
@@ -39,6 +42,11 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (10, include_str!("../../migrations/010_trash.sql")),
     (11, include_str!("../../migrations/011_trash_dest.sql")),
     (12, include_str!("../../migrations/012_signatures.sql")),
+    (
+        13,
+        include_str!("../../migrations/013_attachment_names.sql"),
+    ),
+    (14, include_str!("../../migrations/014_push.sql")),
 ];
 
 #[derive(Debug, thiserror::Error)]

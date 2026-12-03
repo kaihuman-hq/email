@@ -25,7 +25,7 @@
         <span class="brand"><img class="brand-mark" src="/favicon.svg" alt="" width="24" height="24" /><span class="label">mail</span></span>
         <label class="search">
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
-          <input id="q" name="q" type="search" placeholder="Search mail" aria-label="Search mail" autocomplete="off"
+          <input id="q" name="q" type="search" placeholder="Search mail · from: in: is: has: …" aria-label="Search mail" autocomplete="off"
             hx-get="/search" hx-trigger="input changed delay:150ms" hx-target="#list" />
           <kbd aria-hidden="true">/</kbd>
         </label>
@@ -33,9 +33,17 @@
           <button type="button" class="btn btn-ghost btn-icon" data-preview-toggle aria-pressed="false" title="Preview pane (v)" aria-label="Preview pane">
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M14 4v16"/></svg>
           </button>
-          <button type="button" class="btn btn-ghost btn-icon" data-notify aria-pressed="false" title="Turn on desktop notifications" aria-label="Desktop notifications">
+          <button type="button" class="btn btn-ghost btn-icon" data-notify popovertarget="notify-pop" aria-pressed="false" title="Desktop notifications" aria-label="Desktop notifications">
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 17V11a6 6 0 0 1 12 0v6l1.5 2h-15zM10 21h4"/></svg>
           </button>
+          <div id="notify-pop" class="notify-pop" popover aria-label="Desktop notifications">
+            <div class="np-head"><strong>Desktop notifications</strong><span class="np-state" data-np-state>off</span></div>
+            <button type="button" class="btn btn-primary np-toggle" data-np-toggle>Turn on</button>
+            <label class="np-row"><input type="checkbox" data-np-all /> Notify for all new mail <small>(not only Screener and Needs answer)</small></label>
+            <label class="np-row"><input type="checkbox" data-np-push /> Also when no tab is open <small>(push)</small></label>
+            <button type="button" class="btn btn-ghost np-test" data-np-test>Send test notification</button>
+            <p class="np-diag" data-np-diag aria-live="polite"></p>
+          </div>
           <button type="button" class="btn btn-ghost btn-icon" data-help title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts">
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></svg>
           </button>
@@ -111,6 +119,14 @@
         <div><dt><kbd>f</kbd> <kbd>t</kbd> / <kbd>o</kbd></dt><dd>Last 24 h / older than 2 weeks</dd></div>
         <div><dt><kbd>f</kbd> <kbd>n</kbd></dt><dd>Needs you</dd></div>
         <div><dt><kbd>f</kbd> <kbd>x</kbd></dt><dd>Clear filters (per view, kept in the URL)</dd></div>
+        </dl>
+        <h3>Search results (<kbd>f</kbd> then…)</h3>
+        <dl>
+        <div><dt><kbd>f</kbd> <kbd>s</kbd></dt><dd>Cycle sort: newest, oldest, relevance</dd></div>
+        <div><dt><kbd>f</kbd> <kbd>u</kbd> / <kbd>a</kbd> / <kbd>m</kbd></dt><dd>Unread / attachments / from me</dd></div>
+        <div><dt><kbd>f</kbd> <kbd>7</kbd> / <kbd>3</kbd></dt><dd>Last 7 / 30 days</dd></div>
+        <div><dt><kbd>f</kbd> <kbd>i</kbd></dt><dd>Where to search (in:)</dd></div>
+        <div><dt><kbd>Tab</kbd></dt><dd>In the search box: complete an operator (from: to: in: is: has: label: subject: filename: newer_than: before: …)</dd></div>
         </dl>
         <h3>Handle mail</h3>
         <dl>

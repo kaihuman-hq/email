@@ -7,7 +7,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
-use futures::Stream;
+use futures::{Stream, StreamExt};
 use maud::Markup;
 use rusqlite::OptionalExtension;
 use serde::Deserialize;
@@ -462,42 +462,38 @@ pub struct SearchQuery {
 }
 
 pub async fn search(State(s): State<AppState>, Query(p): Query<SearchQuery>) -> AppResult<Markup> {
+    use crate::db::search_query;
     if !p.gmail.is_empty() {
         return Ok(templates::search_results(&p.q, &[], true));
     }
-    if p.q.trim().is_empty() {
+    // Old `?f=` links (v8 quick filters) become operators: the query is the only state.
+    let q = if p.f.is_empty() {
+        p.q.trim().to_string()
+    } else {
+        search_query::legacy_filters(&p.q, &p.f)
+    };
+    let parsed = search_query::parse(&q);
+    if parsed.is_empty() {
         return Ok(templates::search_prompt());
     }
-    let q = p.q.clone();
-    let f = p.f.clone();
     let me = my_addrs(&s);
-    let (hits, lf, total) =
+    let hits = {
+        let parsed = parsed.clone();
         s.db.call(move |c| {
-            let lf = list_filter(c, &f, &me)?;
-            let hits = threads::search_filtered(c, &q, &lf, PAGE)?;
-            // Unfiltered hit count (capped at a page) for "2 of 40".
-            let total = if lf.is_empty() {
-                hits.len() as i64
-            } else {
-                threads::search(c, &q, PAGE)?.len() as i64
-            };
-            let hits = hits
+            let hits = crate::db::search::search(c, &parsed, &me, crate::db::now_unix(), PAGE)?;
+            let mut rows = hits
                 .into_iter()
                 .map(|h| {
                     let m = row_meta(c, &me, h.thread.gm_thrid)?;
                     Ok((h, m))
                 })
-                .collect::<crate::db::DbResult<Vec<_>>>()
-                .and_then(|mut rows| {
-                    fill_sender_counts(c, &mut rows)?;
-                    Ok(rows)
-                })?;
-            Ok((hits, lf, total))
+                .collect::<crate::db::DbResult<Vec<_>>>()?;
+            fill_sender_counts(c, &mut rows)?;
+            Ok(rows)
         })
-        .await?;
-    let base = format!("/search?q={}", templates::url_escape(&p.q));
-    let b = bar(base, &lf, hits.len() as i64, total);
-    Ok(templates::search_results_filtered(&p.q, &hits, &b))
+        .await?
+    };
+    Ok(templates::search_results_bar(&q, &parsed, &hits))
 }
 
 /// Queue a Gmail mutation without waiting: SQLite is the source of truth, so a
@@ -673,7 +669,11 @@ pub async fn events(
     Sse<impl Stream<Item = Result<Event, Infallible>>>,
 ) {
     let rx = s.ui_tx.subscribe();
-    let stream = futures::stream::unfold(rx, |mut rx| async move {
+    let hello = serde_json::json!({"type": "hello", "now": crate::db::now_unix()}).to_string();
+    let first = futures::stream::once(async move {
+        Ok::<_, Infallible>(Event::default().event("hello").data(hello))
+    });
+    let live = futures::stream::unfold(rx, |mut rx| async move {
         loop {
             match rx.recv().await {
                 Ok(ev) => {
@@ -685,8 +685,12 @@ pub async fn events(
             }
         }
     });
+    let stream = first.chain(live);
     let mut h = HeaderMap::new();
-    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    h.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("no-cache, no-transform"),
+    );
     h.insert("x-accel-buffering", HeaderValue::from_static("no"));
     (h, Sse::new(stream).keep_alive(KeepAlive::default()))
 }

@@ -57,6 +57,9 @@ pub struct Config {
     /// Compiled grouping / needs-action regexes (built by `validate`).
     #[serde(default)]
     pub calendar: CalendarConfig,
+    /// `[push]`: Web Push for desktop notifications.
+    #[serde(default)]
+    pub push: PushConfig,
     #[serde(skip)]
     engine: std::sync::OnceLock<std::sync::Arc<crate::workflow::Engine>>,
 }
@@ -484,6 +487,30 @@ pub struct KaihumanConfig {
     pub entity_url: String,
 }
 
+/// `[push]`: payload-less Web Push (VAPID) so notifications arrive with the tab closed.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PushConfig {
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    /// VAPID `sub` claim; empty: `mailto:<gmail address>`.
+    #[serde(default)]
+    pub subject: String,
+    /// Env var with the VAPID key (base64url PKCS#8 P-256). Empty: generated once, kept in the DB.
+    #[serde(default)]
+    pub vapid_key_env: String,
+}
+
+impl Default for PushConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            subject: String::new(),
+            vapid_key_env: String::new(),
+        }
+    }
+}
+
 /// `[github]`: export to a GitHub repository (docs/kaihuman-integration.md). The token
 /// comes from the kaihuman sign-in (`login_url`, kept in server memory) or from the env
 /// var named by `token_env`. Off when neither is available.
@@ -735,6 +762,21 @@ mod tests {
     const EXAMPLE: &str = include_str!("../../config.example.toml");
 
     const MIN: &str = "[gmail]\nusername=\"me@gmail.com\"\n";
+
+    #[test]
+    fn push_section_defaults_and_overrides() {
+        let cfg = Config::from_toml_str(MIN).unwrap();
+        assert!(
+            cfg.push.enabled && cfg.push.subject.is_empty() && cfg.push.vapid_key_env.is_empty()
+        );
+        let t = format!(
+            "{MIN}[push]\nenabled=false\nsubject=\"mailto:x@y.z\"\nvapid_key_env=\"VAPID_KEY\"\n"
+        );
+        let cfg = Config::from_toml_str(&t).unwrap();
+        assert!(!cfg.push.enabled);
+        assert_eq!(cfg.push.subject, "mailto:x@y.z");
+        assert_eq!(cfg.push.vapid_key_env, "VAPID_KEY");
+    }
 
     #[test]
     fn no_identities_defaults_to_gmail() {

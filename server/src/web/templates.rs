@@ -1064,39 +1064,48 @@ pub fn search_results(q: &str, hits: &[(SearchHit, RowMeta)], gmail_note: bool) 
     search_results_in(q, hits, gmail_note, None)
 }
 
-/// `GET /search?q=` with quick filters.
-pub fn search_results_filtered(q: &str, hits: &[(SearchHit, RowMeta)], bar: &FilterBar) -> Markup {
-    search_results_in(q, hits, false, Some(bar))
+/// `GET /search?q=` with the sort / filter chip bar (operators live in `q`).
+pub fn search_results_bar(
+    q: &str,
+    parsed: &crate::db::search_query::Query,
+    hits: &[(SearchHit, RowMeta)],
+) -> Markup {
+    search_results_in(
+        q,
+        hits,
+        false,
+        Some(super::search_templates::bar(q, parsed)),
+    )
 }
 
 fn search_results_in(
     q: &str,
     hits: &[(SearchHit, RowMeta)],
     gmail_note: bool,
-    bar: Option<&FilterBar>,
+    bar: Option<Markup>,
 ) -> Markup {
     let now = crate::db::now_unix();
+    let filtered = bar.is_some() && super::search_templates::cleared(q).trim() != q.trim();
     html! {
         header.list-head {
             div {
-                @if let Some(b) = bar {
-                    h2 { "Results" (filter_templates::count(b)) }
-                } @else {
-                    h2 { "Results" @if !hits.is_empty() { " " span.list-n { (hits.len()) } } }
-                }
+                h2 { "Results" @if !hits.is_empty() { " " span.list-n title="Newest first unless sorted otherwise" { (hits.len()) } } }
                 p.muted { "for “" (q) "”" }
             }
         }
-        @if let Some(b) = bar { (filter_templates::chips(b)) }
+        @if let Some(b) = bar { (b) }
         @if gmail_note {
             (empty_state("search", "Gmail search is not available yet", "Only mail synced to this client can be searched for now."))
         }
         @if hits.is_empty() && !gmail_note {
-            @if let Some(b) = bar.filter(|b| b.active()) { (super::empty::filtered(&b.base)) }
+            @if filtered { (super::empty::filtered(&super::search_templates::url(&super::search_templates::cleared(q)))) }
             @else { (super::empty::view("search", "search", &help::search().empty.0, &help::search().empty.1)) }
         }
         ul #threads {
-            @for (h, m) in hits { li id=(row_id(&h.thread)) { (thread_row(&h.thread, m, Some(&h.excerpt), now, true)) } }
+            @for (h, m) in hits {
+                @let ex = (!h.excerpt.is_empty()).then_some(h.excerpt.as_str());
+                li id=(row_id(&h.thread)) { (thread_row(&h.thread, m, ex, now, true)) }
+            }
         }
         @if !q.is_empty() && !gmail_note {
             div.list-foot {
@@ -1105,6 +1114,12 @@ fn search_results_in(
             }
         }
     }
+}
+
+/// True when `h` has remote images that are (or would be) blocked. Stored HTML is already
+/// sanitized at ingest (`src` moved to `data-src`), so check for that form as well.
+pub fn has_blocked_images(h: &str) -> bool {
+    h.contains(" data-src=\"") || block_remote_images(h) != h
 }
 
 /// Block remote images: `src="http…"` → `data-src="http…"` (restored by the toggle).
@@ -1119,7 +1134,7 @@ fn message_doc(h: &str) -> String {
         "<!doctype html><meta charset=utf-8><base target=_blank>\
          <style>body{{font:15px/1.6 system-ui,-apple-system,'Segoe UI',sans-serif;margin:16px 20px;color:#1d1f23;background:#fff;word-break:normal;overflow-wrap:break-word}}\
          th,td{{overflow-wrap:normal;min-width:min-content}}img{{max-width:100%;height:auto}}a{{color:#0b6b57}}</style>{}",
-        block_remote_images(h)
+        block_remote_images(&crate::imap::parse::scrub_for_frame(h))
     )
 }
 
@@ -1148,7 +1163,7 @@ fn frame_hints(h: &str) -> (usize, usize, bool) {
 /// one-click "load" button (`i`) and a per-sender opt-in.
 fn message_frame(who: &str, from_addr: &str, h: &str, compact: bool) -> Markup {
     let (chars, blocks, rich) = frame_hints(h);
-    let blocked = block_remote_images(h) != h;
+    let blocked = has_blocked_images(h);
     html! {
         div.msg-frame {
             @if blocked {
@@ -1198,7 +1213,7 @@ pub fn thread_view(
     let blocked_images = messages.iter().any(|m| {
         m.body_html_clean
             .as_deref()
-            .is_some_and(|h| !h.trim().is_empty() && block_remote_images(h) != h)
+            .is_some_and(|h| !h.trim().is_empty() && has_blocked_images(h))
     });
     html! {
         article.thread data-thrid=(t.gm_thrid) data-container=(t.container) data-from=(reply_from)
@@ -1848,6 +1863,12 @@ mod tests {
             assert!(sec.contains(act), "{act} not secondary: {sec}");
         }
         assert!(with[main..sep].contains(r#"data-act="trash""#), "{with}");
+        // Stored (ingest-sanitized) form: src already moved to data-src.
+        let stored = view(mk(
+            r#"<p>hi</p><img src="data:image/gif;base64,AAA" data-src="https://t.x/p.gif">"#,
+        ));
+        assert!(stored.contains(r#"data-act="load-images""#), "{stored}");
+        assert!(stored.contains("img-banner"), "{stored}");
         let without = view(mk("<p>hi</p>"));
         assert!(!without.contains(r#"data-act="load-images""#), "{without}");
     }
