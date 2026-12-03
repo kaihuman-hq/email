@@ -8,6 +8,7 @@ pub mod github;
 pub mod ics;
 pub mod imap;
 pub mod kaihuman;
+pub mod push;
 pub mod sender;
 pub mod trash;
 pub mod triage;

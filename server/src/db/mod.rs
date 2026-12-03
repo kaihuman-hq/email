@@ -7,6 +7,7 @@
 pub mod contacts;
 pub mod filters;
 pub mod outbox;
+pub mod push;
 pub mod read_state;
 pub mod rules;
 pub mod search;
@@ -45,6 +46,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
         13,
         include_str!("../../migrations/013_attachment_names.sql"),
     ),
+    (14, include_str!("../../migrations/014_push.sql")),
 ];
 
 #[derive(Debug, thiserror::Error)]

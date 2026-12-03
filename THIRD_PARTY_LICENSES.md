@@ -203,7 +203,7 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | regex-automata | 0.4.19 | MIT OR Apache-2.0 | no | no | https://github.com/rust-lang/regex |
 | cargo | regex-syntax | 0.8.12 | MIT OR Apache-2.0 | no | no | https://github.com/rust-lang/regex |
 | cargo | reqwest | 0.13.5 | MIT OR Apache-2.0 | yes | no | https://github.com/seanmonstar/reqwest |
-| cargo | ring | 0.17.14 | Apache-2.0 AND ISC | no | no | https://github.com/briansmith/ring |
+| cargo | ring | 0.17.14 | Apache-2.0 AND ISC | yes | no | https://github.com/briansmith/ring |
 | cargo | rsqlite-vfs | 0.2.0 | MIT | no | no | https://github.com/Spxg/sqlite-wasm-rs |
 | cargo | rusqlite | 0.43.0 | MIT | yes | no | https://github.com/rusqlite/rusqlite |
 | cargo | rust-embed | 8.14.0 | MIT | yes | no | https://pyrossh.dev/repos/rust-embed |

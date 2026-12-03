@@ -11,6 +11,7 @@ import './reply.css';
 import './github-export.css';
 import './zen.css';
 import './search.css';
+import './notify.css';
 import htmx from 'htmx.org';
 import { install as installCascivoHtmx } from '@cascivo/elements/htmx';
 import { mountIslands } from './islands/mount';

@@ -454,6 +454,7 @@ dependencies = [
  "pulldown-cmark",
  "regex",
  "reqwest",
+ "ring",
  "rusqlite",
  "rust-embed",
  "serde",

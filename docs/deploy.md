@@ -24,6 +24,11 @@ Three targets: backend on Fly.io, app and landing on Cloudflare Pages. CI deploy
 
 The image sets `EMAIL_BIND=0.0.0.0:8080` and `EMAIL_DB_PATH=/data/mail.db`; they override `server.bind` and `server.db_path` from the TOML. Manual deploy: `fly deploy -c deploy/fly.toml --dockerfile deploy/Dockerfile .` (repo root). Health: `GET /healthz`.
 
+## Notifications / Web Push (v11-c)
+- Nothing to set: a VAPID key is generated on first start and kept in SQLite (`app_kv.vapid_pkcs8`). Optional `[push]` in the TOML: `enabled` (default true), `subject` (default `mailto:<gmail>`), `vapid_key_env` (env var holding a base64url PKCS#8 P-256 key, e.g. a Fly secret). Changing the key invalidates existing browser subscriptions (turn push off/on in the bell popover).
+- `/sw.js` must be served by Pages (it is excluded in `web/public/_routes.json`); `/events` goes through the Pages Function with `Cache-Control: no-cache, no-transform`.
+- Fly needs outbound HTTPS to push services (fcm.googleapis.com, updates.push.services.mozilla.com, web.push.apple.com); no inbound change.
+
 ## DNS / mail
 - The Fly host is not shown to users; only Pages talks to it.
 - Default sending is Gmail SMTP (smtp.gmail.com:587, same app password); Gmail files the mail in Sent and the app skips its own IMAP APPEND. No DNS needed.
