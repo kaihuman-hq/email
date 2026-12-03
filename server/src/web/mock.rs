@@ -33,9 +33,17 @@ pub async fn serve(
         .await
 }
 
-/// Insert `BADGE` before `</body>` of full HTML documents (htmx fragments have no body tag).
+/// Where the badge goes in the app shell: after the key-hint bar's spacer, so it flows with
+/// the hints and covers nothing.
+const HINTS_SPACER: &str = r#"<span class="spacer"></span>"#;
+
+/// Insert `BADGE` into full HTML documents (htmx fragments have no body tag): in the key-hint
+/// bar when the page has one, else before `</body>` (fixed corner badge).
 pub fn inject(html: &str) -> Option<String> {
-    let at = html.rfind("</body>")?;
+    let end = html.rfind("</body>")?;
+    let at = html
+        .find(HINTS_SPACER)
+        .map_or(end, |i| i + HINTS_SPACER.len());
     Some(format!("{}{BADGE}{}", &html[..at], &html[at..]))
 }
 
@@ -77,5 +85,9 @@ mod tests {
         let out = inject("<html><body><p>x</p></body></html>").unwrap();
         assert!(out.contains(&format!("<p>x</p>{BADGE}</body>")));
         assert!(inject("<div>fragment</div>").is_none());
+        let shell = inject(r#"<body><footer id="hints"><span class="spacer"></span><span>v</span></footer></body>"#).unwrap();
+        assert!(shell.contains(&format!(
+            r#"<span class="spacer"></span>{BADGE}<span>v</span>"#
+        )));
     }
 }
