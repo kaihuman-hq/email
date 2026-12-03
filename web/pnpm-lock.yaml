@@ -204,6 +204,12 @@ importers:
         specifier: 1.9.20
         version: 1.9.20
     devDependencies:
+      '@cascivo/design':
+        specifier: 0.1.0
+        version: 0.1.0
+      cascivo:
+        specifier: 1.9.0
+        version: 1.9.0(@cascivo/design@0.1.0)
       typescript:
         specifier: 7.0.2
         version: 7.0.2
@@ -300,8 +306,19 @@ packages:
   '@cascivo/css@0.1.0':
     resolution: {integrity: sha512-Wuwc3xDLxOHguzU3VtmpXYv02O32uJf8bAPx9/MsyMlgpwsVERO2GLRibDbSCMX4yEc53BvTvs+0QHmUvaGTJg==}
 
+  '@cascivo/design@0.1.0':
+    resolution: {integrity: sha512-m8raz8uba0iL5TcMkzd+bv0dG46QqK2DC9kS+ckdEPq/iiSFg0cthI1Dy9HbdGpiwVJ7S0M1UHsF7JzmP83STg==}
+    peerDependencies:
+      playwright: '>=1.40.0'
+    peerDependenciesMeta:
+      playwright:
+        optional: true
+
   '@cascivo/elements@0.1.0':
     resolution: {integrity: sha512-PavbiEjrB6SPoyp5qkgqLNlo80/vzLfmaX08/+HHTP8msHIFpnqDrhsfBfLzY/ATMZMTgDJpQkUsl69O9CXUMA==}
+
+  '@cascivo/registry@0.3.0':
+    resolution: {integrity: sha512-JsdfiqRfg+h6uaaggnHEOV1SBOiCAD3DPxSzz8NU25hWnZUszlzNgm7kqrmnVF3EOPcS4Zj31qDAhKmwcCxBfw==}
 
   '@cascivo/solid@0.1.0':
     resolution: {integrity: sha512-SaJ3OS9oNMH9Dww9Ac5sFBpweQ4lllmXF2n2aebkAVLbodX1ZL1F0h8zs0dRSvpJFQVWnmWRS7AR2F4kw4W19w==}
@@ -576,6 +593,10 @@ packages:
     cpu: [x64]
     os: [win32]
 
+  axe-core@4.14.1:
+    resolution: {integrity: sha512-FHfa+lmNjQZfJz1q8wKqIDwC6DExcHt/pkjNQb09a3NPjCKg2rhu5qb2S4r76ASyFNNtuFooJpZe37OgudVGtQ==}
+    engines: {node: '>=4'}
+
   babel-plugin-jsx-dom-expressions@0.40.14:
     resolution: {integrity: sha512-5RDcd9lN4eVJyvIrkV7xwuGT+EYVTnWmqO9A8alGRVVLY95aA/U0cNGWv3ThWeI+/ufe2MMS6lILyuWsHmFBgA==}
     peerDependencies:
@@ -602,6 +623,18 @@ packages:
 
   caniuse-lite@1.0.30001829:
     resolution: {integrity: sha512-FeVvlaVr3r+cdHIYXyZhtVkqroSYjYaoNxItxQNjusurUE+IqODawDsbzk02HJgi2RdKiaGGFm+EKbXku+yITg==}
+
+  cascivo@1.9.0:
+    resolution: {integrity: sha512-RSKu6zxlCDjmlFdZrAiW6FG1z6JR//kQ9tRzMeT/jL6gRqFHfZllpzQC9r+LGAD02VbNIGybO/w8S5Vxzq8NdA==}
+    hasBin: true
+    peerDependencies:
+      '@cascivo/design': '>=0.0.0'
+      '@cascivo/email': '>=0.2.0'
+    peerDependenciesMeta:
+      '@cascivo/design':
+        optional: true
+      '@cascivo/email':
+        optional: true
 
   convert-source-map@2.0.0:
     resolution: {integrity: sha512-Kvp459HrV2FEJ1CAsi1Ku+MY3kasH19TFykTz2xWmMeq6bk2NU3XXvfJ+Q61m0xktWwt+1HSYf3JZsTms3aRJg==}
@@ -1015,7 +1048,14 @@ snapshots:
 
   '@cascivo/css@0.1.0': {}
 
+  '@cascivo/design@0.1.0':
+    dependencies:
+      '@cascivo/tokens': 1.3.1
+      axe-core: 4.14.1
+
   '@cascivo/elements@0.1.0': {}
+
+  '@cascivo/registry@0.3.0': {}
 
   '@cascivo/solid@0.1.0(solid-js@1.9.20)(vite-plugin-solid@2.11.17(solid-js@1.9.20)(vite@8.4.0))(vite@8.4.0)':
     dependencies:
@@ -1185,6 +1225,8 @@ snapshots:
   '@typescript/typescript-win32-x64@7.0.2':
     optional: true
 
+  axe-core@4.14.1: {}
+
   babel-plugin-jsx-dom-expressions@0.40.14(@babel/core@7.29.16):
     dependencies:
       '@babel/core': 7.29.16
@@ -1212,6 +1254,12 @@ snapshots:
       update-browserslist-db: 1.4.0(browserslist@4.29.6)
 
   caniuse-lite@1.0.30001829: {}
+
+  cascivo@1.9.0(@cascivo/design@0.1.0):
+    dependencies:
+      '@cascivo/registry': 0.3.0
+    optionalDependencies:
+      '@cascivo/design': 0.1.0
 
   convert-source-map@2.0.0: {}
 
