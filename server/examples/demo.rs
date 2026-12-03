@@ -900,6 +900,21 @@ fn seed(db: &Db) -> anyhow::Result<()> {
                     ..Default::default()
                 };
                 upsert_message(conn, &m, x.c)?;
+                if x.attach {
+                    // `filename:` search: a plausible file name per attachment thread.
+                    let words: Vec<String> = x
+                        .subject
+                        .split(|c: char| !c.is_alphanumeric())
+                        .filter(|w| !w.is_empty())
+                        .take(3)
+                        .map(str::to_lowercase)
+                        .collect();
+                    email_server::db::search::set_attachment_names(
+                        conn,
+                        id,
+                        &[format!("{}.pdf", words.join("-"))],
+                    )?;
+                }
             }
             if x.thrid == 2 {
                 set_suggest_feed(conn, 2, true)?;

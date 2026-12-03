@@ -257,13 +257,23 @@ async fn filters_apply_to_views_and_search() {
     assert!(ids(&h).is_empty());
     let h = get(&app, "/view/needs-action?f=unread").await;
     assert_eq!(ids(&h), vec![3]);
+    // Search: legacy `f` tokens become operators in the query (v11-b).
     let h = get(&app, "/search?q=walrus&f=attach").await;
-    assert_eq!(ids(&h), vec![2, 4]);
-    assert!(h.contains("2 of 4"), "{h}");
+    let mut got = ids(&h);
+    got.sort();
+    assert_eq!(got, vec![2, 4]);
     assert!(
-        h.contains(r#"data-f="attach" hx-get="/search?q=walrus""#),
+        h.contains(r#"data-search-q="walrus has:attachment""#),
         "{h}"
     );
+    assert!(
+        h.contains(r#"aria-pressed="true" data-f="attach" hx-get="/search?q=walrus""#),
+        "{h}"
+    );
+    let h = get(&app, "/search?q=walrus%20has%3Aattachment").await;
+    let mut again = ids(&h);
+    again.sort();
+    assert_eq!(again, vec![2, 4]);
 }
 
 #[tokio::test]

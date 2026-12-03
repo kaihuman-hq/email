@@ -1051,6 +1051,12 @@ pub fn ingest(
         d.container
     };
 
+    let attachment_names: Vec<String> = parsed
+        .attachments
+        .iter()
+        .filter(|a| !a.inline && !a.filename.is_empty())
+        .map(|a| a.filename.clone())
+        .collect();
     let nm = NewMessage {
         gm_msgid,
         gm_thrid,
@@ -1080,6 +1086,9 @@ pub fn ingest(
     }
     if let Some(ics) = parsed.ics.as_deref() {
         crate::ics::store(conn, gm_msgid, ics)?;
+    }
+    if !attachment_names.is_empty() {
+        crate::db::search::set_attachment_names(conn, gm_msgid, &attachment_names)?;
     }
     if suggest_feed {
         threads::set_suggest_feed(conn, gm_thrid, true)?;
