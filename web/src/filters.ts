@@ -3,7 +3,8 @@
 // filters (a view opened without `f` gets them back) and the address bar (`#feed?f=unread`), so
 // reload and bookmarks restore view + filters.
 
-const CHORD: Record<string, string> = { u: 'unread', r: 'read', a: 'attach', k: 'known', o: 'old', t: 'day', n: 'needs', x: 'clear', '0': 'clear' };
+// Search results add m (from me), 7 / 3 (last 7 / 30 days), s (cycle sort), i (where: picker).
+const CHORD: Record<string, string> = { u: 'unread', r: 'read', a: 'attach', k: 'known', o: 'old', t: 'day', n: 'needs', x: 'clear', '0': 'clear', m: 'me', '7': '7d', '3': '30d', s: 'sort', i: 'in' };
 const ARMED_MS = 1500;
 const STORE = 'list-filters';
 
@@ -29,6 +30,7 @@ function memory(): Record<string, string> {
 
 /** Remember the filters of the list just shown (empty = none). */
 export function remember(url: string): void {
+  if (viewKey(url) === '/search') return; // search filters live in the query text
   const m = memory();
   m[viewKey(url)] = parse(url).searchParams.get('f') ?? '';
   try { sessionStorage.setItem(STORE, JSON.stringify(m)); } catch { /* private mode: memory off */ }
@@ -76,7 +78,7 @@ export function initFilters(): void {
     const d = (e as CustomEvent).detail as { elt: Element; target?: Element; path: string; verb: string; parameters: Record<string, string> };
     if (d.verb !== 'get' || d.target?.id !== 'list' || d.elt.closest('#list')) return;
     // `parameters` is htmx's FormData proxy: `in` and assignment work on it.
-    if (parse(d.path).searchParams.has('f') || 'f' in d.parameters) return;
+    if (parse(d.path).searchParams.has('f') || 'f' in d.parameters || viewKey(d.path) === '/search') return;
     // The search box sends `q` as a parameter: search is keyed by its path.
     const f = memory()[viewKey(d.path)];
     if (f) d.parameters.f = f;
@@ -94,7 +96,11 @@ export function initFilters(): void {
       e.stopImmediatePropagation();
       const token = CHORD[e.key.toLowerCase()];
       disarm();
-      if (token) chips()?.querySelector<HTMLElement>(`[data-f="${token}"]`)?.click();
+      const el = token ? chips()?.querySelector<HTMLElement>(`[data-f="${token}"]`) : null;
+      if (el instanceof HTMLSelectElement) {
+        el.focus();
+        try { el.showPicker(); } catch { /* focus is enough: arrows change it */ }
+      } else el?.click();
       return;
     }
     if (e.key !== 'f' || afterG || document.querySelector('dialog[open], .palette')) return;

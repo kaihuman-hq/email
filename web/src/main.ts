@@ -10,6 +10,7 @@ import './compose-extra.css';
 import './reply.css';
 import './github-export.css';
 import './zen.css';
+import './search.css';
 import htmx from 'htmx.org';
 import { install as installCascivoHtmx } from '@cascivo/elements/htmx';
 import { mountIslands } from './islands/mount';
@@ -34,6 +35,7 @@ import { initRules } from './rules';
 import { initNotify } from './notify';
 import { initOverview, overviewFirst } from './overview';
 import { initZen, zenFromHash, zenHash } from './zen';
+import { initSearch } from './search';
 
 (window as unknown as { htmx: typeof htmx }).htmx = htmx;
 installCascivoHtmx();
@@ -42,6 +44,7 @@ initExport();
 initGithubExport();
 initRules();
 initNotify();
+initSearch();
 
 document.body.addEventListener('htmx:responseError', (e) => {
   const xhr = (e as CustomEvent).detail?.xhr as XMLHttpRequest | undefined;

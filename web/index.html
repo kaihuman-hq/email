@@ -25,7 +25,7 @@
         <span class="brand"><img class="brand-mark" src="/favicon.svg" alt="" width="24" height="24" /><span class="label">mail</span></span>
         <label class="search">
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
-          <input id="q" name="q" type="search" placeholder="Search mail" aria-label="Search mail" autocomplete="off"
+          <input id="q" name="q" type="search" placeholder="Search mail · from: in: is: has: …" aria-label="Search mail" autocomplete="off"
             hx-get="/search" hx-trigger="input changed delay:150ms" hx-target="#list" />
           <kbd aria-hidden="true">/</kbd>
         </label>
@@ -111,6 +111,14 @@
         <div><dt><kbd>f</kbd> <kbd>t</kbd> / <kbd>o</kbd></dt><dd>Last 24 h / older than 2 weeks</dd></div>
         <div><dt><kbd>f</kbd> <kbd>n</kbd></dt><dd>Needs you</dd></div>
         <div><dt><kbd>f</kbd> <kbd>x</kbd></dt><dd>Clear filters (per view, kept in the URL)</dd></div>
+        </dl>
+        <h3>Search results (<kbd>f</kbd> then…)</h3>
+        <dl>
+        <div><dt><kbd>f</kbd> <kbd>s</kbd></dt><dd>Cycle sort: newest, oldest, relevance</dd></div>
+        <div><dt><kbd>f</kbd> <kbd>u</kbd> / <kbd>a</kbd> / <kbd>m</kbd></dt><dd>Unread / attachments / from me</dd></div>
+        <div><dt><kbd>f</kbd> <kbd>7</kbd> / <kbd>3</kbd></dt><dd>Last 7 / 30 days</dd></div>
+        <div><dt><kbd>f</kbd> <kbd>i</kbd></dt><dd>Where to search (in:)</dd></div>
+        <div><dt><kbd>Tab</kbd></dt><dd>In the search box: complete an operator (from: to: in: is: has: label: subject: filename: newer_than: before: …)</dd></div>
         </dl>
         <h3>Handle mail</h3>
         <dl>

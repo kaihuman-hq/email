@@ -1064,39 +1064,48 @@ pub fn search_results(q: &str, hits: &[(SearchHit, RowMeta)], gmail_note: bool) 
     search_results_in(q, hits, gmail_note, None)
 }
 
-/// `GET /search?q=` with quick filters.
-pub fn search_results_filtered(q: &str, hits: &[(SearchHit, RowMeta)], bar: &FilterBar) -> Markup {
-    search_results_in(q, hits, false, Some(bar))
+/// `GET /search?q=` with the sort / filter chip bar (operators live in `q`).
+pub fn search_results_bar(
+    q: &str,
+    parsed: &crate::db::search_query::Query,
+    hits: &[(SearchHit, RowMeta)],
+) -> Markup {
+    search_results_in(
+        q,
+        hits,
+        false,
+        Some(super::search_templates::bar(q, parsed)),
+    )
 }
 
 fn search_results_in(
     q: &str,
     hits: &[(SearchHit, RowMeta)],
     gmail_note: bool,
-    bar: Option<&FilterBar>,
+    bar: Option<Markup>,
 ) -> Markup {
     let now = crate::db::now_unix();
+    let filtered = bar.is_some() && super::search_templates::cleared(q).trim() != q.trim();
     html! {
         header.list-head {
             div {
-                @if let Some(b) = bar {
-                    h2 { "Results" (filter_templates::count(b)) }
-                } @else {
-                    h2 { "Results" @if !hits.is_empty() { " " span.list-n { (hits.len()) } } }
-                }
+                h2 { "Results" @if !hits.is_empty() { " " span.list-n title="Newest first unless sorted otherwise" { (hits.len()) } } }
                 p.muted { "for “" (q) "”" }
             }
         }
-        @if let Some(b) = bar { (filter_templates::chips(b)) }
+        @if let Some(b) = bar { (b) }
         @if gmail_note {
             (empty_state("search", "Gmail search is not available yet", "Only mail synced to this client can be searched for now."))
         }
         @if hits.is_empty() && !gmail_note {
-            @if let Some(b) = bar.filter(|b| b.active()) { (super::empty::filtered(&b.base)) }
+            @if filtered { (super::empty::filtered(&super::search_templates::url(&super::search_templates::cleared(q)))) }
             @else { (super::empty::view("search", "search", &help::search().empty.0, &help::search().empty.1)) }
         }
         ul #threads {
-            @for (h, m) in hits { li id=(row_id(&h.thread)) { (thread_row(&h.thread, m, Some(&h.excerpt), now, true)) } }
+            @for (h, m) in hits {
+                @let ex = (!h.excerpt.is_empty()).then_some(h.excerpt.as_str());
+                li id=(row_id(&h.thread)) { (thread_row(&h.thread, m, ex, now, true)) }
+            }
         }
         @if !q.is_empty() && !gmail_note {
             div.list-foot {

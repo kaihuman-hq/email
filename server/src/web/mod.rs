@@ -21,6 +21,7 @@ pub mod reply_templates;
 pub mod routes;
 pub mod rules_routes;
 pub mod rules_templates;
+pub mod search_templates;
 pub mod signature_routes;
 pub mod sse;
 pub mod stack_routes;

@@ -231,7 +231,8 @@ thread (in parallel, like move and delete); undo sends the inverse for exactly t
 ### Quick filters
 
 Every thread list takes `?f=` with comma-separated tokens: `/containers/{name}` (not the
-Screener), `/view/needs-action`, `/view/label?label=`, `/search?q=`. Parsing and SQL live in
+Screener), `/view/needs-action`, `/view/label?label=` (`/search` takes `f` only for old links: its
+tokens become query operators, see "Search"). Parsing and SQL live in
 `server/src/db/filters.rs` (`Filters::parse`, `ListFilter::sql`); the fragment is ANDed into
 the list query before `LIMIT`, so a filter never misses rows beyond the first page.
 
@@ -524,3 +525,44 @@ Per sending address (an identity from config). Markdown, at most 2 KiB. Without 
 - `POST /signatures` (form `address`, `body`, `on_new`, `on_reply`; a checkbox field present = on): upsert, then the same answer as GET and `HX-Trigger: signatures-changed`. 400 for an unknown address or a body over 2 KiB.
 - `POST /signatures/preview` (`body`): the HTML fragment as sent.
 - Body convention: the composer holds `-- ` (delimiter line, trailing space) followed by the signature, ending at the quoted original or the end. `POST /send` renders that block as `<div class="signature">-- <br>…</div>` in the HTML part; the text part is the body as typed.
+
+## Search (v11-b)
+
+`GET /search?q=` renders results (htmx fragment for `#list`). The query text is the only state:
+the chip bar edits it and the address bar mirrors it (`#search?q=…`). Parser:
+`server/src/db/search_query.rs` (pure, tested); SQL: `server/src/db/search.rs`; chip bar:
+`server/src/web/search_templates.rs`; client: `web/src/search.ts` (+ `search.css`).
+
+- Order: newest first (`threads.last_message_at`). `sort:oldest`, `sort:relevance` (FTS bm25;
+  without words it falls back to newest).
+- Words are FTS terms ANDed, the last unquoted word prefix-matched; `"quoted phrase"`; `-word`
+  excludes a thread when any message has the word.
+- Operators (case-insensitive keys; a bad value or unknown key is plain text):
+
+| Operator | Meaning |
+|---|---|
+| `in:` | `inbox` (every container but Done), `done` / `archive`, a container (`screener`, `needs-answer`, `waiting`, `feed`, `records` / `paper-trail`), `sent` (a message from one of my identities), `trash`, `spam` (locally reported spam; the `/spam` snapshot is not searched), `anywhere`. Several are ORed. Without `in:` trash and spam are excluded |
+| `from:` `to:` `cc:` | substring of the address (from: also the name); `me` = my identity addresses |
+| `subject:` | substring of the subject (`subject:"two words"`) |
+| `label:` | Gmail label, case-insensitive; spaces / `/` may be written as `-` |
+| `has:attachment` | a message has an attachment |
+| `filename:` | substring of an attachment file name (table `message_attachments`, migration 013, filled at ingest) |
+| `is:` | `unread`, `read`, `starred` (set aside), `snoozed`, `muted`, `needs` (needs you) |
+| `newer_than:` `older_than:` | `Nh`, `Nd`, `Nw`, `Nm` (30 d), `Ny` (365 d), against message dates |
+| `after:` `before:` | `YYYY-MM-DD` or `YYYY/MM/DD`, UTC midnight; after is inclusive, before exclusive |
+| `sort:` | `newest` (default), `oldest`, `relevance` |
+
+- Message operators (from/to/cc/subject/filename/has/dates/words) must all hold for one message
+  of the thread; a negated one (`-from:me`) drops the thread if any message matches. `is:`,
+  `label:` and `in:` are thread state. Results are capped at one page (100).
+- Chip bar (`nav.filters.sfilters[data-search-q]`): Sort segment (Newest / Oldest / Relevance),
+  Unread (`is:unread`), Attachments (`has:attachment`), From me (`from:me`), 7 days / 30 days
+  (`newer_than:7d|30d`, exclusive), a "where" picker (`select[name=q]`, option values are the
+  edited queries) and Clear (drops sort, `in:` and the chip operators, keeps the rest). Keys:
+  `f` then `s` (cycle sort), `u` / `a` / `m` / `7` / `3`, `i` (opens the picker), `x` (clear);
+  palette group "Search". The search box shows the edited query after each chip.
+- Operator hint under the search box: keys matching the word at the caret, values after `in:`,
+  `is:`, `has:`, `sort:`, `newer_than:`, `older_than:`, `from:`, `to:`. Tab completes the first (or
+  the highlighted one, ↑/↓), Enter takes a highlighted one, Esc hides.
+- Gaps: no `OR` / `{}` / `()` grouping; mail synced before migration 013 has no file names
+  until fetched again; dates are UTC (the server has no time zone).

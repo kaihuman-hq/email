@@ -15,6 +15,7 @@ import { exportContacts, exportThreads, exportView } from '../export';
 import { exportToGithub } from '../github-export';
 import { openScheduled, openSnippets, unsubscribe } from './compose-extra';
 import { openSignatures } from './signature';
+import { searchOp, searchSort } from '../search';
 
 interface Cmd {
   group: string;
@@ -42,6 +43,15 @@ const GO_KEYS: Record<string, string> = Object.fromEntries(Object.entries(GOTO).
 const commands: Cmd[] = [
   { group: 'Actions', label: 'Compose new message', key: 'c', run: compose },
   { group: 'Actions', label: 'Search mail', key: '/', run: () => document.getElementById('q')?.focus() },
+  { group: 'Search', label: 'Sort results: newest first', key: 'f s', run: () => searchSort('Newest') },
+  { group: 'Search', label: 'Sort results: oldest first', key: 'f s', run: () => searchSort('Oldest') },
+  { group: 'Search', label: 'Sort results: relevance', key: 'f s', run: () => searchSort('Relevance') },
+  { group: 'Search', label: 'Filter results: unread (is:unread)', key: 'f u', run: () => searchOp('unread', 'is:unread') },
+  { group: 'Search', label: 'Filter results: attachments (has:attachment)', key: 'f a', run: () => searchOp('attach', 'has:attachment') },
+  { group: 'Search', label: 'Filter results: from me (from:me)', key: 'f m', run: () => searchOp('me', 'from:me') },
+  { group: 'Search', label: 'Filter results: last 7 days', key: 'f 7', run: () => searchOp('7d', 'newer_than:7d') },
+  { group: 'Search', label: 'Filter results: last 30 days', key: 'f 3', run: () => searchOp('30d', 'newer_than:30d') },
+  { group: 'Search', label: 'Search in trash and spam too (in:anywhere)', run: () => searchOp('-', 'in:anywhere') },
   { group: 'Actions', label: 'Rules', run: sendersRules },
   { group: 'Actions', label: 'Snippets', run: openSnippets },
   { group: 'Actions', label: 'Signatures', run: openSignatures },
