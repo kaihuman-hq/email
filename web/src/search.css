@@ -23,3 +23,8 @@
 .q-hint span { color: var(--mut); }
 .q-hint p { margin: 4px 8px 2px; color: var(--mut); font-size: 11.5px; }
 @media (max-width: 720px) { .splace kbd, .slabel { display: none; } }
+
+/* Phones: the chip bar scrolls sideways; fade its edge as the scroll cue. */
+@media (max-width: 720px) {
+  .sfilters { scroll-padding-inline: 16px; mask-image: linear-gradient(90deg, #000 88%, transparent); }
+}

@@ -551,13 +551,14 @@ a.agenda-summary:hover { text-decoration: underline; }
 .rule { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 16px; padding: 12px 14px; }
 .rule + .rule { border-top: 1px solid var(--line); }
 .rule[data-enabled=false] .rule-main { opacity: .6; }
-.rule h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 4px; font-size: 14px; font-weight: 620; }
+.rule h2 { display: flex; align-items: center; gap: 8px; margin: 0 0 4px; font-size: 14px; font-weight: 620; }
 .rule-if, .rule-then { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin-top: 3px; color: var(--fg2); }
 .rule-kw { color: var(--mut); font-size: 12px; min-width: 34px; }
 .cond b { font-weight: 600; color: var(--fg); }
 .cond q { quotes: none; font: 12.5px var(--mono); padding: 1px 5px; border-radius: 4px; background: var(--hover); }
 .rule-actions { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: flex-end; gap: 2px; }
 .rule-actions form { margin: 0; }
+.rule-actions [hx-delete]:hover { color: var(--danger); }
 .rule .wf-apply-result { grid-column: 1 / -1; }
 .rule .wf-apply-result:empty { display: none; }
 .rule-result { padding: 8px 10px; border-radius: var(--r); background: var(--side); }
@@ -668,7 +669,7 @@ a.agenda-summary:hover { text-decoration: underline; }
 /* ── Login ─────────────────────────────────────────── */
 body.login { display: grid; place-items: center; padding: 16px; background: var(--side); overflow: auto; }
 .login-card { display: flex; flex-direction: column; gap: 14px; width: min(340px, 100%); padding: 26px; background: var(--card); border: 1px solid var(--line2); border-radius: 14px; box-shadow: var(--shadow-lg); }
-.login-card .brand { flex: none; }
+.login-card .brand { flex: none; margin: 0; }
 .field { display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 500; }
 .field input { height: 38px; padding: 0 12px; border: 1px solid var(--line2); border-radius: var(--r); background: var(--bg); font-size: 16px; }
 .login-card .btn { height: 38px; }
@@ -774,6 +775,21 @@ body.login { display: grid; place-items: center; padding: 16px; background: var(
   .rule-row { flex-wrap: wrap; }
   .rule-actions { justify-content: flex-start; }
   .invite-actions { grid-column: 1; grid-row: auto; margin-top: 8px; }
+  /* G3 phones: 44px targets on pages, search/list rows and the compose From hint. */
+  .tab { display: inline-flex; align-items: center; min-height: 44px; padding-block: 0; }
+  .thread-row a.line { padding-block: 12px; margin-block: -12px; }
+  .sheet .from-hint { flex-wrap: wrap; row-gap: 0; }
+  .sheet .from-hint a, .sheet .from-hint .sig-link { display: inline-flex; align-items: center; min-height: 44px; }
+  .rules-grp, .rules-all { min-height: 44px; }
+  .rules { display: block; overflow-x: auto; }
+  .rules .pick { width: 44px; padding: 0; }
+  .rules .pick-hit { display: flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; }
+  .sheet label.row input { min-height: 44px; }
+  /* Phone compose: Send stays on screen; the last list row clears the compose button. */
+  .sheet { overflow: visible; }
+  .sheet textarea { min-height: 180px; }
+  .sheet-foot { position: sticky; bottom: 0; z-index: 1; }
+  #list { padding-bottom: 72px; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }

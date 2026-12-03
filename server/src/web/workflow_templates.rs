@@ -269,7 +269,7 @@ pub fn smart_rule(r: &SmartRule) -> Markup {
     html! {
         li.wf-rule.rule data-id=(r.id) data-enabled=(r.enabled) data-position=(r.position) data-rule=(data) {
             div.rule-main {
-                h3 { (r.name) @if !r.enabled { " " span.chip.chip-info { "Off" } } }
+                h2 { (r.name) @if !r.enabled { " " span.chip.chip-info { "Off" } } }
                 p.rule-if {
                     span.rule-kw { (kw) }
                     @for (i, c) in r.conditions.conditions.iter().enumerate() {
