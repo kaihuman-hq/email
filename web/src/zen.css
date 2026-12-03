@@ -16,7 +16,9 @@
 /* The list: one calm column, larger rows; headers, filters and empty states give way. */
 #app.zen #list { padding: 4px 24px 48px; }
 #app.zen #list > * { max-width: 880px; margin-inline: auto; }
-#app.zen #list :is(.list-head, nav.filters, .empty) { display: none; }
+#app.zen #list :is(nav.filters, .empty) { display: none; }
+/* Zen hides the list head visually but keeps its <h1> for assistive tech. */
+#app.zen #list .list-head { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 #app.zen #list :is(#threads:not(.screener), .zen-group) .thread-row { height: 66px; font-size: 14.5px; }
 /* Selection: the list's tint, no full-height rule or glow; a short accent mark at the left edge. */
 #app.zen #list .thread-row.selected { box-shadow: none; background: linear-gradient(var(--acc), var(--acc)) 0 50% / 3px 22px no-repeat, var(--acc-sub); }
