@@ -7,7 +7,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
-use futures::Stream;
+use futures::{Stream, StreamExt};
 use maud::Markup;
 use rusqlite::OptionalExtension;
 use serde::Deserialize;
@@ -673,7 +673,11 @@ pub async fn events(
     Sse<impl Stream<Item = Result<Event, Infallible>>>,
 ) {
     let rx = s.ui_tx.subscribe();
-    let stream = futures::stream::unfold(rx, |mut rx| async move {
+    let hello = serde_json::json!({"type": "hello", "now": crate::db::now_unix()}).to_string();
+    let first = futures::stream::once(async move {
+        Ok::<_, Infallible>(Event::default().event("hello").data(hello))
+    });
+    let live = futures::stream::unfold(rx, |mut rx| async move {
         loop {
             match rx.recv().await {
                 Ok(ev) => {
@@ -685,8 +689,12 @@ pub async fn events(
             }
         }
     });
+    let stream = first.chain(live);
     let mut h = HeaderMap::new();
-    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    h.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("no-cache, no-transform"),
+    );
     h.insert("x-accel-buffering", HeaderValue::from_static("no"));
     (h, Sse::new(stream).keep_alive(KeepAlive::default()))
 }

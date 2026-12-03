@@ -940,6 +940,44 @@ async fn main() -> anyhow::Result<()> {
         imap_tx,
     };
     tokio::spawn(email_server::workflow::timers::run_worker(state.clone()));
+    tokio::spawn(email_server::push::run_dispatcher(state.clone()));
+    // `DEMO_NEW_MAIL_EVERY=<secs>`: a new unread Screener message every N seconds.
+    if let Some(every) = std::env::var("DEMO_NEW_MAIL_EVERY")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|n| *n > 0)
+    {
+        let st = state.clone();
+        tokio::spawn(async move {
+            for k in 1_i64..=1_000_000 {
+                tokio::time::sleep(std::time::Duration::from_secs(every)).await;
+                let id = 9_000_000 + k;
+                let m = NewMessage {
+                    gm_msgid: id,
+                    gm_thrid: id,
+                    imap_uid: id as u32,
+                    message_id_header: format!("<demo-new-{k}@example.org>"),
+                    from_addr: "nora@example.org".into(),
+                    from_name: "Nora Notify".into(),
+                    subject: format!("Demo new mail #{k}"),
+                    body_text: "A freshly arrived demo message.".into(),
+                    labels: vec!["\\Inbox".into()],
+                    received_at: email_server::db::now_unix(),
+                    ..Default::default()
+                };
+                if st
+                    .db
+                    .call(move |c| upsert_message(c, &m, Container::Screener))
+                    .await
+                    .is_ok()
+                {
+                    let _ = st
+                        .ui_tx
+                        .send(email_server::web::UiEvent::NewMail { gm_thrid: id });
+                }
+            }
+        });
+    }
     let addr = std::env::var("DEMO_ADDR").unwrap_or_else(|_| "127.0.0.1:8099".into());
     let listener = tokio::net::TcpListener::bind(&addr).await?;
     println!("demo on http://{addr}");

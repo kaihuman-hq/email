@@ -127,3 +127,9 @@ refresh_url = ""                   # "https://auth.kaihuman.com/refresh"
 repo = ""                          # prefilled target, "owner/name"
 branch = ""                        # empty: the repository's default branch
 path = "emails"
+
+# Web Push (desktop notifications with the tab closed). Payload-less, VAPID-signed.
+[push]
+enabled = true
+subject = ""                       # VAPID contact, "mailto:you@example.com"; empty: mailto:<gmail address>
+vapid_key_env = ""                 # env var with a base64url PKCS#8 P-256 key; empty: generated once and kept in the DB

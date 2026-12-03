@@ -524,3 +524,14 @@ Per sending address (an identity from config). Markdown, at most 2 KiB. Without 
 - `POST /signatures` (form `address`, `body`, `on_new`, `on_reply`; a checkbox field present = on): upsert, then the same answer as GET and `HX-Trigger: signatures-changed`. 400 for an unknown address or a body over 2 KiB.
 - `POST /signatures/preview` (`body`): the HTML fragment as sent.
 - Body convention: the composer holds `-- ` (delimiter line, trailing space) followed by the signature, ending at the quoted original or the end. `POST /send` renders that block as `<div class="signature">-- <br>…</div>` in the HTML part; the text part is the body as typed.
+
+## Notifications and Web Push (v11-c)
+
+- `GET /events`: first frame `event: hello`, data `{"type":"hello","now":<unix>}`; `Cache-Control: no-cache, no-transform`. The client reconnects itself (1-30 s backoff) when the EventSource closes on an HTTP error, and refreshes lists after a reconnect.
+- `GET /notify/info?thrid=` honours the scope. Scope `important` (default): Screener / Needs answer; `all`: any non-trashed thread. Always unread and newest message not mine.
+- `GET /notify/settings` -> `{"scope":"important"|"all","push":{"enabled":bool,"public_key":"<b64url P-256>","subscriptions":n}}`; `POST /notify/settings` JSON `{"scope"}` or form `scope=` -> `{"scope"}` (400 otherwise).
+- `POST /push/subscribe` JSON `PushSubscription.toJSON()` (`{endpoint, keys:{p256dh, auth}}`, https only) -> `{"subscriptions":n}`; `POST /push/unsubscribe` `{"endpoint"}`.
+- `GET /notify/pending?since=<unix>` -> up to 5 notes `[{id, created_at, thrid|null, title, body}]`, newest first, at most 10 min old. The service worker (`/sw.js`) calls it after an empty (payload-less, VAPID-signed) push.
+- `POST /notify/test` -> records a test note, pushes it to all subscriptions -> `{"pushed":n,"errors":[...]}`.
+- Dispatcher `push::run_dispatcher`: on `new_mail` that passes the filter, stores a note and pushes to every subscription (404/410 removes it, other errors land in `last_error`).
+
