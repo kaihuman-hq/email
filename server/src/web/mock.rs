@@ -60,6 +60,8 @@ async fn badge(req: Request, next: Next) -> Response {
     match inject(&text) {
         Some(out) => {
             parts.headers.remove(header::CONTENT_LENGTH);
+            parts.headers.remove(header::ETAG);
+            parts.headers.remove(header::LAST_MODIFIED);
             Response::from_parts(parts, Body::from(out))
         }
         None => Response::from_parts(parts, Body::from(bytes)),

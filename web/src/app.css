@@ -779,4 +779,4 @@ dialog.confirm-all p { margin: 0 0 14px; }
 .confirm-foot { display: flex; justify-content: flex-end; gap: 8px; }
 
 /* Mock mode (demo example only): small fixed badge so screenshots are not taken for real mail. */
-.mock-badge { position: fixed; left: 10px; bottom: 10px; z-index: 60; padding: 2px 8px; border-radius: 999px; border: 1px dashed color-mix(in oklab, var(--fg) 30%, transparent); background: var(--side); color: var(--mut); font: 600 11px/18px var(--font); letter-spacing: .04em; text-transform: uppercase; pointer-events: none; opacity: .85; }
+.mock-badge { position: fixed; right: 12px; bottom: 44px; z-index: 60; padding: 2px 8px; border-radius: 999px; border: 1px dashed color-mix(in oklab, var(--fg) 30%, transparent); background: var(--side); color: var(--mut); font: 600 11px/18px var(--font); letter-spacing: .04em; text-transform: uppercase; pointer-events: none; opacity: .85; }

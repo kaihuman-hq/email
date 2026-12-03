@@ -82,8 +82,9 @@ fn config_cannot_turn_mock_on() {
 #[tokio::test]
 async fn mock_router_serves_without_login_and_marks_pages() {
     let app = mock::router(state("").unwrap());
-    let (st, _, _) = get(&app, "/containers/screener").await;
+    let (st, body, _) = get(&app, "/containers/screener").await;
     assert_eq!(st, StatusCode::OK);
+    assert!(!body.contains("mock-badge"), "fragment got the badge");
     let (st, _, loc) = get(&app, "/login").await;
     assert_eq!(st, StatusCode::SEE_OTHER);
     assert_eq!(loc.as_deref(), Some("/"));
