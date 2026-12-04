@@ -35,9 +35,10 @@ function handOver(el: HTMLElement): void {
   if (!pointer) return;
   const r = el.getBoundingClientRect();
   if (pointer.x < r.left || pointer.x > r.right || pointer.y < r.top || pointer.y > r.bottom) return;
-  let n = el.nextElementSibling;
-  while (n && (n.classList.contains('leaving') || !n.querySelector('.thread-row'))) n = n.nextElementSibling;
-  const row = n?.querySelector('.thread-row');
+  // The first visible row after the leaving one in document order, across stack and group borders:
+  // the leaving row collapses and everything below slides up by its height.
+  const row = [...document.querySelectorAll<HTMLElement>('.thread-row')].find((r) =>
+    !!(el.compareDocumentPosition(r) & Node.DOCUMENT_POSITION_FOLLOWING) && !el.contains(r) && !r.closest('li.leaving') && r.offsetParent);
   if (!row) return;
   clearHover();
   hovered = row;
@@ -68,6 +69,22 @@ function enter(el: HTMLElement): void {
     .finished.then(done, done);
 }
 
+/** A morph can reorder a stack that holds a leaving row (the server sorts it elsewhere): the row would
+ * reappear at the new spot, so drop leaving rows inside moved nodes. True when any was dropped. */
+function dropMovedLeavers(records: MutationRecord[]): boolean {
+  const gone = new Set<Node>();
+  records.forEach((r) => r.removedNodes.forEach((n) => gone.add(n)));
+  let dropped = false;
+  for (const r of records) {
+    r.addedNodes.forEach((n) => {
+      if (!gone.has(n) || !(n instanceof Element) || !n.isConnected) return;
+      const hit = n.matches('li.leaving') ? [n] : [...n.querySelectorAll('li.leaving')];
+      hit.forEach((l) => { l.remove(); dropped = true; });
+    });
+  }
+  return dropped;
+}
+
 let morphed: Element | null = null;
 /** True (once) when the last swap into `target` was a morph: a refresh, not a new view. */
 export const wasMorph = (target: Element | undefined): boolean => {
@@ -85,6 +102,9 @@ export function initMotion(): void {
     handleSwap(style: string, target: Node, fragment: Node): boolean | Node[] {
       if (style !== 'morph' || !(target instanceof Element)) return false;
       const added: HTMLElement[] = [];
+      // Records of nodes the morph moved (removed and added again), read synchronously below.
+      const watch = new MutationObserver(() => {});
+      watch.observe(target, { childList: true, subtree: true });
       Idiomorph.morph(target, [...(fragment as DocumentFragment).childNodes], {
         morphStyle: 'innerHTML',
         callbacks: {
@@ -99,7 +119,9 @@ export function initMotion(): void {
           },
         },
       });
-      restoreHover();
+      const purged = dropMovedLeavers(watch.takeRecords());
+      watch.disconnect();
+      if (purged) { clearHover(); rehover(); } else restoreHover();
       // A parent that arrived brings its children: animate only the outermost new rows.
       added.filter((n) => !added.some((p) => p !== n && p.contains(n))).forEach(enter);
       target.querySelectorAll('.empty-facts').forEach((f) => htmx.trigger(f, 'refresh'));
