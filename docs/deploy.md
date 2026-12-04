@@ -34,6 +34,15 @@ The image sets `EMAIL_BIND=0.0.0.0:8080` and `EMAIL_DB_PATH=/data/mail.db`; they
 - Default sending is Gmail SMTP (smtp.gmail.com:587, same app password); Gmail files the mail in Sent and the app skips its own IMAP APPEND. No DNS needed.
 - Optional own sending domains: add the SPF/DKIM/DMARC records your provider (Cloudflare Email / Resend / SES) gives you. Inbound: Cloudflare Email Routing forwards to Gmail.
 
+## Sending addresses
+
+The app lists its From addresses (read-only) at `/identities` (palette: "Sending addresses"; linked from Compose and `/signatures`), with copy buttons for everything below and a TOML snippet of the current config. Secret values are never shown, only env var names and whether each is set.
+
+- Gmail alias (`provider = "gmail"`): first add and verify it in Gmail → Settings → Accounts → "Send mail as" (otherwise Gmail rewrites From), then add `[[identities]]` with `email`, `name`, `provider = "gmail"`.
+- Own domain: add a `[providers.x]` block (`cloudflare`: `account_id`, `api_token_env`; `resend`: `api_key_env`; `ses_smtp`: `host`, `port`, `username_env`, `password_env`) and an `[[identities]]` block with `provider = "x"`. Set the secret: `fly secrets set -a kaihuman-email CF_EMAIL_TOKEN='<token>'` (placeholder; never commit it). Add the provider's SPF, DKIM and DMARC records.
+- Change: edit the block (`email` is the key). Default From: `[gmail] default_identity = false` plus `default = true` on the identity. Remove: delete the block (the Gmail address always stays listed).
+- Apply: the config lives in the Fly secret `EMAIL_CONFIG_TOML`; keep the TOML in a local `config.toml`, then `fly secrets set -a kaihuman-email EMAIL_CONFIG_TOML="$(cat config.toml)"` (restarts the app). Check with `fly secrets list -a kaihuman-email`, then open Compose and look for the new From. Local runs: `EMAIL_CONFIG=config.toml cargo run -p email-server`.
+
 ## Local demo / mock mode (v12)
 
 Fake data on an in-memory DB, nothing is synced or sent. Mock mode skips the login (design review):
