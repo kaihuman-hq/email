@@ -576,3 +576,32 @@ the chip bar edits it and the address bar mirrors it (`#search?q=…`). Parser:
 - `POST /notify/test` -> records a test note, pushes it to all subscriptions -> `{"pushed":n,"errors":[...]}`.
 - Dispatcher `push::run_dispatcher`: on `new_mail` that passes the filter, stores a note and pushes to every subscription (404/410 removes it, other errors land in `last_error`).
 
+
+## Sender categories (v14-b)
+
+Plan and category rationale: `docs/plans/v14-b-sender-categories.md`. Storage: table
+`sender_categories(pattern, category, set_at)` (migration 015, manual choices only); logic
+`server/src/db/categories.rs` (+ heuristics); routes `server/src/web/category_routes.rs`, markup
+`category_templates.rs`; client `web/src/categories.ts` (+ `categories-core.ts`, `categories.css`).
+
+Categories (key in the view): `1 finance`, `2 shopping`, `3 travel`, `4 dev` (Work & Dev),
+`5 social`, `6 news` (Newsletters), `7 health`, `8 civic` (Gov & Utilities), `9 personal`,
+`0 other`. Icons `cat-<id>` in `templates::icon()`.
+
+- Resolution per sender address: manual address > manual `@domain` (then parent domains) >
+  auto > none. Auto is pure and computed on read (never during sync): known domain sets
+  (suffix match), local-part / domain-word hints, bulk (a message with `List-Unsubscribe`) ->
+  `news`, free-mail domain and not bulk -> `personal`. Auto never yields `other`.
+- Source shown as "auto" or "set by you"; a manual choice always wins.
+
+| Method | Path | Input | Output |
+|---|---|---|---|
+| GET | `/categories` | `?cat=` (`<id>`, `none` = uncategorized, `auto` = auto only, `manual`; empty = all), `&q=` (substring of address or name) | View fragment for `#list` (senders: uncategorized and auto first, then by count; 300 max; my identities excluded). With `HX-Target: cat-body` only the list |
+| POST | `/categories/set` | repeated `pattern` (address or `@domain`), `category=<id>\|clear`, echo `cat`, `q` | New list markup + `HX-Trigger: mail-changed`; `400` without patterns, on an unknown category or a free-mail `@domain` |
+
+- Rows: icon-only `span.chip.chip-cat[data-cat]` in `.meta` (title "Finance · auto" / "· set by you").
+- Search operator `category:<id>` / `category:none`, negatable: thread has a message from a
+  sender resolved to that category.
+- View keys: `j`/`k` cursor, `x` pick, `1`-`9`/`0` set the sender (or picked), Shift + digit the
+  whole domain, `a` accept the suggestion, `u` clear, Enter = the sender's mail, `/` search.
+  Reach it with sidebar "Categories", palette, `g c`, hash `#categories`.

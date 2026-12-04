@@ -73,3 +73,4 @@ Human steps before the first release (`release.yml`, hoist):
   variable `HOIST_RELEASE` to `enabled`.
 - After the first tag: `hoist release bootstrap` locally (first crates.io publish) and a crates.io
   trusted publisher (this repo, `release.yml`, environment `release`) for each crate.
+- UX v14-b: sender categories (Finance, Shopping, Travel, Work & Dev, Social, Newsletters, Health, Gov & Utilities, Personal, Other; plan `docs/plans/v14-b-sender-categories.md`). Per sender address, `@domain` fallback; manual (migration 015 `sender_categories`) beats auto (`db/categories.rs`, pure heuristics on read, never at ingest). View `/categories` (sidebar, palette, `g c`, `#categories`; keys 1-9/0, Shift+digit = domain, `a` accept, `u` clear), row chip `.chip-cat` in `.meta` only (avatar/sender untouched), search `category:<id>|none`. API: `docs/workflow-api.md`, "Sender categories". Gaps: no on-device AI suggestion, not mirrored to Gmail, no list filter chip.
