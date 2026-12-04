@@ -178,6 +178,9 @@ pub fn icon(name: &str) -> Markup {
         }
         "x" => r#"<path d="M6 6l12 12M18 6L6 18"/>"#,
         "flag" => r#"<path d="M5 21V4M5 4h11l-2 4 2 4H5"/>"#,
+        "todo" => {
+            r#"<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8.5 12.5l2.5 2.5 4.5-5"/>"#
+        }
         "move" => r#"<path d="M3 7h7l2 2h9v10H3z"/><path d="M10 14h6M13 11l3 3-3 3"/>"#,
         "trash" => r#"<path d="M4 7h16M10 11v6M14 11v6"/><path d="M6 7l1 13h10l1-13M9 7V4h6v3"/>"#,
         "categories" => {
@@ -222,6 +225,8 @@ pub fn sidebar(
     labels: &[LabelSummary],
     // Dev view: (threads, unread or needing you); `None` when `[dev]` is disabled.
     dev: Option<(i64, i64)>,
+    // To do: (threads, unread).
+    todo: (i64, i64),
 ) -> Markup {
     html! {
         nav.containers aria-label="Containers" {
@@ -252,6 +257,13 @@ pub fn sidebar(
                 (icon("flag"))
                 span.label { "Needs you" }
                 @if needs > 0 { span.count.count-needs aria-label={(needs) " need you"} { (needs) } }
+            }
+            a.container-link href="#todos" hx-get="/view/todos" hx-target="#list"
+                hx-push-url="false" title="To do: your follow-ups, out of the lists (t, g t)." {
+                (icon("todo"))
+                span.label { "To do" }
+                @if todo.1 > 0 { span.count.count-unread aria-label={(todo.1) " unread"} { (todo.1) } }
+                @else if todo.0 > 0 { span.count aria-label={(todo.0) " to-dos"} { (todo.0) } }
             }
             a.container-link href="#categories" hx-get="/categories" hx-target="#list"
                 hx-push-url="false" title="Categorize senders (g c)" {
@@ -1276,7 +1288,9 @@ pub fn thread_view(
             .is_some_and(|h| !h.trim().is_empty() && has_blocked_images(h))
     });
     html! {
-        article.thread data-thrid=(t.gm_thrid) data-container=(t.container) data-from=(reply_from)
+        article.thread data-thrid=(t.gm_thrid)
+            data-container=(if labels.iter().any(|l| l == crate::db::thread_state::TODO_LABEL) { "todo" } else { t.container.as_str() })
+            data-from=(reply_from)
             data-labels=(labels_json(labels)) data-needs=[needs.then_some("1")] {
             header.pane-head {
                 (back_button())

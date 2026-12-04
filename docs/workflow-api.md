@@ -407,6 +407,27 @@ Rules:
 - Gmail mirror: container moves and the `Snoozed` / `Muted` labels go through
   `ImapCommand::SetLabels`, the star and `\Seen` through `SetFlags`.
 
+## To do (v14-d)
+
+Personal follow-ups parked out of the lists. Truth is the Gmail user label `To do`
+(`thread_state::TODO_LABEL`, in `thread_labels`), so a label set in Gmail lists the thread too.
+Migration 016 adds `threads.todo_prev` (container a put-back returns to). Handlers:
+`web/state_routes.rs`, `web/move_routes.rs`, `web/routes.rs::apply_container`.
+
+| Method | Path | Input | Effect |
+|---|---|---|---|
+| POST | `/threads/{id}/todo` | `value` = `true` \| `false` | `true`: remember container (`needs-answer` when already `done`), move to `done`, add label `To do`; `false`: label removed, back to `todo_prev` (only if still in `done`). Answers `ThreadState` JSON (`todo` field) or chips |
+| POST | `/threads/{id}/container` | `container=todo` | pseudo container: same as `/todo value=true`; JSON `{gm_thrid, container:"done", previous, rule:null}` |
+| GET | `/view/todos` | none | threads with the label, newest first; rows carry `data-container="todo"` |
+
+Rules:
+
+- Any explicit move (`apply_container`, incl. Done after "send and done") ends the to-do: Done =
+  complete (label removed, stays in Done), another container = leave To do there.
+- Ingest: mail from someone else keeps the to-do; if triage moved the thread out of `done` it goes
+  back, unread (top of the view, counted in the sidebar badge). Own mail changes nothing.
+- Sidebar "To do": unread to-dos, else total. Keys `t` (add / put back), `g t`, hash `#todos`.
+
 ## Compose extras and unsubscribe
 
 Handlers: `server/src/web/compose_extra.rs` (markup in `compose_extra_templates.rs`); storage

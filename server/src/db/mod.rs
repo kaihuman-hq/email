@@ -52,6 +52,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
         15,
         include_str!("../../migrations/015_sender_categories.sql"),
     ),
+    (16, include_str!("../../migrations/016_todo.sql")),
 ];
 
 #[derive(Debug, thiserror::Error)]
