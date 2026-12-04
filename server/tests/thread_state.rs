@@ -422,3 +422,81 @@ async fn set_aside_route_flags_and_lists() {
         "{html}"
     );
 }
+
+#[tokio::test]
+async fn todo_mark_view_and_complete() {
+    let mut c = ctx();
+    add(&c.state, 1, 10, "a@x.com", Container::Waiting);
+    add(&c.state, 2, 11, "a@x.com", Container::Feed);
+    add(&c.state, 3, 12, "a@x.com", Container::Feed);
+
+    // Via /todo.
+    let nf = form("/threads/99/todo", "value=true");
+    assert_eq!(send(&c.app, nf, false).await.0, StatusCode::NOT_FOUND);
+    let (st, body) = send(&c.app, form("/threads/10/todo", "value=true"), true).await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    assert_eq!(json(&body)["todo"], true);
+    assert_eq!(container(&c.state, 10), "done");
+    assert!(labels_added(&drain(&mut c.imap_rx)).contains(&"To do".to_string()));
+    let (_, chips) = send(&c.app, get("/threads/10/state"), false).await;
+    assert!(chips.contains("To do"), "{chips}");
+
+    // Via the pseudo container; JSON answer carries `previous`.
+    let (st, body) = send(
+        &c.app,
+        form("/threads/11/container", "container=todo"),
+        true,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    assert_eq!(json(&body)["previous"], "feed");
+    assert_eq!(container(&c.state, 11), "done");
+
+    let (_, html) = send(&c.app, get("/view/todos"), false).await;
+    assert!(
+        html.contains("subject 1") && html.contains("subject 2"),
+        "{html}"
+    );
+    assert!(!html.contains("subject 3"), "{html}");
+    assert!(html.contains(r#"data-container="todo""#), "{html}");
+    let (_, thread) = send(
+        &c.app,
+        Request::get("/threads/10")
+            .header("hx-request", "true")
+            .body(Body::empty())
+            .unwrap(),
+        false,
+    )
+    .await;
+    assert!(thread.contains(r#"data-container="todo""#), "{thread}");
+    let (_, side) = send(&c.app, get("/sidebar"), false).await;
+    assert!(side.contains("#todos") && side.contains("To do"), "{side}");
+
+    // Moving to done completes; another container leaves To do.
+    let (st, _) = send(
+        &c.app,
+        form("/threads/10/container", "container=done"),
+        true,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let (st, _) = send(
+        &c.app,
+        form("/threads/11/container", "container=waiting"),
+        true,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(container(&c.state, 11), "waiting");
+    let (_, html) = send(&c.app, get("/view/todos"), false).await;
+    assert!(
+        !html.contains("subject 1") && !html.contains("subject 2"),
+        "{html}"
+    );
+    assert!(html.contains("Nothing to do"), "{html}");
+
+    // Put back.
+    send(&c.app, form("/threads/12/todo", "value=true"), false).await;
+    send(&c.app, form("/threads/12/todo", "value=false"), false).await;
+    assert_eq!(container(&c.state, 12), "feed");
+}

@@ -21,7 +21,7 @@ import { initImages, loadVisibleImages } from './images';
 import { initTheme } from './theme';
 import { localizeTimes } from './time';
 import { autoLoadImages, sizeFrames } from './images';
-import { archive, closeReader, markStackRead, openThread, trash, waiting } from './islands/actions';
+import { archive, closeReader, markStackRead, moveTo, openThread, trash, waiting } from './islands/actions';
 import { bulkAll, exportSelected, exportSelectedToGithub, markRead, reportSpam } from './islands/bulk';
 import { clearPicks, isHead, pickAll, restore, setCursor, stackOf, toggleStack, togglePick } from './list';
 import { initView } from './view';
@@ -174,6 +174,7 @@ document.addEventListener('click', (e) => {
       case 'toggle': toggleStack(stackOf(row)); break;
       case 'done': archive(row); break;
       case 'waiting': waiting(row); break;
+      case 'todo': moveTo('todo', row); break;
       case 'trash': trash(row); break;
       case 'more': palette(); break;
       case 'move': palette('move'); break;

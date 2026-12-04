@@ -37,6 +37,13 @@ pub fn chips(id: i64, st: &ThreadState) -> Markup {
                     hx-post={"/threads/" (id) "/mute"} hx-vals=r#"{"value":"false"}"# hx-target=(target) hx-swap="innerHTML" { "×" }
             }
         }
+        @if st.todo {
+            span.chip.chip-state data-state="todo" {
+                "To do "
+                button.chip-x type="button" title="Put back" aria-label="Put back"
+                    hx-post={"/threads/" (id) "/todo"} hx-vals=r#"{"value":"false"}"# hx-target=(target) hx-swap="innerHTML" { "×" }
+            }
+        }
         @if st.pinned {
             span.chip.chip-state data-state="set-aside" {
                 "Set aside "
@@ -67,4 +74,8 @@ pub fn remind_row() -> Markup {
 
 pub fn set_aside_blurb() -> &'static str {
     "Conversations you set aside, from every container. Press s to set one aside or put it back."
+}
+
+pub fn todo_blurb() -> &'static str {
+    "Your follow-ups, out of the lists. Press t to keep a conversation here or put it back."
 }

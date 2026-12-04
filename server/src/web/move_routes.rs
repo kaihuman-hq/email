@@ -76,6 +76,9 @@ pub async fn move_thread(
     Path(id): Path<i64>,
     Form(f): Form<MoveForm>,
 ) -> AppResult<Response> {
+    if f.container.trim() == "todo" {
+        return mark_todo(&s, &h, id).await;
+    }
     let target: Container = f.container.parse().map_err(AppError::bad)?;
     let always = matches!(f.always.trim(), "1" | "true" | "on" | "yes");
     let mut rule = None;
@@ -126,6 +129,44 @@ pub async fn move_thread(
         .into_response()
     } else {
         templates::note(&note).into_response()
+    };
+    res.headers_mut()
+        .insert("hx-trigger", HeaderValue::from_static("mail-changed"));
+    Ok(res)
+}
+
+/// Pseudo container `todo`: keep the thread as a to-do (moves it to Done with the `To do`
+/// label). The answer has the shape of a normal move (`container` is `done`).
+async fn mark_todo(s: &AppState, h: &HeaderMap, id: i64) -> AppResult<Response> {
+    let (previous, ops) =
+        s.db.call(move |c| {
+            let tx = c.transaction()?;
+            let prev = crate::db::threads::get_thread(&tx, id)?
+                .and_then(|t| t.container.parse::<Container>().ok());
+            let ops = crate::db::thread_state::set_todo(&tx, id, true)?;
+            tx.commit()?;
+            Ok((prev, ops))
+        })
+        .await?;
+    let (Some(previous), Some(ops)) = (previous, ops) else {
+        return Err(AppError::not_found("thread not found"));
+    };
+    super::workflow_routes::queue_ops(s, crate::db::workflow::merge_ops(ops)).await;
+    super::workflow_routes::notify(s, &[id]);
+    let wants_json = h
+        .get(header::ACCEPT)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.contains("application/json"));
+    let mut res = if wants_json {
+        axum::Json(Moved {
+            gm_thrid: id,
+            container: Container::Done,
+            previous,
+            rule: None,
+        })
+        .into_response()
+    } else {
+        templates::note("Added to To do").into_response()
     };
     res.headers_mut()
         .insert("hx-trigger", HeaderValue::from_static("mail-changed"));

@@ -100,7 +100,7 @@ fn parse_container(s: &str) -> AppResult<Container> {
 
 pub async fn sidebar(State(s): State<AppState>) -> AppResult<Markup> {
     let dev_on = s.cfg.dev.enabled;
-    let (counts, needs, labels, dev) =
+    let (counts, needs, labels, dev, todo) =
         s.db.call(move |c| {
             let mut out = Vec::new();
             for (container, total) in threads::container_counts(c)? {
@@ -127,10 +127,16 @@ pub async fn sidebar(State(s): State<AppState>) -> AppResult<Markup> {
             } else {
                 None
             };
-            Ok((out, needs, wf::list_labels(c)?, dev))
+            Ok((
+                out,
+                needs,
+                wf::list_labels(c)?,
+                dev,
+                crate::db::thread_state::todo_counts(c)?,
+            ))
         })
         .await?;
-    Ok(templates::sidebar(&counts, None, needs, &labels, dev))
+    Ok(templates::sidebar(&counts, None, needs, &labels, dev, todo))
 }
 
 /// List-row extras: stack, flag and labels from the workflow tables; the latest sender who is not one of my identities (else
@@ -525,12 +531,15 @@ pub async fn apply_container(
     gm_thrid: i64,
     target: Container,
 ) -> AppResult<Container> {
-    let (prev, uids) =
+    let (prev, uids, todo_ops) =
         s.db.call(move |c| {
+            // An explicit move ends a to-do (label removed).
+            let todo_ops = crate::db::thread_state::clear_todo_for_move(c, gm_thrid)?;
             let prev = threads::set_container(c, gm_thrid, target)?;
-            Ok((prev, threads::thread_uids(c, gm_thrid)?))
+            Ok((prev, threads::thread_uids(c, gm_thrid)?, todo_ops))
         })
         .await?;
+    super::workflow_routes::queue_ops(s, crate::db::workflow::merge_ops(todo_ops)).await;
     let prev = prev.ok_or_else(|| AppError::not_found("thread not found"))?;
     if prev != target {
         let (add, remove) = crate::imap::sync::thread_move_delta(Some(prev), target);

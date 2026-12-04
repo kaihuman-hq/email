@@ -193,6 +193,15 @@ pub fn seed(db: &Db, cfg: &Config) -> anyhow::Result<()> {
         email_server::db::thread_state::set_reminder(conn, 325, now + DAY, now)?;
         email_server::db::thread_state::set_reminder(conn, 326, now + 4 * DAY, now)?;
 
+        // To do: parked follow-ups (one with a fresh unread reply).
+        simple(conn, 360, NeedsAnswer, me("Lena Brandt", "lena@brandt.example"), "Tax documents 2026", "Please collect the receipts before March.", 60 * 26, false)?;
+        simple(conn, 361, Waiting, me("Omar Aziz", "omar@aziz.example"), "Re: Flat viewing", "Saturday works, bring the contract.", 60 * 40, false)?;
+        simple(conn, 362, Feed, me("Sofia Marin", "sofia@marin.example"), "Book recommendations", "The three I mentioned over lunch.", 60 * 60, false)?;
+        simple(conn, 363, NeedsAnswer, me("Piet de Vries", "piet@devries.example"), "Re: Bike repair quote", "New quote attached, can you confirm?", 20, true)?;
+        for id in [360, 361, 362, 363] {
+            email_server::db::thread_state::set_todo(conn, id, true)?;
+        }
+
         // Invites: tomorrow-ish and next week (shown with the RSVP buttons).
         let tomorrow = (now / HOUR + 26) * HOUR;
         for (id, start, summary, place, who) in [

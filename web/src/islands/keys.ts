@@ -1,6 +1,6 @@
 import { GOTO, archive, closeReader, compose, goDev, goList, kaihuman, markStackRead, openCursor, reply, toggleNeeds, trash, undo, waiting } from './actions';
 import { clearPicks, cursor, extendPick, isHead, move, moveQuad, pickAll, quads, rows, setCursor, stackOf, stepQuad, toggleStack, togglePick } from '../list';
-import { remindPicker, snoozePicker, toggleMute, togglePin } from './state';
+import { remindPicker, snoozePicker, toggleMute, togglePin, toggleTodo } from './state';
 import { unsubscribe } from './compose-extra';
 import { bulkAll, markRead, reportSpam } from './bulk';
 import { loadVisibleImages } from '../images';
@@ -127,6 +127,7 @@ export function keys(): void {
       case 'H': if (!e.shiftKey) return; e.preventDefault(); remindPicker(); break;
       case 'M': if (!e.shiftKey) return; void toggleMute(); break;
       case 's': void togglePin(); break;
+      case 't': void toggleTodo(); break;
       case 'I': if (!markStackRead()) markRead(true); break;
       case 'U': markRead(false); break;
       case '!': e.preventDefault(); reportSpam(); break;

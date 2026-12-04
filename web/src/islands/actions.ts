@@ -9,6 +9,7 @@ const NAMES: Record<string, string> = {
   feed: 'Feed',
   'paper-trail': 'Records',
   done: 'Done',
+  todo: 'To do',
 };
 const app = () => document.getElementById('app');
 const openArticle = () => document.querySelector<HTMLElement>('#pane article[data-thrid]');
@@ -214,6 +215,7 @@ const showing = (msg: string) => document.querySelector('#toast-root .toast-body
  * `always`: also route future mail from each thread's sender there (sender rule). */
 export function moveTo(container: string, row?: HTMLElement | null, always = false): void {
   const head = headTarget(row);
+  if (head && container === 'todo') return void toast('A stack cannot be moved to To do; open it and pick threads');
   if (head) return moveStack(head, container);
   const scope = actionScope(row);
   if (!scope) return;
@@ -376,6 +378,7 @@ export const devEnabled = (): boolean => !!document.querySelector('#sidebar a[hr
 export const GOTO: Record<string, string> = {
   s: '/containers/screener', a: '/containers/needs-answer', w: '/containers/waiting', f: '/containers/feed',
   r: '/containers/paper-trail', e: '/containers/done', n: '/view/needs-action', o: '/overview', c: '/categories',
+  t: '/view/todos',
 };
 
 /** Show a list view (container, cross-container view, overview). */

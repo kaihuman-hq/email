@@ -88,7 +88,7 @@ const commands: Cmd[] = [
 ];
 // Move targets in the command palette (the `m` picker builds its own list: digits, helper
 // text, current container).
-const GLOBAL_KEYS: Record<string, string> = { done: 'e', waiting: 'w' };
+const GLOBAL_KEYS: Record<string, string> = { done: 'e', waiting: 'w', todo: 't' };
 const moveCommands: Cmd[] = MOVE_TARGETS.map((t) => ({ group: 'Move to', label: t.name, key: GLOBAL_KEYS[t.value], run: () => moveTo(t.value) }));
 function movePicker(current: string, canAlways: boolean): Cmd[] {
   return MOVE_TARGETS.map((t, i) => ({

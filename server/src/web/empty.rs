@@ -90,7 +90,7 @@ pub fn basic(icon_name: &str, title: &str, body: &str) -> Markup {
 }
 
 /// Empty list view: copy plus context (`/empty/facts`) and next steps. `view` is a container
-/// name, `needs-you`, `dev`, `label`, `search`, `snoozed` or `set-aside`.
+/// name, `needs-you`, `dev`, `label`, `search`, `snoozed`, `set-aside` or `todos`.
 pub fn view(view: &str, icon_name: &str, title: &str, body: &str) -> Markup {
     let acts = acts(view);
     html! {

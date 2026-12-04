@@ -131,7 +131,7 @@ function confirmDialog(text: string, ok: string, danger: boolean): Promise<boole
 }
 
 interface BulkOut { threads: number; ids: number[]; moved: { gm_thrid: number; previous: string }[] }
-const NAME: Record<string, string> = { 'needs-answer': 'Needs answer', waiting: 'Waiting', feed: 'Feed', 'paper-trail': 'Records', done: 'Done' };
+const NAME: Record<string, string> = { 'needs-answer': 'Needs answer', waiting: 'Waiting', feed: 'Feed', 'paper-trail': 'Records', done: 'Done', todo: 'To do' };
 
 /** Done / delete every thread of the current list (with its quick filters), after a confirm. */
 export async function bulkAll(action: 'done' | 'trash'): Promise<void> {
