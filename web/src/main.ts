@@ -12,6 +12,7 @@ import './github-export.css';
 import './zen.css';
 import './search.css';
 import './notify.css';
+import './categories.css';
 import htmx from 'htmx.org';
 import { install as installCascivoHtmx } from '@cascivo/elements/htmx';
 import { mountIslands } from './islands/mount';
@@ -20,7 +21,7 @@ import { initImages, loadVisibleImages } from './images';
 import { initTheme } from './theme';
 import { localizeTimes } from './time';
 import { autoLoadImages, sizeFrames } from './images';
-import { archive, closeReader, markStackRead, openThread, trash, waiting } from './islands/actions';
+import { archive, closeReader, markStackRead, moveTo, openThread, trash, waiting } from './islands/actions';
 import { bulkAll, exportSelected, exportSelectedToGithub, markRead, reportSpam } from './islands/bulk';
 import { clearPicks, isHead, pickAll, restore, setCursor, stackOf, toggleStack, togglePick } from './list';
 import { initView } from './view';
@@ -37,6 +38,7 @@ import { initNotify } from './notify';
 import { initOverview, overviewFirst } from './overview';
 import { initZen, zenFromHash, zenHash } from './zen';
 import { initSearch } from './search';
+import { initCategories } from './categories';
 
 (window as unknown as { htmx: typeof htmx }).htmx = htmx;
 installCascivoHtmx();
@@ -46,6 +48,7 @@ initGithubExport();
 initRules();
 initNotify();
 initSearch();
+initCategories();
 
 document.body.addEventListener('htmx:responseError', (e) => {
   const xhr = (e as CustomEvent).detail?.xhr as XMLHttpRequest | undefined;
@@ -171,7 +174,9 @@ document.addEventListener('click', (e) => {
       case 'toggle': toggleStack(stackOf(row)); break;
       case 'done': archive(row); break;
       case 'waiting': waiting(row); break;
+      case 'todo': moveTo('todo', row); break;
       case 'trash': trash(row); break;
+      case 'more': palette(); break;
       case 'move': palette('move'); break;
       case 'label': palette('label'); break;
       case 'read': markStackRead(row); break;

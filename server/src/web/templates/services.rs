@@ -237,6 +237,53 @@ const SERVICES: &[Service] = &[
         "#111",
         &["cloudflare.com"],
     ),
+    // Banks: only N26 has a simple-icons mark; the rest use an empty slug (monogram tile, no mask).
+    svc("N26", "n26", "N", "#36a18b", "#fff", &["n26.com"]),
+    svc(
+        "comdirect",
+        "",
+        "c",
+        "#ffd500",
+        "#004b5a",
+        &["comdirect.de"],
+    ),
+    svc(
+        "Trade Republic",
+        "",
+        "TR",
+        "#111",
+        "#fff",
+        &["traderepublic.com"],
+    ),
+    svc(
+        "BW-Bank",
+        "",
+        "BW",
+        "#e2001a",
+        "#fff",
+        &["bw-bank.de", "lbbw.de"],
+    ),
+    svc(
+        "ING",
+        "",
+        "ING",
+        "#ff6200",
+        "#fff",
+        &["ing.de", "ing-diba.de", "ing.com"],
+    ),
+    svc(
+        "Consorsbank",
+        "",
+        "C",
+        "#0a8a3b",
+        "#fff",
+        &[
+            "consorsbank.de",
+            "cortalconsors.de",
+            "cortal-consors.de",
+            "bnpparibas.de",
+        ],
+    ),
 ];
 
 fn host_in(host: &str, domains: &[&str]) -> bool {
@@ -373,6 +420,23 @@ pub fn check(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recognises_banks() {
+        for (a, n) in [
+            ("x@postbox.comdirect.de", "comdirect"),
+            ("info@traderepublic.com", "Trade Republic"),
+            ("a@lbbw.de", "BW-Bank"),
+            ("a@mailing.ing.de", "ING"),
+            ("a@cortalconsors.de", "Consorsbank"),
+            ("a@n26.com", "N26"),
+        ] {
+            assert_eq!(by_addr(a).unwrap().name, n, "{a}");
+        }
+        assert!(by_addr("a@comdirect.de.evil.example").is_none());
+        assert_eq!(by_addr("a@n26.com").unwrap().slug, "n26");
+        assert!(by_addr("a@ing.de").unwrap().slug.is_empty());
+    }
 
     #[test]
     fn recognises_services() {

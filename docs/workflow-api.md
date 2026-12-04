@@ -407,6 +407,27 @@ Rules:
 - Gmail mirror: container moves and the `Snoozed` / `Muted` labels go through
   `ImapCommand::SetLabels`, the star and `\Seen` through `SetFlags`.
 
+## To do (v14-d)
+
+Personal follow-ups parked out of the lists. Truth is the Gmail user label `To do`
+(`thread_state::TODO_LABEL`, in `thread_labels`), so a label set in Gmail lists the thread too.
+Migration 016 adds `threads.todo_prev` (container a put-back returns to). Handlers:
+`web/state_routes.rs`, `web/move_routes.rs`, `web/routes.rs::apply_container`.
+
+| Method | Path | Input | Effect |
+|---|---|---|---|
+| POST | `/threads/{id}/todo` | `value` = `true` \| `false` | `true`: remember container (`needs-answer` when already `done`), move to `done`, add label `To do`; `false`: label removed, back to `todo_prev` (only if still in `done`). Answers `ThreadState` JSON (`todo` field) or chips |
+| POST | `/threads/{id}/container` | `container=todo` | pseudo container: same as `/todo value=true`; JSON `{gm_thrid, container:"done", previous, rule:null}` |
+| GET | `/view/todos` | none | threads with the label, newest first; rows carry `data-container="todo"` |
+
+Rules:
+
+- Any explicit move (`apply_container`, incl. Done after "send and done") ends the to-do: Done =
+  complete (label removed, stays in Done), another container = leave To do there.
+- Ingest: mail from someone else keeps the to-do; if triage moved the thread out of `done` it goes
+  back, unread (top of the view, counted in the sidebar badge). Own mail changes nothing.
+- Sidebar "To do": unread to-dos, else total. Keys `t` (add / put back), `g t`, hash `#todos`.
+
 ## Compose extras and unsubscribe
 
 Handlers: `server/src/web/compose_extra.rs` (markup in `compose_extra_templates.rs`); storage
@@ -576,3 +597,32 @@ the chip bar edits it and the address bar mirrors it (`#search?q=…`). Parser:
 - `POST /notify/test` -> records a test note, pushes it to all subscriptions -> `{"pushed":n,"errors":[...]}`.
 - Dispatcher `push::run_dispatcher`: on `new_mail` that passes the filter, stores a note and pushes to every subscription (404/410 removes it, other errors land in `last_error`).
 
+
+## Sender categories (v14-b)
+
+Plan and category rationale: `docs/plans/v14-b-sender-categories.md`. Storage: table
+`sender_categories(pattern, category, set_at)` (migration 015, manual choices only); logic
+`server/src/db/categories.rs` (+ heuristics); routes `server/src/web/category_routes.rs`, markup
+`category_templates.rs`; client `web/src/categories.ts` (+ `categories-core.ts`, `categories.css`).
+
+Categories (key in the view): `1 finance`, `2 shopping`, `3 travel`, `4 dev` (Work & Dev),
+`5 social`, `6 news` (Newsletters), `7 health`, `8 civic` (Gov & Utilities), `9 personal`,
+`0 other`. Icons `cat-<id>` in `templates::icon()`.
+
+- Resolution per sender address: manual address > manual `@domain` (then parent domains) >
+  auto > none. Auto is pure and computed on read (never during sync): known domain sets
+  (suffix match), local-part / domain-word hints, bulk (a message with `List-Unsubscribe`) ->
+  `news`, free-mail domain and not bulk -> `personal`. Auto never yields `other`.
+- Source shown as "auto" or "set by you"; a manual choice always wins.
+
+| Method | Path | Input | Output |
+|---|---|---|---|
+| GET | `/categories` | `?cat=` (`<id>`, `none` = uncategorized, `auto` = auto only, `manual`; empty = all), `&q=` (substring of address or name) | View fragment for `#list` (senders: uncategorized, then auto, then set by you, each by count; 300 max; my identities excluded). With `HX-Target: cat-body` only the list |
+| POST | `/categories/set` | repeated `pattern` (address or `@domain`), `category=<id>\|clear`, echo `cat`, `q` | New list markup + `HX-Trigger: mail-changed`; `400` without patterns, on an unknown category or a free-mail `@domain` |
+
+- Rows: icon-only `span.chip.chip-cat[data-cat]` in `.meta` (title "Finance · auto" / "· set by you").
+- Search operator `category:<id>` / `category:none`, negatable: thread has a message from a
+  sender resolved to that category.
+- View keys: `j`/`k` cursor, `x` pick, `1`-`9`/`0` set the sender (or picked), Shift + digit the
+  whole domain, `a` accept the suggestion, `u` clear, Enter = the sender's mail, `/` search.
+  Reach it with sidebar "Categories", palette, `g c`, hash `#categories`.

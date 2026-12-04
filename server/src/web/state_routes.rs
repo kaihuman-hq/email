@@ -27,6 +27,8 @@ pub fn router() -> Router<AppState> {
         .route("/threads/{id}/remind", post(remind))
         .route("/threads/{id}/mute", post(mute))
         .route("/threads/{id}/pin", post(pin))
+        .route("/threads/{id}/todo", post(todo))
+        .route("/view/todos", get(todos_view))
         .route("/view/set-aside", get(set_aside_view))
         .route("/view/snoozed", get(snoozed_view))
 }
@@ -189,6 +191,26 @@ async fn pin(
     finish(&s, &h, id, ops).await
 }
 
+/// `POST /threads/:id/todo` (`value=true|false`): keep as a to-do (out of the lists, label
+/// `To do`) or put back where it was.
+async fn todo(
+    State(s): State<AppState>,
+    h: HeaderMap,
+    Path(id): Path<i64>,
+    Form(f): Form<ValueForm>,
+) -> AppResult<Response> {
+    let on = bool_field(&f.value)?;
+    let ops =
+        s.db.call(move |c| {
+            let tx = c.transaction()?;
+            let ops = thread_state::set_todo(&tx, id, on)?;
+            tx.commit()?;
+            Ok(ops)
+        })
+        .await?;
+    finish(&s, &h, id, ops).await
+}
+
 /// Rows (thread + list meta) for a view.
 async fn rows(
     s: &AppState,
@@ -236,6 +258,26 @@ async fn set_aside_view(State(s): State<AppState>) -> AppResult<maud::Markup> {
             "flag",
             "Nothing set aside",
             "Press s on a conversation to keep it within reach.",
+        ),
+    ))
+}
+
+/// `GET /view/todos`: threads with the `To do` label, newest first. Rows carry
+/// `data-container="todo"`, so Done completes and Waiting / Move leave the list.
+async fn todos_view(State(s): State<AppState>) -> AppResult<maud::Markup> {
+    let mut list = rows(&s, |c| thread_state::todo_threads(c, PAGE)).await?;
+    for (t, _) in &mut list {
+        t.container = "todo".into();
+    }
+    Ok(templates::state_list(
+        "todos",
+        "To do",
+        tpl::todo_blurb(),
+        &list,
+        (
+            "todo",
+            "Nothing to do",
+            "Press t on a conversation to keep it as a to-do.",
         ),
     ))
 }

@@ -11,6 +11,7 @@ use super::filter_templates::{self, FilterBar};
 use super::help;
 use crate::config::{Identity, ProviderConfig};
 use crate::db::Container;
+use crate::db::categories::SenderCategory;
 use crate::db::rules::SenderRule;
 use crate::db::threads::{MessageRow, ScreenerRow, SearchHit, ThreadRow};
 use crate::db::workflow::LabelSummary;
@@ -177,8 +178,34 @@ pub fn icon(name: &str) -> Markup {
         }
         "x" => r#"<path d="M6 6l12 12M18 6L6 18"/>"#,
         "flag" => r#"<path d="M5 21V4M5 4h11l-2 4 2 4H5"/>"#,
+        "todo" => {
+            r#"<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8.5 12.5l2.5 2.5 4.5-5"/>"#
+        }
         "move" => r#"<path d="M3 7h7l2 2h9v10H3z"/><path d="M10 14h6M13 11l3 3-3 3"/>"#,
         "trash" => r#"<path d="M4 7h16M10 11v6M14 11v6"/><path d="M6 7l1 13h10l1-13M9 7V4h6v3"/>"#,
+        "categories" => {
+            r#"<rect x="3.5" y="3.5" width="7" height="7" rx="3.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="3.5"/>"#
+        }
+        "cat-finance" => {
+            r#"<rect x="3" y="5.5" width="18" height="13" rx="2"/><path d="M3 10h18M7 15h4"/>"#
+        }
+        "cat-shopping" => r#"<path d="M5 8h14l-1 12H6z"/><path d="M9 8V6a3 3 0 0 1 6 0v2"/>"#,
+        "cat-travel" => r#"<path d="M3 13l18-8-5 15-4-6z"/><path d="M12 14l-3 5v-6"/>"#,
+        "cat-dev" => r#"<path d="M8 7l-5 5 5 5M16 7l5 5-5 5M13.5 5l-3 14"/>"#,
+        "cat-social" => {
+            r#"<circle cx="9" cy="8" r="3"/><path d="M3 20a6 6 0 0 1 12 0"/><circle cx="17" cy="9" r="2.5"/><path d="M17 14a5 5 0 0 1 4 6"/>"#
+        }
+        "cat-news" => {
+            r#"<path d="M5 4h12v16H7a2 2 0 0 1-2-2z"/><path d="M17 8h3v10a2 2 0 0 1-2 2"/><path d="M8 8h6M8 12h6M8 16h4"/>"#
+        }
+        "cat-health" => {
+            r#"<path d="M12 20s-8-4.6-8-10.5A4.5 4.5 0 0 1 12 7a4.5 4.5 0 0 1 8 2.5C20 15.4 12 20 12 20z"/>"#
+        }
+        "cat-civic" => {
+            r#"<path d="M3 9l9-5 9 5z"/><path d="M5 9v9M9.5 9v9M14.5 9v9M19 9v9M3 20h18"/>"#
+        }
+        "cat-personal" => r#"<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>"#,
+        "cat-other" => r#"<circle cx="12" cy="12" r="3.5"/>"#,
         _ => "",
     };
     html! { svg.icon viewBox="0 0 24 24" aria-hidden="true" focusable="false" { (PreEscaped(d)) } }
@@ -198,6 +225,8 @@ pub fn sidebar(
     labels: &[LabelSummary],
     // Dev view: (threads, unread or needing you); `None` when `[dev]` is disabled.
     dev: Option<(i64, i64)>,
+    // To do: (threads, unread).
+    todo: (i64, i64),
 ) -> Markup {
     html! {
         nav.containers aria-label="Containers" {
@@ -228,6 +257,18 @@ pub fn sidebar(
                 (icon("flag"))
                 span.label { "Needs you" }
                 @if needs > 0 { span.count.count-needs aria-label={(needs) " need you"} { (needs) } }
+            }
+            a.container-link href="#todos" hx-get="/view/todos" hx-target="#list"
+                hx-push-url="false" title="To do: your follow-ups, out of the lists (t, g t)." {
+                (icon("todo"))
+                span.label { "To do" }
+                @if todo.1 > 0 { span.count.count-unread aria-label={(todo.1) " unread"} { (todo.1) } }
+                @else if todo.0 > 0 { span.count aria-label={(todo.0) " to-dos"} { (todo.0) } }
+            }
+            a.container-link href="#categories" hx-get="/categories" hx-target="#list"
+                hx-push-url="false" title="Categorize senders (g c)" {
+                (icon("categories"))
+                span.label { "Categories" }
             }
             @if let Some((total, attention)) = dev {
                 a.container-link href="#dev" hx-get="/dev" hx-target="#list" hx-push-url="false" title="Dev (g d)" {
@@ -357,7 +398,7 @@ fn initial(name: &str) -> String {
 pub(super) fn avatar(name: &str, addr: &str) -> Markup {
     html! {
         @if let Some(s) = services::by_addr(addr) {
-            span.avatar.svc data-svc=(s.slug) style={"--svc:" (s.bg) ";--svc-fg:" (s.fg)} title=(s.name) aria-hidden="true" { (s.glyph) }
+            span.avatar.svc data-svc=[(!s.slug.is_empty()).then_some(s.slug)] style={"--svc:" (s.bg) ";--svc-fg:" (s.fg)} title=(s.name) aria-hidden="true" { (s.glyph) }
         } @else {
             span.avatar style={"--h:" (hue(addr))} aria-hidden="true" { (initial(name)) }
         }
@@ -411,6 +452,10 @@ pub struct RowMeta {
     pub sender_count: i64,
     /// Link check: why this sender deserves a second look (see [`sender_warning`]).
     pub warn: Option<String>,
+    /// Sender category (manual or auto), see `db::categories`.
+    pub category: Option<SenderCategory>,
+    /// Every message in the thread is from one of my identities (shown as "You").
+    pub mine: bool,
 }
 
 /// True when the sender's address or display name matches a well-known service.
@@ -504,6 +549,15 @@ fn label_chip(l: &str) -> Markup {
     html! { span.chip.chip-label.tinted style={"--h:" (hue(l))} { (l) } }
 }
 
+/// Icon-only chip of a row's sender category.
+fn category_chip(c: SenderCategory) -> Markup {
+    html! {
+        span.chip.chip-cat data-cat=(c.category.id()) title={(c.category.label()) " · " (c.source.label())} {
+            (icon(c.category.icon())) span.sr-only { (c.category.label()) }
+        }
+    }
+}
+
 /// First two label chips, then `+N`.
 fn label_chips(labels: &[String]) -> Markup {
     html! {
@@ -517,9 +571,39 @@ fn row_id(t: &ThreadRow) -> String {
     format!("t-{}", t.gm_thrid)
 }
 
-/// Muted `·12` after a sender name.
+/// Count badge on the corner of an avatar (emails from this sender); nothing for one mail.
 fn sender_n(n: i64) -> Markup {
-    html! { span.sender-n title={(n) " emails from this sender"} { "·" (n) } }
+    html! { @if n > 1 { span.av-n title={(n) " emails from this sender"} { (n) } } }
+}
+
+/// Hover actions of a row: the same six buttons in the same places on every row (v14-c).
+/// Ones that do not apply are disabled with a reason; the rest (read, expand, ...) sit behind More.
+fn row_actions(container: &str, stack: bool) -> Markup {
+    let of = if stack { " stack" } else { "" };
+    let done_off = container == "done";
+    let wait_off = container == "waiting";
+    let tip = |on: bool, text: String, why: &str| {
+        if on {
+            format!("{text} unavailable: {why}")
+        } else {
+            text
+        }
+    };
+    html! {
+        span.row-actions {
+            button.act type="button" data-act="done" disabled[done_off] title=(tip(done_off, format!("Done{of} (e)"), "already done")) aria-label={"Mark" (of) " done"} { (icon("done")) }
+            button.act type="button" data-act="waiting" disabled[wait_off] title=(tip(wait_off, format!("Waiting{of} (w)"), "already waiting")) aria-label={"Move" (of) " to Waiting"} { (icon("waiting")) }
+            button.act type="button" data-act="move" title={"Move" (of) " (m)"} aria-label={"Move" (of) " to…"} { (icon("move")) }
+            button.act type="button" data-act="label" title={"Label" (of) " (l)"} aria-label={"Label" (of)} { (icon("tag")) }
+            button.act type="button" data-act="trash" title={"Delete" (of) " (#)"} aria-label={"Delete" (of)} { (icon("trash")) }
+            button.act type="button" data-act="more" title="More actions (Ctrl/Cmd+K)" aria-label="More actions" { (icon("command")) }
+        }
+    }
+}
+
+/// Avatar for mail from my own identities: an accent ring around a send mark.
+fn avatar_me() -> Markup {
+    html! { span.avatar.me title="Sent by you" aria-hidden="true" { (icon("send")) } }
 }
 
 /// One thread row. `actions` adds the pick box and hover actions (not in the Screener).
@@ -539,7 +623,7 @@ fn thread_row(
         _ => subject_or_default(&t.subject),
     };
     html! {
-        div class={"thread-row" @if unread { " unread" } @if needs { " needs" } @if dev.is_some() { " dev" }}
+        div class={"thread-row" @if unread { " unread" } @if needs { " needs" } @if dev.is_some() { " dev" } @if m.mine { " mine" }}
             data-thrid=(t.gm_thrid) data-container=(t.container) data-status=[dev.as_ref().map(|d| d.status.as_str())]
             data-needs=[needs.then_some("1")] data-labels=(labels_json(&m.labels))
             data-from=(m.from_addr.to_lowercase()) {
@@ -548,16 +632,15 @@ fn thread_row(
                     span class={"ev ev-" (d.status.as_str())} title={(kind_label(d.kind)) " · " (d.status.as_str())} {
                         (icon(kind_icon(d)))
                     }
+                } @else if m.mine {
+                    (avatar_me())
                 } @else {
                     (avatar(who, &m.from_addr))
                 }
+                @if dev.is_none() && !m.mine { (sender_n(m.sender_count)) }
                 @if actions { span.pick-box aria-hidden="true" { (icon("check")) } }
             }
-            @if m.sender_count > 1 && dev.is_none() {
-                span.sender.has-n { span.sender-name { (who) } (sender_n(m.sender_count)) }
-            } @else {
-                span.sender { @if let Some(d) = &dev { (dev_sender(d)) } @else { (who) } }
-            }
+            span.sender { @if let Some(d) = &dev { (dev_sender(d)) } @else if m.mine { span.sender-me { "You" } } @else { (who) } }
             a.line href={"/threads/" (t.gm_thrid)} tabindex="-1" {
                 span.subject {
                     @if let Some(r) = dev.as_ref().and_then(|d| d.reference.as_deref()) { span.ref { (r) } " " }
@@ -571,19 +654,14 @@ fn thread_row(
                     span.chip.chip-warn title=(w) { (icon("shield")) "Double-check" }
                 }
                 (dev_chip(dev.as_ref(), needs))
+                @if let Some(c) = m.category { (category_chip(c)) }
                 (label_chips(&m.labels))
                 @if m.messages > 1 { span.msg-count title="Messages in thread" { (m.messages) } }
                 @if m.attachments { span.clip title="Has attachments" { (icon("clip")) } }
             }
             (time_el(t.last_message_at, now))
             @if actions {
-                span.row-actions {
-                    button.act type="button" data-act="label" title="Label (l)" aria-label="Label" { (icon("tag")) }
-                    button.act type="button" data-act="move" title="Move to… (m)" aria-label="Move to…" { (icon("move")) }
-                    button.act type="button" data-act="done" title="Done (e)" aria-label="Mark done" { (icon("done")) }
-                    button.act type="button" data-act="waiting" title="Waiting (w)" aria-label="Move to Waiting" { (icon("waiting")) }
-                    button.act type="button" data-act="trash" title="Delete (#)" aria-label="Delete" { (icon("trash")) }
-                }
+                (row_actions(&t.container, false))
             }
         }
     }
@@ -727,14 +805,7 @@ fn stack_item(
                     @if n_unread > 0 { span.chip.chip-new { (n_unread) " new" } }
                 }
                 (time_el(ts, now))
-                span.row-actions {
-                    button.act type="button" data-act="label" title="Label stack (l)" aria-label="Label stack" { (icon("tag")) }
-                    button.act type="button" data-act="read" title="Mark stack read (Shift+I)" aria-label="Mark stack read" { (icon("mail-open")) }
-                    button.act type="button" data-act="move" title="Move stack (m)" aria-label="Move stack" { (icon("move")) }
-                    button.act type="button" data-act="done" title="Done: whole stack (e)" aria-label="Mark whole stack done" { (icon("done")) }
-                    button.act type="button" data-act="trash" title="Delete stack (#)" aria-label="Delete stack" { (icon("trash")) }
-                    button.act type="button" data-act="toggle" title="Expand (→)" aria-label="Expand stack" { (icon("chevron")) }
-                }
+                (row_actions(container, true))
             }
             ul.stack-items {
                 @for &i in members {
@@ -826,9 +897,9 @@ fn screener_row(r: &ScreenerRow, now: i64) -> Markup {
             div.screener-who {
                 input.pick type="checkbox" name="gm_thrid" value=(t.gm_thrid) form="screener-bulk"
                     aria-label={"Select " (who) " for bulk decision"};
-                (avatar(who, &r.from_addr))
+                span.av-wrap { (avatar(who, &r.from_addr)) (sender_n(r.sender_count)) }
                 div.who {
-                    strong { (who) @if r.sender_count > 1 { (sender_n(r.sender_count)) } }
+                    strong { (who) }
                     span.addr { (r.from_addr) }
                 }
                 @if t.suggest_feed {
@@ -1203,6 +1274,7 @@ pub fn thread_view(
     kaihuman_url: &str,
     labels: &[String],
     needs: bool,
+    me: &[String],
 ) -> Markup {
     let now = crate::db::now_unix();
     let cont = t.container.parse::<Container>().ok();
@@ -1216,7 +1288,9 @@ pub fn thread_view(
             .is_some_and(|h| !h.trim().is_empty() && has_blocked_images(h))
     });
     html! {
-        article.thread data-thrid=(t.gm_thrid) data-container=(t.container) data-from=(reply_from)
+        article.thread data-thrid=(t.gm_thrid)
+            data-container=(if labels.iter().any(|l| l == crate::db::thread_state::TODO_LABEL) { "todo" } else { t.container.as_str() })
+            data-from=(reply_from)
             data-labels=(labels_json(labels)) data-needs=[needs.then_some("1")] {
             header.pane-head {
                 (back_button())
@@ -1274,11 +1348,12 @@ pub fn thread_view(
             ol.messages {
                 @for (i, m) in messages.iter().enumerate() {
                     @let who = display_name(&m.from_name, &m.from_addr);
-                    li.message.latest[i == last] {
+                    @let mine = me.iter().any(|a| a.eq_ignore_ascii_case(&m.from_addr));
+                    li.message.latest[i == last].mine[mine] {
                         div.meta {
-                            (avatar(who, &m.from_addr))
+                            @if mine { (avatar_me()) } @else { (avatar(who, &m.from_addr)) }
                             div.who {
-                                strong { (who) }
+                                strong { @if mine { span.sender-me { "You" } } @else { (who) } }
                                 span.addr { (m.from_addr) }
                                 @if !m.to_addrs.is_empty() {
                                     span.to { "to " (m.to_addrs.join(", ")) }
@@ -1638,6 +1713,61 @@ mod tests {
     }
 
     #[test]
+    fn row_actions_are_the_same_on_every_row() {
+        let t = |id, c: &str| ThreadRow {
+            container: c.into(),
+            ..row(id, "S", "x", 0)
+        };
+        let a = thread_row(
+            &t(1, "needs-answer"),
+            &meta("Dana", "d@x.com"),
+            None,
+            0,
+            true,
+        )
+        .into_string();
+        let b = thread_row(
+            &t(2, "needs-answer"),
+            &meta("Eve", "e@y.com"),
+            None,
+            0,
+            true,
+        )
+        .into_string();
+        let order = |h: &str| {
+            let acts: Vec<&str> = h
+                .match_indices(r#"data-act=""#)
+                .map(|(i, _)| h[i + 10..].split('"').next().unwrap())
+                .collect();
+            acts.join(",")
+        };
+        assert_eq!(order(&a), "done,waiting,move,label,trash,more");
+        assert_eq!(order(&a), order(&b));
+        let w = thread_row(&t(3, "waiting"), &meta("Fay", "f@z.com"), None, 0, true).into_string();
+        assert_eq!(order(&w), order(&a));
+        assert!(
+            w.contains("disabled") && w.contains("unavailable: already waiting"),
+            "{w}"
+        );
+        assert!(!a.contains("disabled"), "{a}");
+    }
+
+    #[test]
+    fn my_own_mail_reads_as_you() {
+        let mut m = meta("Sam Example", "me@example.com");
+        m.mine = true;
+        let t = row(9, "S", "x", 0);
+        let h = thread_row(&t, &m, None, 0, true).into_string();
+        assert!(
+            h.contains("thread-row mine")
+                && h.contains(r#"class="sender-me">You<"#)
+                && h.contains("avatar me"),
+            "{h}"
+        );
+        assert!(!h.contains("Sam Example"), "{h}");
+    }
+
+    #[test]
     fn list_renders_rows_and_stacks() {
         let gh = "notifications@github.com";
         let g = grp("github", "github:a/b", "a/b");
@@ -1701,7 +1831,7 @@ mod tests {
             "{h}"
         );
         assert!(h.contains(r#"data-act="label""#), "{h}");
-        assert!(h.contains(r#"data-act="read""#), "{h}");
+        assert!(h.contains(r#"data-act="more""#), "{h}");
         assert!(
             h.contains(r#"<a class="line" href="/threads/3" tabindex="-1">"#),
             "{h}"
@@ -1842,7 +1972,8 @@ mod tests {
             received_at: 0,
         };
         let t = row(1, "S", "", 0);
-        let view = |m: MessageRow| thread_view(&t, &[m], "me@x.com", "", &[], false).into_string();
+        let view =
+            |m: MessageRow| thread_view(&t, &[m], "me@x.com", "", &[], false, &[]).into_string();
         let with = view(mk(r#"<p>hi</p><img src="https://t.x/p.gif">"#));
         assert!(
             with.contains(r#"data-act="load-images""#) && with.contains("Images"),
@@ -1923,7 +2054,7 @@ mod tests {
             has_ics: false,
             received_at: 0,
         };
-        let v = thread_view(&t, &[m], "me@x.com", "", &[], false).into_string();
+        let v = thread_view(&t, &[m], "me@x.com", "", &[], false, &[]).into_string();
         assert!(
             v.contains("&lt;b&gt;x&lt;/b&gt;") && !v.contains("<iframe"),
             "{v}"

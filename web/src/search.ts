@@ -15,6 +15,7 @@ const KEYS: Hint[] = [
   { op: 'is:', desc: 'unread, read, starred, snoozed, muted, needs' },
   { op: 'has:attachment', desc: 'with an attachment' },
   { op: 'filename:', desc: 'attachment name, filename:pdf' },
+  { op: 'category:', desc: 'sender category, category:finance' },
   { op: 'label:', desc: 'Gmail label' },
   { op: 'newer_than:', desc: '2d, 3m, 1y' },
   { op: 'older_than:', desc: '2d, 3m, 1y' },
@@ -38,6 +39,7 @@ const VALUES: Record<string, Hint[]> = {
   'older_than:': ['7d', '30d', '6m', '1y'].map((v) => ({ op: `older_than:${v}`, desc: '' })),
   'from:': [{ op: 'from:me', desc: 'mail I sent' }],
   'to:': [{ op: 'to:me', desc: 'mail addressed to me' }],
+  'category:': ['finance', 'shopping', 'travel', 'dev', 'social', 'news', 'health', 'civic', 'personal', 'other', 'none'].map((v) => ({ op: `category:${v}`, desc: '' })),
 };
 
 /** Suggestions for the word being typed (pure). Empty word: none. */

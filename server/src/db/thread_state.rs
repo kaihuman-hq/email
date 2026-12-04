@@ -17,6 +17,9 @@ pub const SNOOZED_LABEL: &str = "Snoozed";
 /// Gmail user label carried by muted threads.
 pub const MUTED_LABEL: &str = "Muted";
 
+/// Gmail user label carried by to-dos (docs/plans/v14-d-todos.md).
+pub const TODO_LABEL: &str = "To do";
+
 /// Per-thread state (the columns added by migration 007).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct ThreadState {
@@ -29,14 +32,18 @@ pub struct ThreadState {
     pub muted: bool,
     /// Set aside (pinned).
     pub pinned: bool,
+    /// Carries the `To do` label.
+    pub todo: bool,
 }
 
 pub fn get(conn: &Connection, gm_thrid: i64) -> DbResult<Option<ThreadState>> {
     Ok(conn
         .query_row(
-            "SELECT snoozed_until, snooze_prev, remind_at, remind_set_at, muted, pinned FROM threads
-             WHERE gm_thrid = ?1",
-            [gm_thrid],
+            "SELECT snoozed_until, snooze_prev, remind_at, remind_set_at, muted, pinned,
+                    EXISTS(SELECT 1 FROM thread_labels l WHERE l.gm_thrid = threads.gm_thrid
+                           AND l.label = ?2)
+             FROM threads WHERE gm_thrid = ?1",
+            params![gm_thrid, TODO_LABEL],
             |r| {
                 Ok(ThreadState {
                     snoozed_until: r.get(0)?,
@@ -45,6 +52,7 @@ pub fn get(conn: &Connection, gm_thrid: i64) -> DbResult<Option<ThreadState>> {
                     remind_set_at: r.get(3)?,
                     muted: r.get(4)?,
                     pinned: r.get(5)?,
+                    todo: r.get(6)?,
                 })
             },
         )
@@ -267,6 +275,105 @@ pub fn pinned_threads(conn: &Connection, limit: i64) -> DbResult<Vec<ThreadRow>>
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
+// ---- to do ----------------------------------------------------------------------------
+
+fn todo_prev(conn: &Connection, gm_thrid: i64) -> DbResult<Option<String>> {
+    Ok(conn
+        .query_row(
+            "SELECT todo_prev FROM threads WHERE gm_thrid = ?1",
+            [gm_thrid],
+            |r| r.get(0),
+        )
+        .optional()?
+        .flatten())
+}
+
+/// Mark / put back a to-do. Marking remembers the container (`done` -> `needs-answer`), moves
+/// the thread to `done` and adds the `To do` label. Putting back removes the label and returns
+/// to the remembered container, only while the thread is still in `done`. `None` = no thread.
+pub fn set_todo(conn: &Connection, gm_thrid: i64, on: bool) -> DbResult<Option<Vec<GmailOp>>> {
+    let Some(t) = threads::get_thread(conn, gm_thrid)? else {
+        return Ok(None);
+    };
+    let st = get(conn, gm_thrid)?.unwrap_or_default();
+    let prev = todo_prev(conn, gm_thrid)?;
+    let eff = if on {
+        // Already a to-do keeps its original destination.
+        let keep = prev.filter(|_| st.todo);
+        let prev = keep.unwrap_or_else(|| {
+            if t.container == Container::Done.as_str() {
+                Container::NeedsAnswer.as_str().into()
+            } else {
+                t.container.clone()
+            }
+        });
+        conn.execute(
+            "UPDATE threads SET todo_prev = ?2 WHERE gm_thrid = ?1",
+            params![gm_thrid, prev],
+        )?;
+        Effects {
+            container: Some(Container::Done),
+            add_labels: vec![TODO_LABEL.into()],
+            ..Effects::default()
+        }
+    } else {
+        conn.execute(
+            "UPDATE threads SET todo_prev = NULL WHERE gm_thrid = ?1",
+            [gm_thrid],
+        )?;
+        let back = (t.container == Container::Done.as_str())
+            .then(|| prev.and_then(|p| p.parse::<Container>().ok()))
+            .flatten();
+        Effects {
+            container: back,
+            remove_labels: vec![TODO_LABEL.into()],
+            ..Effects::default()
+        }
+    };
+    Ok(Some(effects(conn, gm_thrid, &eff)?.ops))
+}
+
+/// A to-do is moved explicitly: drop the label and the remembered container. No ops when the
+/// thread is not a to-do.
+pub fn clear_todo_for_move(conn: &Connection, gm_thrid: i64) -> DbResult<Vec<GmailOp>> {
+    if !get(conn, gm_thrid)?.is_some_and(|s| s.todo) {
+        return Ok(Vec::new());
+    }
+    conn.execute(
+        "UPDATE threads SET todo_prev = NULL WHERE gm_thrid = ?1",
+        [gm_thrid],
+    )?;
+    let eff = Effects {
+        remove_labels: vec![TODO_LABEL.into()],
+        ..Effects::default()
+    };
+    Ok(effects(conn, gm_thrid, &eff)?.ops)
+}
+
+const TODO_WHERE: &str = "t.gm_thrid IN (SELECT gm_thrid FROM thread_labels WHERE label = ?1)
+     AND t.trashed_at IS NULL";
+
+/// To-dos (not trashed), newest first.
+pub fn todo_threads(conn: &Connection, limit: i64) -> DbResult<Vec<ThreadRow>> {
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT {THREAD_COLS} FROM threads t WHERE {TODO_WHERE}
+         ORDER BY t.last_message_at DESC, t.gm_thrid DESC LIMIT ?2"
+    ))?;
+    let rows = stmt.query_map(params![TODO_LABEL, limit], ThreadRow::from_row)?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// (all to-dos, to-dos with unread mail).
+pub fn todo_counts(conn: &Connection) -> DbResult<(i64, i64)> {
+    Ok(conn.query_row(
+        &format!(
+            "SELECT COUNT(*), COALESCE(SUM(t.unread_count > 0), 0) FROM threads t WHERE {TODO_WHERE}"
+        ),
+        [TODO_LABEL],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?)
+}
+
 // ---- ingest hook ------------------------------------------------------------------
 
 /// A message of the thread was just ingested (live mail only). Mail from someone else ends a
@@ -305,6 +412,21 @@ pub fn on_new_message(conn: &Connection, gm_thrid: i64, own: bool) -> DbResult<N
         out.ops.extend(a.ops);
         out.container = Some(Container::Done);
         out.container_changed = a.container_changed;
+    }
+    if st.todo {
+        // Stays a to-do: back to done if triage moved it out; unread, needs_action untouched.
+        let in_done = threads::get_thread(conn, gm_thrid)?
+            .is_some_and(|t| t.container == Container::Done.as_str());
+        if !in_done {
+            let eff = Effects {
+                container: Some(Container::Done),
+                ..Effects::default()
+            };
+            let a = effects(conn, gm_thrid, &eff)?;
+            out.ops.extend(a.ops);
+            out.container = Some(Container::Done);
+            out.container_changed = out.container_changed || a.container_changed;
+        }
     }
     Ok(out)
 }
@@ -610,6 +732,88 @@ mod tests {
                 if remove == &["\\Flagged"] && uids.len() == 2));
             assert!(!get(c, 10)?.unwrap().pinned);
             assert_eq!(pinned_threads(c, 10)?.len(), 1);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn todo_mark_and_put_back() {
+        let db = Db::open_in_memory().unwrap();
+        db.with_conn(|c| {
+            add(c, 1, 10, "a@x.com", Container::Waiting);
+            assert!(set_todo(c, 99, true)?.is_none());
+            let ops = set_todo(c, 10, true)?.unwrap();
+            assert_eq!(container(c, 10), "done");
+            assert!(has_label(c, 10, TODO_LABEL));
+            let st = get(c, 10)?.unwrap();
+            assert!(st.todo);
+            assert_eq!(todo_prev(c, 10)?.as_deref(), Some("waiting"));
+            assert!(ops.iter().any(|o| matches!(o, GmailOp::Labels { add, .. }
+                if add.contains(&TODO_LABEL.to_string()))));
+            // Marking again keeps the original destination.
+            set_todo(c, 10, true)?;
+            assert_eq!(todo_prev(c, 10)?.as_deref(), Some("waiting"));
+            set_todo(c, 10, false)?.unwrap();
+            assert_eq!(container(c, 10), "waiting");
+            assert!(!has_label(c, 10, TODO_LABEL) && todo_prev(c, 10)?.is_none());
+            // From done: needs-answer.
+            add(c, 2, 11, "a@x.com", Container::Done);
+            set_todo(c, 11, true)?;
+            assert_eq!(todo_prev(c, 11)?.as_deref(), Some("needs-answer"));
+            // Moved away meanwhile: put back only drops the label.
+            threads::set_container(c, 11, Container::Feed)?;
+            set_todo(c, 11, false)?;
+            assert_eq!(container(c, 11), "feed");
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn todo_clear_for_move() {
+        let db = Db::open_in_memory().unwrap();
+        db.with_conn(|c| {
+            add(c, 1, 10, "a@x.com", Container::Feed);
+            assert!(clear_todo_for_move(c, 10)?.is_empty());
+            set_todo(c, 10, true)?;
+            let ops = clear_todo_for_move(c, 10)?;
+            assert!(!ops.is_empty());
+            assert!(!has_label(c, 10, TODO_LABEL) && todo_prev(c, 10)?.is_none());
+            assert_eq!(container(c, 10), "done");
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn todo_list_counts_and_new_mail() {
+        let db = Db::open_in_memory().unwrap();
+        db.with_conn(|c| {
+            add(c, 1, 10, "a@x.com", Container::Feed);
+            add(c, 2, 20, "a@x.com", Container::Feed);
+            add(c, 3, 30, "a@x.com", Container::Feed);
+            set_todo(c, 10, true)?;
+            set_todo(c, 20, true)?;
+            threads::mark_thread_read(c, 10)?;
+            threads::mark_thread_read(c, 20)?;
+            let ids: Vec<i64> = todo_threads(c, 10)?.iter().map(|t| t.gm_thrid).collect();
+            assert_eq!(ids, vec![20, 10]);
+            assert_eq!(todo_counts(c)?, (2, 0));
+            // Own mail: nothing. Foreign mail triage moved out of done: back, unread.
+            assert_eq!(on_new_message(c, 10, true)?, NewMessageOutcome::default());
+            add(c, 4, 10, "a@x.com", Container::NeedsAnswer);
+            threads::set_container(c, 10, Container::NeedsAnswer)?; // what triage did
+            wf::set_needs_action(c, 10, true)?;
+            let out = on_new_message(c, 10, false)?;
+            assert_eq!(out.container, Some(Container::Done));
+            assert!(out.container_changed);
+            assert_eq!(container(c, 10), "done");
+            assert!(needs(c, 10), "needs_action left as triage set it");
+            assert_eq!(threads::get_thread(c, 10)?.unwrap().unread_count, 1);
+            assert_eq!(todo_counts(c)?, (2, 1));
+            // Not a to-do: untouched.
+            assert_eq!(on_new_message(c, 30, false)?, NewMessageOutcome::default());
             Ok(())
         })
         .unwrap();

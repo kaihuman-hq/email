@@ -56,6 +56,7 @@ const commands: Cmd[] = [
   { group: 'Actions', label: 'Snippets', run: openSnippets },
   { group: 'Actions', label: 'Signatures', run: openSignatures },
   { group: 'Go to', label: 'Overview (four lists at once)', key: 'g o', run: () => goList('/overview') },
+  { group: 'Go to', label: 'Categories (sender categories)', key: 'g c', run: () => goList('/categories') },
   { group: 'Go to', label: 'Needs you', key: 'g n', run: () => goList('/view/needs-action') },
   { group: 'Go to', label: 'Dev', key: 'g d', dev: true, run: goDev },
   { group: 'Go to', label: 'Spam', run: () => { closeReader(); void htmx.ajax('get', '/spam', '#list'); } },
@@ -87,7 +88,7 @@ const commands: Cmd[] = [
 ];
 // Move targets in the command palette (the `m` picker builds its own list: digits, helper
 // text, current container).
-const GLOBAL_KEYS: Record<string, string> = { done: 'e', waiting: 'w' };
+const GLOBAL_KEYS: Record<string, string> = { done: 'e', waiting: 'w', todo: 't' };
 const moveCommands: Cmd[] = MOVE_TARGETS.map((t) => ({ group: 'Move to', label: t.name, key: GLOBAL_KEYS[t.value], run: () => moveTo(t.value) }));
 function movePicker(current: string, canAlways: boolean): Cmd[] {
   return MOVE_TARGETS.map((t, i) => ({

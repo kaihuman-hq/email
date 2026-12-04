@@ -10,6 +10,7 @@ export const MOVE_TARGETS: MoveTarget[] = [
   { value: 'feed', name: 'Feed', desc: 'Newsletters and updates to read at leisure.' },
   { value: 'paper-trail', name: 'Records', desc: 'Receipts, confirmations and notifications you keep but don’t act on.' },
   { value: 'done', name: 'Done', desc: 'Finished conversations, out of your way but searchable.' },
+  { value: 'todo', name: 'To do', desc: 'Your follow-ups, out of the lists.' },
 ];
 
 /** Targets a sender rule can route to ("always from this sender"). */

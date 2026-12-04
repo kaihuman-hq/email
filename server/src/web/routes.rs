@@ -18,9 +18,9 @@ use super::filter_templates::FilterBar;
 use super::{AppState, Assets, UiEvent, templates};
 use crate::db::filters::{Filters, ListFilter};
 use crate::db::rules::{self, RuleAction};
-use crate::db::sender_counts;
 use crate::db::workflow as wf;
 use crate::db::{Container, threads};
+use crate::db::{categories, sender_counts};
 use crate::imap::ImapCommand;
 
 const PAGE: i64 = 100;
@@ -100,7 +100,7 @@ fn parse_container(s: &str) -> AppResult<Container> {
 
 pub async fn sidebar(State(s): State<AppState>) -> AppResult<Markup> {
     let dev_on = s.cfg.dev.enabled;
-    let (counts, needs, labels, dev) =
+    let (counts, needs, labels, dev, todo) =
         s.db.call(move |c| {
             let mut out = Vec::new();
             for (container, total) in threads::container_counts(c)? {
@@ -127,10 +127,16 @@ pub async fn sidebar(State(s): State<AppState>) -> AppResult<Markup> {
             } else {
                 None
             };
-            Ok((out, needs, wf::list_labels(c)?, dev))
+            Ok((
+                out,
+                needs,
+                wf::list_labels(c)?,
+                dev,
+                crate::db::thread_state::todo_counts(c)?,
+            ))
         })
         .await?;
-    Ok(templates::sidebar(&counts, None, needs, &labels, dev))
+    Ok(templates::sidebar(&counts, None, needs, &labels, dev, todo))
 }
 
 /// List-row extras: stack, flag and labels from the workflow tables; the latest sender who is not one of my identities (else
@@ -184,6 +190,8 @@ pub(crate) fn row_meta(
         group: info.as_ref().and_then(|i| i.group.clone()),
         needs_action: info.as_ref().is_some_and(|i| i.needs_action),
         sender_count: 0,
+        category: None,
+        mine: pick.is_some_and(|p| me.iter().any(|m| m.eq_ignore_ascii_case(&p.1))),
         labels: info.map(|i| i.labels).unwrap_or_default(),
     })
 }
@@ -195,7 +203,9 @@ pub(crate) fn fill_sender_counts<T>(
 ) -> crate::db::DbResult<()> {
     let addrs: Vec<&str> = rows.iter().map(|(_, m)| m.from_addr.as_str()).collect();
     let counts = sender_counts::counts(c, &addrs)?;
+    let cats = categories::resolve_many(c, &addrs)?;
     for (_, m) in rows {
+        m.category = cats.get(&m.from_addr.to_lowercase()).copied();
         m.sender_count = counts
             .get(&m.from_addr.to_lowercase())
             .copied()
@@ -446,6 +456,7 @@ pub async fn thread(
             &s.cfg.kaihuman.entity_url,
             info.as_ref().map_or(&[], |i| i.labels.as_slice()),
             info.as_ref().is_some_and(|i| i.needs_action),
+            &my_addrs(&s),
         )
         .into_response(),
     ))
@@ -520,12 +531,15 @@ pub async fn apply_container(
     gm_thrid: i64,
     target: Container,
 ) -> AppResult<Container> {
-    let (prev, uids) =
+    let (prev, uids, todo_ops) =
         s.db.call(move |c| {
+            // An explicit move ends a to-do (label removed).
+            let todo_ops = crate::db::thread_state::clear_todo_for_move(c, gm_thrid)?;
             let prev = threads::set_container(c, gm_thrid, target)?;
-            Ok((prev, threads::thread_uids(c, gm_thrid)?))
+            Ok((prev, threads::thread_uids(c, gm_thrid)?, todo_ops))
         })
         .await?;
+    super::workflow_routes::queue_ops(s, crate::db::workflow::merge_ops(todo_ops)).await;
     let prev = prev.ok_or_else(|| AppError::not_found("thread not found"))?;
     if prev != target {
         let (add, remove) = crate::imap::sync::thread_move_delta(Some(prev), target);

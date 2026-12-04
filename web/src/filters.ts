@@ -36,9 +36,9 @@ export function remember(url: string): void {
   try { sessionStorage.setItem(STORE, JSON.stringify(m)); } catch { /* private mode: memory off */ }
 }
 
-// List URL ↔ address-bar hash. `#feed`, `#needs-you`, `#set-aside`, `#snoozed`, `#dev`, `#label?label=Work`, `#search?q=x`, `#spam`;
+// List URL ↔ address-bar hash. `#feed`, `#needs-you`, `#set-aside`, `#snoozed`, `#todos`, `#dev`, `#label?label=Work`, `#search?q=x`, `#spam`;
 // any query (`f`, `label`, `q`) rides along.
-const NAMED: Record<string, string> = { '/overview': 'overview', '/zen': 'zen', '/view/needs-action': 'needs-you', '/view/label': 'label', '/search': 'search', '/spam': 'spam', '/view/set-aside': 'set-aside', '/view/snoozed': 'snoozed', '/dev': 'dev' };
+const NAMED: Record<string, string> = { '/overview': 'overview', '/zen': 'zen', '/view/needs-action': 'needs-you', '/view/label': 'label', '/search': 'search', '/spam': 'spam', '/view/set-aside': 'set-aside', '/view/snoozed': 'snoozed', '/dev': 'dev', '/categories': 'categories', '/view/todos': 'todos' };
 
 export function toHash(url: string): string | null {
   const u = parse(url);

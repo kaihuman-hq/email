@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 const { fromHash, toHash } = await import('./filters.ts');
 
 test('set-aside, snoozed and dev views round-trip through the hash', () => {
-  for (const [url, hash] of [['/view/set-aside', '#set-aside'], ['/view/snoozed', '#snoozed'], ['/dev', '#dev']]) {
+  for (const [url, hash] of [['/view/set-aside', '#set-aside'], ['/view/snoozed', '#snoozed'], ['/dev', '#dev'], ['/categories', '#categories'], ['/view/todos', '#todos']]) {
     assert.equal(toHash(url), hash);
     assert.equal(fromHash(hash), url);
   }
