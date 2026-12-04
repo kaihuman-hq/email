@@ -1039,6 +1039,10 @@ pub fn ingest(
         current.or(label_container).unwrap_or(Container::Done)
     } else if backfill && prior.is_none() && (label_container.is_some() || !in_inbox) {
         label_container.unwrap_or(Container::Done)
+    } else if own && in_inbox && prior.is_none() && label_container.is_none() {
+        // Mail I sent to myself (or from another own address) that Gmail put in the Inbox:
+        // something to act on, not archived like plain sent mail.
+        Container::NeedsAnswer
     } else {
         let d = decide(
             conn,
@@ -1446,6 +1450,45 @@ mod tests {
                 false,
             )?;
             assert!(!threads::get_thread(c, 501)?.unwrap().suggest_feed);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn ingest_own_mail_in_inbox_needs_answer() {
+        let db = Db::open_in_memory().unwrap();
+        let cfg = cfg();
+        db.with_conn(|c| {
+            // Mail to myself lands in Gmail's Inbox: Needs answer, Inbox kept.
+            let r = ingest(
+                c,
+                &cfg,
+                &fetched(1, 11, 100, "me@gmail.com", &["\\Inbox"]),
+                false,
+            )?;
+            assert_eq!(r.container, Container::NeedsAnswer);
+            assert!(
+                r.labels
+                    .as_ref()
+                    .is_some_and(|l| !l.remove.iter().any(|x| x == "\\Inbox"))
+            );
+            // A new mail to myself on a Done thread reopens it into Needs answer.
+            threads::set_container(c, 100, Container::Done)?;
+            let r = ingest(
+                c,
+                &cfg,
+                &fetched(2, 12, 100, "me@gmail.com", &["\\Inbox"]),
+                false,
+            )?;
+            assert_eq!(r.container, Container::NeedsAnswer);
+            // My reply in an existing thread (not in Inbox) keeps its container.
+            threads::set_container(c, 100, Container::Waiting)?;
+            let r = ingest(c, &cfg, &fetched(3, 13, 100, "me@gmail.com", &[]), false)?;
+            assert_eq!(r.container, Container::Waiting);
+            // Sent-only mail starting a thread stays Done.
+            let r = ingest(c, &cfg, &fetched(4, 14, 400, "me@gmail.com", &[]), false)?;
+            assert_eq!(r.container, Container::Done);
             Ok(())
         })
         .unwrap();
