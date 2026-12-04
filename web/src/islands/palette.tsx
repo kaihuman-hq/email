@@ -56,6 +56,7 @@ const commands: Cmd[] = [
   { group: 'Actions', label: 'Snippets', run: openSnippets },
   { group: 'Actions', label: 'Signatures', run: openSignatures },
   { group: 'Go to', label: 'Overview (four lists at once)', key: 'g o', run: () => goList('/overview') },
+  { group: 'Go to', label: 'Categories (sender categories)', key: 'g c', run: () => goList('/categories') },
   { group: 'Go to', label: 'Needs you', key: 'g n', run: () => goList('/view/needs-action') },
   { group: 'Go to', label: 'Dev', key: 'g d', dev: true, run: goDev },
   { group: 'Go to', label: 'Spam', run: () => { closeReader(); void htmx.ajax('get', '/spam', '#list'); } },

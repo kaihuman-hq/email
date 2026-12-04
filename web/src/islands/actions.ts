@@ -375,7 +375,7 @@ export const devEnabled = (): boolean => !!document.querySelector('#sidebar a[hr
 /** `g` then a key (also shown on empty states and in the palette). */
 export const GOTO: Record<string, string> = {
   s: '/containers/screener', a: '/containers/needs-answer', w: '/containers/waiting', f: '/containers/feed',
-  r: '/containers/paper-trail', e: '/containers/done', n: '/view/needs-action', o: '/overview',
+  r: '/containers/paper-trail', e: '/containers/done', n: '/view/needs-action', o: '/overview', c: '/categories',
 };
 
 /** Show a list view (container, cross-container view, overview). */
