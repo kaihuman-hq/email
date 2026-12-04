@@ -19,6 +19,13 @@ use rusqlite::Connection;
 const HOUR: i64 = 3600;
 const DAY: i64 = 86_400;
 
+/// Senders whose mail carries `List-Unsubscribe` (sender categories demo).
+const NEWSLETTERS: [&str; 3] = [
+    "hello@substack.com",
+    "digest@medium.com",
+    "news@morningbrew.example",
+];
+
 /// One message of a thread (`ago_min` minutes old).
 struct Msg<'a> {
     thrid: i64,
@@ -37,6 +44,16 @@ fn put(conn: &mut Connection, m: Msg<'_>) -> DbResult<()> {
     let mut headers = Headers::new();
     if m.c == Container::Feed {
         headers.insert("list-id".into(), "<news.example.org>".into());
+    }
+    // Newsletter platforms: bulk mail (drives the "news" suggestion).
+    if NEWSLETTERS.contains(&m.from.1) {
+        headers.insert(
+            "list-unsubscribe".into(),
+            format!(
+                "<mailto:unsub@{}>",
+                m.from.1.rsplit('@').next().unwrap_or("x.example")
+            ),
+        );
     }
     let msg = NewMessage {
         gm_msgid: id,
@@ -224,6 +241,46 @@ pub fn seed(db: &Db, cfg: &Config) -> anyhow::Result<()> {
                 ..Default::default()
             };
             email_server::db::outbox::enqueue(conn, "me@example.com", &serde_json::to_string(&mail)?, now + days * DAY)?;
+        }
+
+        // Sender categories (v14-b): service senders the heuristics know, plus a few manual choices.
+        let cats: [(&str, &str, &str, Container, &str, &str, i64); 22] = [
+            ("CSOB", "statements@csob.cz", "Your account statement for November", Container::PaperTrail, "Statement attached.", "finance", 60 * 30),
+            ("PayPal", "alerts@paypal.com", "You sent a payment of 25.00 EUR", Container::PaperTrail, "Payment completed.", "finance", 60 * 50),
+            ("Alza", "orders@alza.cz", "Your order 7731 has shipped", Container::PaperTrail, "Track your parcel.", "shopping", 60 * 12),
+            ("Amazon", "shipment-tracking@amazon.com", "Delivered: your package", Container::PaperTrail, "Left at the door.", "shopping", 60 * 40),
+            ("Booking.com", "noreply@booking.com", "Your stay in Lisbon is confirmed", Container::PaperTrail, "Check-in from 15:00.", "travel", 60 * 26),
+            ("Ryanair", "no-reply@ryanair.com", "Boarding pass PRG-STN", Container::PaperTrail, "Gate opens 40 min before.", "travel", 60 * 60),
+            ("Bolt", "receipts@bolt.eu", "Your ride receipt", Container::Feed, "Trip total 8.40 EUR.", "travel", 60 * 90),
+            ("GitHub", "noreply@github.com", "Run failed: CI / build", Container::Feed, "Workflow failed on main.", "dev", 60 * 5),
+            ("Vercel", "notifications@vercel.com", "Deployment ready", Container::Feed, "Preview is live.", "dev", 60 * 7),
+            ("LinkedIn", "notifications@linkedin.com", "You appeared in 9 searches", Container::Feed, "See who viewed you.", "social", 60 * 22),
+            ("Reddit", "noreply@reddit.com", "Top posts in r/rust", Container::Feed, "This week's best.", "social", 60 * 33),
+            ("Substack", "hello@substack.com", "The slow web, part 3", Container::Feed, "A long read for Sunday.", "news", 60 * 14),
+            ("Medium Daily Digest", "digest@medium.com", "Stories for you", Container::Feed, "Picked by topic.", "news", 60 * 18),
+            ("Morning Brew", "news@morningbrew.example", "Markets, minus the noise", Container::Feed, "Five minutes.", "news", 60 * 20),
+            ("Dr. Novak Clinic", "reception@novak-clinic.example", "Your appointment on Tuesday", Container::PaperTrail, "Please arrive 10 min early.", "health", 60 * 70),
+            ("Lekarna Plus", "pharmacy@lekarna-plus.example", "Your prescription is ready", Container::PaperTrail, "Pick up before Friday.", "health", 60 * 100),
+            ("Finance Office", "info@financnisprava.gov.cz", "Tax return received", Container::PaperTrail, "Reference 2026/448.", "civic", 60 * 24 * 2),
+            ("CEZ Energy", "billing@cez.cz", "Your electricity bill", Container::PaperTrail, "Due in 14 days.", "civic", 60 * 24 * 3),
+            ("Aunt Marta", "marta.kral@gmail.com", "Sunday lunch?", Container::NeedsAnswer, "Are you free this weekend?", "personal", 60 * 3),
+            ("Jakub Dvorak", "jakub.dvorak@seznam.cz", "Photos from the hike", Container::NeedsAnswer, "Here they are.", "personal", 60 * 6),
+            ("Unknown Co", "contact@zxqv-widgets.example", "Quick question about widgets", Container::Feed, "Hello, are you the right person?", "none", 60 * 9),
+            ("Mystery Sender", "team@mystery-labs.example", "You have been selected", Container::Feed, "Claim your reward.", "none", 60 * 11),
+        ];
+        for (i, (name, addr, subject, c, text, _expect, ago)) in cats.into_iter().enumerate() {
+            simple(conn, 400 + i as i64, c, (name, addr), subject, text, ago, i % 3 == 0)?;
+        }
+        // Manual choices (table `sender_categories`): one address, one `@domain`, one `other`.
+        for (pattern, category) in [
+            ("hello@substack.com", "news"),
+            ("@booking.com", "travel"),
+            ("contact@zxqv-widgets.example", "other"),
+        ] {
+            conn.execute(
+                "INSERT OR REPLACE INTO sender_categories(pattern, category, set_at) VALUES (?1, ?2, ?3)",
+                rusqlite::params![pattern, category, now],
+            )?;
         }
 
         // Snippets.

@@ -18,9 +18,9 @@ use super::filter_templates::FilterBar;
 use super::{AppState, Assets, UiEvent, templates};
 use crate::db::filters::{Filters, ListFilter};
 use crate::db::rules::{self, RuleAction};
-use crate::db::sender_counts;
 use crate::db::workflow as wf;
 use crate::db::{Container, threads};
+use crate::db::{categories, sender_counts};
 use crate::imap::ImapCommand;
 
 const PAGE: i64 = 100;
@@ -184,6 +184,7 @@ pub(crate) fn row_meta(
         group: info.as_ref().and_then(|i| i.group.clone()),
         needs_action: info.as_ref().is_some_and(|i| i.needs_action),
         sender_count: 0,
+        category: None,
         labels: info.map(|i| i.labels).unwrap_or_default(),
     })
 }
@@ -195,7 +196,9 @@ pub(crate) fn fill_sender_counts<T>(
 ) -> crate::db::DbResult<()> {
     let addrs: Vec<&str> = rows.iter().map(|(_, m)| m.from_addr.as_str()).collect();
     let counts = sender_counts::counts(c, &addrs)?;
+    let cats = categories::resolve_many(c, &addrs)?;
     for (_, m) in rows {
+        m.category = cats.get(&m.from_addr.to_lowercase()).copied();
         m.sender_count = counts
             .get(&m.from_addr.to_lowercase())
             .copied()
