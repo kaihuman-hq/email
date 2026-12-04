@@ -50,7 +50,7 @@ Computed on read (list pages, the view, search), never during sync/ingest.
 - Sidebar "Categories" (Views section), palette "Categories", chord `g c`, hash `#categories`.
 - `GET /categories?cat=&q=` : one row per sender address (my identities excluded), message count,
   last mail, display name, domain, current category + source, suggestion. Order: uncategorized and
-  auto-only first (manual last), then count desc. 300 rows max. `cat` = category id, `none`
+  then auto-only, then manual; each by count desc. 300 rows max. `cat` = category id, `none`
   (nothing at all), `auto` (auto only, not confirmed), `manual`; empty = all. Category filter
   bar with counts per category (+ icon). `HX-Target: cat-body` returns only the list.
 - `POST /categories/set`: repeated `pattern` (address or `@domain`), `category` = id or `clear`

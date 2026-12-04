@@ -11,6 +11,7 @@ use super::filter_templates::{self, FilterBar};
 use super::help;
 use crate::config::{Identity, ProviderConfig};
 use crate::db::Container;
+use crate::db::categories::SenderCategory;
 use crate::db::rules::SenderRule;
 use crate::db::threads::{MessageRow, ScreenerRow, SearchHit, ThreadRow};
 use crate::db::workflow::LabelSummary;
@@ -179,6 +180,29 @@ pub fn icon(name: &str) -> Markup {
         "flag" => r#"<path d="M5 21V4M5 4h11l-2 4 2 4H5"/>"#,
         "move" => r#"<path d="M3 7h7l2 2h9v10H3z"/><path d="M10 14h6M13 11l3 3-3 3"/>"#,
         "trash" => r#"<path d="M4 7h16M10 11v6M14 11v6"/><path d="M6 7l1 13h10l1-13M9 7V4h6v3"/>"#,
+        "categories" => {
+            r#"<rect x="3.5" y="3.5" width="7" height="7" rx="3.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="3.5"/>"#
+        }
+        "cat-finance" => {
+            r#"<rect x="3" y="5.5" width="18" height="13" rx="2"/><path d="M3 10h18M7 15h4"/>"#
+        }
+        "cat-shopping" => r#"<path d="M5 8h14l-1 12H6z"/><path d="M9 8V6a3 3 0 0 1 6 0v2"/>"#,
+        "cat-travel" => r#"<path d="M3 13l18-8-5 15-4-6z"/><path d="M12 14l-3 5v-6"/>"#,
+        "cat-dev" => r#"<path d="M8 7l-5 5 5 5M16 7l5 5-5 5M13.5 5l-3 14"/>"#,
+        "cat-social" => {
+            r#"<circle cx="9" cy="8" r="3"/><path d="M3 20a6 6 0 0 1 12 0"/><circle cx="17" cy="9" r="2.5"/><path d="M17 14a5 5 0 0 1 4 6"/>"#
+        }
+        "cat-news" => {
+            r#"<path d="M5 4h12v16H7a2 2 0 0 1-2-2z"/><path d="M17 8h3v10a2 2 0 0 1-2 2"/><path d="M8 8h6M8 12h6M8 16h4"/>"#
+        }
+        "cat-health" => {
+            r#"<path d="M12 20s-8-4.6-8-10.5A4.5 4.5 0 0 1 12 7a4.5 4.5 0 0 1 8 2.5C20 15.4 12 20 12 20z"/>"#
+        }
+        "cat-civic" => {
+            r#"<path d="M3 9l9-5 9 5z"/><path d="M5 9v9M9.5 9v9M14.5 9v9M19 9v9M3 20h18"/>"#
+        }
+        "cat-personal" => r#"<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>"#,
+        "cat-other" => r#"<circle cx="12" cy="12" r="3.5"/>"#,
         _ => "",
     };
     html! { svg.icon viewBox="0 0 24 24" aria-hidden="true" focusable="false" { (PreEscaped(d)) } }
@@ -228,6 +252,11 @@ pub fn sidebar(
                 (icon("flag"))
                 span.label { "Needs you" }
                 @if needs > 0 { span.count.count-needs aria-label={(needs) " need you"} { (needs) } }
+            }
+            a.container-link href="#categories" hx-get="/categories" hx-target="#list"
+                hx-push-url="false" title="Categorize senders (g c)" {
+                (icon("categories"))
+                span.label { "Categories" }
             }
             @if let Some((total, attention)) = dev {
                 a.container-link href="#dev" hx-get="/dev" hx-target="#list" hx-push-url="false" title="Dev (g d)" {
@@ -411,6 +440,8 @@ pub struct RowMeta {
     pub sender_count: i64,
     /// Link check: why this sender deserves a second look (see [`sender_warning`]).
     pub warn: Option<String>,
+    /// Sender category (manual or auto), see `db::categories`.
+    pub category: Option<SenderCategory>,
 }
 
 /// True when the sender's address or display name matches a well-known service.
@@ -504,6 +535,15 @@ fn label_chip(l: &str) -> Markup {
     html! { span.chip.chip-label.tinted style={"--h:" (hue(l))} { (l) } }
 }
 
+/// Icon-only chip of a row's sender category.
+fn category_chip(c: SenderCategory) -> Markup {
+    html! {
+        span.chip.chip-cat data-cat=(c.category.id()) title={(c.category.label()) " · " (c.source.label())} {
+            (icon(c.category.icon())) span.sr-only { (c.category.label()) }
+        }
+    }
+}
+
 /// First two label chips, then `+N`.
 fn label_chips(labels: &[String]) -> Markup {
     html! {
@@ -571,6 +611,7 @@ fn thread_row(
                     span.chip.chip-warn title=(w) { (icon("shield")) "Double-check" }
                 }
                 (dev_chip(dev.as_ref(), needs))
+                @if let Some(c) = m.category { (category_chip(c)) }
                 (label_chips(&m.labels))
                 @if m.messages > 1 { span.msg-count title="Messages in thread" { (m.messages) } }
                 @if m.attachments { span.clip title="Has attachments" { (icon("clip")) } }

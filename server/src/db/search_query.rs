@@ -2,7 +2,7 @@
 //! text editing for the chip bar. SQL lives in `db::search`.
 //!
 //! `in:` `from:` `to:` `cc:` `subject:` `label:` `has:attachment` `is:` `older_than:`
-//! `newer_than:` `before:` `after:` `filename:` `sort:`, quoted phrases, `-` negation.
+//! `newer_than:` `before:` `after:` `filename:` `category:` `sort:`, quoted phrases, `-` negation.
 //! Anything unknown (or an operator with a bad value) is plain text.
 
 use super::Container;
@@ -102,6 +102,8 @@ pub enum Cond {
     Subject(String),
     Label(String),
     Filename(String),
+    /// `category:<id>` or `category:none` (sender category, resolved by the search).
+    Category(String),
     HasAttachment,
     Unread,
     Read,
@@ -279,6 +281,12 @@ fn cond_for(key: &str, value: &str) -> Option<Cond> {
         "subject" => Cond::Subject(v.to_string()),
         "label" => Cond::Label(v.to_string()),
         "filename" => Cond::Filename(v.to_string()),
+        "category" => {
+            if lv != "none" && lv.parse::<super::categories::Category>().is_err() {
+                return None;
+            }
+            Cond::Category(lv)
+        }
         "has" => match lv.as_str() {
             "attachment" | "attachments" | "attach" => Cond::HasAttachment,
             _ => return None,
@@ -535,6 +543,19 @@ mod tests {
                 (Cond::NewerThan(365 * 86_400), false),
                 (Cond::Before(1_709_251_200), false),
                 (Cond::After(1_704_067_200), false),
+            ]
+        );
+    }
+
+    #[test]
+    fn category_operator() {
+        let q = parse("category:Finance -category:none category:bogus");
+        assert_eq!(
+            conds(&q),
+            vec![
+                (Cond::Category("finance".into()), false),
+                (Cond::Category("none".into()), true),
+                (text("category:bogus", false), false),
             ]
         );
     }

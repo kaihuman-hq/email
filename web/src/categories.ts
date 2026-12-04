@@ -41,6 +41,14 @@ async function assign(patterns: string[], category: string): Promise<void> {
   if (res.status === 401) { location.href = '/login'; return; }
   if (!res.ok) { toast((await res.text()).trim().slice(0, 120) || 'Could not set the category'); return; }
   target.innerHTML = await res.text();
+  // The response carries a fresh filter bar (`hx-swap-oob`); fetch does not apply it, so do it here.
+  const bar = target.querySelector<HTMLElement>('#cat-filter[hx-swap-oob]');
+  if (bar) {
+    bar.remove();
+    bar.removeAttribute('hx-swap-oob');
+    const old = document.getElementById('cat-filter');
+    if (old) { old.replaceWith(bar); htmx.process(bar); }
+  }
   htmx.process(target);
   paint();
   toast(toastText(category, patterns));

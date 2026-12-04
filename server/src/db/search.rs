@@ -5,10 +5,13 @@
 //! `has:attachment`, dates, words) must hold for one message of the thread; negated ones
 //! exclude the thread when any message matches. `is:` / `label:` / `in:` are thread state.
 
+use std::collections::HashMap;
+
 use rusqlite::types::Value;
 use rusqlite::{Connection, params_from_iter};
 
 use super::DbResult;
+use super::categories::{self, Category};
 use super::search_query::{Cond, Query, Scope, Sort};
 use super::threads::{SearchHit, THREAD_COLS, ThreadRow};
 
@@ -30,6 +33,8 @@ pub fn set_attachment_names(conn: &Connection, gm_msgid: i64, names: &[String]) 
 /// SQL builder with positional `?N` parameters.
 struct Sql {
     vals: Vec<Value>,
+    /// `category:` value -> sender addresses (resolved before the SQL is built).
+    cats: HashMap<String, Vec<String>>,
 }
 
 impl Sql {
@@ -90,6 +95,15 @@ impl Sql {
                  AND a.filename LIKE {} ESCAPE '\\')",
                 self.like(v)
             ),
+            Cond::Category(v) => {
+                let addrs = self.cats.get(v).cloned().unwrap_or_default();
+                if addrs.is_empty() {
+                    "0".into()
+                } else {
+                    let ps: Vec<String> = addrs.into_iter().map(|a| self.p(a)).collect();
+                    format!("lower({m}.from_addr) IN ({})", ps.join(","))
+                }
+            }
             Cond::HasAttachment => format!("{m}.has_attachments = 1"),
             Cond::OlderThan(s) => format!("{m}.received_at < {}", self.p(now - s)),
             Cond::NewerThan(s) => format!("{m}.received_at >= {}", self.p(now - s)),
@@ -168,7 +182,18 @@ pub fn search(
     if q.is_empty() {
         return Ok(Vec::new());
     }
-    let mut s = Sql { vals: Vec::new() };
+    let mut s = Sql {
+        vals: Vec::new(),
+        cats: HashMap::new(),
+    };
+    for c in &q.clauses {
+        if let Cond::Category(v) = &c.cond
+            && !s.cats.contains_key(v)
+        {
+            let addrs = categories::addrs_in_category(conn, me, v.parse::<Category>().ok())?;
+            s.cats.insert(v.clone(), addrs);
+        }
+    }
     let words: Vec<String> = q
         .clauses
         .iter()
@@ -423,6 +448,24 @@ mod tests {
             assert!(ids(c, "sort:oldest").is_empty());
             // Odd input never errors.
             assert!(ids(c, r#""(AND NEAR* OR - %_\"#).is_empty());
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn category_operator_resolves_sender_addresses() {
+        let db = Db::open_in_memory().unwrap();
+        db.with_conn(|c| {
+            fixture(c)?;
+            assert_eq!(ids(c, "category:finance"), vec![1]);
+            assert_eq!(ids(c, "category:none"), vec![2]);
+            assert_eq!(ids(c, "-category:finance"), vec![2, 3]);
+            assert!(ids(c, "category:travel").is_empty());
+            categories::set(c, &["@corp.com".into()], Category::Health)?;
+            assert_eq!(ids(c, "category:health"), vec![2]);
+            assert!(ids(c, "category:none").is_empty());
+            assert_eq!(ids(c, "category:health invoice"), vec![2]);
             Ok(())
         })
         .unwrap();

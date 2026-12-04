@@ -1,5 +1,5 @@
 /* Sender categories (categories.ts): one row per sender, assign with the number keys. */
-.cat-page { max-width: 980px; margin-inline: auto; padding: 8px 16px 48px; }
+.cat-page { max-width: 1120px; margin-inline: auto; padding: 8px 16px 48px; }
 .cat-head h1 { margin: 12px 0 2px; font-size: 18px; letter-spacing: -0.01em; }
 .cat-head p { margin: 0 0 12px; font-size: var(--fs-12_5); }
 
@@ -15,7 +15,7 @@
 .cat-search input:focus { outline: none; border-color: var(--acc); box-shadow: 0 0 0 3px color-mix(in oklab, var(--acc) 18%, transparent); }
 
 .cat-list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
-.cat-row { display: grid; grid-template-columns: auto minmax(0, 1.4fr) auto minmax(0, 1fr) auto auto; align-items: center; gap: 12px; min-height: var(--row); padding: 6px 10px; border-bottom: 1px solid var(--line); font-size: var(--fs); }
+.cat-row { display: grid; grid-template-columns: auto minmax(0, 1.4fr) 3ch minmax(0, 1fr) auto minmax(0, 10rem) auto; align-items: center; gap: 12px; min-height: var(--row); padding: 6px 10px; border-bottom: 1px solid var(--line); font-size: var(--fs); }
 .cat-row.cursor { background: color-mix(in oklab, var(--acc) 9%, transparent); box-shadow: inset 3px 0 0 var(--acc); }
 .cat-row.picked { background: color-mix(in oklab, var(--acc) 15%, transparent); }
 .cat-row.picked.cursor { background: color-mix(in oklab, var(--acc) 20%, transparent); }
@@ -25,6 +25,13 @@
 .cat-n { color: var(--mut); font-variant-numeric: tabular-nums; font-size: var(--fs-12_5); }
 .cat-current { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: var(--fs-12_5); }
 .cat-src { color: var(--mut); font-size: var(--fs-11_5); }
+.cat-row > .pick-hit { grid-column: 1; }
+.cat-row > .cat-who { grid-column: 2; }
+.cat-row > .cat-n { grid-column: 3; text-align: right; }
+.cat-row > .cat-current { grid-column: 4; }
+.cat-row > .cat-set { grid-column: 5; }
+.cat-row > .cat-domain { grid-column: 6; justify-self: end; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cat-row > .cat-mail { grid-column: 7; }
 .cat-mail { color: var(--mut); text-decoration: none; font-size: var(--fs-12_5); }
 .cat-mail:hover { color: var(--acc); }
 
@@ -36,16 +43,16 @@
 .cat-domain { width: auto; padding: 0 8px; font-size: var(--fs-11_5); }
 
 /* Category hues: tinted icon color only. */
-[data-cat=finance] { --cat: oklch(0.62 0.13 150); }
-[data-cat=shopping] { --cat: oklch(0.65 0.14 55); }
-[data-cat=travel] { --cat: oklch(0.62 0.12 230); }
-[data-cat=dev] { --cat: oklch(0.6 0.14 285); }
-[data-cat=social] { --cat: oklch(0.64 0.15 350); }
-[data-cat=news] { --cat: oklch(0.62 0.1 95); }
-[data-cat=health] { --cat: oklch(0.6 0.17 20); }
-[data-cat=civic] { --cat: oklch(0.58 0.07 250); }
-[data-cat=personal] { --cat: oklch(0.62 0.11 190); }
-[data-cat=other] { --cat: var(--mut); }
+:is([data-cat=finance], [data-set=finance]) { --cat: oklch(0.62 0.13 150); }
+:is([data-cat=shopping], [data-set=shopping]) { --cat: oklch(0.65 0.14 55); }
+:is([data-cat=travel], [data-set=travel]) { --cat: oklch(0.62 0.12 230); }
+:is([data-cat=dev], [data-set=dev]) { --cat: oklch(0.6 0.14 285); }
+:is([data-cat=social], [data-set=social]) { --cat: oklch(0.64 0.15 350); }
+:is([data-cat=news], [data-set=news]) { --cat: oklch(0.62 0.1 95); }
+:is([data-cat=health], [data-set=health]) { --cat: oklch(0.6 0.17 20); }
+:is([data-cat=civic], [data-set=civic]) { --cat: oklch(0.58 0.07 250); }
+:is([data-cat=personal], [data-set=personal]) { --cat: oklch(0.62 0.11 190); }
+:is([data-cat=other], [data-set=other]) { --cat: var(--mut); }
 .cat-btn[data-set] { color: color-mix(in oklab, var(--cat, var(--mut)) 75%, var(--mut)); }
 .cat-tab[data-cat] .icon, .chip-cat .icon { color: var(--cat, var(--mut)); }
 

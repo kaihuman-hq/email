@@ -4,6 +4,8 @@ pub mod ai_routes;
 pub mod ai_templates;
 pub mod auth;
 pub mod bulk_routes;
+pub mod category_routes;
+pub mod category_templates;
 pub mod compose;
 pub mod compose_extra;
 pub mod compose_extra_templates;
@@ -124,6 +126,7 @@ fn routes() -> Router<AppState> {
         .merge(view_bulk_routes::router())
         .merge(empty::router())
         .merge(overview::router())
+        .merge(category_routes::router())
         .merge(zen::router())
         .merge(ai_routes::routes())
         .fallback(routes::static_asset)
