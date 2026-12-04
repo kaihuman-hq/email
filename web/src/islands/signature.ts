@@ -81,3 +81,6 @@ export function signature(el: HTMLElement): void {
 
 /** Palette: Actions → Signatures. */
 export const openSignatures = (): void => void htmx.ajax('get', '/signatures', '#pane');
+
+/** Palette: Actions → Sending addresses (read-only list + how to add one). */
+export const openIdentities = (): void => void htmx.ajax('get', '/identities', '#pane');

@@ -16,6 +16,7 @@ pub mod export_routes;
 pub mod filter_templates;
 pub mod github_routes;
 pub mod help;
+pub mod identity_routes;
 pub mod mock;
 pub mod move_routes;
 pub mod notify_routes;
@@ -120,6 +121,7 @@ fn routes() -> Router<AppState> {
         .merge(notify_routes::router())
         .merge(compose_extra::router())
         .merge(signature_routes::router())
+        .merge(identity_routes::router())
         .merge(trash_routes::router())
         .merge(stack_routes::router())
         .merge(bulk_routes::router())

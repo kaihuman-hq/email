@@ -14,7 +14,7 @@ import { toggleNotifications } from '../notify';
 import { exportContacts, exportThreads, exportView } from '../export';
 import { exportToGithub } from '../github-export';
 import { openScheduled, openSnippets, unsubscribe } from './compose-extra';
-import { openSignatures } from './signature';
+import { openIdentities, openSignatures } from './signature';
 import { searchOp, searchSort } from '../search';
 
 interface Cmd {
@@ -55,6 +55,7 @@ const commands: Cmd[] = [
   { group: 'Actions', label: 'Rules', run: sendersRules },
   { group: 'Actions', label: 'Snippets', run: openSnippets },
   { group: 'Actions', label: 'Signatures', run: openSignatures },
+  { group: 'Actions', label: 'Sending addresses', run: openIdentities },
   { group: 'Go to', label: 'Overview (four lists at once)', key: 'g o', run: () => goList('/overview') },
   { group: 'Go to', label: 'Categories (sender categories)', key: 'g c', run: () => goList('/categories') },
   { group: 'Go to', label: 'Needs you', key: 'g n', run: () => goList('/view/needs-action') },

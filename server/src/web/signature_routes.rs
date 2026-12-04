@@ -98,6 +98,7 @@ fn page(list: &[Signature]) -> Markup {
                     }
                 }
             }
+            p.muted.small { a href="/identities" hx-get="/identities" hx-target="#pane" { "Sending addresses" } " (which From addresses exist, how to add one)" }
             @for sg in list {
                 form.sig-form hx-post="/signatures" hx-target="#pane" hx-swap="innerHTML" data-address=(sg.address) {
                     h2 { (sg.address) @if !sg.name.is_empty() { " " span.muted { (sg.name) } } }
