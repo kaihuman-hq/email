@@ -59,6 +59,7 @@
 /* Chip in thread rows: icon only, muted, no layout change. */
 .chip.chip-cat { display: inline-flex; align-items: center; padding: 0; border: 0; background: none; color: var(--cat, var(--mut)); opacity: .8; }
 .chip.chip-cat .icon, .chip.chip-cat svg { width: 14px; height: 14px; }
+.thread-row .meta:has(.chip-cat) { padding-right: 6px; }
 .cat-current .chip-cat { gap: 5px; padding: 0; opacity: 1; }
 .cat-current .chip-cat .icon, .cat-current .chip-cat svg { width: 14px; height: 14px; }
 
