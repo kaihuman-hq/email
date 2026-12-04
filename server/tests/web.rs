@@ -1130,9 +1130,9 @@ async fn rows_show_sender_mail_count() {
             .unwrap();
     }
     let (_, body, _) = call(&c.app, hx(get("/containers/needs-answer")), true).await;
-    assert_eq!(body.matches("class=\"sender-n\"").count(), 3, "{body}");
+    assert_eq!(body.matches("class=\"av-n\"").count(), 3, "{body}");
     assert!(
-        body.contains(r#"title="3 emails from this sender">·3"#),
+        body.contains(r#"title="3 emails from this sender">3"#),
         "{body}"
     );
     assert!(!body.contains("1 emails from this sender"), "{body}");

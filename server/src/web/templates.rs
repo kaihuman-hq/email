@@ -357,7 +357,7 @@ fn initial(name: &str) -> String {
 pub(super) fn avatar(name: &str, addr: &str) -> Markup {
     html! {
         @if let Some(s) = services::by_addr(addr) {
-            span.avatar.svc data-svc=(s.slug) style={"--svc:" (s.bg) ";--svc-fg:" (s.fg)} title=(s.name) aria-hidden="true" { (s.glyph) }
+            span.avatar.svc data-svc=[(!s.slug.is_empty()).then_some(s.slug)] style={"--svc:" (s.bg) ";--svc-fg:" (s.fg)} title=(s.name) aria-hidden="true" { (s.glyph) }
         } @else {
             span.avatar style={"--h:" (hue(addr))} aria-hidden="true" { (initial(name)) }
         }
@@ -517,9 +517,9 @@ fn row_id(t: &ThreadRow) -> String {
     format!("t-{}", t.gm_thrid)
 }
 
-/// Muted `·12` after a sender name.
+/// Count badge on the corner of an avatar (emails from this sender); nothing for one mail.
 fn sender_n(n: i64) -> Markup {
-    html! { span.sender-n title={(n) " emails from this sender"} { "·" (n) } }
+    html! { @if n > 1 { span.av-n title={(n) " emails from this sender"} { (n) } } }
 }
 
 /// One thread row. `actions` adds the pick box and hover actions (not in the Screener).
@@ -551,13 +551,10 @@ fn thread_row(
                 } @else {
                     (avatar(who, &m.from_addr))
                 }
+                @if dev.is_none() { (sender_n(m.sender_count)) }
                 @if actions { span.pick-box aria-hidden="true" { (icon("check")) } }
             }
-            @if m.sender_count > 1 && dev.is_none() {
-                span.sender.has-n { span.sender-name { (who) } (sender_n(m.sender_count)) }
-            } @else {
-                span.sender { @if let Some(d) = &dev { (dev_sender(d)) } @else { (who) } }
-            }
+            span.sender { @if let Some(d) = &dev { (dev_sender(d)) } @else { (who) } }
             a.line href={"/threads/" (t.gm_thrid)} tabindex="-1" {
                 span.subject {
                     @if let Some(r) = dev.as_ref().and_then(|d| d.reference.as_deref()) { span.ref { (r) } " " }
@@ -826,9 +823,9 @@ fn screener_row(r: &ScreenerRow, now: i64) -> Markup {
             div.screener-who {
                 input.pick type="checkbox" name="gm_thrid" value=(t.gm_thrid) form="screener-bulk"
                     aria-label={"Select " (who) " for bulk decision"};
-                (avatar(who, &r.from_addr))
+                span.av-wrap { (avatar(who, &r.from_addr)) (sender_n(r.sender_count)) }
                 div.who {
-                    strong { (who) @if r.sender_count > 1 { (sender_n(r.sender_count)) } }
+                    strong { (who) }
                     span.addr { (r.from_addr) }
                 }
                 @if t.suggest_feed {

@@ -247,6 +247,15 @@ pub fn seed(db: &Db, cfg: &Config) -> anyhow::Result<()> {
             .map(String::from)
             .into();
         wf::replace_gmail_labels(conn, &names)?;
+        // Banks (v14-a): real sender domains so brand tiles match; two from the same sender give the count badge.
+        simple(conn, 340, NeedsAnswer, me("Postbox comdirect", "noreply@postbox.comdirect.de"), "Neues Dokument in Ihrer Postbox", "Bitte sehen Sie sich das Dokument an.", 20, false)?;
+        simple(conn, 341, NeedsAnswer, me("Postbox comdirect", "noreply@postbox.comdirect.de"), "Wertpapierabrechnung", "Bitte sehen Sie sich das Dokument an.", 35, false)?;
+        simple(conn, 342, NeedsAnswer, me("Trade Republic", "info@traderepublic.com"), "Ihr Sparplan wurde ausgeführt", "Bitte sehen Sie sich das Dokument an.", 50, false)?;
+        simple(conn, 343, NeedsAnswer, me("Trade Republic", "info@traderepublic.com"), "Neue Steuerunterlagen", "Bitte sehen Sie sich das Dokument an.", 65, false)?;
+        simple(conn, 344, NeedsAnswer, me("BW-Bank", "service@bw-bank.de"), "Ihr Kontoauszug ist da", "Bitte sehen Sie sich das Dokument an.", 80, false)?;
+        simple(conn, 345, NeedsAnswer, me("ING", "service@ing.de"), "Neue Nachricht im Postfach", "Bitte sehen Sie sich das Dokument an.", 95, false)?;
+        simple(conn, 346, NeedsAnswer, me("Consorsbank", "service@consorsbank.de"), "Ihre Depotübersicht", "Bitte sehen Sie sich das Dokument an.", 110, false)?;
+        simple(conn, 347, NeedsAnswer, me("N26", "hello@n26.com"), "Your monthly statement", "Bitte sehen Sie sich das Dokument an.", 125, false)?;
         Ok(())
     })?;
     db.with_conn(|conn| {
