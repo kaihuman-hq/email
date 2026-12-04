@@ -4,7 +4,7 @@ import htmx from 'htmx.org';
 import { clearPicks, removeRows, targets, type Target } from '../list';
 import { toast } from '../toast';
 import { formatWhen, parseWhen, presets, remindPresets, unix } from '../when';
-import { closeReader, refresh, send } from './actions';
+import { closeReader, moveTo, refresh, send } from './actions';
 
 export interface PaletteCmd { group: string; label: string; key?: string; desc?: string; disabled?: boolean; run: () => void; runAlways?: () => void }
 
@@ -128,16 +128,36 @@ export async function togglePin(): Promise<void> {
   });
 }
 
+/** Add the subjects to To do, or (in the To do view / open To do thread) put them back. */
+export async function toggleTodo(): Promise<void> {
+  const { items, rows } = subjects();
+  const first = items[0];
+  if (!first) return;
+  const on = !(first.from === 'todo' || (await stateOf(first.id)).todo === true);
+  if (on) { moveTo('todo'); return; }
+  closeReader();
+  removeRows(rows);
+  clearPicks();
+  const value = (v: boolean) => ({ value: String(v) });
+  void all(items, 'todo', value(false)).then(settled, settled);
+  toast(`${many(items.length)} put back`, () => {
+    void all(items, 'todo', value(true)).then(settled, settled);
+    toast('Put back undone');
+  });
+}
+
 /** Thread-level palette commands (spread into the palette's conversation group). */
 export const stateThreadCommands: PaletteCmd[] = [
   { group: 'Conversation', label: 'Snooze…', key: 'h', run: () => open('snooze') },
   { group: 'Conversation', label: 'Set aside or put back', key: 's', run: () => void togglePin() },
+  { group: 'Conversation', label: 'To do: add or put back', key: 't', run: () => void toggleTodo() },
   { group: 'Conversation', label: 'Mute or unmute', key: 'M', run: () => void toggleMute() },
   { group: 'Conversation', label: 'Remind me if no reply…', key: 'H', run: () => open('remind') },
 ];
 /** "Go to" views (spread into the palette's navigation group). */
 export const stateViews: PaletteCmd[] = [
   { group: 'Go to', label: 'Set aside', run: () => { closeReader(); void htmx.ajax('get', '/view/set-aside', '#list'); } },
+  { group: 'Go to', label: 'To do', key: 'g t', run: () => { closeReader(); void htmx.ajax('get', '/view/todos', '#list'); } },
   { group: 'Go to', label: 'Snoozed', run: () => { closeReader(); void htmx.ajax('get', '/view/snoozed', '#list'); } },
 ];
 export const snoozePicker = (): void => open('snooze');
