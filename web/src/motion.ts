@@ -29,10 +29,31 @@ document.addEventListener('pointermove', (e) => {
 }, { passive: true });
 document.addEventListener('pointerleave', () => { pointer = null; clearHover(); });
 
+// The leaving row ignores the pointer, so for a few frames nothing is under it and the overlay would
+// blink off. Hand `.hover` to the row that slides up into the pointer's spot at the start of the leave.
+function handOver(el: HTMLElement): void {
+  if (!pointer) return;
+  const r = el.getBoundingClientRect();
+  if (pointer.x < r.left || pointer.x > r.right || pointer.y < r.top || pointer.y > r.bottom) return;
+  let n = el.nextElementSibling;
+  while (n && (n.classList.contains('leaving') || !n.querySelector('.thread-row'))) n = n.nextElementSibling;
+  const row = n?.querySelector('.thread-row');
+  if (!row) return;
+  clearHover();
+  hovered = row;
+  row.classList.add('hover');
+}
+/** After a morph the server markup may have dropped `.hover`: put it back (or find the row again). */
+function restoreHover(): void {
+  if (hovered?.isConnected) hovered.classList.add('hover');
+  else rehover();
+}
+
 /** Collapse and fade an element, then remove it. A morph that brings the row back cancels the removal. */
 export function leave(el: HTMLElement): void {
   if (el.classList.contains('leaving')) return;
   if (still() || !el.offsetParent) { el.remove(); rehover(); return; }
+  handOver(el);
   el.classList.add('leaving');
   const done = () => { if (el.classList.contains('leaving')) el.remove(); rehover(); };
   el.animate([{ height: `${el.offsetHeight}px`, opacity: 1 }, { height: '0px', opacity: 0 }], { duration: MS, easing: EASE })
@@ -78,6 +99,7 @@ export function initMotion(): void {
           },
         },
       });
+      restoreHover();
       // A parent that arrived brings its children: animate only the outermost new rows.
       added.filter((n) => !added.some((p) => p !== n && p.contains(n))).forEach(enter);
       target.querySelectorAll('.empty-facts').forEach((f) => htmx.trigger(f, 'refresh'));
