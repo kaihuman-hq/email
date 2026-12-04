@@ -62,6 +62,8 @@ freely, template updates never touch it.
 
 - UX v14-e: Sending addresses help. Read-only page `GET /identities` (`web/identity_routes.rs`; palette "Sending addresses", links under the compose From hint and on `/signatures`): identities with provider label / default / signature, provider secret env NAMES with set yes/no (`config::resolve_secret`, values never rendered), how-to blocks (Gmail send-as, Cloudflare / Resend / SES, change / remove, apply via `fly secrets set -a kaihuman-email EMAIL_CONFIG_TOML="$(cat config.toml)"`), and `current_toml(cfg)`: TOML of the live providers / identities (skips the implicit Gmail provider and identity; round-trip tested). Copy buttons: `.codeblock [data-copy]`, `web/src/copy.ts`; CSS at the end of `compose-extra.css`. Test `tests/identities.rs`; docs `docs/deploy.md`, "Sending addresses". Gap: the snippet omits `signature` seeds and `[gmail]` keys other than `username` / `default_identity`; the page cannot edit config.
 
+- UX v14-f: overview stacks. Quads call `templates::list_items(.., stacked = true)`, the same path as a container list (no second grouping code), so stack heads, count pill, expand/collapse, `/groups/move|trash` and row actions behave as in single views. Cap = 40 top-level items per quad (a stack counts once, `templates::take_items`) out of 200 threads read; "All N" counts threads. `/zen` stays unstacked (zen is a flat reading list). Test `overview_quad_stacks_like_the_container_view`. Gap: in narrow quads a click at the row centre can hit the hover overlay (existing behaviour).
+
 ## Blocked
 
 Release hook: `scripts/release-pre.sh` (seed) runs in the `publish` job before `hoist release publish

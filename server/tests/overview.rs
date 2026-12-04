@@ -183,3 +183,36 @@ async fn empty_facts_point_elsewhere() {
     let (_, h) = get(&app, "/empty/facts?view=feed").await;
     assert!(!h.contains("in Feed") && h.contains("in Screener"));
 }
+
+#[tokio::test]
+async fn overview_quad_stacks_like_the_container_view() {
+    let (app, state) = ctx();
+    for n in 1..=3 {
+        add(&state, n, Container::NeedsAnswer);
+        state
+            .db
+            .with_conn(|c| {
+                email_server::db::workflow::set_group(
+                    c,
+                    n,
+                    Some(&email_server::workflow::Group {
+                        kind: "github".into(),
+                        key: "github:o/r".into(),
+                        title: "o/r".into(),
+                    }),
+                )
+            })
+            .unwrap();
+    }
+    add(&state, 9, Container::NeedsAnswer);
+    let (_, h) = get(&app, "/overview").await;
+    let q = h.split(r#"data-quad="needs-answer""#).nth(1).unwrap();
+    let q = q.split("</section>").next().unwrap();
+    assert!(q.contains(r#"<li class="stack" id="s-github:o/r""#), "{q}");
+    assert_eq!(q.matches("thread-row stack-head").count(), 1);
+    assert!(q.contains(r#"<span class="stack-n" title="Conversations in stack">3</span>"#));
+    assert!(q.contains("zebra subject 9"));
+    // Same markup as the container view.
+    let (_, c) = get(&app, "/containers/needs-answer").await;
+    assert!(c.contains(r#"<li class="stack" id="s-github:o/r""#));
+}

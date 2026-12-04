@@ -973,6 +973,30 @@ pub(super) fn list_items(
     }
 }
 
+/// Keeps the rows of the first `n` top-level items (single rows or whole stacks), in list order:
+/// the overview cap counts a stack once, like the item it is in a container list.
+pub(super) fn take_items(rows: Vec<(ThreadRow, RowMeta)>, n: usize) -> Vec<(ThreadRow, RowMeta)> {
+    let cands: Vec<Cand> = rows
+        .iter()
+        .map(|(t, m)| Cand {
+            key: m.group.as_ref().map(|g| g.key.clone()),
+            needs: m.needs_action,
+            ts: t.last_message_at,
+        })
+        .collect();
+    let mut keep = vec![false; rows.len()];
+    for slot in group(&cands).into_iter().take(n) {
+        match slot {
+            Slot::One(i) => keep[i] = true,
+            Slot::Stack(_, ms) => ms.into_iter().for_each(|i| keep[i] = true),
+        }
+    }
+    let mut k = keep.into_iter();
+    rows.into_iter()
+        .filter(|_| k.next().unwrap_or(false))
+        .collect()
+}
+
 pub fn thread_list(c: Container, rows: &[(ThreadRow, RowMeta)], total: i64) -> Markup {
     thread_list_in(c, rows, total, None)
 }
