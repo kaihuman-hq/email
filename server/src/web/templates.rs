@@ -442,6 +442,8 @@ pub struct RowMeta {
     pub warn: Option<String>,
     /// Sender category (manual or auto), see `db::categories`.
     pub category: Option<SenderCategory>,
+    /// Every message in the thread is from one of my identities (shown as "You").
+    pub mine: bool,
 }
 
 /// True when the sender's address or display name matches a well-known service.
@@ -562,6 +564,36 @@ fn sender_n(n: i64) -> Markup {
     html! { @if n > 1 { span.av-n title={(n) " emails from this sender"} { (n) } } }
 }
 
+/// Hover actions of a row: the same six buttons in the same places on every row (v14-c).
+/// Ones that do not apply are disabled with a reason; the rest (read, expand, ...) sit behind More.
+fn row_actions(container: &str, stack: bool) -> Markup {
+    let of = if stack { " stack" } else { "" };
+    let done_off = container == "done";
+    let wait_off = container == "waiting";
+    let tip = |on: bool, text: String, why: &str| {
+        if on {
+            format!("{text} unavailable: {why}")
+        } else {
+            text
+        }
+    };
+    html! {
+        span.row-actions {
+            button.act type="button" data-act="done" disabled[done_off] title=(tip(done_off, format!("Done{of} (e)"), "already done")) aria-label={"Mark" (of) " done"} { (icon("done")) }
+            button.act type="button" data-act="waiting" disabled[wait_off] title=(tip(wait_off, format!("Waiting{of} (w)"), "already waiting")) aria-label={"Move" (of) " to Waiting"} { (icon("waiting")) }
+            button.act type="button" data-act="move" title={"Move" (of) " (m)"} aria-label={"Move" (of) " to…"} { (icon("move")) }
+            button.act type="button" data-act="label" title={"Label" (of) " (l)"} aria-label={"Label" (of)} { (icon("tag")) }
+            button.act type="button" data-act="trash" title={"Delete" (of) " (#)"} aria-label={"Delete" (of)} { (icon("trash")) }
+            button.act type="button" data-act="more" title="More actions (Ctrl/Cmd+K)" aria-label="More actions" { (icon("command")) }
+        }
+    }
+}
+
+/// Avatar for mail from my own identities: an accent ring around a send mark.
+fn avatar_me() -> Markup {
+    html! { span.avatar.me title="Sent by you" aria-hidden="true" { (icon("send")) } }
+}
+
 /// One thread row. `actions` adds the pick box and hover actions (not in the Screener).
 fn thread_row(
     t: &ThreadRow,
@@ -579,7 +611,7 @@ fn thread_row(
         _ => subject_or_default(&t.subject),
     };
     html! {
-        div class={"thread-row" @if unread { " unread" } @if needs { " needs" } @if dev.is_some() { " dev" }}
+        div class={"thread-row" @if unread { " unread" } @if needs { " needs" } @if dev.is_some() { " dev" } @if m.mine { " mine" }}
             data-thrid=(t.gm_thrid) data-container=(t.container) data-status=[dev.as_ref().map(|d| d.status.as_str())]
             data-needs=[needs.then_some("1")] data-labels=(labels_json(&m.labels))
             data-from=(m.from_addr.to_lowercase()) {
@@ -588,13 +620,15 @@ fn thread_row(
                     span class={"ev ev-" (d.status.as_str())} title={(kind_label(d.kind)) " · " (d.status.as_str())} {
                         (icon(kind_icon(d)))
                     }
+                } @else if m.mine {
+                    (avatar_me())
                 } @else {
                     (avatar(who, &m.from_addr))
                 }
-                @if dev.is_none() { (sender_n(m.sender_count)) }
+                @if dev.is_none() && !m.mine { (sender_n(m.sender_count)) }
                 @if actions { span.pick-box aria-hidden="true" { (icon("check")) } }
             }
-            span.sender { @if let Some(d) = &dev { (dev_sender(d)) } @else { (who) } }
+            span.sender { @if let Some(d) = &dev { (dev_sender(d)) } @else if m.mine { span.sender-me { "You" } } @else { (who) } }
             a.line href={"/threads/" (t.gm_thrid)} tabindex="-1" {
                 span.subject {
                     @if let Some(r) = dev.as_ref().and_then(|d| d.reference.as_deref()) { span.ref { (r) } " " }
@@ -615,13 +649,7 @@ fn thread_row(
             }
             (time_el(t.last_message_at, now))
             @if actions {
-                span.row-actions {
-                    button.act type="button" data-act="label" title="Label (l)" aria-label="Label" { (icon("tag")) }
-                    button.act type="button" data-act="move" title="Move to… (m)" aria-label="Move to…" { (icon("move")) }
-                    button.act type="button" data-act="done" title="Done (e)" aria-label="Mark done" { (icon("done")) }
-                    button.act type="button" data-act="waiting" title="Waiting (w)" aria-label="Move to Waiting" { (icon("waiting")) }
-                    button.act type="button" data-act="trash" title="Delete (#)" aria-label="Delete" { (icon("trash")) }
-                }
+                (row_actions(&t.container, false))
             }
         }
     }
@@ -765,14 +793,7 @@ fn stack_item(
                     @if n_unread > 0 { span.chip.chip-new { (n_unread) " new" } }
                 }
                 (time_el(ts, now))
-                span.row-actions {
-                    button.act type="button" data-act="label" title="Label stack (l)" aria-label="Label stack" { (icon("tag")) }
-                    button.act type="button" data-act="read" title="Mark stack read (Shift+I)" aria-label="Mark stack read" { (icon("mail-open")) }
-                    button.act type="button" data-act="move" title="Move stack (m)" aria-label="Move stack" { (icon("move")) }
-                    button.act type="button" data-act="done" title="Done: whole stack (e)" aria-label="Mark whole stack done" { (icon("done")) }
-                    button.act type="button" data-act="trash" title="Delete stack (#)" aria-label="Delete stack" { (icon("trash")) }
-                    button.act type="button" data-act="toggle" title="Expand (→)" aria-label="Expand stack" { (icon("chevron")) }
-                }
+                (row_actions(container, true))
             }
             ul.stack-items {
                 @for &i in members {
@@ -1241,6 +1262,7 @@ pub fn thread_view(
     kaihuman_url: &str,
     labels: &[String],
     needs: bool,
+    me: &[String],
 ) -> Markup {
     let now = crate::db::now_unix();
     let cont = t.container.parse::<Container>().ok();
@@ -1312,11 +1334,12 @@ pub fn thread_view(
             ol.messages {
                 @for (i, m) in messages.iter().enumerate() {
                     @let who = display_name(&m.from_name, &m.from_addr);
-                    li.message.latest[i == last] {
+                    @let mine = me.iter().any(|a| a.eq_ignore_ascii_case(&m.from_addr));
+                    li.message.latest[i == last].mine[mine] {
                         div.meta {
-                            (avatar(who, &m.from_addr))
+                            @if mine { (avatar_me()) } @else { (avatar(who, &m.from_addr)) }
                             div.who {
-                                strong { (who) }
+                                strong { @if mine { span.sender-me { "You" } } @else { (who) } }
                                 span.addr { (m.from_addr) }
                                 @if !m.to_addrs.is_empty() {
                                     span.to { "to " (m.to_addrs.join(", ")) }
@@ -1676,6 +1699,61 @@ mod tests {
     }
 
     #[test]
+    fn row_actions_are_the_same_on_every_row() {
+        let t = |id, c: &str| ThreadRow {
+            container: c.into(),
+            ..row(id, "S", "x", 0)
+        };
+        let a = thread_row(
+            &t(1, "needs-answer"),
+            &meta("Dana", "d@x.com"),
+            None,
+            0,
+            true,
+        )
+        .into_string();
+        let b = thread_row(
+            &t(2, "needs-answer"),
+            &meta("Eve", "e@y.com"),
+            None,
+            0,
+            true,
+        )
+        .into_string();
+        let order = |h: &str| {
+            let acts: Vec<&str> = h
+                .match_indices(r#"data-act=""#)
+                .map(|(i, _)| h[i + 10..].split('"').next().unwrap())
+                .collect();
+            acts.join(",")
+        };
+        assert_eq!(order(&a), "done,waiting,move,label,trash,more");
+        assert_eq!(order(&a), order(&b));
+        let w = thread_row(&t(3, "waiting"), &meta("Fay", "f@z.com"), None, 0, true).into_string();
+        assert_eq!(order(&w), order(&a));
+        assert!(
+            w.contains("disabled") && w.contains("unavailable: already waiting"),
+            "{w}"
+        );
+        assert!(!a.contains("disabled"), "{a}");
+    }
+
+    #[test]
+    fn my_own_mail_reads_as_you() {
+        let mut m = meta("Sam Example", "me@example.com");
+        m.mine = true;
+        let t = row(9, "S", "x", 0);
+        let h = thread_row(&t, &m, None, 0, true).into_string();
+        assert!(
+            h.contains("thread-row mine")
+                && h.contains(r#"class="sender-me">You<"#)
+                && h.contains("avatar me"),
+            "{h}"
+        );
+        assert!(!h.contains("Sam Example"), "{h}");
+    }
+
+    #[test]
     fn list_renders_rows_and_stacks() {
         let gh = "notifications@github.com";
         let g = grp("github", "github:a/b", "a/b");
@@ -1739,7 +1817,7 @@ mod tests {
             "{h}"
         );
         assert!(h.contains(r#"data-act="label""#), "{h}");
-        assert!(h.contains(r#"data-act="read""#), "{h}");
+        assert!(h.contains(r#"data-act="more""#), "{h}");
         assert!(
             h.contains(r#"<a class="line" href="/threads/3" tabindex="-1">"#),
             "{h}"
@@ -1880,7 +1958,8 @@ mod tests {
             received_at: 0,
         };
         let t = row(1, "S", "", 0);
-        let view = |m: MessageRow| thread_view(&t, &[m], "me@x.com", "", &[], false).into_string();
+        let view =
+            |m: MessageRow| thread_view(&t, &[m], "me@x.com", "", &[], false, &[]).into_string();
         let with = view(mk(r#"<p>hi</p><img src="https://t.x/p.gif">"#));
         assert!(
             with.contains(r#"data-act="load-images""#) && with.contains("Images"),
@@ -1961,7 +2040,7 @@ mod tests {
             has_ics: false,
             received_at: 0,
         };
-        let v = thread_view(&t, &[m], "me@x.com", "", &[], false).into_string();
+        let v = thread_view(&t, &[m], "me@x.com", "", &[], false, &[]).into_string();
         assert!(
             v.contains("&lt;b&gt;x&lt;/b&gt;") && !v.contains("<iframe"),
             "{v}"

@@ -9,12 +9,32 @@ const EASE = 'cubic-bezier(.3, 0, .2, 1)';
 const still = (): boolean => matchMedia('(prefers-reduced-motion: reduce)').matches;
 const isRow = (n: Node): n is HTMLElement => n instanceof HTMLLIElement && !!n.closest('#threads, .quad-list');
 
+// A row that moves under a still pointer gets no :hover until the mouse moves, so its hover actions
+// would stay hidden. Track the pointer and mark the row under it with `.hover` (same CSS as :hover).
+let pointer: { x: number; y: number } | null = null;
+let hovered: Element | null = null;
+const clearHover = (): void => { hovered?.classList.remove('hover'); hovered = null; };
+export function rehover(): void {
+  if (!pointer) return;
+  const row = document.elementFromPoint(pointer.x, pointer.y)?.closest('.thread-row') ?? null;
+  if (row === hovered) return;
+  clearHover();
+  hovered = row;
+  row?.classList.add('hover');
+}
+document.addEventListener('pointermove', (e) => {
+  if (e.pointerType === 'touch') return;
+  pointer = { x: e.clientX, y: e.clientY };
+  clearHover();
+}, { passive: true });
+document.addEventListener('pointerleave', () => { pointer = null; clearHover(); });
+
 /** Collapse and fade an element, then remove it. A morph that brings the row back cancels the removal. */
 export function leave(el: HTMLElement): void {
   if (el.classList.contains('leaving')) return;
-  if (still() || !el.offsetParent) return el.remove();
+  if (still() || !el.offsetParent) { el.remove(); rehover(); return; }
   el.classList.add('leaving');
-  const done = () => { if (el.classList.contains('leaving')) el.remove(); };
+  const done = () => { if (el.classList.contains('leaving')) el.remove(); rehover(); };
   el.animate([{ height: `${el.offsetHeight}px`, opacity: 1 }, { height: '0px', opacity: 0 }], { duration: MS, easing: EASE })
     .finished.then(done, done);
 }

@@ -233,12 +233,24 @@ input[type=checkbox] { width: 15px; height: 15px; accent-color: var(--acc); marg
 .thread-row.unread { color: var(--fg); }
 .thread-row.unread .sender, .thread-row.unread .subject { font-weight: 650; }
 .thread-row.unread time { color: var(--fg); font-weight: 600; }
-.row-actions { position: absolute; right: 12px; top: 50%; translate: 0 -50%; display: none; gap: 2px; padding-left: 28px; background: linear-gradient(to right, transparent, var(--row-bg, var(--bg)) 24px); }
-.thread-row:hover .row-actions, .thread-row:focus-within .row-actions { display: flex; }
-.thread-row:hover { --row-bg: color-mix(in oklab, var(--fg) 4.5%, var(--bg)); }
-.thread-row.selected:hover { --row-bg: color-mix(in oklab, var(--acc) 12%, var(--bg)); }
+/* Hover actions (v14-c): six fixed square buttons, full row height, same places on every row. */
+.row-actions { position: absolute; right: 0; top: 0; bottom: 0; display: none; padding-left: 28px; background: linear-gradient(to right, transparent, var(--row-bg, var(--bg)) 24px); }
+.thread-row:is(:hover, .hover) .row-actions, .thread-row:focus-within .row-actions { display: flex; }
+.thread-row:is(:hover, .hover) { background: var(--hover); --row-bg: color-mix(in oklab, var(--fg) 4.5%, var(--bg)); }
+.thread-row.selected:is(:hover, .hover) { --row-bg: color-mix(in oklab, var(--acc) 12%, var(--bg)); }
+.row-actions .act { display: grid; place-items: center; width: auto; height: 100%; aspect-ratio: 1; padding: 0; border: 0; border-radius: 0; background: transparent; color: var(--fg2); cursor: pointer; }
+.row-actions .act .icon { width: 36%; height: 36%; min-width: 16px; min-height: 16px; }
+.row-actions .act:hover:not(:disabled) { background: color-mix(in oklab, var(--fg) 10%, transparent); color: var(--fg); }
+.row-actions .act[data-act=trash]:hover:not(:disabled) { color: var(--danger); }
+.row-actions .act:disabled { opacity: .3; cursor: not-allowed; }
 .act { display: grid; place-items: center; width: 28px; height: 28px; border: 0; border-radius: 6px; background: transparent; color: var(--fg2); cursor: pointer; }
 .act:hover { background: color-mix(in oklab, var(--fg) 10%, transparent); color: var(--fg); }
+/* Mail from my own identities (v14-c): "You", an accent-ring avatar with a send mark, a quiet sender. */
+.avatar.me { color: var(--acc-text); background: var(--acc-sub); box-shadow: inset 0 0 0 1.5px color-mix(in oklab, var(--acc) 45%, transparent); }
+.avatar.me .icon { width: 12px; height: 12px; }
+.sender-me { color: var(--acc-text); font-weight: 500; }
+.thread-row.mine .snippet { font-style: italic; }
+.message.mine > .meta .sender-me { font-weight: 650; }
 .list-foot { padding: 12px 20px 24px; }
 
 /* Brand tile for well-known services; link check note. */

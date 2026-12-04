@@ -226,6 +226,26 @@ pub fn seed(db: &Db, cfg: &Config) -> anyhow::Result<()> {
             ics: false,
         })?;
 
+        // Mail I sent (v14-c): rows and message headers show "You".
+        for (thrid, c, to, subject, body, ago_min) in [
+            (350, Waiting, "priya@clients.example", "Draft agreement attached", "Hi Priya, here is the draft agreement. Tell me what to change.", 200),
+            (351, Waiting, "lena@hart.example", "Dinner on Friday?", "Lena, are you free Friday evening? I booked nothing yet.", 400),
+            (352, Done, "sam.notes@example.net", "Notes to self: Q1 plan", "Q1: ship notifications, trim the sidebar, review the rules page.", 900),
+        ] {
+            let _ = to;
+            put(conn, Msg {
+                thrid,
+                c,
+                from: ("Sam Example", "me@example.com"),
+                subject,
+                body,
+                html: None,
+                ago_min,
+                read: true,
+                ics: false,
+            })?;
+        }
+
         // Scheduled sends.
         for (to, subject, text, days) in [
             ("priya@clients.example", "Follow-up on the proposal", "Hi Priya, a short follow-up after the board meeting.", 2),

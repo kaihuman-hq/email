@@ -185,6 +185,7 @@ pub(crate) fn row_meta(
         needs_action: info.as_ref().is_some_and(|i| i.needs_action),
         sender_count: 0,
         category: None,
+        mine: pick.is_some_and(|p| me.iter().any(|m| m.eq_ignore_ascii_case(&p.1))),
         labels: info.map(|i| i.labels).unwrap_or_default(),
     })
 }
@@ -449,6 +450,7 @@ pub async fn thread(
             &s.cfg.kaihuman.entity_url,
             info.as_ref().map_or(&[], |i| i.labels.as_slice()),
             info.as_ref().is_some_and(|i| i.needs_action),
+            &my_addrs(&s),
         )
         .into_response(),
     ))

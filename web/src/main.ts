@@ -175,6 +175,7 @@ document.addEventListener('click', (e) => {
       case 'done': archive(row); break;
       case 'waiting': waiting(row); break;
       case 'trash': trash(row); break;
+      case 'more': palette(); break;
       case 'move': palette('move'); break;
       case 'label': palette('label'); break;
       case 'read': markStackRead(row); break;
