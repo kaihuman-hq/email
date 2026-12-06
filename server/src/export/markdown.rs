@@ -45,11 +45,37 @@ fn one_line(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// Backslash-escape Markdown and HTML punctuation so text stays literal.
+fn escape_md(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        if matches!(
+            c,
+            '\\' | '`' | '*' | '_' | '[' | ']' | '(' | ')' | '<' | '>' | '#' | '|' | '!' | '~'
+        ) {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// Fence longer than any backtick run in `body`, so the body cannot close it.
+fn fenced(body: &str) -> String {
+    let (mut run, mut max) = (0, 0);
+    for c in body.chars() {
+        run = if c == '`' { run + 1 } else { 0 };
+        max = max.max(run);
+    }
+    let fence = "`".repeat((max + 1).max(3));
+    format!("{fence}\n{body}\n{fence}")
+}
+
 fn from_line(m: &MessageRow) -> String {
     if m.from_name.is_empty() {
         m.from_addr.clone()
     } else {
-        format!("{} <{}>", m.from_name, m.from_addr)
+        format!("{} <{}>", escape_md(&m.from_name), m.from_addr)
     }
 }
 
@@ -59,9 +85,9 @@ pub fn thread_markdown(subject: &str, msgs: &[MessageRow]) -> String {
     let mut s = format!(
         "# {}\n",
         if subject.is_empty() {
-            "(no subject)"
+            "(no subject)".to_string()
         } else {
-            &subject
+            escape_md(&subject)
         }
     );
     for m in msgs {
@@ -86,7 +112,7 @@ pub fn thread_markdown(subject: &str, msgs: &[MessageRow]) -> String {
             m.body_text.clone()
         };
         s.push('\n');
-        s.push_str(body.trim().replace("\r\n", "\n").as_str());
+        s.push_str(&fenced(body.trim().replace("\r\n", "\n").as_str()));
         s.push('\n');
     }
     s
