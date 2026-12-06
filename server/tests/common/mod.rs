@@ -2,6 +2,8 @@
 // Each test binary uses a different subset.
 #![allow(dead_code)]
 
+pub mod authn;
+
 use axum::Router;
 use axum::extract::Request;
 use axum::middleware::{self, Next};

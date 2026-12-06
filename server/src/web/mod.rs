@@ -4,6 +4,7 @@ pub mod ai_routes;
 pub mod ai_templates;
 pub mod auth;
 pub mod auth_routes;
+pub mod auth_templates;
 pub mod bulk_routes;
 pub mod category_routes;
 pub mod category_templates;
