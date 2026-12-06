@@ -1,26 +1,32 @@
 name: deploy-web
 on:
-  push:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
     branches: [main]
-    paths: ["web/**", ".github/workflows/deploy-web.yml"]
   workflow_dispatch:
+permissions:
+  contents: read
 jobs:
   deploy:
+    # Only after CI passed on this exact SHA (or a manual run).
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
+    environment: production
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          package_json_file: web/package.json
-      - uses: actions/setup-node@v4
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 22
-          cache: pnpm
-          cache-dependency-path: web/pnpm-lock.yaml
-      - run: pnpm install --frozen-lockfile && pnpm build
+      # packageManager in web/package.json pins pnpm; corepack uses it.
+      - run: corepack enable
+      - run: pnpm install --frozen-lockfile --ignore-scripts && pnpm build
         working-directory: web
       # run from web/ so functions/ is picked up
-      - run: npx --yes wrangler@3 pages deploy dist --project-name=email-app --branch=main
+      - run: pnpm exec wrangler pages deploy dist --project-name=email-app --branch=main
         working-directory: web
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
