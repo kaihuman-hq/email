@@ -66,6 +66,11 @@ fn put(conn: &mut Connection, m: Msg<'_>) -> DbResult<()> {
         subject: m.subject.into(),
         body_text: m.body.into(),
         body_html_clean: m.html.map(|h| email_server::imap::parse::sanitize_html(&h)),
+        labels: if m.from.1 == "me@example.com" {
+            vec!["\\Sent".into()]
+        } else {
+            Vec::new()
+        },
         is_read: m.read,
         has_ics: m.ics,
         received_at: now_unix() - m.ago_min * 60,
