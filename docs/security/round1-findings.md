@@ -3,7 +3,7 @@
 Date: 2026-12-06. Scope: whole repo (server, web, CI, deploy). Read-only round, no code changed.
 Threat model: public source, single owner, attacker can send any email and reach both hostnames.
 
-Counts: CRIT 0, HIGH 8, MED 11, LOW 19.
+Counts: CRIT 0, HIGH 8, MED 12, LOW 19.
 
 Not done: `cargo audit` / `cargo deny` (not installed in the audit box), git-history secret scan,
 live tests against production. The sanitizer bypasses (X3, X4) were confirmed by running the real
