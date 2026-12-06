@@ -57,3 +57,25 @@ pub async fn guard(State(s): State<AppState>, req: Request, next: Next) -> Respo
         (StatusCode::FORBIDDEN, "cross-origin request").into_response()
     }
 }
+
+/// Shared secret of the front proxy (D9); `None` = check off.
+#[derive(Clone)]
+pub struct ProxySecret(pub Option<std::sync::Arc<str>>);
+
+/// Requires `X-Proxy-Auth` == secret (constant time) when one is set; else 404, empty body.
+/// Runs before [`guard`]; `/healthz` is exempt.
+pub async fn proxy_secret(State(p): State<ProxySecret>, req: Request, next: Next) -> Response {
+    if let Some(secret) = p.0.as_deref().filter(|s| !s.is_empty()) {
+        let ok = req.uri().path() == "/healthz"
+            || req.headers().get("x-proxy-auth").is_some_and(|v| {
+                // HMAC both sides: ring's verify compares the tags in constant time.
+                let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, b"proxy-auth");
+                let want = ring::hmac::sign(&key, secret.as_bytes());
+                ring::hmac::verify(&key, v.as_bytes(), want.as_ref()).is_ok()
+            });
+        if !ok {
+            return StatusCode::NOT_FOUND.into_response();
+        }
+    }
+    next.run(req).await
+}

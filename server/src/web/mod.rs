@@ -83,12 +83,22 @@ pub fn asset_url(path: &str) -> String {
 
 /// Full application router (spec §8 + `/login`, `/healthz`), behind the token auth.
 pub fn router(state: AppState) -> Router {
+    let secret = crate::config::resolve_secret(&state.cfg.server.proxy_secret_env).ok();
+    router_with_proxy_secret(state, secret)
+}
+
+/// [`router`] with the proxy secret injected (`None`: open). Tests use this to avoid env races.
+pub fn router_with_proxy_secret(state: AppState, secret: Option<String>) -> Router {
     routes()
         .layer(middleware::from_fn_with_state(
             state.clone(),
             auth::require_auth,
         ))
         .layer(middleware::from_fn_with_state(state.clone(), guard::guard))
+        .layer(middleware::from_fn_with_state(
+            guard::ProxySecret(secret.map(Arc::from)),
+            guard::proxy_secret,
+        ))
         .layer(tower_http::trace::TraceLayer::new_for_http())
         .layer(middleware::from_fn_with_state(
             state.clone(),

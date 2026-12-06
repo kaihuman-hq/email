@@ -203,6 +203,10 @@ pub struct ServerConfig {
     pub db_path: PathBuf,
     #[serde(default = "default_auth_token_env")]
     pub auth_token_env: String,
+    /// Env var holding the shared secret the front proxy sends as `X-Proxy-Auth`.
+    /// Unset or empty: no check.
+    #[serde(default = "default_proxy_secret_env")]
+    pub proxy_secret_env: String,
 }
 
 impl Default for ServerConfig {
@@ -212,6 +216,7 @@ impl Default for ServerConfig {
             base_url: default_base_url(),
             db_path: default_db_path(),
             auth_token_env: default_auth_token_env(),
+            proxy_secret_env: default_proxy_secret_env(),
         }
     }
 }
@@ -227,6 +232,9 @@ fn default_db_path() -> PathBuf {
 }
 fn default_auth_token_env() -> String {
     "APP_TOKEN".into()
+}
+fn default_proxy_secret_env() -> String {
+    "PROXY_SECRET".into()
 }
 
 #[derive(Debug, Clone, Deserialize)]
