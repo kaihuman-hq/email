@@ -1,0 +1,13 @@
+.git
+.github
+.claude
+.config
+target
+**/node_modules
+web/dist
+landing
+docs
+*.md
+!server/**/*.md
+.env*
+config.toml
