@@ -1217,12 +1217,7 @@ pub fn has_blocked_images(h: &str) -> bool {
     h.contains(" data-src=\"") || block_remote_images(h) != h
 }
 
-/// Block remote images: `src="http…"` → `data-src="http…"` (restored by the toggle).
-pub fn block_remote_images(html_in: &str) -> String {
-    html_in
-        .replace(" src=\"http", " data-src=\"http")
-        .replace(" src=\"//", " data-src=\"//")
-}
+pub use crate::imap::parse::block_remote_images;
 
 fn message_doc(h: &str) -> String {
     format!(
