@@ -81,9 +81,9 @@ pub fn login(m: &Login) -> Markup {
                         section.login-step data-login="enrol" {
                             p { "Sign-in is not set up: no access token and no passkey." }
                             p.muted {
-                                "Set a one-time enrol secret (this restarts the server):"
+                                "Generate a one-time value, keep it, and set it (this restarts the server):"
                             }
-                            pre { code { "fly secrets set " (m.enrol_env) "=$(openssl rand -hex 32)" } }
+                            pre { code { "openssl rand -hex 32\nfly secrets set " (m.enrol_env) "=<that value>" } }
                             p.muted {
                                 "Then, within 15 min of the restart, open "
                                 a href="/auth/enrol" { "/auth/enrol" }

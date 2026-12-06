@@ -31,3 +31,47 @@ this box). Test once on a staging machine; take a Fly volume snapshot first.
    (`git diff HEAD~1`); a squash-merge keeps that accurate. Use `workflow_dispatch` to force.
 7. Web and server deploys now run on every green `main` CI run (the old `paths:` filters do not apply to
    `workflow_run`).
+
+## WS-A (sessions, passkey, password)
+
+Done in code: A1-A9. Server-side sessions (`__Host-mail_session`, idle 7 d, absolute 30 d, `POST /logout`,
+"Revoke all" on `/security`), token login throttled to 1 attempt / s, passkeys (own WebAuthn verifier, D7) with
+an optional password as second stage, `/security` page, `/login` in four states, `AUTH_ENROLL` break-glass
+(`/auth/enrol`). Every failed login says only "Login failed".
+
+Never locked out: while `APP_TOKEN` is set, the token form stays on `/login` whatever is enrolled.
+
+Steps, in this order; each one is reversible until step 5:
+
+1. **Check `base_url`.** The passkey RP ID comes from it (D10). In your local `config.toml` (the source of
+   `EMAIL_CONFIG_TOML`): `[server] base_url = "https://mail.kaihuman.com"`. If it differs, fix it and apply:
+   `fly secrets set -a kaihuman-email EMAIL_CONFIG_TOML="$(cat config.toml)"`.
+   Rollback: set the previous TOML the same way.
+2. **Deploy** (merge to `main`, or `fly deploy -c deploy/fly.toml --dockerfile deploy/Dockerfile .`). Old
+   cookies are ignored: log in once more with the token.
+   Rollback: `fly releases -a kaihuman-email`, then `fly deploy -a kaihuman-email --image <previous image>`
+   (the new tables stay, unused).
+3. **Enrol on `/security`** (sidebar or palette "Security"): set the password (14+ characters, keep it in a
+   password manager), "Add a passkey" (this device), add passkey 2 (hardware key or phone). Do not keep both
+   in one synced account. Changes need a fresh login or "Confirm with passkey" (10 min window).
+   Rollback: remove a passkey on `/security` (the last one stays); a new password replaces the old one.
+4. **Try it**: private window, `/login`, "Sign in with passkey", then the password. Repeat with passkey 2.
+   Rollback: nothing to undo; the token still works.
+5. **Remove the token** after 1-2 weeks of passkey logins: `fly secrets unset -a kaihuman-email APP_TOKEN`
+   (restarts the app), then log in with passkey + password. `/security` shows "Token login: off".
+   Rollback: `openssl rand -hex 32` (keep the value), then `fly secrets set -a kaihuman-email APP_TOKEN=<value>`.
+6. **Recovery drill, once**: `openssl rand -hex 32` (keep the value), then
+   `fly secrets set -a kaihuman-email AUTH_ENROLL=<value>` (restarts the app), open
+   `https://mail.kaihuman.com/auth/enrol` within 15 min, enter the value, add a passkey, "Done, log out", then
+   `fly secrets unset -a kaihuman-email AUTH_ENROLL`. Using it ends every session.
+   Rollback: none needed; the unset is the cleanup.
+7. **Fly, GitHub, Cloudflare accounts**: 2FA with a hardware key; each of them equals mailbox access.
+
+If you are locked out:
+
+- Token still set: log in with the token on `/login`.
+- Token unset: break-glass. `fly secrets set -a kaihuman-email AUTH_ENROLL=<new value>` restarts the app,
+  which opens the 15 min window; open `/auth/enrol` and enter the value. Window already over:
+  `fly machine restart -a kaihuman-email` (or any deploy) opens a new one. A value works once (its SHA-256 is
+  kept); use a new value next time. Unset it right afterwards.
+- Fly access lost too: read and send mail on gmail.com; this app is a client, Gmail is the store.
