@@ -711,6 +711,8 @@ async fn default_view_counts_and_row_meta() {
                     body_text: "hi".into(),
                     has_attachments: att,
                     received_at: 1_700_000_000 + id,
+                    // My reply is proven mine by Gmail's `\Sent` label (X7).
+                    labels: if att { vec![] } else { vec!["\\Sent".into()] },
                     ..Default::default()
                 };
                 upsert_message(conn, &m, Container::NeedsAnswer)?;

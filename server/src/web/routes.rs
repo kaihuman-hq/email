@@ -147,22 +147,29 @@ pub(crate) fn row_meta(
     gm_thrid: i64,
 ) -> crate::db::DbResult<templates::RowMeta> {
     let mut stmt = c.prepare_cached(
-        "SELECT from_name, from_addr, has_attachments FROM messages
-         WHERE gm_thrid = ?1 ORDER BY received_at DESC, id DESC",
+        "SELECT from_name, from_addr, has_attachments, labels_json, message_id_header
+         FROM messages WHERE gm_thrid = ?1 ORDER BY received_at DESC, id DESC",
     )?;
-    let rows = stmt
+    let raw = stmt
         .query_map([gm_thrid], |r| {
             Ok((
                 r.get::<_, String>(0)?,
                 r.get::<_, String>(1)?,
                 r.get::<_, bool>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, String>(4)?,
             ))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    let pick = rows
-        .iter()
-        .find(|(_, a, _)| !me.iter().any(|m| m.eq_ignore_ascii_case(a)))
-        .or(rows.first());
+    // (name, addr, attachments, own address, proven mine: X7)
+    let mut rows = Vec::with_capacity(raw.len());
+    for (name, addr, att, labels, mid) in raw {
+        let own = me.iter().any(|m| m.eq_ignore_ascii_case(&addr));
+        let labels: Vec<String> = serde_json::from_str(&labels).unwrap_or_default();
+        let mine = own && crate::db::thread_state::sent_by_me(c, &labels, &mid)?;
+        rows.push((name, addr, att, own, mine));
+    }
+    let pick = rows.iter().find(|r| !r.4).or(rows.first());
     let info = wf::thread_info(c, gm_thrid)?;
     let from_name = pick.map(|p| p.0.clone()).unwrap_or_default();
     let from_addr = pick.map(|p| p.1.clone()).unwrap_or_default();
@@ -191,7 +198,8 @@ pub(crate) fn row_meta(
         needs_action: info.as_ref().is_some_and(|i| i.needs_action),
         sender_count: 0,
         category: None,
-        mine: pick.is_some_and(|p| me.iter().any(|m| m.eq_ignore_ascii_case(&p.1))),
+        mine: pick.is_some_and(|p| p.4),
+        spoofed: pick.is_some_and(|p| p.3 && !p.4),
         labels: info.map(|i| i.labels).unwrap_or_default(),
     })
 }
@@ -418,7 +426,8 @@ pub async fn thread(
             templates::thread_preview(&t, &msgs).into_response(),
         ));
     }
-    let (t, msgs, read_uids, info) =
+    let me = my_addrs(&s);
+    let (t, msgs, read_uids, info, sent) =
         s.db.call(move |c| {
             let t = threads::get_thread(c, id)?;
             let read_uids = if t.is_some() {
@@ -427,12 +436,9 @@ pub async fn thread(
                 Vec::new()
             };
             let t = threads::get_thread(c, id)?;
-            Ok((
-                t,
-                threads::thread_messages(c, id)?,
-                read_uids,
-                wf::thread_info(c, id)?,
-            ))
+            let msgs = threads::thread_messages(c, id)?;
+            let sent = crate::db::thread_state::sent_ids(c, &me, &msgs)?;
+            Ok((t, msgs, read_uids, wf::thread_info(c, id)?, sent))
         })
         .await?;
     let t = t.ok_or_else(|| AppError::not_found("thread not found"))?;
@@ -457,6 +463,7 @@ pub async fn thread(
             info.as_ref().map_or(&[], |i| i.labels.as_slice()),
             info.as_ref().is_some_and(|i| i.needs_action),
             &my_addrs(&s),
+            &sent,
         )
         .into_response(),
     ))
