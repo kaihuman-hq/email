@@ -3,6 +3,7 @@
 pub mod ai_routes;
 pub mod ai_templates;
 pub mod auth;
+pub mod auth_routes;
 pub mod bulk_routes;
 pub mod category_routes;
 pub mod category_templates;
@@ -181,6 +182,7 @@ fn limited_routes() -> Router<AppState> {
         .route("/contacts/suggest", get(compose::suggest_contacts))
         .route("/send", post(compose::send))
         .route("/outbox/{id}", delete(compose::cancel))
+        .merge(auth_routes::router())
         .merge(workflow_routes::router())
         .merge(export_routes::router())
         .merge(github_routes::router())
