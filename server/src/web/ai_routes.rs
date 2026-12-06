@@ -32,6 +32,10 @@ fn ai_err(e: AiError) -> AppError {
         AiError::Disabled => AppError(StatusCode::CONFLICT, "AI is not configured".into()),
         AiError::NotFound(_) => AppError::not_found("thread not found"),
         AiError::Db(e) => e.into(),
+        AiError::Budget => AppError(
+            StatusCode::TOO_MANY_REQUESTS,
+            "AI daily call budget used up".into(),
+        ),
         AiError::Refused => AppError(
             StatusCode::UNPROCESSABLE_ENTITY,
             "The model declined this thread".into(),

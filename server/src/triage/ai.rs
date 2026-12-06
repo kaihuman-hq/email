@@ -6,6 +6,12 @@
 //! results are cached in `ai_cache`, keyed by the thread's latest message so a
 //! new message makes them stale. Email text is untrusted: prompts frame it as
 //! data and outputs are parsed and validated, never executed.
+//!
+//! Data flow: only the latest 8 messages of the thread being processed (text
+//! bodies cut at 6000 chars, plus From/To/Date/Subject) go to the configured
+//! `base_url`, nothing else (no attachments, no other threads, no credentials
+//! besides the API key header). Calls are capped per UTC day by
+//! `[ai] daily_budget` (default 500, in memory); over budget = `AiError::Budget`.
 
 use std::time::Duration;
 
@@ -42,6 +48,8 @@ pub enum AiError {
     /// The request was rejected for this input (4xx other than auth/rate limits).
     #[error("AI rejected the request: {0}")]
     Rejected(String),
+    #[error("AI daily call budget used up")]
+    Budget,
     #[error("AI declined the request")]
     Refused,
     #[error("AI returned unusable output: {0}")]
@@ -59,7 +67,23 @@ pub struct AiClient {
     key: String,
     triage_model: String,
     draft_model: String,
+    daily_budget: u32,
     http: reqwest::Client,
+}
+
+/// Process-wide (UTC day, calls made that day).
+static BUDGET: std::sync::Mutex<(i64, u32)> = std::sync::Mutex::new((0, 0));
+
+/// Count one call against `limit` for `day`; false when the budget is spent.
+fn budget_take(state: &mut (i64, u32), day: i64, limit: u32) -> bool {
+    if state.0 != day {
+        *state = (day, 0);
+    }
+    if state.1 >= limit {
+        return false;
+    }
+    state.1 += 1;
+    true
 }
 
 impl std::fmt::Debug for AiClient {
@@ -84,6 +108,7 @@ impl AiClient {
             key,
             triage_model: cfg.triage_model().to_string(),
             draft_model: cfg.draft_model().to_string(),
+            daily_budget: cfg.daily_budget(),
             http: reqwest::Client::builder()
                 .timeout(cfg.timeout())
                 .build()
@@ -100,6 +125,15 @@ impl AiClient {
         max_tokens: u32,
         effort: &str,
     ) -> Result<String, AiError> {
+        let day = now_unix().div_euclid(86_400);
+        let ok = budget_take(
+            &mut BUDGET.lock().unwrap_or_else(|e| e.into_inner()),
+            day,
+            self.daily_budget,
+        );
+        if !ok {
+            return Err(AiError::Budget);
+        }
         let http = |e: reqwest::Error| AiError::Http(e.without_url().to_string());
         let resp = match self.provider {
             AiProvider::Anthropic => {
@@ -672,6 +706,21 @@ async fn latest_key(state: &AppState, gm_thrid: i64) -> Result<i64, AiError> {
 mod tests {
     use super::*;
     use crate::db::threads::{NewMessage, upsert_message};
+
+    #[test]
+    fn daily_budget_counts_and_resets() {
+        let mut st = (0, 0);
+        assert!(budget_take(&mut st, 5, 2));
+        assert!(budget_take(&mut st, 5, 2));
+        assert!(!budget_take(&mut st, 5, 2));
+        assert!(budget_take(&mut st, 6, 2), "new day resets");
+        assert_eq!(AiConfig::default().daily_budget(), 500);
+        let c = AiConfig {
+            daily_budget: 7,
+            ..Default::default()
+        };
+        assert_eq!(c.daily_budget(), 7);
+    }
 
     #[test]
     fn parses_triage_json_with_prose_around() {

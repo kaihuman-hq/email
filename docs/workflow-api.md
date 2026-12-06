@@ -630,3 +630,7 @@ Categories (key in the view): `1 finance`, `2 shopping`, `3 travel`, `4 dev` (Wo
 ## Invite organizer check
 
 `GET /threads/{id}/invites` cards show the organizer and, when the organizer address differs from the invite message's sender (case-insensitive), a `p.invite-warn` warning. The RSVP reply still goes to the organizer; the card returned by `POST /invites/{msgid}/rsvp` keeps the warning.
+
+## AI data flow and budget
+
+With `[ai] enabled = true` (and the key env var set) the server sends, per model call, the latest 8 messages of one thread (From, To, Date, Subject, text body cut at 6000 chars) plus a fixed instruction to `[ai] base_url` (Anthropic or OpenAI-compatible). No attachments, other threads or credentials leave, except the API key header. Results are cached in `ai_cache` per latest message. Calls run only in the triage worker and on-demand routes, never in sync. `[ai] daily_budget` caps model calls per UTC day, process-wide, in memory (0 or unset = 500); over budget the worker backs off and routes answer 429 "AI daily call budget used up".

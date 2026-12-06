@@ -359,6 +359,9 @@ pub struct AiConfig {
     /// Per-request timeout; 0 = 60 s.
     #[serde(default)]
     pub timeout_secs: u64,
+    /// Model calls per UTC day (process-wide); 0 = 500.
+    #[serde(default)]
+    pub daily_budget: u32,
 }
 
 pub const DEFAULT_TRIAGE_MODEL: &str = "claude-haiku-5-5";
@@ -404,6 +407,14 @@ impl AiConfig {
         } else {
             self.timeout_secs
         })
+    }
+
+    pub fn daily_budget(&self) -> u32 {
+        if self.daily_budget == 0 {
+            500
+        } else {
+            self.daily_budget
+        }
     }
 
     /// API key when AI is enabled and configured; `None` = AI off.
