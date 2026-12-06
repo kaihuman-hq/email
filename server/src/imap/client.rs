@@ -24,6 +24,11 @@ pub const FETCH_FULL: &str =
 /// Items fetched for flag/label refresh of known messages.
 pub const FETCH_FLAGS: &str = "(UID FLAGS X-GM-MSGID X-GM-THRID X-GM-LABELS)";
 
+/// Messages above this size are ingested as headers plus a stub body.
+pub const MAX_MESSAGE_BYTES: u64 = 25 * 1024 * 1024;
+/// Upper bound on the full bodies requested by one FETCH.
+pub const MAX_CHUNK_BYTES: u64 = 32 * 1024 * 1024;
+
 /// Connection parameters for the Gmail IMAP session.
 #[derive(Debug, Clone)]
 pub struct ImapClient {
@@ -111,11 +116,7 @@ pub fn fetched_from_response(resp: &Response<'_>) -> Option<FetchedMessage> {
             AttributeValue::InternalDate(d) => m.internal_date = parse_internal_date(d),
             AttributeValue::ModSeq(v) => m.modseq = Some(*v),
             AttributeValue::Rfc822(Some(b)) => m.raw = Some(b.to_vec()),
-            AttributeValue::BodySection {
-                section: None,
-                data: Some(b),
-                ..
-            } => m.raw = Some(b.to_vec()),
+            AttributeValue::BodySection { data: Some(b), .. } => m.raw = Some(b.to_vec()),
             _ => {}
         }
     }
@@ -249,6 +250,121 @@ pub fn label_list(labels: &[String]) -> String {
         })
         .collect();
     format!("({})", items.join(" "))
+}
+
+/// How one chunk of UIDs is fetched: batches of full messages and oversized UIDs (headers only).
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct FetchPlan {
+    pub full: Vec<Vec<u32>>,
+    pub oversized: Vec<u32>,
+}
+
+/// Split `uids` by `sizes` (`(uid, RFC822.SIZE)`): over [`MAX_MESSAGE_BYTES`] or of unknown size
+/// = oversized; the rest in batches of at most [`MAX_CHUNK_BYTES`] total.
+pub fn plan_fetch(uids: &[u32], sizes: &[(u32, u64)]) -> FetchPlan {
+    let mut plan = FetchPlan::default();
+    let (mut cur, mut total) = (Vec::new(), 0u64);
+    for uid in uids {
+        let size = sizes.iter().find(|(u, _)| u == uid).map(|(_, n)| *n);
+        match size {
+            Some(n) if n <= MAX_MESSAGE_BYTES => {
+                if !cur.is_empty() && total + n > MAX_CHUNK_BYTES {
+                    plan.full.push(std::mem::take(&mut cur));
+                    total = 0;
+                }
+                cur.push(*uid);
+                total += n;
+            }
+            _ => plan.oversized.push(*uid),
+        }
+    }
+    if !cur.is_empty() {
+        plan.full.push(cur);
+    }
+    plan
+}
+
+/// Header block of an oversized message followed by a short stub body.
+pub fn stub_message(header: &[u8], size: Option<u64>) -> Vec<u8> {
+    let mut out = header.to_vec();
+    while out.ends_with(b"\r\n") {
+        out.truncate(out.len() - 2);
+    }
+    out.extend_from_slice(b"\r\n\r\n");
+    let mb = size.map_or_else(
+        || "unknown".to_string(),
+        |n| format!("{} MB", n / (1024 * 1024)),
+    );
+    out.extend_from_slice(
+        format!("[Message too large to download ({mb}); open it in Gmail.]\r\n").as_bytes(),
+    );
+    out
+}
+
+/// `UID FETCH <set> (RFC822.SIZE)` as `(uid, size)`.
+async fn uid_fetch_sizes(session: &mut ImapSession, set: &str) -> anyhow::Result<Vec<(u32, u64)>> {
+    let cmd = format!("UID FETCH {set} (UID RFC822.SIZE)");
+    let id = session.run_command(&cmd).await?;
+    let mut out = Vec::new();
+    loop {
+        let resp = session.read_response().await?.ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::UnexpectedEof,
+                format!("connection closed during `{cmd}`"),
+            )
+        })?;
+        match resp.parsed() {
+            Response::Done { tag, status, .. } if *tag == id => {
+                if *status != Status::Ok {
+                    return Err(Rejected(format!("`{cmd}` failed: {status:?}")).into());
+                }
+                return Ok(out);
+            }
+            Response::Fetch(_, attrs) => {
+                let uid = attrs.iter().find_map(|a| match a {
+                    AttributeValue::Uid(u) => Some(*u),
+                    _ => None,
+                });
+                let size = attrs.iter().find_map(|a| match a {
+                    AttributeValue::Rfc822Size(n) => Some(u64::from(*n)),
+                    _ => None,
+                });
+                if let (Some(u), Some(n)) = (uid, size) {
+                    out.push((u, n));
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Like [`uid_fetch`] with `items` = a full-body item list (containing `BODY.PEEK[]`), but
+/// asks `RFC822.SIZE` first: oversized messages come back as headers + stub, and full
+/// bodies are requested in batches of at most [`MAX_CHUNK_BYTES`].
+pub async fn uid_fetch_capped(
+    session: &mut ImapSession,
+    uids: &[u32],
+    items: &str,
+) -> anyhow::Result<Vec<FetchedMessage>> {
+    if uids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let sizes = uid_fetch_sizes(session, &uid_set(uids)).await?;
+    let plan = plan_fetch(uids, &sizes);
+    let mut out = Vec::new();
+    for batch in &plan.full {
+        out.extend(uid_fetch(session, &uid_set(batch), items).await?);
+    }
+    if !plan.oversized.is_empty() {
+        let header_items = items.replace("BODY.PEEK[]", "BODY.PEEK[HEADER]<0.65536>");
+        for mut m in uid_fetch(session, &uid_set(&plan.oversized), &header_items).await? {
+            let size = sizes.iter().find(|(u, _)| *u == m.uid).map(|(_, n)| *n);
+            m.raw = Some(stub_message(m.raw.as_deref().unwrap_or_default(), size));
+            out.push(m);
+        }
+    }
+    out.sort_by_key(|m| m.uid);
+    Ok(out)
 }
 
 /// `UID FETCH <set> <items>`, decoding each untagged FETCH with imap-proto.
@@ -482,6 +598,40 @@ mod tests {
             ]
         );
         assert!(!m.is_seen());
+    }
+
+    #[test]
+    fn plans_caps_and_batches() {
+        const MB: u64 = 1024 * 1024;
+        let sizes = [
+            (1, 10 * MB),
+            (2, 26 * MB),
+            (3, 20 * MB),
+            (4, 5 * MB),
+            (5, 25 * MB),
+        ];
+        let plan = plan_fetch(&[1, 2, 3, 4, 5, 6], &sizes);
+        // 2 is over 25 MB, 6 has no size; batches stay within 32 MB.
+        assert_eq!(plan.oversized, vec![2, 6]);
+        assert_eq!(plan.full, vec![vec![1, 3], vec![4, 5]]);
+        for b in &plan.full {
+            let t: u64 = b
+                .iter()
+                .map(|u| sizes.iter().find(|s| s.0 == *u).unwrap().1)
+                .sum();
+            assert!(t <= MAX_CHUNK_BYTES);
+        }
+    }
+
+    #[test]
+    fn stub_keeps_headers() {
+        let m = stub_message(
+            b"Subject: big\r\nFrom: a@b.c\r\n\r\n",
+            Some(30 * 1024 * 1024),
+        );
+        let t = String::from_utf8(m).unwrap();
+        assert!(t.starts_with("Subject: big\r\nFrom: a@b.c\r\n\r\n[Message too large"));
+        assert!(t.contains("30 MB"));
     }
 
     #[test]

@@ -472,8 +472,7 @@ impl Syncer<'_> {
         st: &mut SyncState,
     ) -> anyhow::Result<()> {
         for chunk in uids.chunks(FETCH_CHUNK) {
-            let fetched =
-                client::uid_fetch(s, &client::uid_set(chunk), &self.items(FETCH_FULL)).await?;
+            let fetched = client::uid_fetch_capped(s, chunk, &self.items(FETCH_FULL)).await?;
             for f in fetched {
                 st.last_uid = st.last_uid.max(f.uid);
                 st.highest_modseq = st.highest_modseq.max(f.modseq.unwrap_or(0));
@@ -782,7 +781,7 @@ impl Syncer<'_> {
         let newest = &uids[uids.len().saturating_sub(limit)..];
         let mut rows = Vec::with_capacity(newest.len());
         for chunk in newest.chunks(FETCH_CHUNK) {
-            for f in client::uid_fetch(s, &client::uid_set(chunk), FETCH_FULL).await? {
+            for f in client::uid_fetch_capped(s, chunk, FETCH_FULL).await? {
                 rows.push(spam_row(&f, self.junk_validity));
             }
         }
@@ -910,7 +909,7 @@ impl Syncer<'_> {
             .map(|i| meta[i].uid)
             .collect();
         for chunk in missing.chunks(FETCH_CHUNK) {
-            for f in client::uid_fetch(s, &client::uid_set(chunk), FETCH_FULL).await? {
+            for f in client::uid_fetch_capped(s, chunk, FETCH_FULL).await? {
                 self.ingest_one(s, f, true).await?;
             }
         }
@@ -1291,6 +1290,28 @@ mod tests {
             modseq: None,
             raw: Some(raw.into_bytes()),
         }
+    }
+
+    #[test]
+    fn oversized_message_is_ingested_as_header_and_stub() {
+        let db = Db::open_in_memory().unwrap();
+        let cfg = cfg();
+        let mut f = fetched(1, 11, 100, "friend@home.org", &["\\Inbox"]);
+        f.raw = Some(client::stub_message(
+            b"From: friend@home.org\r\nTo: me@gmail.com\r\nSubject: huge\r\nMessage-ID: <h@t>\r\n\r\n",
+            Some(40 * 1024 * 1024),
+        ));
+        db.with_conn(|c| {
+            ingest(c, &cfg, &f, false)?;
+            let body: String = c.query_row(
+                "SELECT COALESCE(body_text, '') FROM messages WHERE gm_msgid = 11",
+                [],
+                |r| r.get(0),
+            )?;
+            assert!(body.contains("Message too large"), "{body}");
+            Ok(())
+        })
+        .unwrap();
     }
 
     #[test]

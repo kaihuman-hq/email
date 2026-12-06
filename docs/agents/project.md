@@ -83,3 +83,5 @@ Human steps before the first release (`release.yml`, hoist):
   variable `HOIST_RELEASE` to `enabled`.
 - After the first tag: `hoist release bootstrap` locally (first crates.io publish) and a crates.io
   trusted publisher (this repo, `release.yml`, environment `release`) for each crate.
+
+- Security E3: IMAP size caps. `client::uid_fetch_capped` asks `RFC822.SIZE` first; messages over 25 MB (or of unknown size) are ingested from `BODY.PEEK[HEADER]<0.65536>` plus a stub body (`stub_message`); full bodies are fetched in batches of at most 32 MB (`plan_fetch`). Used by ingest, spam snapshot and move-in refetch.
