@@ -4,6 +4,7 @@
 //! `&Connection` / `&mut Connection`; async callers go through [`Db::call`],
 //! which runs them on the blocking pool.
 
+pub mod auth;
 pub mod categories;
 pub mod contacts;
 pub mod filters;
@@ -53,6 +54,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
         include_str!("../../migrations/015_sender_categories.sql"),
     ),
     (16, include_str!("../../migrations/016_todo.sql")),
+    (17, include_str!("../../migrations/017_auth.sql")),
 ];
 
 #[derive(Debug, thiserror::Error)]
