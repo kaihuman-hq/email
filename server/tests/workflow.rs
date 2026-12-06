@@ -823,3 +823,34 @@ async fn dev_view_hidden_when_disabled() {
     let (_, side) = send(&c.app, get("/sidebar"), false).await;
     assert!(!side.contains("#dev"), "{side}");
 }
+
+#[tokio::test]
+async fn new_sender_in_known_thread_is_flagged() {
+    let c = ctx();
+    add(&c.state, 1, 900, "ann@x.com", Container::NeedsAnswer, &[]);
+    add(&c.state, 2, 900, "ann@x.com", Container::NeedsAnswer, &[]);
+    add(
+        &c.state,
+        3,
+        900,
+        "eve@evil.example",
+        Container::NeedsAnswer,
+        &[],
+    );
+    let (st, body) = send(
+        &c.app,
+        Request::get("/threads/900")
+            .header("hx-request", "true")
+            .body(Body::empty())
+            .unwrap(),
+        false,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(
+        body.matches("New sender in this conversation").count(),
+        1,
+        "{body}"
+    );
+    assert!(body.contains("eve@evil.example"));
+}

@@ -52,11 +52,23 @@ pub fn decide(
     })
 }
 
+/// N12: true when `from` has not written earlier in the conversation (`earlier` = the
+/// senders of the messages before it), so a stranger threaded into a known thread stands out.
+pub fn is_new_sender<'a>(mut earlier: impl Iterator<Item = &'a str>, from: &str) -> bool {
+    !earlier.any(|e| e.eq_ignore_ascii_case(from))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::db::Db;
     use crate::db::rules::upsert_rule;
+
+    #[test]
+    fn new_sender_detection() {
+        assert!(is_new_sender(["a@x.com"].into_iter(), "b@x.com"));
+        assert!(!is_new_sender(["A@x.com"].into_iter(), "a@x.com"));
+    }
 
     #[test]
     fn triage_order() {
