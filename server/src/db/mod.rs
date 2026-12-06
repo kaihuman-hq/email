@@ -89,6 +89,9 @@ impl Db {
         if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
             std::fs::create_dir_all(dir)?;
         }
+        // Create the file 0600 before SQLite does (it would use the umask), then open it.
+        #[cfg(unix)]
+        restrict_db_file(path)?;
         Self::init(Connection::open(path)?)
     }
 
@@ -127,6 +130,26 @@ impl Db {
         let mut guard = self.conn.lock().map_err(|_| DbError::Poisoned)?;
         f(&mut guard)
     }
+}
+
+/// Create the DB file with mode 0600 if missing; tighten an existing one (and WAL/SHM side files).
+#[cfg(unix)]
+fn restrict_db_file(path: &Path) -> DbResult<()> {
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .mode(0o600)
+        .open(path)?;
+    for suffix in ["", "-wal", "-shm"] {
+        let mut p = path.as_os_str().to_owned();
+        p.push(suffix);
+        let p = std::path::PathBuf::from(p);
+        if p.exists() {
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o600))?;
+        }
+    }
+    Ok(())
 }
 
 fn configure(conn: &Connection) -> rusqlite::Result<()> {
@@ -204,6 +227,23 @@ mod tests {
             Ok(())
         })
         .unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn db_file_is_mode_600() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("email-db-mode-{}", uuid::Uuid::new_v4()));
+        let path = dir.join("mail.db");
+        let db = Db::open(&path).unwrap();
+        let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&path), 0o600);
+        drop(db);
+        // An existing wide-open file is tightened on the next open.
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        drop(Db::open(&path).unwrap());
+        assert_eq!(mode(&path), 0o600);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
