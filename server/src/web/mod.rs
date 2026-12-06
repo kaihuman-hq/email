@@ -16,6 +16,7 @@ pub mod export_routes;
 pub mod filter_templates;
 pub mod github_routes;
 pub mod guard;
+pub mod headers;
 pub mod help;
 pub mod identity_routes;
 pub mod mock;
@@ -89,6 +90,10 @@ pub fn router(state: AppState) -> Router {
         ))
         .layer(middleware::from_fn_with_state(state.clone(), guard::guard))
         .layer(tower_http::trace::TraceLayer::new_for_http())
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            headers::headers,
+        ))
         .with_state(state)
 }
 

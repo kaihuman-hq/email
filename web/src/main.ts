@@ -28,6 +28,9 @@ import { clearPicks, isHead, pickAll, restore, setCursor, stackOf, toggleStack, 
 import { initView } from './view';
 import { initShellGuard } from './guard';
 import { fromHash, initFilters, remember, toHash, withoutF } from './filters';
+
+// No hx-on / hx-vars JS is used; CSP has no 'unsafe-eval', so keep htmx from trying.
+htmx.config.allowEval = false;
 import { initScreener } from './screener';
 import { initSent } from './sent';
 import { initMotion, refresh, wasMorph } from './motion';

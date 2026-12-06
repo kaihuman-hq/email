@@ -19,6 +19,11 @@ pub fn router(state: AppState) -> Router {
     super::routes()
         .layer(middleware::from_fn(badge))
         .layer(tower_http::trace::TraceLayer::new_for_http())
+        // Same headers as production, so design reviews and Playwright runs see CSP violations.
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            super::headers::headers,
+        ))
         .with_state(state)
 }
 
