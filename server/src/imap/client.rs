@@ -358,8 +358,13 @@ pub async fn uid_fetch_capped(
     if !plan.oversized.is_empty() {
         let header_items = items.replace("BODY.PEEK[]", "BODY.PEEK[HEADER]<0.65536>");
         for mut m in uid_fetch(session, &uid_set(&plan.oversized), &header_items).await? {
+            let header = m.raw.as_deref().unwrap_or_default();
+            if header.is_empty() {
+                // No header came back: skip so a later sync retries, never ingest a headerless stub.
+                continue;
+            }
             let size = sizes.iter().find(|(u, _)| *u == m.uid).map(|(_, n)| *n);
-            m.raw = Some(stub_message(m.raw.as_deref().unwrap_or_default(), size));
+            m.raw = Some(stub_message(header, size));
             out.push(m);
         }
     }
