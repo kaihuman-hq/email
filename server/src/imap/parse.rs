@@ -160,6 +160,7 @@ fn base_cleaner(keep_data_src: bool) -> ammonia::Builder<'static> {
         b.add_tag_attributes("img", ["data-src"]);
     }
     b.add_url_schemes(["cid", "data"])
+        .url_relative(ammonia::UrlRelative::Deny)
         .add_generic_attributes([
             "style",
             "align",
@@ -181,40 +182,37 @@ fn filter_attribute<'u>(element: &str, attribute: &str, value: &'u str) -> Optio
     let lower = value.trim_start().to_ascii_lowercase();
     match attribute {
         // `data:` is only for images; never as a link/other URL target.
-        "href" | "cite" | "action" if lower.starts_with("data:") => None,
+        "href" if !href_allowed(&lower) => None,
+        "cite" | "action" if lower.starts_with("data:") => None,
         "src" if element != "img" && lower.starts_with("data:") => None,
         "style" => clean_style(value),
         _ => Some(Cow::Borrowed(value)),
     }
 }
 
-/// Neuter remote loads in inline CSS. Keeps `url(cid:…)` / `url(data:…)`.
+/// Links: `http(s):` and `mailto:` only (no relative, `cid:`, `data:`, protocol-relative).
+fn href_allowed(lower: &str) -> bool {
+    ["http:", "https:", "mailto:"]
+        .iter()
+        .any(|p| lower.starts_with(p))
+}
+
+/// Inline CSS is dropped whole when it could load anything: CSS escapes (`\75rl(`), `url(`,
+/// `image-set(`, `@import`, `expression(`. No escape decoding is attempted.
 fn clean_style(value: &str) -> Option<Cow<'_, str>> {
     let lower = value.to_ascii_lowercase();
-    if lower.contains("image-set") || lower.contains("expression(") || lower.contains("@import") {
+    let bad = [
+        "\\",
+        "url(",
+        "image-set",
+        "@import",
+        "expression(",
+        "-moz-binding",
+    ];
+    if bad.iter().any(|b| lower.contains(b)) {
         return None;
     }
-    if !lower.contains("url(") {
-        return Some(Cow::Borrowed(value));
-    }
-    let mut out = String::with_capacity(value.len());
-    let mut rest = value;
-    while let Some(i) = rest.to_ascii_lowercase().find("url(") {
-        out.push_str(&rest[..i]);
-        let after = &rest[i + 4..];
-        let target = after
-            .trim_start()
-            .trim_start_matches(['"', '\''])
-            .to_ascii_lowercase();
-        if target.starts_with("cid:") || target.starts_with("data:") {
-            out.push_str(&rest[i..i + 4]);
-        } else {
-            out.push_str("blocked(");
-        }
-        rest = after;
-    }
-    out.push_str(rest);
-    Some(Cow::Owned(out))
+    Some(Cow::Borrowed(value))
 }
 
 /// Sanitize untrusted HTML and block remote images.
@@ -223,9 +221,10 @@ pub fn sanitize_html(html: &str) -> String {
     block_remote_images(&clean)
 }
 
-fn is_remote_url(v: &str) -> bool {
-    let v = v.trim_start().to_ascii_lowercase();
-    v.starts_with("http:") || v.starts_with("https:") || v.starts_with("//")
+/// Only `cid:` and `data:image/*` may stay in `img src`; everything else is deferred.
+fn is_safe_img_src(v: &str) -> bool {
+    let v = v.trim().to_ascii_lowercase();
+    v.starts_with("cid:") || v.starts_with("data:image/")
 }
 
 /// Rewrite `<img src="http…">` → `<img src="PLACEHOLDER" data-src="http…">`.
@@ -233,7 +232,7 @@ fn is_remote_url(v: &str) -> bool {
 /// Operates on ammonia's normalized serialization: attributes are double-quoted,
 /// text `<` is escaped, comments are gone. Tags are tokenized with quote
 /// tracking so `>` / `<img` inside attribute values are not misread.
-fn block_remote_images(html: &str) -> String {
+pub fn block_remote_images(html: &str) -> String {
     let mut out = String::with_capacity(html.len() + 64);
     let mut rest = html;
     while let Some(start) = rest.find('<') {
@@ -277,8 +276,15 @@ fn rewrite_img(tag: &str) -> String {
         return tag.to_string();
     };
     let url = &tag[val_start..val_start + len];
-    if !is_remote_url(url) {
+    if is_safe_img_src(url) {
         return tag.to_string();
+    }
+    if tag.contains(" data-src=\"") {
+        return format!(
+            "{} src=\"{IMG_PLACEHOLDER}\"{}",
+            &tag[..i],
+            &tag[val_start + len + 1..]
+        );
     }
     format!(
         "{} src=\"{IMG_PLACEHOLDER}\" data-src=\"{url}\"{}",
@@ -434,8 +440,12 @@ JVBERi0=\r\n\
         // `<img` inside an attribute value must not be rewritten; protocol-relative is remote.
         let out =
             sanitize_html(r#"<p title="<img src=&quot;x&quot;>">t</p><img src="//cdn.io/a.gif">"#);
-        assert!(out.contains("data-src=\"//cdn.io/a.gif\""));
-        assert_eq!(out.matches("data-src").count(), 1);
+        // Relative (incl. protocol-relative) URLs are denied outright.
+        assert!(
+            !out.contains("cdn.io") && !out.contains("<img src=\"x"),
+            "{out}"
+        );
+        assert_eq!(out.matches("data-src").count(), 0);
     }
 
     #[test]
@@ -445,12 +455,67 @@ JVBERi0=\r\n\
         );
         assert!(!out.contains("https://spy.io") || out.contains("blocked("));
         assert!(!out.contains("url('https"));
-        assert!(out.contains("color:red"));
-        assert!(out.contains("url(cid:bg)"));
+        assert!(!out.contains("url("));
+        assert!(sanitize_html(r#"<p style="color:red">x</p>"#).contains("color:red"));
         assert!(!out.contains("@import") && !out.contains("<link"));
         assert_eq!(
             clean_style("background-image:image-set(\"a.png\" 1x)"),
             None
+        );
+    }
+
+    #[test]
+    fn round1_vectors_cannot_load_remotely() {
+        let imgs = [
+            r#"<img src="\\evil.example/p.gif">"#,
+            r#"<img src="/\evil.example/p.gif">"#,
+            "<img src=\"ht\ntps://evil.example/p.gif\">",
+            r#"<img src="/relative.gif">"#,
+            r#"<img src="ftp://evil.example/p.gif">"#,
+            r#"<img src="HTTPS://evil.example/p.gif">"#,
+        ];
+        for h in imgs {
+            let out = sanitize_html(h);
+            let img = out.split("<img").nth(1).unwrap_or_default();
+            assert!(
+                !img.contains(" src=\"\\")
+                    && !img.contains(" src=\"/")
+                    && !img.contains(" src=\"h"),
+                "{h} -> {out}"
+            );
+            assert!(!img.contains(" src=\"f"), "{h} -> {out}");
+        }
+        let styles = [
+            r"background:\75rl(https://evil.example/a)",
+            r"background:\69mage-set('https://evil.example/a' 1x)",
+            "background:url(https://evil.example/a)",
+            "background:url(cid:x)",
+            "background:IMAGE-SET('a' 1x)",
+            "background:x;@import 'https://evil.example'",
+        ];
+        for st in styles {
+            let out = sanitize_html(&format!(r#"<p style="{st}">x</p>"#));
+            assert!(!out.contains("style="), "{st} -> {out}");
+        }
+        for h in [
+            r#"<a href="/export/all">x</a>"#,
+            r#"<a href="//evil.example">x</a>"#,
+            r#"<a href="cid:1">x</a>"#,
+            r#"<a href="data:text/html,x">x</a>"#,
+            "<a href=\"ht\ntps://x\">x</a>",
+        ] {
+            let out = sanitize_html(h);
+            assert!(!out.contains("href="), "{h} -> {out}");
+        }
+        let ok = sanitize_html(r#"<a href="mailto:a@b.c">m</a><a href="http://h.io">h</a>"#);
+        assert!(
+            ok.contains("mailto:a@b.c") && ok.contains("http://h.io"),
+            "{ok}"
+        );
+        let cid = sanitize_html(r#"<img src="cid:1"><img src="data:image/png;base64,AA">"#);
+        assert!(
+            cid.contains(r#"src="cid:1""#) && cid.contains("data:image/png"),
+            "{cid}"
         );
     }
 }

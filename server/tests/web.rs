@@ -387,6 +387,65 @@ async fn send_and_undo() {
             .0,
         StatusCode::BAD_REQUEST
     );
+    // Strict addr-spec in To, Cc and Bcc.
+    for body in [
+        "to=a%40x.com&cc=b%40y&body=x",
+        "to=a%40x.com&bcc=%22q%22%40y.com&body=x",
+        "to=a%40x.com%0D%0ABcc%3A+z%40y.com&body=x",
+        "to=a+b%40x.com&body=x",
+    ] {
+        assert_eq!(
+            call(&c.app, form("POST", "/send", body), true).await.0,
+            StatusCode::BAD_REQUEST,
+            "{body}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn send_drops_unsafe_message_ids() {
+    let c = ctx("");
+    c.state
+        .db
+        .with_conn(|conn| {
+            conn.execute(
+                "UPDATE messages SET message_id_header = '<m1@x.com> <evil@x.com>',
+                        references_header = '<ok@x.com> bad\u{1}id'
+                 WHERE gm_thrid = 100",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    let (st, body, _) = call(
+        &c.app,
+        form(
+            "POST",
+            "/send",
+            "from=me%40b.com&to=alice%40x.com&body=yo&thread=100",
+        ),
+        true,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    let id = body
+        .split("data-outbox-id=\"")
+        .nth(1)
+        .unwrap()
+        .split('"')
+        .next()
+        .unwrap()
+        .to_string();
+    let row = c
+        .state
+        .db
+        .with_conn(|conn| email_server::db::outbox::get(conn, &id))
+        .unwrap()
+        .unwrap();
+    let mail: email_server::sender::OutgoingEmail =
+        serde_json::from_str(&row.payload_json).unwrap();
+    assert_eq!(mail.in_reply_to, None);
+    assert_eq!(mail.references, ["<ok@x.com>"]);
 }
 
 #[tokio::test]
@@ -713,6 +772,8 @@ async fn default_view_counts_and_row_meta() {
                     body_text: "hi".into(),
                     has_attachments: att,
                     received_at: 1_700_000_000 + id,
+                    // My reply is proven mine by Gmail's `\Sent` label (X7).
+                    labels: if att { vec![] } else { vec!["\\Sent".into()] },
                     ..Default::default()
                 };
                 upsert_message(conn, &m, Container::NeedsAnswer)?;

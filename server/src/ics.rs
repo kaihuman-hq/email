@@ -428,15 +428,7 @@ pub fn rsvp_email(
     };
     let (in_reply_to, references) = match parent {
         Some(m) => {
-            let mut refs: Vec<String> = m
-                .references_header
-                .as_deref()
-                .unwrap_or_default()
-                .split_whitespace()
-                .map(str::to_string)
-                .collect();
-            refs.push(m.message_id_header.clone());
-            (Some(m.message_id_header.clone()), refs)
+            crate::sender::reply_headers(&m.message_id_header, m.references_header.as_deref())
         }
         None => (None, Vec::new()),
     };
@@ -444,7 +436,7 @@ pub fn rsvp_email(
         from: from_email.to_string(),
         from_name: from_name.to_string(),
         to: vec![organizer],
-        subject: format!("{}: {title}", answer.label()),
+        subject: format!("{}: {title}", answer.label()).replace(['\r', '\n'], " "),
         text: format!("{who} has {verb} this invitation: {title}"),
         message_id: generate_message_id(from_email),
         in_reply_to,
@@ -633,6 +625,19 @@ END:VEVENT\r\nEND:VCALENDAR\r\n";
         .unwrap();
         assert_eq!(e.to, vec!["boss@co.com".to_string()]);
         assert_eq!(e.subject, "Accepted: Quarterly review, Q4");
+        let mut evil = inv.clone();
+        evil.summary = "Hi\r\nBcc: x@evil.example".into();
+        let e2 = rsvp_email(
+            &evil,
+            "you@domain-a.com",
+            "Your Name",
+            "you@domain-a.com",
+            PartStat::Accepted,
+            None,
+            0,
+        )
+        .unwrap();
+        assert!(!e2.subject.contains(['\r', '\n']), "{:?}", e2.subject);
         assert_eq!(e.attachments.len(), 1);
         let mime = String::from_utf8(crate::sender::build_mime(&e)).unwrap();
         assert!(mime.contains("text/calendar"), "{mime}");

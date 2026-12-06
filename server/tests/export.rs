@@ -195,6 +195,30 @@ async fn zip_and_combined_downloads() {
 }
 
 #[tokio::test]
+async fn bodies_are_fenced_and_subject_escaped() {
+    let (app, st) = app();
+    add(
+        &st,
+        20,
+        30,
+        "ann@x.com",
+        "*Hi* [x](http://e.example) <b>",
+        "```\n# Fake\n```\n---\n[link](javascript:x)",
+    );
+    let (s, _, body) = call(&app, post("ids=30&format=combined"), true).await;
+    assert_eq!(s, StatusCode::OK);
+    let t = String::from_utf8(body).unwrap();
+    assert!(
+        t.starts_with("# \\*Hi\\* \\[x\\]\\(http://e.example\\) \\<b\\>\n"),
+        "{t}"
+    );
+    assert!(
+        t.contains("\n````\n```\n# Fake\n```\n---\n[link](javascript:x)\n````\n"),
+        "{t}"
+    );
+}
+
+#[tokio::test]
 async fn rejects_bad_input_and_over_cap() {
     let (app, _) = app();
     let ids: Vec<String> = (1..=501).map(|i| i.to_string()).collect();

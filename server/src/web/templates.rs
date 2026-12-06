@@ -456,6 +456,9 @@ pub struct RowMeta {
     pub category: Option<SenderCategory>,
     /// Every message in the thread is from one of my identities (shown as "You").
     pub mine: bool,
+    /// The row's sender uses one of my addresses without proof that I sent it (no Gmail
+    /// `\Sent`, not in the outbox): shown with its address and a "Claims to be you" chip.
+    pub spoofed: bool,
 }
 
 /// True when the sender's address or display name matches a well-known service.
@@ -601,6 +604,15 @@ fn row_actions(container: &str, stack: bool) -> Markup {
     }
 }
 
+/// Warning chip for mail that uses one of my addresses but was not sent by me (X7).
+fn claims_me_chip() -> Markup {
+    html! {
+        span.chip.chip-warn title="Uses your address, but you did not send it (no Gmail Sent label, not in the outbox)" {
+            (icon("shield")) "Claims to be you"
+        }
+    }
+}
+
 /// Avatar for mail from my own identities: an accent ring around a send mark.
 fn avatar_me() -> Markup {
     html! { span.avatar.me title="Sent by you" aria-hidden="true" { (icon("send")) } }
@@ -614,7 +626,12 @@ fn thread_row(
     now: i64,
     actions: bool,
 ) -> Markup {
-    let who = display_name(&m.from_name, &m.from_addr);
+    // A forged own address shows the real address, never a display name of its choosing.
+    let who = if m.spoofed {
+        m.from_addr.as_str()
+    } else {
+        display_name(&m.from_name, &m.from_addr)
+    };
     let dev = parse_row(t, m);
     let unread = t.unread_count > 0;
     let needs = m.needs_action;
@@ -650,6 +667,7 @@ fn thread_row(
                 span.snippet { @if let Some(e) = excerpt { (e) } @else { (snippet::clean(&t.snippet)) } }
             }
             span.meta {
+                @if m.spoofed { (claims_me_chip()) }
                 @if let Some(w) = &m.warn {
                     span.chip.chip-warn title=(w) { (icon("shield")) "Double-check" }
                 }
@@ -1217,16 +1235,15 @@ pub fn has_blocked_images(h: &str) -> bool {
     h.contains(" data-src=\"") || block_remote_images(h) != h
 }
 
-/// Block remote images: `src="http…"` → `data-src="http…"` (restored by the toggle).
-pub fn block_remote_images(html_in: &str) -> String {
-    html_in
-        .replace(" src=\"http", " data-src=\"http")
-        .replace(" src=\"//", " data-src=\"//")
-}
+pub use crate::imap::parse::block_remote_images;
+
+/// CSP of the message frame; "Load images" (`images.ts`) widens `img-src` to `data: https:`.
+const FRAME_CSP: &str = "default-src 'none'; img-src data:; style-src 'unsafe-inline'";
 
 fn message_doc(h: &str) -> String {
     format!(
-        "<!doctype html><meta charset=utf-8><base target=_blank>\
+        "<!doctype html><meta charset=utf-8>\
+         <meta http-equiv=\"Content-Security-Policy\" content=\"{FRAME_CSP}\"><base target=_blank>\
          <style>body{{font:15px/1.6 system-ui,-apple-system,'Segoe UI',sans-serif;margin:16px 20px;color:#1d1f23;background:#fff;word-break:normal;overflow-wrap:break-word}}\
          th,td{{overflow-wrap:normal;min-width:min-content}}img{{max-width:100%;height:auto}}a{{color:#0b6b57}}</style>{}",
         block_remote_images(&crate::imap::parse::scrub_for_frame(h))
@@ -1291,6 +1308,7 @@ fn tool(icon_name: &str, text: &str, key: &str) -> Markup {
     html! { (icon(icon_name)) span.label { (text) } kbd aria-hidden="true" { (key) } }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn thread_view(
     t: &ThreadRow,
     messages: &[MessageRow],
@@ -1299,6 +1317,7 @@ pub fn thread_view(
     labels: &[String],
     needs: bool,
     me: &[String],
+    sent: &[i64],
 ) -> Markup {
     let now = crate::db::now_unix();
     let cont = t.container.parse::<Container>().ok();
@@ -1371,14 +1390,17 @@ pub fn thread_view(
             div.invites hx-get={"/threads/" (t.gm_thrid) "/invites"} hx-trigger="load" {}
             ol.messages {
                 @for (i, m) in messages.iter().enumerate() {
-                    @let who = display_name(&m.from_name, &m.from_addr);
-                    @let mine = me.iter().any(|a| a.eq_ignore_ascii_case(&m.from_addr));
+                    @let own_addr = me.iter().any(|a| a.eq_ignore_ascii_case(&m.from_addr));
+                    @let mine = own_addr && sent.contains(&m.gm_msgid);
+                    @let spoofed = own_addr && !mine;
+                    @let who = if spoofed { m.from_addr.as_str() } else { display_name(&m.from_name, &m.from_addr) };
                     li.message.latest[i == last].mine[mine] {
                         div.meta {
                             @if mine { (avatar_me()) } @else { (avatar(who, &m.from_addr)) }
                             div.who {
                                 strong { @if mine { span.sender-me { "You" } } @else { (who) } }
                                 span.addr { (m.from_addr) }
+                                @if spoofed { (claims_me_chip()) }
                                 @if !m.to_addrs.is_empty() {
                                     span.to { "to " (m.to_addrs.join(", ")) }
                                 }
@@ -1793,6 +1815,71 @@ mod tests {
     }
 
     #[test]
+    fn forged_own_mail_shows_the_address_and_a_warning() {
+        let mut m = meta("Sam Example", "me@example.com");
+        m.spoofed = true;
+        let t = row(9, "S", "x", 0);
+        let h = thread_row(&t, &m, None, 0, true).into_string();
+        assert!(
+            h.contains("chip-warn")
+                && h.contains("Claims to be you")
+                && h.contains("me@example.com"),
+            "{h}"
+        );
+        assert!(
+            !h.contains("sender-me") && !h.contains("thread-row mine"),
+            "{h}"
+        );
+    }
+
+    #[test]
+    fn thread_view_marks_only_proven_own_mail_as_you() {
+        let m = MessageRow {
+            id: 1,
+            gm_msgid: 7,
+            gm_thrid: 1,
+            imap_uid: 1,
+            message_id_header: String::new(),
+            in_reply_to: None,
+            references_header: None,
+            from_addr: "me@x.com".into(),
+            from_name: "Me".into(),
+            to_addrs: Vec::new(),
+            cc_addrs: Vec::new(),
+            subject: "Hi".into(),
+            body_text: "x".into(),
+            body_html_clean: None,
+            labels: Vec::new(),
+            is_read: true,
+            has_attachments: false,
+            has_ics: false,
+            received_at: 0,
+        };
+        let t = row(1, "S", "", 0);
+        let me = ["me@x.com".to_string()];
+        let forged = thread_view(
+            &t,
+            std::slice::from_ref(&m),
+            "me@x.com",
+            "",
+            &[],
+            false,
+            &me,
+            &[],
+        )
+        .into_string();
+        assert!(
+            forged.contains("Claims to be you") && !forged.contains("sender-me"),
+            "{forged}"
+        );
+        let real = thread_view(&t, &[m], "me@x.com", "", &[], false, &me, &[7]).into_string();
+        assert!(
+            real.contains("sender-me") && !real.contains("Claims to be you"),
+            "{real}"
+        );
+    }
+
+    #[test]
     fn list_renders_rows_and_stacks() {
         let gh = "notifications@github.com";
         let g = grp("github", "github:a/b", "a/b");
@@ -1997,8 +2084,9 @@ mod tests {
             received_at: 0,
         };
         let t = row(1, "S", "", 0);
-        let view =
-            |m: MessageRow| thread_view(&t, &[m], "me@x.com", "", &[], false, &[]).into_string();
+        let view = |m: MessageRow| {
+            thread_view(&t, &[m], "me@x.com", "", &[], false, &[], &[]).into_string()
+        };
         let with = view(mk(r#"<p>hi</p><img src="https://t.x/p.gif">"#));
         assert!(
             with.contains(r#"data-act="load-images""#) && with.contains("Images"),
@@ -2027,6 +2115,16 @@ mod tests {
         assert!(stored.contains("img-banner"), "{stored}");
         let without = view(mk("<p>hi</p>"));
         assert!(!without.contains(r#"data-act="load-images""#), "{without}");
+    }
+
+    #[test]
+    fn message_doc_has_csp_meta() {
+        let d = message_doc("<p>x</p>");
+        assert!(
+            d.contains(r#"http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'""#),
+            "{d}"
+        );
+        assert!(d.find("Content-Security-Policy") < d.find("<p>x</p>"));
     }
 
     #[test]
@@ -2079,7 +2177,7 @@ mod tests {
             has_ics: false,
             received_at: 0,
         };
-        let v = thread_view(&t, &[m], "me@x.com", "", &[], false, &[]).into_string();
+        let v = thread_view(&t, &[m], "me@x.com", "", &[], false, &[], &[]).into_string();
         assert!(
             v.contains("&lt;b&gt;x&lt;/b&gt;") && !v.contains("<iframe"),
             "{v}"

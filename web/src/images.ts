@@ -4,11 +4,44 @@ const senders = (): string[] => {
   try { return JSON.parse(localStorage.getItem(KEY) ?? '[]') as string[]; } catch { return []; }
 };
 
+export interface ElLike {
+  getAttribute(n: string): string | null;
+  setAttribute(n: string, v: string): void;
+  removeAttribute(n: string): void;
+}
+export interface DocLike {
+  querySelectorAll(sel: string): Iterable<ElLike>;
+  querySelector(sel: string): ElLike | null;
+  serialize(): string;
+}
+
+const domParse = (html: string): DocLike => {
+  const d = new DOMParser().parseFromString(html, 'text/html');
+  return {
+    querySelectorAll: (sel) => d.querySelectorAll(sel),
+    querySelector: (sel) => d.querySelector(sel),
+    serialize: () => `<!doctype html>${d.documentElement.outerHTML}`,
+  };
+};
+
+/** Rebuild a message srcdoc with blocked images loaded: https `data-src` becomes `src`, the frame CSP allows https images. */
+export function unblockImages(doc: string, parse: (html: string) => DocLike = domParse): string {
+  const d = parse(doc);
+  for (const img of d.querySelectorAll('img[data-src]')) {
+    const url = img.getAttribute('data-src') ?? '';
+    img.removeAttribute('data-src');
+    if (/^https:\/\//i.test(url.trim())) img.setAttribute('src', url.trim());
+  }
+  const csp = d.querySelector('meta[http-equiv="Content-Security-Policy"]');
+  csp?.setAttribute('content', (csp.getAttribute('content') ?? '').replace(/img-src [^;]*/i, 'img-src data: https:'));
+  return d.serialize();
+}
+
 function loadFrame(box: Element): void {
   const frame = box.querySelector('iframe');
   if (!frame) return;
   const doc = frame.getAttribute('srcdoc') ?? '';
-  const next = doc.replace(/<img\b[^>]*>/gi, (tag) => tag.replace(/\ssrc=("[^"]*"|'[^']*'|[^\s>]+)/gi, '').replace(/\bdata-src=/gi, 'src='));
+  const next = unblockImages(doc);
   frame.removeAttribute('srcdoc');
   frame.setAttribute('srcdoc', next);
   box.querySelector('.img-banner')?.remove();
