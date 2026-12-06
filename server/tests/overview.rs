@@ -55,13 +55,8 @@ fn add(state: &AppState, id: i64, c: Container) {
 }
 
 async fn get(app: &Router, uri: &str) -> (StatusCode, String) {
-    let hex: String = std::env::var("PATH")
-        .unwrap()
-        .bytes()
-        .map(|b| format!("{b:02x}"))
-        .collect();
     let req = Request::get(uri)
-        .header(header::COOKIE, format!("mail_session={hex}"))
+        .header(header::COOKIE, common::cookie())
         .header("hx-request", "true")
         .body(Body::empty())
         .unwrap();

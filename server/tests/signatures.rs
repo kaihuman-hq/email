@@ -1,7 +1,7 @@
 //! Signatures per identity: storage, routes, outgoing mail. In-memory DB, fake IMAP queue.
 
 mod common;
-use common::router;
+use common::{cookie, router};
 use std::sync::Arc;
 
 use axum::Router;
@@ -61,15 +61,6 @@ fn ctx() -> Ctx {
         state,
         imap_rx,
     }
-}
-
-fn cookie() -> String {
-    let hex: String = std::env::var("PATH")
-        .unwrap()
-        .bytes()
-        .map(|b| format!("{b:02x}"))
-        .collect();
-    format!("mail_session={hex}")
 }
 
 async fn send(app: &Router, mut req: Request<Body>, json: bool) -> (StatusCode, String) {

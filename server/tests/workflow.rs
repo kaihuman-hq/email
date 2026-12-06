@@ -1,7 +1,7 @@
 //! Workflow route tests (docs/workflow-api.md): in-memory DB, fake IMAP worker.
 
 mod common;
-use common::router;
+use common::{cookie, router};
 use std::sync::Arc;
 
 use axum::Router;
@@ -86,15 +86,6 @@ fn set_group(state: &AppState, thrid: i64, key: &str) {
         .db
         .with_conn(|c| wf::set_group(c, thrid, Some(&g)).map(|_| ()))
         .unwrap();
-}
-
-fn cookie() -> String {
-    let hex: String = std::env::var("PATH")
-        .unwrap()
-        .bytes()
-        .map(|b| format!("{b:02x}"))
-        .collect();
-    format!("mail_session={hex}")
 }
 
 async fn send(app: &Router, mut req: Request<Body>, json: bool) -> (StatusCode, String) {

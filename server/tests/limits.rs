@@ -1,5 +1,8 @@
 //! Request limits (round 3, D11): timeout (SSE exempt), body cap on `/login`, fixed `/` shell.
 
+mod common;
+use common::cookie;
+
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -31,17 +34,10 @@ fn state() -> AppState {
     }
 }
 
-fn cookie() -> String {
-    let hex: String = std::env::var("PATH")
-        .unwrap()
-        .bytes()
-        .map(|b| format!("{b:02x}"))
-        .collect();
-    format!("mail_session={hex}")
-}
-
 fn app(timeout: Duration) -> axum::Router {
-    router_with_limits(state(), None, timeout)
+    let st = state();
+    common::session_cookie(&st);
+    router_with_limits(st, None, timeout)
 }
 
 fn login(body: Body, len: Option<usize>) -> Request<Body> {

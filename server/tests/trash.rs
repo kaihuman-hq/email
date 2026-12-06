@@ -2,7 +2,7 @@
 //! undo window, then removed locally; failed commits are retried by the sweep.
 
 mod common;
-use common::router;
+use common::{cookie, router};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -69,15 +69,6 @@ fn add(state: &AppState, msgid: i64, thrid: i64, from: &str, c: Container, label
             Ok(())
         })
         .unwrap();
-}
-
-fn cookie() -> String {
-    let hex: String = std::env::var("PATH")
-        .unwrap()
-        .bytes()
-        .map(|b| format!("{b:02x}"))
-        .collect();
-    format!("mail_session={hex}")
 }
 
 struct Res {

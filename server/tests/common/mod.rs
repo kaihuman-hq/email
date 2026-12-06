@@ -1,17 +1,71 @@
 //! Shared test helpers.
+// Each test binary uses a different subset.
+#![allow(dead_code)]
 
 use axum::Router;
 use axum::extract::Request;
 use axum::middleware::{self, Next};
 use axum::response::Response;
-use email_server::web::{self, AppState};
+use email_server::db::{self, auth};
+use email_server::web::{self, AppState, session};
+
+/// Raw id of the test session [`session_cookie`] creates (64 hex chars, like a real one).
+pub const TEST_SID: &str = "7e57000000000000000000000000000000000000000000000000000000000001";
 
 /// `web::router` behind a layer that plays the browser: requests without a
 /// `Sec-Fetch-Site` header get `same-origin` (the request guard, `web/guard.rs`, refuses
 /// non-GET requests with neither that header nor a matching `Origin`). Tests that
-/// exercise the guard set the header themselves.
+/// exercise the guard set the header themselves. The state's DB gets the test session
+/// ([`session_cookie`]), so [`cookie`] / [`cookie_for`] authenticate.
 pub fn router(state: AppState) -> Router {
+    session_cookie(&state);
     web::router(state).layer(middleware::from_fn(same_origin))
+}
+
+/// Create the test session ([`TEST_SID`], scope `full`) straight in the DB (no HTTP, no
+/// throttle; once per DB) and return its `name=value` cookie for the state's `base_url`.
+pub fn session_cookie(state: &AppState) -> String {
+    let h = session::hash_id(TEST_SID);
+    state
+        .db
+        .with_conn(|c| {
+            let now = db::now_unix();
+            if auth::get_session(c, &h, now)?.is_none() {
+                auth::insert_session(
+                    c,
+                    &h,
+                    now,
+                    now + session::ABSOLUTE_SECS,
+                    "test",
+                    now + 600,
+                    "full",
+                )?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    cookie_for(&state.cfg.server.base_url)
+}
+
+/// A new random session (scope `full`) straight in the DB; `name=value`.
+pub fn fresh_session_cookie(state: &AppState) -> String {
+    let base = state.cfg.server.base_url.clone();
+    let raw = state
+        .db
+        .with_conn(|c| session::create(c, "full", "test", db::now_unix()))
+        .unwrap();
+    format!("{}={raw}", session::cookie_name(&base))
+}
+
+/// The test-session cookie for a config with this `base_url`; valid once
+/// [`session_cookie`] (or [`router`]) ran for that state.
+pub fn cookie_for(base_url: &str) -> String {
+    format!("{}={TEST_SID}", session::cookie_name(base_url))
+}
+
+/// [`cookie_for`] the default (loopback http) `base_url`.
+pub fn cookie() -> String {
+    cookie_for("http://127.0.0.1:8080")
 }
 
 async fn same_origin(mut req: Request, next: Next) -> Response {

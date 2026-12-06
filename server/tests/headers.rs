@@ -1,5 +1,7 @@
 //! Security headers (`web/headers.rs`, round 3 B3 / D8).
 
+mod common;
+
 use std::sync::Arc;
 
 use axum::body::Body;
@@ -30,13 +32,12 @@ fn state(base: &str) -> AppState {
 }
 
 async fn get(base: &str, uri: &str, authed: bool) -> axum::http::HeaderMap {
-    let t = std::env::var("PATH").unwrap();
-    let hex: String = t.bytes().map(|b| format!("{b:02x}")).collect();
+    let st = state(base);
     let mut b = Request::builder().uri(uri);
     if authed {
-        b = b.header(header::COOKIE, format!("mail_session={hex}"));
+        b = b.header(header::COOKIE, common::session_cookie(&st));
     }
-    router(state(base))
+    router(st)
         .oneshot(b.body(Body::empty()).unwrap())
         .await
         .unwrap()

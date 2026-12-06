@@ -28,6 +28,7 @@ pub mod routes;
 pub mod rules_routes;
 pub mod rules_templates;
 pub mod search_templates;
+pub mod session;
 pub mod signature_routes;
 pub mod sse;
 pub mod stack_routes;
@@ -161,6 +162,8 @@ fn limited_routes() -> Router<AppState> {
                 .post(auth::login)
                 .layer(RequestBodyLimitLayer::new(LOGIN_BODY_LIMIT)),
         )
+        .route("/logout", post(auth::logout))
+        .route("/sessions/revoke-all", post(auth::revoke_all))
         .route("/sidebar", get(routes::sidebar))
         .route("/containers/{name}", get(routes::container))
         .route("/threads/{id}", get(routes::thread))

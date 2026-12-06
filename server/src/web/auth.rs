@@ -1,55 +1,85 @@
-//! Single-user token auth: `POST /login` sets an HttpOnly cookie; middleware
-//! guards everything except `/login`, `/healthz`, `/` and embedded assets.
+//! Single-user auth: `POST /login` (token) starts a server-side session (`session.rs`);
+//! middleware guards everything except the public paths and embedded assets.
 
 use axum::Form;
-use axum::extract::{Request, State};
+use axum::extract::{Extension, Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Redirect, Response};
 use maud::Markup;
 use serde::Deserialize;
 
+use super::session::{self, Current};
 use super::{AppState, Assets, templates};
+use crate::db::{self, auth as db_auth};
 
-pub const COOKIE: &str = "mail_session";
-
-fn hex(s: &str) -> String {
-    s.bytes().map(|b| format!("{b:02x}")).collect()
-}
-
-/// Constant-time equality.
-fn ct_eq(a: &str, b: &str) -> bool {
-    a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |d, (x, y)| d | (x ^ y)) == 0
-}
-
-fn cookie_value(headers: &HeaderMap) -> Option<String> {
-    let raw = headers.get(header::COOKIE)?.to_str().ok()?;
-    raw.split(';')
-        .filter_map(|p| p.trim().split_once('='))
-        .find(|(k, _)| *k == COOKIE)
-        .map(|(_, v)| v.to_string())
-}
-
+/// Reachable without a session (besides embedded assets).
 fn is_public(path: &str) -> bool {
-    matches!(path, "/" | "/login" | "/healthz")
-        || Assets::get(path.trim_start_matches('/')).is_some()
+    matches!(
+        path,
+        "/" | "/login"
+            | "/healthz"
+            | "/auth/passkey/login/start"
+            | "/auth/passkey/login/finish"
+            | "/auth/password/login"
+            | "/auth/enrol"
+    ) || Assets::get(path.trim_start_matches('/')).is_some()
+}
+
+/// The only paths an `enrol`-scope session reaches.
+fn enrol_allowed(path: &str) -> bool {
+    matches!(
+        path,
+        "/logout"
+            | "/auth/enrol"
+            | "/auth/passkey/register/start"
+            | "/auth/passkey/register/finish"
+            | "/auth/password"
+    )
 }
 
 pub async fn require_auth(State(state): State<AppState>, req: Request, next: Next) -> Response {
-    if is_public(req.uri().path()) {
+    // On a non-loopback config the plain name is the pre-A2 token cookie: clear it.
+    let legacy = !session::is_loopback_http(&state.cfg.server.base_url)
+        && session::read_cookie(req.headers(), session::PLAIN_NAME).is_some();
+    let mut res = check(state, req, next).await;
+    if legacy {
+        res.headers_mut().append(
+            header::SET_COOKIE,
+            HeaderValue::from_static(session::CLEAR_LEGACY),
+        );
+    }
+    res
+}
+
+async fn check(state: AppState, mut req: Request, next: Next) -> Response {
+    let path = req.uri().path().to_string();
+    if is_public(&path) {
         return next.run(req).await;
     }
-    let ok = match (state.cfg.auth_token(), cookie_value(req.headers())) {
-        (Ok(token), Some(c)) => ct_eq(&hex(&token), &c),
-        _ => false,
+    let raw = session::from_headers(req.headers(), &state.cfg.server.base_url).map(str::to_owned);
+    let cur = match raw {
+        Some(raw) => match state
+            .db
+            .call(move |c| session::lookup(c, &raw, db::now_unix()))
+            .await
+        {
+            Ok(cur) => cur,
+            Err(e) => {
+                tracing::warn!(error = %e, "session lookup failed");
+                None
+            }
+        },
+        None => None,
     };
-    if ok {
-        return next.run(req).await;
+    match cur {
+        Some(cur) if cur.scope == "full" || enrol_allowed(&path) => {
+            req.extensions_mut().insert(cur);
+            next.run(req).await
+        }
+        _ if req.headers().contains_key("hx-request") => StatusCode::UNAUTHORIZED.into_response(),
+        _ => Redirect::to("/login").into_response(),
     }
-    if req.headers().contains_key("hx-request") {
-        return StatusCode::UNAUTHORIZED.into_response();
-    }
-    Redirect::to("/login").into_response()
 }
 
 pub async fn login_page() -> Markup {
@@ -61,7 +91,16 @@ pub struct LoginForm {
     token: String,
 }
 
-pub async fn login(State(state): State<AppState>, Form(f): Form<LoginForm>) -> Response {
+/// Constant-time equality.
+fn ct_eq(a: &str, b: &str) -> bool {
+    a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |d, (x, y)| d | (x ^ y)) == 0
+}
+
+pub async fn login(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Form(f): Form<LoginForm>,
+) -> Response {
     let Ok(token) = state.cfg.auth_token() else {
         return (StatusCode::SERVICE_UNAVAILABLE, "auth token not configured").into_response();
     };
@@ -72,18 +111,55 @@ pub async fn login(State(state): State<AppState>, Form(f): Form<LoginForm>) -> R
         )
             .into_response();
     }
-    let secure = if state.cfg.server.base_url.starts_with("https") {
-        "; Secure"
-    } else {
-        ""
-    };
-    let cookie = format!(
-        "{COOKIE}={}; HttpOnly; SameSite=Lax; Path=/; Max-Age=2592000{secure}",
-        hex(&token)
-    );
-    let mut res = Redirect::to("/").into_response();
-    if let Ok(v) = HeaderValue::from_str(&cookie) {
-        res.headers_mut().insert(header::SET_COOKIE, v);
+    let base = state.cfg.server.base_url.clone();
+    let old = session::from_headers(&headers, &base).map(str::to_owned);
+    let set = state
+        .db
+        .call(move |c| session::rotate(c, &base, old.as_deref(), "full", "token", db::now_unix()))
+        .await;
+    match set.ok().and_then(|s| HeaderValue::from_str(&s).ok()) {
+        Some(v) => {
+            let mut res = Redirect::to("/").into_response();
+            res.headers_mut().append(header::SET_COOKIE, v);
+            res
+        }
+        None => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
+/// 303 to `/login` that deletes the session cookie.
+fn to_login_cleared(state: &AppState) -> Response {
+    let mut res = Redirect::to("/login").into_response();
+    if let Ok(v) = HeaderValue::from_str(&session::clear_cookie(&state.cfg.server.base_url)) {
+        res.headers_mut().append(header::SET_COOKIE, v);
     }
     res
+}
+
+/// `POST /logout`: end this session.
+pub async fn logout(State(state): State<AppState>, cur: Option<Extension<Current>>) -> Response {
+    if let Some(Extension(cur)) = cur
+        && let Err(e) = state
+            .db
+            .call(move |c| db_auth::delete_session(c, &cur.id_hash))
+            .await
+    {
+        tracing::warn!(error = %e, "logout failed");
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    }
+    to_login_cleared(&state)
+}
+
+/// `POST /sessions/revoke-all`: end every session, this one included.
+pub async fn revoke_all(State(state): State<AppState>) -> Response {
+    match state.db.call(|c| db_auth::delete_all_sessions(c)).await {
+        Ok(n) => {
+            tracing::info!(n, "all sessions revoked");
+            to_login_cleared(&state)
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "revoke-all failed");
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        }
+    }
 }

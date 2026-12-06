@@ -2,7 +2,7 @@
 //! from that sender lands in the same container.
 
 mod common;
-use common::router;
+use common::{cookie, router};
 use std::sync::Arc;
 
 use axum::Router;
@@ -77,15 +77,6 @@ fn add(state: &AppState, msgid: i64, thrid: i64, from: &str, c: Container) {
             Ok(())
         })
         .unwrap();
-}
-
-fn cookie() -> String {
-    let hex: String = std::env::var("PATH")
-        .unwrap()
-        .bytes()
-        .map(|b| format!("{b:02x}"))
-        .collect();
-    format!("mail_session={hex}")
 }
 
 async fn post(app: &Router, uri: &str, body: &str, json: bool) -> (StatusCode, String) {

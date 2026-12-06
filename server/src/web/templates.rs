@@ -307,6 +307,9 @@ pub fn sidebar(
             button.side-link type="button" data-theme-toggle title="Toggle light/dark" {
                 (icon("moon")) span.label { "Theme" }
             }
+            form method="post" action="/logout" {
+                button.side-link type="submit" title="Log out" { (icon("out")) span.label { "Log out" } }
+            }
         }
     }
 }

@@ -1,6 +1,8 @@
 //! Request guard (`web/guard.rs`): Sec-Fetch-Site x method x mode matrix, the `Origin`
 //! fallback, and the GitHub sign-in routes that depend on it.
 
+mod common;
+
 use std::sync::Arc;
 
 use axum::body::Body;
@@ -26,23 +28,18 @@ fn state() -> AppState {
     }
 }
 
-fn cookie() -> String {
-    let t = std::env::var("PATH").unwrap();
-    let hex: String = t.bytes().map(|b| format!("{b:02x}")).collect();
-    format!("mail_session={hex}")
-}
-
 /// Status of a request; the raw `router` is used, so no header is added for us.
 async fn status(method: &str, uri: &str, hs: &[(&str, &str)]) -> StatusCode {
+    let st = state();
     let mut b = Request::builder()
         .method(method)
         .uri(uri)
-        .header(header::COOKIE, cookie())
+        .header(header::COOKIE, common::session_cookie(&st))
         .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
     for (k, v) in hs {
         b = b.header(*k, *v);
     }
-    let res = router(state())
+    let res = router(st)
         .oneshot(b.body(Body::empty()).unwrap())
         .await
         .unwrap();

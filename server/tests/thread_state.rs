@@ -2,7 +2,7 @@
 //! fake IMAP worker.
 
 mod common;
-use common::router;
+use common::{cookie, router};
 use std::sync::Arc;
 
 use axum::Router;
@@ -86,15 +86,6 @@ fn add_at(state: &AppState, msgid: i64, thrid: i64, from: &str, c: Container, at
 
 fn add(state: &AppState, msgid: i64, thrid: i64, from: &str, c: Container) {
     add_at(state, msgid, thrid, from, c, 1_700_000_000 + msgid);
-}
-
-fn cookie() -> String {
-    let hex: String = std::env::var("PATH")
-        .unwrap()
-        .bytes()
-        .map(|b| format!("{b:02x}"))
-        .collect();
-    format!("mail_session={hex}")
 }
 
 async fn send(app: &Router, mut req: Request<Body>, json: bool) -> (StatusCode, String) {
