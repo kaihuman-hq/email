@@ -33,3 +33,54 @@ fn old_npm_package_stack_rules_move_to_the_scope_key() {
     })
     .unwrap();
 }
+
+/// C4: GitHub trust needs a `From` at exactly `github.com`; a forged `List-ID` or
+/// `X-GitHub-Reason` from any other domain gets no GitHub stack, no Dev label and no
+/// needs-action.
+#[test]
+fn forged_github_list_id_from_another_domain_is_not_github() {
+    use email_server::config::Config;
+    use email_server::workflow::{Engine, Facts, Headers};
+
+    let cfg = Config::from_toml_str("[gmail]\nusername = 'me@gmail.com'\n").unwrap();
+    let engine = Engine::from_config(&cfg).unwrap();
+    let mut hs = Headers::new();
+    hs.insert(
+        "list-id".into(),
+        "kaihuman-hq/email <email.kaihuman-hq.github.com>".into(),
+    );
+    hs.insert("x-github-reason".into(), "review_requested".into());
+    for from in [
+        "notifications@evil.example",
+        "notifications@github.com.evil.example",
+        "notifications@evilgithub.com",
+        "notifications@sub.github.com",
+    ] {
+        let f = Facts {
+            from_addr: from,
+            subject: "[kaihuman-hq/email] Please review (#1)",
+            body: "",
+            headers: &hs,
+            bulk_hint: false,
+        };
+        let g = engine.classify(&f);
+        assert!(
+            g.as_ref().is_none_or(|g| g.kind != "github"),
+            "{from}: {g:?}"
+        );
+        assert!(!engine.is_dev(&f, g.as_ref()), "{from}: dev");
+        assert!(!engine.needs_action(&f, g.as_ref()), "{from}: needs action");
+    }
+    // The genuine sender still stacks per repo and needs action.
+    let f = Facts {
+        from_addr: "notifications@github.com",
+        subject: "[kaihuman-hq/email] Please review (#1)",
+        body: "",
+        headers: &hs,
+        bulk_hint: false,
+    };
+    let g = engine.classify(&f).unwrap();
+    assert_eq!(g.key, "github:kaihuman-hq/email");
+    assert!(engine.is_dev(&f, Some(&g)));
+    assert!(engine.needs_action(&f, Some(&g)));
+}
