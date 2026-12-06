@@ -712,6 +712,8 @@ a.agenda-summary:hover { text-decoration: underline; }
 body.login { display: grid; place-items: center; padding: 16px; background: var(--side); overflow: auto; }
 .login-card { display: flex; flex-direction: column; gap: 14px; width: min(340px, 100%); padding: 26px; background: var(--card); border: 1px solid var(--line2); border-radius: 14px; box-shadow: var(--shadow-lg); }
 .login-card .brand { flex: none; margin: 0; }
+.login-step { display: flex; flex-direction: column; gap: 14px; margin: 0; }
+.login-card pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--fs-13); }
 .field { display: flex; flex-direction: column; gap: 6px; font-size: var(--fs-13); font-weight: 500; }
 .field input { height: 38px; padding: 0 12px; border: 1px solid var(--line2); border-radius: var(--r); background: var(--bg); font-size: 16px; }
 .login-card .btn { height: 38px; }

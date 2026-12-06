@@ -2,7 +2,7 @@
 //! middleware guards everything except the public paths and embedded assets.
 
 use axum::Form;
-use axum::extract::{Extension, Request, State};
+use axum::extract::{Extension, Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Redirect, Response};
@@ -10,8 +10,9 @@ use maud::Markup;
 use ring::digest::{SHA256, digest};
 use serde::Deserialize;
 
+use super::auth_templates::{self, LOGIN_FAILED};
 use super::session::{self, Current};
-use super::{AppState, Assets, templates};
+use super::{AppState, Assets};
 use crate::db::{self, auth as db_auth};
 
 /// Reachable without a session (besides embedded assets).
@@ -83,8 +84,38 @@ async fn check(state: AppState, mut req: Request, next: Next) -> Response {
     }
 }
 
-pub async fn login_page() -> Markup {
-    templates::login(None)
+#[derive(Deserialize)]
+pub struct LoginQuery {
+    #[serde(default)]
+    step: Option<String>,
+}
+
+/// The login page for the current state (token set? passkey enrolled?).
+async fn login_markup(state: &AppState, password_step: bool, error: Option<&str>) -> Markup {
+    let enrolled = match state.db.call(|c| db_auth::passkey_count(c)).await {
+        Ok(n) => n > 0,
+        Err(e) => {
+            tracing::warn!(error = %e, "passkey count failed");
+            false
+        }
+    };
+    auth_templates::login(&auth_templates::Login {
+        token_on: state.cfg.auth_token().is_ok(),
+        enrolled,
+        password_step: password_step && enrolled,
+        enrol_env: "AUTH_ENROLL",
+        error,
+    })
+}
+
+/// The login page with the generic error and `status` (401 / 429).
+pub async fn login_failed(state: &AppState, status: StatusCode) -> Response {
+    (status, login_markup(state, false, Some(LOGIN_FAILED)).await).into_response()
+}
+
+/// `GET /login` (`?step=password`: the password stage after a passkey).
+pub async fn login_page(State(state): State<AppState>, Query(q): Query<LoginQuery>) -> Markup {
+    login_markup(&state, q.step.as_deref() == Some("password"), None).await
 }
 
 #[derive(Deserialize)]
@@ -128,11 +159,7 @@ pub async fn login(
     match state.db.call(move |c| db_auth::token_gate(c, now)).await {
         Ok(true) => {}
         Ok(false) => {
-            return (
-                StatusCode::TOO_MANY_REQUESTS,
-                templates::login(Some("Too many attempts, try again in a second")),
-            )
-                .into_response();
+            return login_failed(&state, StatusCode::TOO_MANY_REQUESTS).await;
         }
         Err(e) => {
             tracing::warn!(error = %e, "token gate failed");
@@ -140,15 +167,12 @@ pub async fn login(
         }
     }
     let Ok(token) = state.cfg.auth_token() else {
-        return (StatusCode::SERVICE_UNAVAILABLE, "auth token not configured").into_response();
+        tracing::warn!("token login refused: token login is off");
+        return login_failed(&state, StatusCode::UNAUTHORIZED).await;
     };
     if !token_matches(&token, &f.token) {
         tracing::warn!("token login failed");
-        return (
-            StatusCode::UNAUTHORIZED,
-            templates::login(Some("Wrong token")),
-        )
-            .into_response();
+        return login_failed(&state, StatusCode::UNAUTHORIZED).await;
     }
     let base = state.cfg.server.base_url.clone();
     let old = session::from_headers(&headers, &base).map(str::to_owned);

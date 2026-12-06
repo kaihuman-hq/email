@@ -13,6 +13,8 @@ use serde_json::{Value, json};
 use tower_http::limit::RequestBodyLimitLayer;
 
 use super::AppState;
+use super::auth::login_failed;
+use super::auth_templates::LOGIN_FAILED;
 use super::session::{self, Current};
 use crate::auth::passkey::{self, Assertion, Rp, Stored};
 use crate::auth::password;
@@ -99,8 +101,6 @@ async fn set_password(
 const CEREMONY_SECS: i64 = 300;
 /// Browser-side ceremony timeout (ms).
 const TIMEOUT_MS: i64 = 300_000;
-/// The one generic login error (A8).
-const LOGIN_FAILED: &str = "Login failed";
 const PRE_PLAIN: &str = "mail_pre";
 const PRE_HOST: &str = "__Host-mail_pre";
 
@@ -518,6 +518,7 @@ pub struct PasswordLogin {
 
 /// `POST /auth/password/login` (form `password`), the second stage after a passkey.
 /// No valid pre-auth ticket: 401, counters untouched. Locked: 429. Wrong: 401 + count.
+/// Failures render the login page with the generic "Login failed".
 /// Right: full session, 303 to `/`. The ticket is single use and cleared in every answer.
 async fn password_login(
     State(state): State<AppState>,
@@ -526,12 +527,12 @@ async fn password_login(
 ) -> Response {
     let base = state.cfg.server.base_url.clone();
     let clear = pre_cookie(&base, "", 0);
-    let fail = |status: StatusCode| with_cookie((status, LOGIN_FAILED).into_response(), &clear);
+    let fail = async |status: StatusCode| with_cookie(login_failed(&state, status).await, &clear);
     let Some(ticket) = session::read_cookie(&headers, pre_name(&base))
         .filter(|v| !v.is_empty())
         .map(str::to_owned)
     else {
-        return fail(StatusCode::UNAUTHORIZED);
+        return fail(StatusCode::UNAUTHORIZED).await;
     };
     let key = format!("pre:{}", session::hash_id(&ticket));
     let taken = state
@@ -545,11 +546,11 @@ async fn password_login(
         .await;
     let (phc, locked) = match taken {
         Ok((true, locked, Some(phc))) => (phc, locked),
-        Ok(_) => return fail(StatusCode::UNAUTHORIZED),
+        Ok(_) => return fail(StatusCode::UNAUTHORIZED).await,
         Err(e) => return internal("pre ticket", e),
     };
     if locked {
-        return fail(StatusCode::TOO_MANY_REQUESTS);
+        return fail(StatusCode::TOO_MANY_REQUESTS).await;
     }
     if !password::verify(f.password, phc).await {
         tracing::warn!("password login failed");
@@ -560,7 +561,7 @@ async fn password_login(
         {
             tracing::warn!(error = %e, "pw_fail record failed");
         }
-        return fail(StatusCode::UNAUTHORIZED);
+        return fail(StatusCode::UNAUTHORIZED).await;
     }
     let old = session::from_headers(&headers, &base).map(str::to_owned);
     let b = base.clone();
