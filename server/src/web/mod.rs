@@ -15,6 +15,7 @@ pub mod error;
 pub mod export_routes;
 pub mod filter_templates;
 pub mod github_routes;
+pub mod guard;
 pub mod help;
 pub mod identity_routes;
 pub mod mock;
@@ -86,6 +87,7 @@ pub fn router(state: AppState) -> Router {
             state.clone(),
             auth::require_auth,
         ))
+        .layer(middleware::from_fn_with_state(state.clone(), guard::guard))
         .layer(tower_http::trace::TraceLayer::new_for_http())
         .with_state(state)
 }

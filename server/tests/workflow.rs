@@ -1,5 +1,7 @@
 //! Workflow route tests (docs/workflow-api.md): in-memory DB, fake IMAP worker.
 
+mod common;
+use common::router;
 use std::sync::Arc;
 
 use axum::Router;
@@ -11,7 +13,7 @@ use email_server::db::workflow::{self as wf, SpamRow};
 use email_server::db::{Container, Db};
 use email_server::imap::{ImapCommand, SpamAction};
 use email_server::sender::SenderRegistry;
-use email_server::web::{AppState, router};
+use email_server::web::AppState;
 use email_server::workflow::Group;
 use http_body_util::BodyExt;
 use tokio::sync::{broadcast, mpsc};

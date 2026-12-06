@@ -1,0 +1,59 @@
+//! Request guard (round 3, D4): fetch-metadata / `Origin` check on every request.
+//!
+//! `SameSite=Lax` does not stop sibling `*.kaihuman.com` sites, so the browser's own
+//! provenance headers decide:
+//! - `Sec-Fetch-Site: same-origin` or `none` (typed URL, bookmark): allowed;
+//! - any other value: only a top-level `GET` navigation (`Sec-Fetch-Mode: navigate`,
+//!   `Sec-Fetch-Dest: document`); the one exception is the kaihuman auth worker's
+//!   self-submitting form to `/github/callback` (a cross-site `POST` navigation, protected
+//!   by the single-use `state`);
+//! - header absent (old clients, tools): `GET` / `HEAD` pass, anything else needs
+//!   `Origin == server.base_url`. `Host` is never compared (behind the Pages proxy it is the
+//!   Fly host name).
+//!
+//! `/healthz` is exempt.
+
+use axum::extract::{Request, State};
+use axum::http::{HeaderMap, Method, StatusCode};
+use axum::middleware::Next;
+use axum::response::{IntoResponse, Response};
+
+use super::AppState;
+
+fn hv<'a>(h: &'a HeaderMap, name: &str) -> Option<&'a str> {
+    h.get(name).and_then(|v| v.to_str().ok())
+}
+
+/// Pure decision, so the matrix can be tested without a router.
+pub fn allowed(method: &Method, path: &str, headers: &HeaderMap, base_url: &str) -> bool {
+    if path == "/healthz" {
+        return true;
+    }
+    let safe = matches!(*method, Method::GET | Method::HEAD);
+    let Some(site) = hv(headers, "sec-fetch-site") else {
+        if safe {
+            return true;
+        }
+        let base = base_url.trim_end_matches('/');
+        return hv(headers, "origin").is_some_and(|o| o == base);
+    };
+    if matches!(site, "same-origin" | "none") {
+        return true;
+    }
+    let navigation = hv(headers, "sec-fetch-mode") == Some("navigate")
+        && hv(headers, "sec-fetch-dest") == Some("document");
+    navigation && (safe || (*method == Method::POST && path == "/github/callback"))
+}
+
+pub async fn guard(State(s): State<AppState>, req: Request, next: Next) -> Response {
+    if allowed(
+        req.method(),
+        req.uri().path(),
+        req.headers(),
+        &s.cfg.server.base_url,
+    ) {
+        next.run(req).await
+    } else {
+        (StatusCode::FORBIDDEN, "cross-origin request").into_response()
+    }
+}

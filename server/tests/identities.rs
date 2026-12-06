@@ -1,5 +1,7 @@
 //! Sending addresses page (`GET /identities`). In-memory DB, fake IMAP queue.
 
+mod common;
+use common::router;
 use std::sync::Arc;
 
 use axum::Router;
@@ -9,7 +11,7 @@ use email_server::config::Config;
 use email_server::db::Db;
 use email_server::imap::ImapCommand;
 use email_server::sender::SenderRegistry;
-use email_server::web::{AppState, router};
+use email_server::web::AppState;
 use http_body_util::BodyExt;
 use tokio::sync::{broadcast, mpsc};
 use tower::ServiceExt;

@@ -1,5 +1,7 @@
 //! Export routes: auth, headers, zip validity, combined Markdown, CSV, id cap.
 
+mod common;
+use common::router;
 use std::sync::Arc;
 
 use axum::Router;
@@ -10,7 +12,7 @@ use email_server::db::threads::{NewMessage, upsert_message};
 use email_server::db::{Container, Db};
 use email_server::export::zip::crc32;
 use email_server::sender::SenderRegistry;
-use email_server::web::{AppState, router};
+use email_server::web::AppState;
 use http_body_util::BodyExt;
 use tokio::sync::{broadcast, mpsc};
 use tower::ServiceExt;

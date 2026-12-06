@@ -1,6 +1,8 @@
 //! Phase 3 routes: AI fragments, `.ics` RSVP, agenda. In-memory DB and local
 //! mock servers for the LLM and kaihuman.
 
+mod common;
+use common::router;
 use std::sync::{Arc, Mutex};
 
 use axum::body::Body;
@@ -10,7 +12,7 @@ use email_server::config::Config;
 use email_server::db::threads::{NewMessage, upsert_message};
 use email_server::db::{Container, Db};
 use email_server::sender::{OutgoingEmail, SenderRegistry};
-use email_server::web::{AppState, router};
+use email_server::web::AppState;
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use tokio::sync::{broadcast, mpsc};
@@ -238,7 +240,7 @@ async fn ai_suggests_extracts_drafts_and_feeds_kaihuman() {
     let (st, html) = call(&app, "POST", "/threads/100/ai/draft", None).await;
     assert_eq!(st, StatusCode::OK);
     assert!(html.contains("Thanks Alice, &lt;paid&gt;"), "{html}");
-    let (st, html) = call(&app, "GET", "/threads/100/ai/reply", None).await;
+    let (st, html) = call(&app, "POST", "/threads/100/ai/reply", None).await;
     assert_eq!(st, StatusCode::OK);
     assert!(
         html.contains("data-island=\"composer\">Thanks Alice, &lt;paid&gt; today.</textarea>"),

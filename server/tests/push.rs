@@ -1,6 +1,8 @@
 //! Web Push: settings, subscriptions, pending notes, dispatcher against a mock push service,
 //! SSE hello, notify scope.
 
+mod common;
+use common::router;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -15,7 +17,7 @@ use email_server::db::threads::{NewMessage, upsert_message};
 use email_server::db::{Db, now_unix};
 use email_server::sender::SenderRegistry;
 use email_server::web::notify_routes::compute;
-use email_server::web::{AppState, UiEvent, router};
+use email_server::web::{AppState, UiEvent};
 use http_body_util::BodyExt;
 use tokio::sync::{broadcast, mpsc};
 use tower::ServiceExt;

@@ -110,7 +110,7 @@ pub fn draft(gm_thrid: i64, text: &str) -> Markup {
         div.ai-draft {
             textarea name="body" rows="14" aria-label="Draft reply" data-island="composer" { (text) }
             div.ai-draft-foot {
-                button.btn.btn-primary type="button" hx-get={"/threads/" (gm_thrid) "/ai/reply"}
+                button.btn.btn-primary type="button" hx-post={"/threads/" (gm_thrid) "/ai/reply"}
                     hx-target="#pane" { "Reply with this draft" }
                 button.btn.btn-ghost type="button"
                     hx-post={"/threads/" (gm_thrid) "/ai/draft?fresh=1"} hx-target="closest .ai-draft"

@@ -21,7 +21,7 @@ pub fn routes() -> Router<AppState> {
         .route("/threads/{id}/ai/triage", post(triage))
         .route("/threads/{id}/ai/extract", post(extract))
         .route("/threads/{id}/ai/draft", post(draft))
-        .route("/threads/{id}/ai/reply", get(reply))
+        .route("/threads/{id}/ai/reply", post(reply))
         .route("/threads/{id}/invites", get(invites))
         .route("/invites/{msgid}/rsvp", post(rsvp))
         .route("/agenda", get(agenda))
@@ -97,7 +97,7 @@ async fn draft(
     Ok(t::draft(id, &text))
 }
 
-/// `GET /threads/:id/ai/reply`: the normal reply composer, body prefilled
+/// `POST /threads/:id/ai/reply`: the normal reply composer, body prefilled
 /// with the cached (or a new) draft.
 async fn reply(State(s): State<AppState>, Path(id): Path<i64>) -> AppResult<Markup> {
     let text = ai::draft_reply(&s, id, false).await.map_err(ai_err)?;

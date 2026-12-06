@@ -1,6 +1,8 @@
 //! `POST /threads/{id}/container` with `always=1`: move plus a sender rule, so later mail
 //! from that sender lands in the same container.
 
+mod common;
+use common::router;
 use std::sync::Arc;
 
 use axum::Router;
@@ -13,7 +15,7 @@ use email_server::db::{Container, Db};
 use email_server::imap::ImapCommand;
 use email_server::imap::client::FetchedMessage;
 use email_server::sender::SenderRegistry;
-use email_server::web::{AppState, router};
+use email_server::web::AppState;
 use http_body_util::BodyExt;
 use tokio::sync::{broadcast, mpsc};
 use tower::ServiceExt;

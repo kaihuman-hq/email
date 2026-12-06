@@ -1,5 +1,7 @@
 //! Overview grid (`GET /overview`) and rich empty states (`GET /empty/facts`).
 
+mod common;
+use common::router;
 use std::sync::Arc;
 
 use axum::Router;
@@ -9,7 +11,7 @@ use email_server::config::Config;
 use email_server::db::threads::{NewMessage, SyncState, set_sync_state, upsert_message};
 use email_server::db::{Container, Db, thread_state};
 use email_server::sender::SenderRegistry;
-use email_server::web::{AppState, router};
+use email_server::web::AppState;
 use http_body_util::BodyExt;
 use tokio::sync::{broadcast, mpsc};
 use tower::ServiceExt;

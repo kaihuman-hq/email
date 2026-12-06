@@ -5,7 +5,7 @@
 use std::collections::HashSet;
 
 use axum::extract::{Query, State};
-use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Form, Json, Router};
@@ -26,7 +26,7 @@ pub fn router() -> Router<AppState> {
         .route("/github/status", get(status))
         .route("/github/repos", get(repos))
         .route("/github/branches", get(branches))
-        .route("/github/login", get(login))
+        .route("/github/login", post(login))
         .route("/github/callback", post(callback))
         .route("/github/logout", post(logout))
         .route("/export/github", post(export))
@@ -50,23 +50,6 @@ fn gh_fail(e: GithubError, client: &github::Client) -> Response {
 
 fn not_connected() -> Response {
     fail(StatusCode::CONFLICT, "GitHub is not connected")
-}
-
-/// Cross-origin POSTs are refused: `SameSite=Lax` alone lets sibling `*.kaihuman.com`
-/// sites post with the session cookie. Browsers send `Origin` on every POST.
-fn same_origin(s: &AppState, headers: &HeaderMap) -> bool {
-    let Some(origin) = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()) else {
-        return true;
-    };
-    let base = s.cfg.server.base_url.trim_end_matches('/');
-    let host = headers
-        .get(header::HOST)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or_default();
-    origin == base
-        || origin
-            .split_once("://")
-            .is_some_and(|(_, h)| !host.is_empty() && h == host)
 }
 
 /// `GET /github/status`: what the export dialog needs before it asks GitHub anything.
@@ -121,7 +104,7 @@ async fn branches(State(s): State<AppState>, Query(q): Query<RepoQuery>) -> Resp
     }
 }
 
-/// `GET /github/login`: start the kaihuman GitHub sign-in. The random `state` is kept in
+/// `POST /github/login`: start the kaihuman GitHub sign-in. The random `state` is kept in
 /// server memory and must come back on the callback (no login CSRF: nobody else can
 /// attach their GitHub account to this mailbox).
 async fn login(State(s): State<AppState>) -> Response {
@@ -172,10 +155,7 @@ async fn callback(State(s): State<AppState>, Form(c): Form<Callback>) -> Respons
 }
 
 /// `POST /github/logout`: forget the sign-in token (the env token, if any, stays).
-async fn logout(State(s): State<AppState>, headers: HeaderMap) -> Response {
-    if !same_origin(&s, &headers) {
-        return fail(StatusCode::FORBIDDEN, "cross-origin request");
-    }
+async fn logout() -> Response {
     github::clear_session();
     StatusCode::NO_CONTENT.into_response()
 }
@@ -224,14 +204,7 @@ fn md_name(name: &str) -> Result<String, GithubError> {
 
 /// `POST /export/github`: commit the conversations as Markdown. Answers
 /// `{repo, branch, files: [{path, url, updated}]}`; on a failure part-way also `error`.
-async fn export(
-    State(s): State<AppState>,
-    headers: HeaderMap,
-    Form(f): Form<ExportForm>,
-) -> Response {
-    if !same_origin(&s, &headers) {
-        return fail(StatusCode::FORBIDDEN, "cross-origin request");
-    }
+async fn export(State(s): State<AppState>, Form(f): Form<ExportForm>) -> Response {
     let combined = match f.format.as_str() {
         "" | "files" => false,
         "combined" => true,

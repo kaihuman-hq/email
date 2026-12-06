@@ -1,5 +1,7 @@
 //! Sender categories: `GET /categories`, `POST /categories/set`, row chips, `category:` search.
 
+mod common;
+use common::router;
 use std::sync::Arc;
 
 use axum::Router;
@@ -9,7 +11,7 @@ use email_server::config::Config;
 use email_server::db::threads::{NewMessage, upsert_message};
 use email_server::db::{Container, Db};
 use email_server::sender::SenderRegistry;
-use email_server::web::{AppState, router};
+use email_server::web::AppState;
 use http_body_util::BodyExt;
 use tokio::sync::{broadcast, mpsc};
 use tower::ServiceExt;

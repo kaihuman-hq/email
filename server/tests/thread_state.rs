@@ -1,6 +1,8 @@
 //! Thread state routes and timers (docs/workflow-api.md, "Thread state"): in-memory DB,
 //! fake IMAP worker.
 
+mod common;
+use common::router;
 use std::sync::Arc;
 
 use axum::Router;
@@ -14,7 +16,7 @@ use email_server::db::workflow as wf;
 use email_server::db::{Container, Db};
 use email_server::imap::ImapCommand;
 use email_server::sender::SenderRegistry;
-use email_server::web::{AppState, router};
+use email_server::web::AppState;
 use email_server::workflow::timers;
 use http_body_util::BodyExt;
 use tokio::sync::{broadcast, mpsc};
