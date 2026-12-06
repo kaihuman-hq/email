@@ -2,7 +2,7 @@
 //! chips with pressed state, "N of M" header and a filtered empty state.
 
 mod common;
-use common::router;
+use common::{cookie, router};
 use std::sync::Arc;
 
 use axum::Router;
@@ -148,15 +148,6 @@ fn seed(state: &AppState) {
             Ok(())
         })
         .unwrap();
-}
-
-fn cookie() -> String {
-    let hex: String = std::env::var("PATH")
-        .unwrap()
-        .bytes()
-        .map(|b| format!("{b:02x}"))
-        .collect();
-    format!("mail_session={hex}")
 }
 
 async fn get(app: &Router, uri: &str) -> String {

@@ -1,7 +1,7 @@
 //! Export routes: auth, headers, zip validity, combined Markdown, CSV, id cap.
 
 mod common;
-use common::router;
+use common::{cookie, router};
 use std::sync::Arc;
 
 use axum::Router;
@@ -59,15 +59,6 @@ fn add(state: &AppState, id: i64, thrid: i64, from: &str, subject: &str, body: &
             Ok(())
         })
         .unwrap();
-}
-
-fn cookie() -> String {
-    let hex: String = std::env::var("PATH")
-        .unwrap()
-        .bytes()
-        .map(|b| format!("{b:02x}"))
-        .collect();
-    format!("mail_session={hex}")
 }
 
 async fn call(

@@ -3,6 +3,8 @@
 pub mod ai_routes;
 pub mod ai_templates;
 pub mod auth;
+pub mod auth_routes;
+pub mod auth_templates;
 pub mod bulk_routes;
 pub mod category_routes;
 pub mod category_templates;
@@ -28,6 +30,8 @@ pub mod routes;
 pub mod rules_routes;
 pub mod rules_templates;
 pub mod search_templates;
+pub mod security_routes;
+pub mod session;
 pub mod signature_routes;
 pub mod sse;
 pub mod stack_routes;
@@ -98,6 +102,9 @@ pub fn router(state: AppState) -> Router {
     };
     let on = secret.as_deref().is_some_and(|s| !s.trim().is_empty());
     tracing::info!("proxy-secret check {}", if on { "on" } else { "off" });
+    if let Ok(token) = state.cfg.auth_token() {
+        auth::warn_short_token(&token);
+    }
     router_with_proxy_secret(state, secret)
 }
 
@@ -108,6 +115,8 @@ pub fn router_with_proxy_secret(state: AppState, secret: Option<String>) -> Rout
 
 /// [`router_with_proxy_secret`] with the request timeout injected (tests use a short one).
 pub fn router_with_limits(state: AppState, secret: Option<String>, timeout: Duration) -> Router {
+    // The break-glass window (A9) runs from the first router build, i.e. process start.
+    auth_routes::start_enrol_window(std::time::Instant::now());
     routes_with(timeout)
         .layer(middleware::from_fn_with_state(
             state.clone(),
@@ -161,6 +170,8 @@ fn limited_routes() -> Router<AppState> {
                 .post(auth::login)
                 .layer(RequestBodyLimitLayer::new(LOGIN_BODY_LIMIT)),
         )
+        .route("/logout", post(auth::logout))
+        .route("/sessions/revoke-all", post(auth::revoke_all))
         .route("/sidebar", get(routes::sidebar))
         .route("/containers/{name}", get(routes::container))
         .route("/threads/{id}", get(routes::thread))
@@ -175,6 +186,8 @@ fn limited_routes() -> Router<AppState> {
         .route("/contacts/suggest", get(compose::suggest_contacts))
         .route("/send", post(compose::send))
         .route("/outbox/{id}", delete(compose::cancel))
+        .merge(auth_routes::router())
+        .merge(security_routes::router())
         .merge(workflow_routes::router())
         .merge(export_routes::router())
         .merge(github_routes::router())

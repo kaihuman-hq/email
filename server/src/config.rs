@@ -207,6 +207,10 @@ pub struct ServerConfig {
     /// Unset or empty: no check.
     #[serde(default = "default_proxy_secret_env")]
     pub proxy_secret_env: String,
+    /// Env var holding the break-glass enrol secret (D12): `/auth/enrol`, 15 min from
+    /// process start, single use. Unset: enrolment closed.
+    #[serde(default = "default_enrol_secret_env")]
+    pub enrol_secret_env: String,
 }
 
 impl Default for ServerConfig {
@@ -217,6 +221,7 @@ impl Default for ServerConfig {
             db_path: default_db_path(),
             auth_token_env: default_auth_token_env(),
             proxy_secret_env: default_proxy_secret_env(),
+            enrol_secret_env: default_enrol_secret_env(),
         }
     }
 }
@@ -235,6 +240,9 @@ fn default_auth_token_env() -> String {
 }
 fn default_proxy_secret_env() -> String {
     "PROXY_SECRET".into()
+}
+fn default_enrol_secret_env() -> String {
+    "AUTH_ENROLL".into()
 }
 
 #[derive(Debug, Clone, Deserialize)]

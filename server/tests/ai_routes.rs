@@ -2,7 +2,7 @@
 //! mock servers for the LLM and kaihuman.
 
 mod common;
-use common::router;
+use common::{cookie, router};
 use std::sync::{Arc, Mutex};
 
 use axum::body::Body;
@@ -19,15 +19,6 @@ use tokio::sync::{broadcast, mpsc};
 use tower::ServiceExt;
 
 // `PATH` is always set: it doubles as token / API key env var without `set_var`.
-fn cookie() -> String {
-    let hex: String = std::env::var("PATH")
-        .unwrap()
-        .bytes()
-        .map(|b| format!("{b:02x}"))
-        .collect();
-    format!("mail_session={hex}")
-}
-
 const ICS: &str = "BEGIN:VCALENDAR\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\nUID:ev1@x.com\r\n\
 DTSTART:20261215T100000Z\r\nDTEND:20261215T110000Z\r\nORGANIZER;CN=Alice:mailto:alice@x.com\r\n\
 ATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:me@b.com\r\nSUMMARY:Planning\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";

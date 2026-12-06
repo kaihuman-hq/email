@@ -83,27 +83,6 @@ pub fn shell() -> Markup {
     }
 }
 
-pub fn login(error: Option<&str>) -> Markup {
-    html! {
-        (DOCTYPE)
-        html lang="en" {
-            head { (head("Sign in")) }
-            body.login {
-                form.login-card method="post" action="/login" {
-                    h1.brand { img.brand-mark src="/favicon.svg" alt="" width="24" height="24"; "mail" }
-                    p.muted { "Enter your access token to continue." }
-                    @if let Some(e) = error { p.error role="alert" { (e) } }
-                    label.field {
-                        span { "Token" }
-                        input type="password" name="token" autocomplete="current-password" autofocus required;
-                    }
-                    button.btn.btn-primary type="submit" { "Sign in" }
-                }
-            }
-        }
-    }
-}
-
 pub fn label(c: Container) -> &'static str {
     super::help::name(c)
 }
@@ -306,6 +285,9 @@ pub fn sidebar(
             }
             button.side-link type="button" data-theme-toggle title="Toggle light/dark" {
                 (icon("moon")) span.label { "Theme" }
+            }
+            form method="post" action="/logout" {
+                button.side-link type="submit" title="Log out" { (icon("out")) span.label { "Log out" } }
             }
         }
     }

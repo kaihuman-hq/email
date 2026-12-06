@@ -1,7 +1,7 @@
 //! Route tests: in-memory DB, `tower::ServiceExt::oneshot`.
 
 mod common;
-use common::router;
+use common::{cookie, router};
 use std::sync::Arc;
 
 use axum::Router;
@@ -93,11 +93,6 @@ fn ctx(kaihuman: &str) -> Ctx {
     }
 }
 
-fn cookie() -> String {
-    let hex: String = token().bytes().map(|b| format!("{b:02x}")).collect();
-    format!("mail_session={hex}")
-}
-
 async fn call(
     app: &Router,
     mut req: Request<Body>,
@@ -176,6 +171,11 @@ async fn auth_flow() {
 
     let (st, _, _) = call(&c.app, form("POST", "/login", "token=nope"), false).await;
     assert_eq!(st, StatusCode::UNAUTHORIZED);
+    // Reopen the one-per-second token gate (A3) instead of sleeping.
+    c.state
+        .db
+        .with_conn(|conn| email_server::db::auth::kv_delete(conn, "token_login_at"))
+        .unwrap();
     let (st, _, h) = call(
         &c.app,
         form("POST", "/login", &format!("token={}", urlenc(&token()))),
@@ -188,11 +188,16 @@ async fn auth_flow() {
         set.contains("HttpOnly") && set.contains("SameSite=Lax"),
         "{set}"
     );
-    assert!(set.starts_with(&cookie()));
-    assert_eq!(
-        call(&c.app, get("/containers/screener"), true).await.0,
-        StatusCode::OK
+    // A new server-side session, not the token (round 3, A2).
+    let session = set.split(';').next().unwrap();
+    assert!(
+        session.starts_with("mail_session=") && session != cookie(),
+        "{set}"
     );
+    let mut req = get("/containers/screener");
+    req.headers_mut()
+        .insert(header::COOKIE, session.parse().unwrap());
+    assert_eq!(call(&c.app, req, false).await.0, StatusCode::OK);
 }
 
 fn urlenc(s: &str) -> String {

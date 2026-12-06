@@ -8,22 +8,23 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | (MIT OR Apache-2.0) AND Unicode-3.0 | 1 |
 | 0BSD | 1 |
 | 0BSD OR MIT OR Apache-2.0 | 1 |
-| Apache-2.0 | 2 |
+| Apache-2.0 | 5 |
 | Apache-2.0 AND ISC | 1 |
 | Apache-2.0 OR BSL-1.0 | 1 |
 | Apache-2.0 OR GPL-2.0-only | 1 |
 | Apache-2.0 OR ISC OR MIT | 3 |
-| Apache-2.0 OR MIT | 27 |
+| Apache-2.0 OR MIT | 31 |
 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | 3 |
+| BSD-2-Clause OR Apache-2.0 OR MIT | 2 |
 | BSD-3-Clause | 1 |
 | CC0-1.0 OR MIT-0 OR Apache-2.0 | 1 |
 | CDLA-Permissive-2.0 | 2 |
 | ISC | 2 |
 | ISC AND (Apache-2.0 OR ISC) | 1 |
 | ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0) | 1 |
-| MIT | 56 |
+| MIT | 57 |
 | MIT AND BSD-3-Clause | 1 |
-| MIT OR Apache-2.0 | 151 |
+| MIT OR Apache-2.0 | 155 |
 | MIT OR Apache-2.0 OR LGPL-2.1-or-later | 1 |
 | MIT OR Apache-2.0 OR Zlib | 1 |
 | MIT OR Zlib OR Apache-2.0 | 1 |
@@ -41,6 +42,7 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | aho-corasick | 1.1.5 | Unlicense OR MIT | no | no | https://github.com/BurntSushi/aho-corasick |
 | cargo | ammonia | 4.2.5 | MIT OR Apache-2.0 | yes | no | https://github.com/rust-ammonia/ammonia |
 | cargo | anyhow | 1.0.105 | MIT OR Apache-2.0 | yes | no | https://github.com/dtolnay/anyhow |
+| cargo | argon2 | 0.6.0 | MIT OR Apache-2.0 | yes | no | https://github.com/RustCrypto/password-hashes |
 | cargo | async-channel | 1.9.0 | Apache-2.0 OR MIT | no | no | https://github.com/smol-rs/async-channel |
 | cargo | async-channel | 2.5.0 | Apache-2.0 OR MIT | no | no | https://github.com/smol-rs/async-channel |
 | cargo | async-compression | 0.4.54 | MIT OR Apache-2.0 | no | no | https://github.com/Nullus157/async-compression |
@@ -53,7 +55,9 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | axum | 0.8.9 | MIT | yes | no | https://github.com/tokio-rs/axum |
 | cargo | axum-core | 0.5.6 | MIT | no | no | https://github.com/tokio-rs/axum |
 | cargo | base64 | 0.23.1 | MIT OR Apache-2.0 | no | no | https://github.com/marshallpierce/rust-base64 |
+| cargo | base64ct | 1.8.3 | Apache-2.0 OR MIT | no | no | https://github.com/RustCrypto/formats |
 | cargo | bitflags | 2.13.2 | MIT OR Apache-2.0 | no | no | https://github.com/bitflags/bitflags |
+| cargo | blake2 | 0.11.0 | MIT OR Apache-2.0 | no | no | https://github.com/RustCrypto/hashes |
 | cargo | block-buffer | 0.12.1 | MIT OR Apache-2.0 | no | no | https://github.com/RustCrypto/utils |
 | cargo | bumpalo | 3.20.4 | MIT OR Apache-2.0 | no | no | https://github.com/fitzgen/bumpalo |
 | cargo | bytes | 1.12.2 | MIT | no | no | https://github.com/tokio-rs/bytes |
@@ -62,7 +66,11 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | cfg_aliases | 0.2.2 | MIT | no | no | https://github.com/katharostech/cfg_aliases |
 | cargo | chacha20 | 0.10.2 | MIT OR Apache-2.0 | no | no | https://github.com/RustCrypto/stream-ciphers |
 | cargo | chrono | 0.4.45 | MIT OR Apache-2.0 | no | no | https://github.com/chronotope/chrono |
+| cargo | ciborium | 0.2.2 | Apache-2.0 | yes | no | https://github.com/enarx/ciborium |
+| cargo | ciborium-io | 0.2.2 | Apache-2.0 | no | no | https://github.com/enarx/ciborium |
+| cargo | ciborium-ll | 0.2.2 | Apache-2.0 | no | no | https://github.com/enarx/ciborium |
 | cargo | cmake | 0.1.58 | MIT OR Apache-2.0 | no | no | https://github.com/rust-lang/cmake-rs |
+| cargo | cmov | 0.5.4 | Apache-2.0 OR MIT | no | no | https://github.com/RustCrypto/utils |
 | cargo | combine | 4.6.9 | MIT | no | no | https://github.com/Marwes/combine |
 | cargo | compression-codecs | 0.4.49 | MIT OR Apache-2.0 | no | no | https://github.com/Nullus157/async-compression |
 | cargo | compression-core | 0.4.34 | MIT OR Apache-2.0 | no | no | https://github.com/Nullus157/async-compression |
@@ -73,8 +81,10 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | cpufeatures | 0.3.1 | MIT OR Apache-2.0 | no | no | https://github.com/RustCrypto/utils |
 | cargo | crc32fast | 1.5.6 | MIT OR Apache-2.0 | no | no | https://github.com/srijs/rust-crc32fast |
 | cargo | crossbeam-utils | 0.8.23 | MIT OR Apache-2.0 | no | no | https://github.com/crossbeam-rs/crossbeam |
+| cargo | crunchy | 0.2.4 | MIT | no | no | https://github.com/eira-fransham/crunchy |
 | cargo | crypto-common | 0.2.2 | MIT OR Apache-2.0 | no | no | https://github.com/RustCrypto/traits |
 | cargo | cssparser | 0.38.0 | MPL-2.0 | no | no | https://github.com/servo/rust-cssparser |
+| cargo | ctutils | 0.4.8 | Apache-2.0 OR MIT | no | no | https://github.com/RustCrypto/utils |
 | cargo | digest | 0.11.3 | MIT OR Apache-2.0 | no | no | https://github.com/RustCrypto/traits |
 | cargo | displaydoc | 0.2.7 | MIT OR Apache-2.0 | no | no | https://github.com/yaahc/displaydoc |
 | cargo | dtoa | 1.0.11 | MIT OR Apache-2.0 | no | no | https://github.com/dtolnay/dtoa |
@@ -109,6 +119,7 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | getopts | 0.2.24 | MIT OR Apache-2.0 | no | no | https://github.com/rust-lang/getopts |
 | cargo | getrandom | 0.2.17 | MIT OR Apache-2.0 | no | no | https://github.com/rust-random/getrandom |
 | cargo | getrandom | 0.4.3 | MIT OR Apache-2.0 | no | no | https://github.com/rust-random/getrandom |
+| cargo | half | 2.7.1 | MIT OR Apache-2.0 | no | no | https://github.com/VoidStarKat/half-rs |
 | cargo | hashbrown | 0.17.2 | MIT OR Apache-2.0 | no | no | https://github.com/rust-lang/hashbrown |
 | cargo | hashify | 0.2.9 | Apache-2.0 OR MIT | no | no | https://github.com/stalwartlabs/hashify |
 | cargo | hashlink | 0.12.2 | MIT OR Apache-2.0 | no | no | https://github.com/djc/hashlink |
@@ -173,7 +184,9 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | parking | 2.2.1 | Apache-2.0 OR MIT | no | no | https://github.com/smol-rs/parking |
 | cargo | parking_lot | 0.12.5 | MIT OR Apache-2.0 | no | no | https://github.com/Amanieu/parking_lot |
 | cargo | parking_lot_core | 0.9.12 | MIT OR Apache-2.0 | no | no | https://github.com/Amanieu/parking_lot |
+| cargo | password-hash | 0.6.1 | MIT OR Apache-2.0 | no | no | https://github.com/RustCrypto/traits |
 | cargo | percent-encoding | 2.3.2 | MIT OR Apache-2.0 | no | no | https://github.com/servo/rust-url/ |
+| cargo | phc | 0.6.1 | Apache-2.0 OR MIT | no | no | https://github.com/RustCrypto/formats |
 | cargo | phf | 0.14.0 | MIT | no | no | https://github.com/rust-phf/rust-phf |
 | cargo | phf_codegen | 0.14.0 | MIT | no | no | https://github.com/rust-phf/rust-phf |
 | cargo | phf_generator | 0.14.0 | MIT | no | no | https://github.com/rust-phf/rust-phf |
@@ -324,6 +337,8 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | writeable | 0.6.4 | Unicode-3.0 | no | no | https://github.com/unicode-org/icu4x |
 | cargo | yoke | 0.8.4 | Unicode-3.0 | no | no | https://github.com/unicode-org/icu4x |
 | cargo | yoke-derive | 0.8.4 | Unicode-3.0 | no | no | https://github.com/unicode-org/icu4x |
+| cargo | zerocopy | 0.8.66 | BSD-2-Clause OR Apache-2.0 OR MIT | no | no | https://github.com/google/zerocopy |
+| cargo | zerocopy-derive | 0.8.66 | BSD-2-Clause OR Apache-2.0 OR MIT | no | no | https://github.com/google/zerocopy |
 | cargo | zerofrom | 0.1.8 | Unicode-3.0 | no | no | https://github.com/unicode-org/icu4x |
 | cargo | zerofrom-derive | 0.1.8 | Unicode-3.0 | no | no | https://github.com/unicode-org/icu4x |
 | cargo | zeroize | 1.9.2 | Apache-2.0 OR MIT | no | no | https://github.com/RustCrypto/utils |

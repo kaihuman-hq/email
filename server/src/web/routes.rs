@@ -668,8 +668,12 @@ pub async fn promote(State(s): State<AppState>, Path(id): Path<i64>) -> AppResul
     }
 }
 
+/// How often `/events` re-checks that its session still exists.
+const EVENTS_SESSION_CHECK: std::time::Duration = std::time::Duration::from_secs(30);
+
 pub async fn events(
     State(s): State<AppState>,
+    cur: Option<axum::extract::Extension<super::session::Current>>,
 ) -> (
     HeaderMap,
     Sse<impl Stream<Item = Result<Event, Infallible>>>,
@@ -679,15 +683,34 @@ pub async fn events(
     let first = futures::stream::once(async move {
         Ok::<_, Infallible>(Event::default().event("hello").data(hello))
     });
-    let live = futures::stream::unfold(rx, |mut rx| async move {
+    // Re-check the session every 30 s and end the stream once it is gone (logout, revoke,
+    // expiry). No session extension (mock mode): no check.
+    let check = cur.map(|c| (s.db.clone(), c.0.id_hash));
+    let tick = tokio::time::interval_at(
+        tokio::time::Instant::now() + EVENTS_SESSION_CHECK,
+        EVENTS_SESSION_CHECK,
+    );
+    let live = futures::stream::unfold((rx, tick, check), |(mut rx, mut tick, check)| async move {
         loop {
-            match rx.recv().await {
-                Ok(ev) => {
-                    let data = serde_json::to_string(&ev).unwrap_or_default();
-                    return Some((Ok(Event::default().event(ev.name()).data(data)), rx));
+            tokio::select! {
+                r = rx.recv() => match r {
+                    Ok(ev) => {
+                        let data = serde_json::to_string(&ev).unwrap_or_default();
+                        let ev = Event::default().event(ev.name()).data(data);
+                        return Some((Ok(ev), (rx, tick, check)));
+                    }
+                    Err(RecvError::Lagged(_)) => continue,
+                    Err(RecvError::Closed) => return None,
+                },
+                _ = tick.tick(), if check.is_some() => {
+                    let Some((db, h)) = check.clone() else { continue };
+                    let live = db
+                        .call(move |c| crate::db::auth::get_session(c, &h, crate::db::now_unix()))
+                        .await;
+                    if !matches!(live, Ok(Some(_))) {
+                        return None;
+                    }
                 }
-                Err(RecvError::Lagged(_)) => continue,
-                Err(RecvError::Closed) => return None,
             }
         }
     });

@@ -1,7 +1,7 @@
 //! Bulk actions: mark read / unread and report spam, each mirrored to Gmail.
 
 mod common;
-use common::router;
+use common::{cookie, router};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -66,15 +66,6 @@ fn add(state: &AppState, msgid: i64, thrid: i64, read: bool) {
             Ok(())
         })
         .unwrap();
-}
-
-fn cookie() -> String {
-    let hex: String = std::env::var("PATH")
-        .unwrap()
-        .bytes()
-        .map(|b| format!("{b:02x}"))
-        .collect();
-    format!("mail_session={hex}")
 }
 
 async fn post(app: &Router, uri: &str, form: &str) -> (StatusCode, Option<String>, String) {

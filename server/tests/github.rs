@@ -267,12 +267,7 @@ fn add(state: &AppState, id: i64, subject: &str, body: &str) {
 }
 
 fn session_cookie() -> String {
-    let hex: String = std::env::var("PATH")
-        .unwrap()
-        .bytes()
-        .map(|b| format!("{b:02x}"))
-        .collect();
-    format!("mail_session={hex}")
+    common::cookie_for("https://mail.test")
 }
 
 struct Res {

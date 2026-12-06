@@ -2,7 +2,7 @@
 //! SSE hello, notify scope.
 
 mod common;
-use common::router;
+use common::{cookie, router};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -54,15 +54,6 @@ fn add(db: &Db, id: i64, from: &str, cont: Container) {
         upsert_message(c, &m, cont)
     })
     .unwrap();
-}
-
-fn cookie() -> String {
-    let hex: String = std::env::var("PATH")
-        .unwrap()
-        .bytes()
-        .map(|b| format!("{b:02x}"))
-        .collect();
-    format!("mail_session={hex}")
 }
 
 async fn call(app: &Router, method: &str, uri: &str, ct: &str, body: &str) -> (StatusCode, String) {
