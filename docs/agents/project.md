@@ -64,6 +64,8 @@ freely, template updates never touch it.
 
 - UX v14-f: overview stacks. Quads call `templates::list_items(.., stacked = true)`, the same path as a container list (no second grouping code), so stack heads, count pill, expand/collapse, `/groups/move|trash` and row actions behave as in single views. Cap = 40 top-level items per quad (a stack counts once, `templates::take_items`) out of 200 threads read; "All N" counts threads. `/zen` stays unstacked (zen is a flat reading list). Test `overview_quad_stacks_like_the_container_view`. Gap: in narrow quads a click at the row centre can hit the hover overlay (existing behaviour).
 
+- Security WS-A, D7 (2026-12-06): `webauthn-rs` 0.6.2 rejected. No openssl in its tree, but it adds ~140 crates, is MPL-2.0 (not in the `deny.toml` allow list) and pulls `rsa` 0.10 (RUSTSEC-2023-0071, no fix). Fallback used: own WebAuthn verifier (`server/src/auth/passkey.rs`, `ring` ES256 + RS256, attestation ignored = `none`, CBOR via `ciborium` =0.2.2); password via `argon2` =0.6.0 (m=19 MiB, t=2, p=1). Both MIT/Apache; `cargo tree -i openssl` empty.
+
 ## Blocked
 
 Release hook: `scripts/release-pre.sh` (seed) runs in the `publish` job before `hoist release publish
