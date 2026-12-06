@@ -1,5 +1,9 @@
 # Owner steps (security round 3)
 
+Helper: `scripts/security-setup.sh <step>` (no step = list) runs the Fly / GitHub / Pages parts below
+(`status`, `snapshot`, `github-env`, `proxy`, `token-off`, `token-on`, `break-glass`, `break-glass-off`);
+secret values go through stdin only.
+
 ## WS-D (deploy, CI, supply chain, container)
 
 Done in code: D1 (three deploy workflows: SHA pins where a sha was known, `permissions: contents: read`,
