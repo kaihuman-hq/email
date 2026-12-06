@@ -20,6 +20,11 @@ test('foreign origin result is rejected (null => 400)', () => {
   assert.equal(buildTarget('https://site.example/x', 'not a url'), null);
 });
 
+test('secret is trimmed; blank secret adds nothing', () => {
+  assert.equal(cleanHeaders(new Headers(), ' s3\n').get('x-proxy-auth'), 's3');
+  assert.equal(cleanHeaders(new Headers(), ' \n').get('x-proxy-auth'), null);
+});
+
 test('forwarded headers are stripped, secret added', () => {
   const h = cleanHeaders(new Headers({ 'x-forwarded-for': '1', 'X-Forwarded-Host': 'h', forwarded: 'f', 'x-proxy-auth': 'forged', cookie: 'c=1' }), 's3');
   assert.equal(h.get('x-forwarded-for'), null);

@@ -23,6 +23,7 @@ export function cleanHeaders(src: Headers, secret?: string): Headers {
     const l = k.toLowerCase();
     if (l.startsWith('x-forwarded-') || l === 'forwarded' || l === 'x-proxy-auth') h.delete(k);
   }
-  if (secret) h.set('x-proxy-auth', secret);
+  const s = secret?.trim();
+  if (s) h.set('x-proxy-auth', s);
   return h;
 }

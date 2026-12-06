@@ -97,14 +97,37 @@ replaces = "pat"
 # Google APIs (Search Console, GCP): use workload identity federation, never a service-account key:
 # [[trust]] provider = "google", kind = "wif", subject = "<pool>/<provider> for TODO/TODO".
 
+[[provider]]
+id = "fly"
+capability = "hosting"
+account = "TODO"
+console = "https://fly.io/apps/kaihuman-email/secrets"
+docs = "https://fly.io/docs/apps/secrets/"
+clis = [{ tool = "fly", mise = "flyctl" }]
+alternatives = ["render", "railway"]
+
+[[provider]]
+id = "cloudflare"
+capability = "edge+pages"
+account = "TODO"
+console = "https://dash.cloudflare.com/?to=/:account/pages"
+docs = "https://developers.cloudflare.com/pages/functions/bindings/#environment-variables"
+clis = [{ tool = "wrangler", mise = "npm:wrangler" }]
+alternatives = ["netlify", "vercel"]
+
 [[credential]]
 id = "proxy-secret"
-provider = "github"
-kind = "shared_secret"
+provider = "fly"
+kind = "api_token"
 role = "proxy-auth"
-purpose = "PROXY_SECRET env var: value the Cloudflare Pages proxy sends as X-Proxy-Auth; the server answers 404 without it (unset = open)"
+purpose = "PROXY_SECRET: value the Cloudflare Pages proxy sends as X-Proxy-Auth; the server answers 404 without it (unset = open)"
 owner = "TODO"
-principal = "Pages proxy function and the Fly app"
-expires_at = "never"
+max_ttl = "1y"
 rotate_every = "1y"
-storage = [{ kind = "fly-secret", app = "kaihuman-email", key = "PROXY_SECRET" }]
+keyless_exempt = "Shared secret between two platforms; no federation applies"
+rotation = { strategy = "manual", command = "hoist secrets rotate proxy-secret", steps = ["Generate a random value (32 random bytes, hex)", "Set PROXY_SECRET as a Fly secret on kaihuman-email", "Set PROXY_SECRET as a Pages secret on the project, then redeploy Pages", "Check that the site loads through the proxy"] }
+storage = [
+  { kind = "fly-secret", app = "kaihuman-email", key = "PROXY_SECRET" },
+  { kind = "cf-pages-secret", project = "TODO", key = "PROXY_SECRET" },
+]
+consumers = [{ app = "kaihuman-email", service = "email-server" }, { project = "TODO", function = "web/functions/[[path]].ts" }]

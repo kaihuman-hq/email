@@ -65,7 +65,7 @@ pub struct ProxySecret(pub Option<std::sync::Arc<str>>);
 /// Requires `X-Proxy-Auth` == secret (constant time) when one is set; else 404, empty body.
 /// Runs before [`guard`]; `/healthz` is exempt.
 pub async fn proxy_secret(State(p): State<ProxySecret>, req: Request, next: Next) -> Response {
-    if let Some(secret) = p.0.as_deref().filter(|s| !s.is_empty()) {
+    if let Some(secret) = p.0.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         let ok = req.uri().path() == "/healthz"
             || req.headers().get("x-proxy-auth").is_some_and(|v| {
                 // HMAC both sides: ring's verify compares the tags in constant time.

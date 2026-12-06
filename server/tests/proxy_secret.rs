@@ -64,6 +64,31 @@ async fn missing_or_wrong_is_404() {
 }
 
 #[tokio::test]
+async fn denied_body_is_empty() {
+    use http_body_util::BodyExt;
+    let res = router_with_proxy_secret(state(), Some("s3".into()))
+        .oneshot(
+            Request::builder()
+                .uri("/login")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    let body = res.into_body().collect().await.unwrap().to_bytes();
+    assert!(body.is_empty());
+}
+
+#[tokio::test]
+async fn secret_is_trimmed() {
+    assert_ne!(
+        status(Some(" s3\n"), "/login", Some("s3")).await,
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
 async fn correct_passes_and_healthz_always() {
     assert_ne!(
         status(Some("s3"), "/login", Some("s3")).await,

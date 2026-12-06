@@ -88,7 +88,16 @@ pub fn asset_url(path: &str) -> String {
 
 /// Full application router (spec §8 + `/login`, `/healthz`), behind the token auth.
 pub fn router(state: AppState) -> Router {
-    let secret = crate::config::resolve_secret(&state.cfg.server.proxy_secret_env).ok();
+    let secret = match crate::config::resolve_secret(&state.cfg.server.proxy_secret_env) {
+        Ok(s) => Some(s),
+        Err(_) => {
+            // Not the error text: a misconfigured `*_env` may hold a pasted value.
+            tracing::warn!("proxy secret env var not resolved; proxy-secret check is off");
+            None
+        }
+    };
+    let on = secret.as_deref().is_some_and(|s| !s.trim().is_empty());
+    tracing::info!("proxy-secret check {}", if on { "on" } else { "off" });
     router_with_proxy_secret(state, secret)
 }
 
