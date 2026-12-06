@@ -288,8 +288,57 @@ pub fn render_markdown(md: &str) -> (String, String) {
         }
         None => md_html(md),
     };
-    (md.to_string(), html)
+    (md.to_string(), MD_CLEANER.clean(&html).to_string())
 }
+
+/// Allowlist for rendered Markdown (sec C1): text formatting, `http(s)` / `mailto` links, lists,
+/// paragraphs, quotes and code; no images, no `style`, no event handlers. `div.signature` is kept
+/// for the signature block.
+static MD_CLEANER: std::sync::LazyLock<ammonia::Builder<'static>> =
+    std::sync::LazyLock::new(|| {
+        let mut b = ammonia::Builder::empty();
+        b.tags(
+            [
+                "a",
+                "b",
+                "strong",
+                "i",
+                "em",
+                "u",
+                "s",
+                "del",
+                "strike",
+                "sub",
+                "sup",
+                "small",
+                "mark",
+                "code",
+                "pre",
+                "p",
+                "br",
+                "hr",
+                "blockquote",
+                "ul",
+                "ol",
+                "li",
+                "h1",
+                "h2",
+                "h3",
+                "h4",
+                "h5",
+                "h6",
+                "div",
+            ]
+            .into(),
+        )
+        .add_tag_attributes("a", ["href"])
+        .add_tag_attributes("ol", ["start"])
+        .add_allowed_classes("div", ["signature"])
+        .url_schemes(["http", "https", "mailto"].into())
+        .url_relative(ammonia::UrlRelative::Deny)
+        .link_rel(Some("noopener noreferrer"));
+        b
+    });
 
 pub(crate) fn http_client() -> reqwest::Client {
     reqwest::Client::builder()
