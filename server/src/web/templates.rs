@@ -1219,9 +1219,13 @@ pub fn has_blocked_images(h: &str) -> bool {
 
 pub use crate::imap::parse::block_remote_images;
 
+/// CSP of the message frame; "Load images" (`images.ts`) widens `img-src` to `data: https:`.
+const FRAME_CSP: &str = "default-src 'none'; img-src data:; style-src 'unsafe-inline'";
+
 fn message_doc(h: &str) -> String {
     format!(
-        "<!doctype html><meta charset=utf-8><base target=_blank>\
+        "<!doctype html><meta charset=utf-8>\
+         <meta http-equiv=\"Content-Security-Policy\" content=\"{FRAME_CSP}\"><base target=_blank>\
          <style>body{{font:15px/1.6 system-ui,-apple-system,'Segoe UI',sans-serif;margin:16px 20px;color:#1d1f23;background:#fff;word-break:normal;overflow-wrap:break-word}}\
          th,td{{overflow-wrap:normal;min-width:min-content}}img{{max-width:100%;height:auto}}a{{color:#0b6b57}}</style>{}",
         block_remote_images(&crate::imap::parse::scrub_for_frame(h))
@@ -2022,6 +2026,16 @@ mod tests {
         assert!(stored.contains("img-banner"), "{stored}");
         let without = view(mk("<p>hi</p>"));
         assert!(!without.contains(r#"data-act="load-images""#), "{without}");
+    }
+
+    #[test]
+    fn message_doc_has_csp_meta() {
+        let d = message_doc("<p>x</p>");
+        assert!(
+            d.contains(r#"http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'""#),
+            "{d}"
+        );
+        assert!(d.find("Content-Security-Policy") < d.find("<p>x</p>"));
     }
 
     #[test]
