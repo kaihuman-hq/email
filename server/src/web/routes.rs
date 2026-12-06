@@ -32,7 +32,7 @@ pub async fn healthz(State(state): State<AppState>) -> Response {
         .await
     {
         Ok(()) => (StatusCode::OK, "ok").into_response(),
-        Err(e) => (StatusCode::SERVICE_UNAVAILABLE, e.to_string()).into_response(),
+        Err(_) => (StatusCode::SERVICE_UNAVAILABLE, "unavailable").into_response(),
     }
 }
 
@@ -55,24 +55,9 @@ fn vary_hx(mut r: Response) -> Response {
     r
 }
 
-/// `GET /`: the app shell, opening on the Screener when it has items.
-pub async fn index(State(s): State<AppState>) -> Response {
-    let screener: i64 =
-        s.db.call(|c| {
-            Ok(c.query_row(
-                "SELECT COUNT(*) FROM threads WHERE container = 'screener' AND trashed_at IS NULL",
-                [],
-                |r| r.get(0),
-            )?)
-        })
-        .await
-        .unwrap_or(0);
-    let html = shell_html();
-    html_response(if screener > 0 {
-        templates::list_shell(&html, Container::Screener)
-    } else {
-        html
-    })
+/// `GET /`: the app shell. Identical whatever the mailbox holds (no state oracle).
+pub async fn index() -> Response {
+    html_response(shell_html())
 }
 
 /// Embedded asset, else the index (client-side fallback, direct navigation only).

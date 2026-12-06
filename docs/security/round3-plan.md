@@ -56,6 +56,8 @@ Owner steps: (1) merge + deploy Pages and server; (2) `openssl rand -hex 32`, se
 load the app; (3) only then `fly secrets set -a kaihuman-email PROXY_SECRET=<same>`. Rollback:
 `fly secrets unset PROXY_SECRET`. (4) Log in once more after B3 (a `Clear-Site-Data: "storage"` is sent
 once on the first login after the deploy, for N6).
+(5) Notes: the key name is `server.proxy_secret_env` (default `PROXY_SECRET`); B2 allows a cross-site POST
+navigation only to `/github/callback`. B5 adds no owner step (`/` now always opens on Needs answer).
 
 ### WS-A: sessions, passkey, password (model: opus; second opus review before merge)
 

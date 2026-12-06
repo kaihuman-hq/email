@@ -691,9 +691,9 @@ async fn rules_view_lists_and_deletes() {
 #[tokio::test]
 async fn default_view_counts_and_row_meta() {
     let c = ctx("");
-    // Screener has thread 100, so the shell opens on it.
+    // The shell is the same with Screener mail (no oracle for mailbox state).
     let (_, body, _) = call(&c.app, get("/"), true).await;
-    assert!(body.contains("/containers/screener"), "{body}");
+    assert!(!body.contains("/containers/screener\""), "{body}");
     // Thread 200: Bob writes (with attachment), then I reply; the row shows Bob.
     c.state
         .db
@@ -732,7 +732,7 @@ async fn default_view_counts_and_row_meta() {
     // Empty search is a prompt, not "no results".
     let (_, body, _) = call(&c.app, hx(get("/search?q=")), true).await;
     assert!(body.contains("Type to search") && !body.contains("No local results"));
-    // With the Screener empty, the shell keeps Needs answer.
+    // With the Screener empty, the shell is unchanged.
     c.state
         .db
         .with_conn(|conn| email_server::db::threads::set_container(conn, 100, Container::Done))

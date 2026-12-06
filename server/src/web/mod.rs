@@ -41,11 +41,16 @@ pub mod workflow_templates;
 pub mod zen;
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::Router;
+use axum::http::StatusCode;
 use axum::middleware;
 use axum::routing::{delete, get, post};
 use tokio::sync::{broadcast, mpsc};
+use tower::limit::ConcurrencyLimitLayer;
+use tower_http::limit::RequestBodyLimitLayer;
+use tower_http::timeout::TimeoutLayer;
 
 use crate::config::Config;
 use crate::db::Db;
@@ -89,7 +94,12 @@ pub fn router(state: AppState) -> Router {
 
 /// [`router`] with the proxy secret injected (`None`: open). Tests use this to avoid env races.
 pub fn router_with_proxy_secret(state: AppState, secret: Option<String>) -> Router {
-    routes()
+    router_with_limits(state, secret, REQUEST_TIMEOUT)
+}
+
+/// [`router_with_proxy_secret`] with the request timeout injected (tests use a short one).
+pub fn router_with_limits(state: AppState, secret: Option<String>, timeout: Duration) -> Router {
+    routes_with(timeout)
         .layer(middleware::from_fn_with_state(
             state.clone(),
             auth::require_auth,
@@ -110,10 +120,38 @@ pub fn router_with_proxy_secret(state: AppState, secret: Option<String>) -> Rout
 /// Every route, without auth or tracing layers. `router` adds the auth; only the demo
 /// example's mock mode (`mock::router`) serves it without.
 fn routes() -> Router<AppState> {
+    routes_with(REQUEST_TIMEOUT)
+}
+
+/// Request timeout for everything except the `/events` stream (round 3, D11).
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+/// Concurrent requests served at once (the `/events` stream does not count).
+const MAX_CONCURRENT: usize = 64;
+/// Body limit on `/login*`.
+const LOGIN_BODY_LIMIT: usize = 16 * 1024;
+
+/// [`routes`] with limits: timeout and concurrency cap on all but `/events` (a long-lived
+/// SSE stream must neither time out nor hold a concurrency slot).
+fn routes_with(timeout: Duration) -> Router<AppState> {
+    let limited = limited_routes()
+        .layer(ConcurrencyLimitLayer::new(MAX_CONCURRENT))
+        .layer(TimeoutLayer::with_status_code(
+            StatusCode::REQUEST_TIMEOUT,
+            timeout,
+        ));
+    limited.route("/events", get(routes::events))
+}
+
+fn limited_routes() -> Router<AppState> {
     Router::new()
         .route("/healthz", get(routes::healthz))
         .route("/", get(routes::index))
-        .route("/login", get(auth::login_page).post(auth::login))
+        .route(
+            "/login",
+            get(auth::login_page)
+                .post(auth::login)
+                .layer(RequestBodyLimitLayer::new(LOGIN_BODY_LIMIT)),
+        )
         .route("/sidebar", get(routes::sidebar))
         .route("/containers/{name}", get(routes::container))
         .route("/threads/{id}", get(routes::thread))
@@ -128,7 +166,6 @@ fn routes() -> Router<AppState> {
         .route("/contacts/suggest", get(compose::suggest_contacts))
         .route("/send", post(compose::send))
         .route("/outbox/{id}", delete(compose::cancel))
-        .route("/events", get(routes::events))
         .merge(workflow_routes::router())
         .merge(export_routes::router())
         .merge(github_routes::router())
