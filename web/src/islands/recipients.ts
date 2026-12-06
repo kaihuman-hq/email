@@ -1,7 +1,7 @@
 // Recipient autocomplete for To/Cc/Bcc: comma-separated, fed by GET /contacts/suggest (local cache).
 interface Contact { name: string; email: string }
 
-const fmt = (c: Contact) => (c.name ? `${c.name.replace(/[<>",]/g, '')} <${c.email}>` : c.email);
+const fmt = (c: Contact) => (c.name ? `${c.name.replace(/[<>",;\u0000-\u001f\u007f]/g, '')} <${c.email}>` : c.email);
 
 function attach(input: HTMLInputElement): void {
   if (input.dataset.suggest) return;

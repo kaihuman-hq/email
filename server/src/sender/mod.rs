@@ -187,6 +187,34 @@ pub fn generate_message_id(from: &str) -> String {
     format!("<{}@{}>", uuid::Uuid::new_v4(), domain)
 }
 
+/// A usable Message-ID: non-empty, no whitespace or control characters, and angle brackets
+/// only as one surrounding pair (anything else could inject header content).
+pub fn valid_message_id(id: &str) -> bool {
+    let inner = id
+        .strip_prefix('<')
+        .and_then(|r| r.strip_suffix('>'))
+        .unwrap_or(id);
+    !inner.is_empty()
+        && !id.chars().any(|c| c.is_whitespace() || c.is_control())
+        && !inner.contains(['<', '>'])
+}
+
+/// `In-Reply-To` and `References` for a reply to `parent_id` whose own `References` header
+/// is `parent_refs`; invalid ids are dropped.
+pub fn reply_headers(parent_id: &str, parent_refs: Option<&str>) -> (Option<String>, Vec<String>) {
+    let mut refs: Vec<String> = parent_refs
+        .unwrap_or_default()
+        .split_whitespace()
+        .filter(|r| valid_message_id(r))
+        .map(str::to_string)
+        .collect();
+    if !valid_message_id(parent_id) {
+        return (None, refs);
+    }
+    refs.push(parent_id.to_string());
+    (Some(parent_id.to_string()), refs)
+}
+
 fn strip_angle(id: &str) -> &str {
     id.trim().trim_start_matches('<').trim_end_matches('>')
 }
@@ -211,17 +239,17 @@ pub fn build_mime(email: &OutgoingEmail) -> Vec<u8> {
     if !email.cc.is_empty() {
         b = b.cc(addrs(&email.cc));
     }
-    if let Some(irt) = &email.in_reply_to {
+    if let Some(irt) = email.in_reply_to.as_deref().filter(|i| valid_message_id(i)) {
         b = b.in_reply_to(strip_angle(irt));
     }
-    if !email.references.is_empty() {
-        b = b.references(
-            email
-                .references
-                .iter()
-                .map(|r| strip_angle(r))
-                .collect::<Vec<_>>(),
-        );
+    let refs: Vec<&str> = email
+        .references
+        .iter()
+        .filter(|r| valid_message_id(r))
+        .map(|r| strip_angle(r))
+        .collect();
+    if !refs.is_empty() {
+        b = b.references(refs);
     }
     if let Some(html) = &email.html {
         b = b.html_body(html.as_str());
@@ -461,6 +489,25 @@ mod tests {
             references: vec!["<root@x.com>".into(), "<parent@x.com>".into()],
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn message_ids_are_checked() {
+        assert!(valid_message_id("<a@b.c>"));
+        assert!(!valid_message_id("<a@b.c> <d@e>"));
+        assert!(!valid_message_id("<a@b.c>\r\nBcc: x@y.z"));
+        assert!(!valid_message_id("<>"));
+        assert!(!valid_message_id("<a<b>"));
+        let (irt, refs) = reply_headers("<p@x>", Some("<r@x> bad\u{1}id <q@x>"));
+        assert_eq!(irt.as_deref(), Some("<p@x>"));
+        assert_eq!(refs, ["<r@x>", "<q@x>", "<p@x>"]);
+        assert_eq!(reply_headers("<p@x> <y@x>", None), (None, vec![]));
+        let mut e = email();
+        e.in_reply_to = Some("<p@x>\r\nBcc: evil@x.example".into());
+        e.references = vec!["<r@x>\r\nX: y".into()];
+        let raw = String::from_utf8(build_mime(&e)).unwrap();
+        assert!(!raw.contains("evil@x.example"), "{raw}");
+        assert!(!raw.contains("In-Reply-To"), "{raw}");
     }
 
     #[test]

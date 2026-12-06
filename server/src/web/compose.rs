@@ -40,6 +40,31 @@ fn split_addrs(s: &str) -> Vec<String> {
         .collect()
 }
 
+/// Strict addr-spec: ASCII dot-atom local part, dotted hostname domain; no quotes, spaces,
+/// control characters or angle brackets.
+pub(crate) fn valid_addr(a: &str) -> bool {
+    let Some((local, domain)) = a.rsplit_once('@') else {
+        return false;
+    };
+    let atext = |c: char| c.is_ascii_alphanumeric() || "!#$%&'*+-/=?^_`{|}~".contains(c);
+    let local_ok = !local.is_empty()
+        && local.len() <= 64
+        && local
+            .split('.')
+            .all(|p| !p.is_empty() && p.chars().all(atext));
+    let labels: Vec<&str> = domain.split('.').collect();
+    let domain_ok = domain.len() <= 253
+        && labels.len() >= 2
+        && labels.iter().all(|l| {
+            !l.is_empty()
+                && l.len() <= 63
+                && !l.starts_with('-')
+                && !l.ends_with('-')
+                && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+        });
+    local_ok && domain_ok
+}
+
 #[derive(Deserialize)]
 pub struct ComposeQuery {
     thread: Option<i64>,
@@ -238,7 +263,8 @@ fn reply_body(f: &SendForm, last: Option<&MessageRow>) -> (String, String) {
 
 pub async fn send(State(s): State<AppState>, Form(f): Form<SendForm>) -> AppResult<Markup> {
     let to = split_addrs(&f.to);
-    if to.is_empty() || to.iter().any(|a| !a.contains('@')) {
+    let (cc, bcc) = (split_addrs(&f.cc), split_addrs(&f.bcc));
+    if to.is_empty() || to.iter().chain(&cc).chain(&bcc).any(|a| !valid_addr(a)) {
         return Err(AppError::bad("invalid recipient"));
     }
     let ident = s
@@ -253,15 +279,8 @@ pub async fn send(State(s): State<AppState>, Form(f): Form<SendForm>) -> AppResu
     if let Some(id) = f.thread {
         last = s.db.call(move |c| threads::latest_message(c, id)).await?;
         if let Some(m) = &last {
-            references = m
-                .references_header
-                .as_deref()
-                .unwrap_or_default()
-                .split_whitespace()
-                .map(str::to_string)
-                .collect();
-            references.push(m.message_id_header.clone());
-            in_reply_to = Some(m.message_id_header.clone());
+            (in_reply_to, references) =
+                crate::sender::reply_headers(&m.message_id_header, m.references_header.as_deref());
         }
     }
     let (text, html) = reply_body(&f, last.as_ref());
@@ -269,8 +288,8 @@ pub async fn send(State(s): State<AppState>, Form(f): Form<SendForm>) -> AppResu
         from: ident.email.clone(),
         from_name: ident.name.clone(),
         to,
-        cc: split_addrs(&f.cc),
-        bcc: split_addrs(&f.bcc),
+        cc,
+        bcc,
         subject: f.subject,
         text,
         html: Some(html),
@@ -310,4 +329,34 @@ pub async fn cancel(State(s): State<AppState>, Path(id): Path<String>) -> AppRes
         return Err(AppError(StatusCode::CONFLICT, "too late to undo".into()));
     }
     Ok(templates::note("Send cancelled"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::valid_addr;
+
+    #[test]
+    fn strict_addr_spec() {
+        for ok in ["a@x.com", "first.last+tag@mail.example.co", "o'neil@x.io"] {
+            assert!(valid_addr(ok), "{ok}");
+        }
+        for bad in [
+            "nobody",
+            "a@b",
+            "a b@x.com",
+            "a@x.com\r\nBcc: z@y.com",
+            "<a@x.com>",
+            "\"a\"@x.com",
+            "a..b@x.com",
+            ".a@x.com",
+            "a@-x.com",
+            "a@x..com",
+            "a@x.com;b@y.com",
+            "a@@x.com",
+            "a@x_y.com",
+            "é@x.com",
+        ] {
+            assert!(!valid_addr(bad), "{bad:?}");
+        }
+    }
 }

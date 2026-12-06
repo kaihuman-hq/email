@@ -25,6 +25,15 @@ pub fn parse_addr(a: &str) -> Option<(String, String)> {
         .then(|| (name.to_string(), email.to_ascii_lowercase()))
 }
 
+/// Display name safe to put back into a recipient field: no `;`, `,`, `<>"` or control chars.
+fn clean_name(n: &str) -> String {
+    let s: String = n
+        .chars()
+        .filter(|c| !c.is_control() && !matches!(c, ';' | ',' | '<' | '>' | '"'))
+        .collect();
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 #[derive(Default)]
 struct Acc {
     name: String,
@@ -70,16 +79,23 @@ pub fn suggest(conn: &Connection, q: &str, own: &[String], limit: usize) -> DbRe
         e.score += w;
         e.last = e.last.max(at);
         if e.name.is_empty() {
-            e.name = name.to_string();
+            e.name = clean_name(name);
         }
     };
     for row in rows {
         let (from, from_name, to, cc, at) = row?;
         let from = from.to_ascii_lowercase();
         let sent = own.contains(&from);
-        bump(&from_name, &from, 1, at);
+        // Names are only trusted from mail I sent: a sender picks its own display name.
+        let _ = from_name;
+        bump("", &from, 1, at);
         for (name, email) in to.iter().chain(&cc).filter_map(|a| parse_addr(a)) {
-            bump(&name, &email, if sent { 5 } else { 1 }, at);
+            bump(
+                if sent { &name } else { "" },
+                &email,
+                if sent { 5 } else { 1 },
+                at,
+            );
         }
     }
     let mut v: Vec<(String, Acc)> = acc
@@ -177,6 +193,20 @@ mod tests {
                 "sent-to ranks above seen"
             );
             assert_eq!(r[0].name, "Bob");
+            assert_eq!(r[1].name, "", "names of mail I did not send are not used");
+            upsert_message(
+                c,
+                &m(
+                    12,
+                    70,
+                    me,
+                    "Me",
+                    &["\"Eve; evil@x.com, \u{7}Z\" <eve@x.com>"],
+                ),
+                Container::Done,
+            )?;
+            let r = suggest(c, "eve@", &own, 10)?;
+            assert_eq!(r[0].name, "Eve evil@x.com Z");
             assert!(suggest(c, "me@", &own, 10)?.is_empty(), "own excluded");
             assert!(suggest(c, "", &own, 10)?.is_empty());
             assert_eq!(suggest(c, "ann", &own, 10)?.len(), 1);
