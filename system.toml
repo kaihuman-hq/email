@@ -131,3 +131,17 @@ storage = [
   { kind = "cf-pages-secret", project = "TODO", key = "PROXY_SECRET" },
 ]
 consumers = [{ app = "kaihuman-email", service = "email-server" }, { project = "TODO", function = "web/functions/[[path]].ts" }]
+
+[[credential]]
+id = "auth-enroll"
+provider = "fly"
+kind = "api_token"
+role = "break-glass-enrol"
+purpose = "AUTH_ENROLL (server.enrol_secret_env): one-time break-glass secret for /auth/enrol, accepted only within 15 min of a server start, single use, ends every session; set only for recovery, unset right after"
+owner = "TODO"
+max_ttl = "1d"
+rotate_every = "1d"
+keyless_exempt = "Owner-typed recovery secret; no federation applies"
+rotation = { strategy = "manual", command = "hoist secrets rotate auth-enroll", steps = ["fly secrets set -a kaihuman-email AUTH_ENROLL=$(openssl rand -hex 32) (restarts the server, opening the 15 min window)", "Open /auth/enrol, enter the value, add a passkey and set a password", "fly secrets unset -a kaihuman-email AUTH_ENROLL"] }
+storage = [{ kind = "fly-secret", app = "kaihuman-email", key = "AUTH_ENROLL" }]
+consumers = [{ app = "kaihuman-email", service = "email-server" }]

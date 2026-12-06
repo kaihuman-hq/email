@@ -115,6 +115,8 @@ pub fn router_with_proxy_secret(state: AppState, secret: Option<String>) -> Rout
 
 /// [`router_with_proxy_secret`] with the request timeout injected (tests use a short one).
 pub fn router_with_limits(state: AppState, secret: Option<String>, timeout: Duration) -> Router {
+    // The break-glass window (A9) runs from the first router build, i.e. process start.
+    auth_routes::start_enrol_window(std::time::Instant::now());
     routes_with(timeout)
         .layer(middleware::from_fn_with_state(
             state.clone(),

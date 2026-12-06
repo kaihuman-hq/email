@@ -29,7 +29,7 @@ fn to(kind: &str, code: &str) -> Response {
 }
 
 #[derive(Deserialize)]
-struct Flash {
+pub(super) struct Flash {
     ok: Option<String>,
     err: Option<String>,
 }
@@ -115,7 +115,7 @@ async fn page(
 }
 
 /// `(is_error, text)` for a known flash code; anything else is ignored.
-fn message(f: &Flash) -> Option<(bool, &'static str)> {
+pub(super) fn message(f: &Flash) -> Option<(bool, &'static str)> {
     if let Some(c) = f.ok.as_deref() {
         return Some((
             false,

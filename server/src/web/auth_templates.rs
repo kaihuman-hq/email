@@ -5,6 +5,8 @@ use maud::{DOCTYPE, Markup, html};
 /// The one error text for every failed login (token, passkey, password): it never says
 /// which factor failed.
 pub const LOGIN_FAILED: &str = "Login failed";
+/// The one error text for a refused break-glass secret (wrong, used, unset).
+pub const ENROL_FAILED: &str = "Enrol failed";
 
 /// The passkey button script (`web/src/auth.ts`, own vite entry). External module only:
 /// CSP `script-src 'self'` forbids inline code.
@@ -92,6 +94,92 @@ pub fn login(m: &Login) -> Markup {
                     }
                 }
                 @if m.enrolled { (auth_script()) }
+            }
+        }
+    }
+}
+
+/// Anonymous `/auth/enrol` (A9): the secret form while the window is open (and a secret is
+/// set), else a short "closed" text.
+pub fn enrol_form(open: bool, enrol_env: &str, error: Option<&str>) -> Markup {
+    html! {
+        (DOCTYPE)
+        html lang="en" {
+            head { (head("Enrol")) }
+            body.login {
+                main.login-card {
+                    h1.brand { img.brand-mark src="/favicon.svg" alt="" width="24" height="24"; "mail" }
+                    @if let Some(e) = error { p.error role="alert" { (e) } }
+                    @if open {
+                        form.login-step method="post" action="/auth/enrol" {
+                            p.muted {
+                                "Break-glass enrolment. Entering the secret ends every session and "
+                                "opens 15 minutes to add a passkey and set a password."
+                            }
+                            label.field {
+                                span { "Enrol secret (" (enrol_env) ")" }
+                                input type="password" name="secret" autocomplete="off" autofocus required;
+                            }
+                            button.btn.btn-primary type="submit" { "Enrol" }
+                        }
+                    } @else {
+                        p data-enrol="closed" {
+                            "Enrolment is closed. It is open for 15 min after a server restart while "
+                            code { (enrol_env) } " is set."
+                        }
+                        p { a href="/login" { "Back to sign in" } }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// What an enrol session sees on `/auth/enrol`.
+pub struct EnrolSession {
+    pub passkeys: i64,
+    pub has_pw: bool,
+    /// `(is_error, text)` from the `?ok=` / `?err=` flash.
+    pub flash: Option<(bool, &'static str)>,
+}
+
+/// `/auth/enrol` with an enrol session: add a passkey, set a password, log out.
+pub fn enrol_session(m: &EnrolSession) -> Markup {
+    html! {
+        (DOCTYPE)
+        html lang="en" {
+            head { (head("Enrol")) }
+            body.login {
+                main.login-card data-enrol="session" {
+                    h1.brand { img.brand-mark src="/favicon.svg" alt="" width="24" height="24"; "mail" }
+                    p.muted {
+                        "Enrolment session (15 min). Every other session has ended. Add a passkey, "
+                        "set a password, then log out and sign in with them."
+                    }
+                    @if let Some((is_err, text)) = m.flash {
+                        p.error[is_err] role="status" data-flash { (text) }
+                    }
+                    section.login-step {
+                        p { "Passkeys: " strong data-passkeys { (m.passkeys) } }
+                        input type="text" data-auth-name placeholder="Name (optional)" maxlength="64" aria-label="New passkey name";
+                        button.btn.btn-primary type="button" data-auth="register" { "Add a passkey" }
+                        p.error data-auth-msg hidden {}
+                    }
+                    form.login-step method="post" action="/auth/password" {
+                        p.muted {
+                            @if m.has_pw { "A password is set; you can replace it." } @else { "No password set yet." }
+                        }
+                        label.field { span { "New password (14 characters or more)" }
+                            input type="password" name="password" autocomplete="new-password" required; }
+                        label.field { span { "Repeat" }
+                            input type="password" name="confirm" autocomplete="new-password" required; }
+                        button.btn type="submit" { (if m.has_pw { "Change password" } else { "Set password" }) }
+                    }
+                    form.login-step method="post" action="/logout" {
+                        button.btn type="submit" { "Done, log out" }
+                    }
+                }
+                (auth_script())
             }
         }
     }

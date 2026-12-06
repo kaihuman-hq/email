@@ -103,7 +103,7 @@ async fn login_markup(state: &AppState, password_step: bool, error: Option<&str>
         token_on: state.cfg.auth_token().is_ok(),
         enrolled,
         password_step: password_step && enrolled,
-        enrol_env: "AUTH_ENROLL",
+        enrol_env: &state.cfg.server.enrol_secret_env,
         error,
     })
 }
@@ -125,7 +125,7 @@ pub struct LoginForm {
 
 /// Token check (L4): SHA-256 both sides, then a constant-time compare of the digests, so
 /// neither the content nor the length of the token leaks through timing.
-fn token_matches(expected: &str, given: &str) -> bool {
+pub(super) fn token_matches(expected: &str, given: &str) -> bool {
     let a = digest(&SHA256, expected.as_bytes());
     let b = digest(&SHA256, given.as_bytes());
     a.as_ref()
@@ -135,7 +135,7 @@ fn token_matches(expected: &str, given: &str) -> bool {
         == 0
 }
 
-fn now_ms() -> i64 {
+pub(super) fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)

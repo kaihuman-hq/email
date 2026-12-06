@@ -1,11 +1,15 @@
-//! Auth routes (round 3, WS-A): password setting (A5) and passkey ceremonies (A6).
+//! Auth routes (round 3, WS-A): password setting (A5), passkey ceremonies (A6) and the
+//! break-glass enrolment `/auth/enrol` (A9, D12).
 //! Anonymous entry points are listed in `auth::is_public`; enrol sessions reach only the
 //! ones in `auth::enrol_allowed`.
 
-use axum::extract::{Extension, State};
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
+
+use axum::extract::{Extension, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Redirect, Response};
-use axum::routing::post;
+use axum::routing::{get, post};
 use axum::{Form, Json, Router};
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::Deserialize;
@@ -13,8 +17,9 @@ use serde_json::{Value, json};
 use tower_http::limit::RequestBodyLimitLayer;
 
 use super::AppState;
-use super::auth::login_failed;
-use super::auth_templates::LOGIN_FAILED;
+use super::auth::{login_failed, now_ms, token_matches};
+use super::auth_templates::{self, ENROL_FAILED, EnrolSession, LOGIN_FAILED};
+use super::security_routes::{Flash, message};
 use super::session::{self, Current};
 use crate::auth::passkey::{self, Assertion, Rp, Stored};
 use crate::auth::password;
@@ -34,6 +39,7 @@ pub fn router() -> Router<AppState> {
         .route("/auth/passkey/login/finish", post(login_finish))
         .route("/auth/stepup/start", post(stepup_start))
         .route("/auth/stepup/finish", post(stepup_finish))
+        .route("/auth/enrol", get(enrol_page).post(enrol_submit))
         .layer(RequestBodyLimitLayer::new(BODY_LIMIT))
 }
 
@@ -586,5 +592,170 @@ async fn password_login(
             with_cookie(res, &clear)
         }
         Err(e) => internal("session", e),
+    }
+}
+
+// ---------------------------------------------------------- break-glass (A9, D12)
+
+/// How long `/auth/enrol` takes the secret after process start.
+pub const ENROL_WINDOW: Duration = Duration::from_secs(15 * 60);
+
+static ENROL_START: OnceLock<Instant> = OnceLock::new();
+
+/// Start the enrol window; the first call wins (`web::router_with_limits` calls it at
+/// start-up). Tests call it first with a past instant to see the window closed.
+pub fn start_enrol_window(at: Instant) {
+    let _ = ENROL_START.set(at);
+}
+
+/// Open while less than [`ENROL_WINDOW`] has passed since `start` (closed if `now` is
+/// before `start`).
+pub fn enrol_window_open(start: Instant, now: Instant) -> bool {
+    now.checked_duration_since(start)
+        .is_some_and(|d| d < ENROL_WINDOW)
+}
+
+fn enrol_open() -> bool {
+    ENROL_START
+        .get()
+        .is_some_and(|s| enrol_window_open(*s, Instant::now()))
+}
+
+/// The configured enrol secret, if set and not blank. Never logged.
+fn enrol_secret(state: &AppState) -> Option<String> {
+    crate::config::resolve_secret(&state.cfg.server.enrol_secret_env)
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+/// The session the request carries, if live (`/auth/enrol` is public, so the middleware
+/// does not look it up).
+async fn current(state: &AppState, headers: &HeaderMap) -> Option<Current> {
+    let raw = session::from_headers(headers, &state.cfg.server.base_url)?.to_owned();
+    state
+        .db
+        .call(move |c| session::lookup(c, &raw, db::now_unix()))
+        .await
+        .ok()
+        .flatten()
+}
+
+fn enrol_form(state: &AppState, status: StatusCode, error: Option<&str>) -> Response {
+    let open = enrol_open() && enrol_secret(state).is_some();
+    let env = &state.cfg.server.enrol_secret_env;
+    (status, auth_templates::enrol_form(open, env, error)).into_response()
+}
+
+/// `GET /auth/enrol`: an enrol session gets the add-passkey / set-password page; anyone
+/// else the secret form while the window is open, else the "closed" text.
+async fn enrol_page(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(flash): Query<Flash>,
+) -> Response {
+    if let Some(cur) = current(&state, &headers).await
+        && cur.scope == "enrol"
+    {
+        let r = state
+            .db
+            .call(|c| {
+                Ok((
+                    db_auth::passkey_count(c)?,
+                    db_auth::kv_get(c, "password_hash")?.is_some(),
+                ))
+            })
+            .await;
+        return match r {
+            Ok((passkeys, has_pw)) => auth_templates::enrol_session(&EnrolSession {
+                passkeys,
+                has_pw,
+                flash: message(&flash),
+            })
+            .into_response(),
+            Err(e) => {
+                tracing::warn!(error = %e, "enrol page failed");
+                StatusCode::INTERNAL_SERVER_ERROR.into_response()
+            }
+        };
+    }
+    enrol_form(&state, StatusCode::OK, None)
+}
+
+#[derive(Deserialize)]
+pub struct EnrolForm {
+    #[serde(default)]
+    secret: String,
+}
+
+/// `POST /auth/enrol` (form `secret`). Window closed: 403. Shares the global 1 / s gate
+/// with token login (429). Wrong, unset or already used secret: 401 "Enrol failed". Right:
+/// mark it used (`enrol_used:<sha256>`), delete ALL sessions, start a 15 min `enrol`
+/// session, 303 to `/auth/enrol`.
+async fn enrol_submit(State(state): State<AppState>, Form(f): Form<EnrolForm>) -> Response {
+    if !enrol_open() {
+        return enrol_form(&state, StatusCode::FORBIDDEN, None);
+    }
+    let now = now_ms();
+    match state.db.call(move |c| db_auth::token_gate(c, now)).await {
+        Ok(true) => {}
+        Ok(false) => return enrol_form(&state, StatusCode::TOO_MANY_REQUESTS, Some(ENROL_FAILED)),
+        Err(e) => return internal("enrol gate", e),
+    }
+    let refused = |why: &str| {
+        tracing::warn!("enrol refused: {why}");
+        enrol_form(&state, StatusCode::UNAUTHORIZED, Some(ENROL_FAILED))
+    };
+    let Some(expected) = enrol_secret(&state) else {
+        return refused("no secret set");
+    };
+    if !token_matches(&expected, f.secret.trim()) {
+        return refused("wrong secret");
+    }
+    let used_key = format!("enrol_used:{}", session::hash_id(&expected));
+    let base = state.cfg.server.base_url.clone();
+    let r = state
+        .db
+        .call(move |c| {
+            let now = db::now_unix();
+            let tx = c.transaction()?;
+            if db_auth::kv_get(&tx, &used_key)?.is_some() {
+                return Ok(None);
+            }
+            db_auth::kv_set(&tx, &used_key, &now.to_string())?;
+            let n = db_auth::delete_all_sessions(&tx)?;
+            let cookie = session::rotate(&tx, &base, None, "enrol", "enrol", now)?;
+            tx.commit()?;
+            Ok(Some((cookie, n)))
+        })
+        .await;
+    match r {
+        Ok(Some((cookie, n))) => {
+            tracing::info!(revoked = n, "enrol used");
+            with_cookie(Redirect::to("/auth/enrol").into_response(), &cookie)
+        }
+        Ok(None) => refused("secret already used"),
+        Err(e) => internal("enrol", e),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn enrol_window_is_15_minutes() {
+        let start = Instant::now();
+        assert!(enrol_window_open(start, start));
+        assert!(enrol_window_open(
+            start,
+            start + Duration::from_secs(14 * 60 + 59)
+        ));
+        assert!(!enrol_window_open(
+            start,
+            start + Duration::from_secs(15 * 60)
+        ));
+        assert!(!enrol_window_open(start, start + Duration::from_secs(3600)));
+        assert!(!enrol_window_open(start + Duration::from_secs(1), start));
     }
 }
