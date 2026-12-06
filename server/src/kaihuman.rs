@@ -31,6 +31,16 @@ pub enum KaihumanError {
     Db(#[from] crate::db::DbError),
 }
 
+/// Timeouts, no redirects (the bearer token must not follow a redirect elsewhere).
+fn kaihuman_client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(10))
+        .timeout(std::time::Duration::from_secs(30))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap_or_default()
+}
+
 /// Push thread `gm_thrid` to kaihuman; returns the stored `kaihuman_ref`.
 pub async fn promote(state: &AppState, gm_thrid: i64) -> Result<String, KaihumanError> {
     let cfg = &state.cfg.kaihuman;
@@ -60,7 +70,7 @@ pub async fn promote(state: &AppState, gm_thrid: i64) -> Result<String, Kaihuman
         snippet: thread.snippet,
         extracted,
     };
-    let mut req = reqwest::Client::new().post(&cfg.webhook_url).json(&payload);
+    let mut req = kaihuman_client().post(&cfg.webhook_url).json(&payload);
     if !cfg.api_token_env.is_empty() {
         let token =
             resolve_secret(&cfg.api_token_env).map_err(|e| KaihumanError::Http(e.to_string()))?;
@@ -69,7 +79,7 @@ pub async fn promote(state: &AppState, gm_thrid: i64) -> Result<String, Kaihuman
     let resp = req
         .send()
         .await
-        .map_err(|e| KaihumanError::Http(e.to_string()))?;
+        .map_err(|e| KaihumanError::Http(format!("request failed: {}", e.without_url())))?;
     if !resp.status().is_success() {
         return Err(KaihumanError::Http(format!(
             "webhook returned {}",
@@ -79,7 +89,7 @@ pub async fn promote(state: &AppState, gm_thrid: i64) -> Result<String, Kaihuman
     let body: serde_json::Value = resp
         .json()
         .await
-        .map_err(|e| KaihumanError::Http(format!("bad response: {e}")))?;
+        .map_err(|e| KaihumanError::Http(format!("bad response: {}", e.without_url())))?;
     let reference = match body.get("id") {
         Some(serde_json::Value::String(s)) if !s.is_empty() => s.clone(),
         Some(serde_json::Value::Number(n)) => n.to_string(),

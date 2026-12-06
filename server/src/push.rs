@@ -59,13 +59,40 @@ pub fn audience(endpoint: &str) -> Option<String> {
     Some(format!("{scheme}://{host}"))
 }
 
-/// https only; plain http just for loopback (tests, local mocks).
+/// Known browser push services (exact host or subdomain of these).
+const PUSH_HOSTS: [&str; 6] = [
+    "fcm.googleapis.com",
+    "android.googleapis.com",
+    "push.services.mozilla.com",
+    "push.apple.com",
+    "notify.windows.com",
+    "wns.windows.com",
+];
+
+/// https to an allowlisted push service (no port), or plain http on loopback (tests, mocks).
 pub fn endpoint_allowed(endpoint: &str) -> bool {
-    audience(endpoint).is_some_and(|aud| {
-        aud.starts_with("https://")
-            || aud == "http://127.0.0.1"
-            || aud.starts_with("http://127.0.0.1:")
-    })
+    let Some(aud) = audience(endpoint) else {
+        return false;
+    };
+    if aud == "http://127.0.0.1" || aud.starts_with("http://127.0.0.1:") {
+        return true;
+    }
+    let Some(host) = aud.strip_prefix("https://") else {
+        return false;
+    };
+    let host = host.to_ascii_lowercase();
+    PUSH_HOSTS
+        .iter()
+        .any(|h| host == *h || host.ends_with(&format!(".{h}")))
+}
+
+/// Push client: timeout, never follows redirects (an allowed host must not bounce us elsewhere).
+fn push_client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(15))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap_or_default()
 }
 
 pub struct Vapid {
@@ -152,7 +179,7 @@ pub async fn push_all(s: &AppState) -> (usize, Vec<String>) {
         Ok(k) => k,
         Err(e) => return (0, vec![e]),
     };
-    let client = crate::sender::http_client();
+    let client = push_client();
     let sub_claim = subject(s);
     let (mut ok, mut errors) = (0, vec![]);
     for sub in subs {
@@ -184,6 +211,9 @@ async fn send_one(
     endpoint: &str,
     now: i64,
 ) -> Result<(), (Option<u16>, String)> {
+    if !endpoint_allowed(endpoint) {
+        return Err((None, "bad endpoint".to_string()));
+    }
     let aud = audience(endpoint).ok_or((None, "bad endpoint".to_string()))?;
     let jwt = key
         .jwt(&aud, sub, now)
@@ -279,7 +309,21 @@ mod tests {
             Some("http://127.0.0.1:99")
         );
         assert_eq!(audience("ftp://x/y"), None);
-        assert!(endpoint_allowed("https://push.example/x"));
+        assert!(endpoint_allowed("https://fcm.googleapis.com/fcm/send/x"));
+        assert!(endpoint_allowed(
+            "https://updates.push.services.mozilla.com/wpush/v2/x"
+        ));
+        assert!(endpoint_allowed("https://web.push.apple.com/x"));
+        assert!(endpoint_allowed("https://db5.notify.windows.com/?token=x"));
+        assert!(!endpoint_allowed("https://push.example/x"));
+        assert!(!endpoint_allowed(
+            "https://fcm.googleapis.com.evil.example/x"
+        ));
+        assert!(!endpoint_allowed(
+            "https://evilfcm.googleapis.com.example/x"
+        ));
+        assert!(!endpoint_allowed("https://notfcm.googleapis.com/x"));
+        assert!(!endpoint_allowed("https://fcm.googleapis.com:8443/x"));
         assert!(endpoint_allowed("http://127.0.0.1:8080/x"));
         assert!(!endpoint_allowed("http://push.example/x"));
         assert!(!endpoint_allowed("http://127.0.0.1.evil.example/x"));

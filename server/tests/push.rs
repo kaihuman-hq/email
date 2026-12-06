@@ -186,7 +186,11 @@ async fn settings_subscribe_pending_and_test() {
     let bad = r#"{"endpoint":"http://push.example/x","keys":{"p256dh":"a","auth":"b"}}"#;
     let (code, _) = call(&app, "POST", "/push/subscribe", "application/json", bad).await;
     assert_eq!(code, StatusCode::BAD_REQUEST);
-    let ok = r#"{"endpoint":"https://push.example/x","keys":{"p256dh":"a","auth":"b"}}"#;
+    let evil = r#"{"endpoint":"https://evil.example/x","keys":{"p256dh":"a","auth":"b"}}"#;
+    let (code, _) = call(&app, "POST", "/push/subscribe", "application/json", evil).await;
+    assert_eq!(code, StatusCode::BAD_REQUEST);
+    let ok =
+        r#"{"endpoint":"https://fcm.googleapis.com/fcm/send/x","keys":{"p256dh":"a","auth":"b"}}"#;
     for _ in 0..2 {
         let (code, b) = call(&app, "POST", "/push/subscribe", "application/json", ok).await;
         assert_eq!(code, StatusCode::OK);
@@ -197,7 +201,7 @@ async fn settings_subscribe_pending_and_test() {
         "POST",
         "/push/unsubscribe",
         "application/json",
-        r#"{"endpoint":"https://push.example/x"}"#,
+        r#"{"endpoint":"https://fcm.googleapis.com/fcm/send/x"}"#,
     )
     .await;
     assert_eq!(code, StatusCode::OK);
