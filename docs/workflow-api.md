@@ -443,8 +443,8 @@ Handlers: `server/src/web/compose_extra.rs` (markup in `compose_extra_templates.
 | GET | `/snippets` | none | Pane page, or JSON `[{"name","body"}]` sorted by name |
 | POST | `/snippets` | `name` (`[a-z0-9_-]{1,32}`, lowercased), `body` (1 byte to 8 KiB) | Upsert; refreshed list; `400` on bad input |
 | DELETE | `/snippets/{name}` | none | Refreshed list; `404` unknown |
-| GET | `/threads/{id}/unsubscribe` | none | Button fragment, empty when unavailable; JSON `{"method": "one_click" \| "mailto" \| "link" \| null}` |
-| POST | `/threads/{id}/unsubscribe` | none | Acts, then moves the thread to Done. JSON `{"method","url"?}` (`url` only for `link`). `400` no usable header, `404` unknown thread, `502` the sender's server refused or the host is not public |
+| GET | `/threads/{id}/unsubscribe` | none | Button fragment, empty when unavailable; JSON `{"method": "one_click" \| "mailto" \| "link" \| null}` plus `host` (one_click / link) or `to`, `subject`, `body` (mailto; body capped at 200 chars) for the confirm step |
+| POST | `/threads/{id}/unsubscribe` | none | Acts, then moves the thread to Done (a mailto goes through the outbox with the `UNDO_DELAY_SECS` window). JSON `{"method","url"?}` (`url` only for `link`). `400` no usable header, `404` unknown thread, `502` the sender's server refused or the host is not public |
 
 Notes:
 

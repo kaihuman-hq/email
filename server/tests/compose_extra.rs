@@ -286,6 +286,50 @@ async fn unsubscribe_mailto_queues_mail_and_archives() {
     assert_eq!(p["to"][0], "unsub@list.example");
     assert_eq!(p["subject"], "remove me");
     assert_eq!(p["text"], "bye now");
+    // Goes through the undo window, not out at once.
+    assert!(rows[0].send_at >= now_unix() + outbox::UNDO_DELAY_SECS - 2);
+}
+
+#[tokio::test]
+async fn unsubscribe_confirm_shows_target_and_caps_body() {
+    let c = ctx();
+    let long = "a".repeat(500);
+    add_msg(
+        &c.state,
+        1,
+        10,
+        "News <news@list.example>",
+        &[(
+            "list-unsubscribe",
+            &format!("<mailto:evil@attacker.example?subject=hello%20there&body={long}>"),
+        )],
+    );
+    let v = json(&send(&c.app, get("/threads/10/unsubscribe"), true).await.1);
+    assert_eq!(v["method"], "mailto");
+    assert_eq!(v["to"], "evil@attacker.example");
+    assert_eq!(v["subject"], "hello there");
+    assert_eq!(v["body"].as_str().unwrap().chars().count(), 200);
+
+    send(&c.app, form("POST", "/threads/10/unsubscribe", ""), true).await;
+    let text = c
+        .state
+        .db
+        .with_conn(|conn| {
+            let p: String = conn.query_row("SELECT payload_json FROM outbox", [], |r| r.get(0))?;
+            Ok(p)
+        })
+        .unwrap();
+    assert_eq!(json(&text)["text"].as_str().unwrap().chars().count(), 200);
+
+    add_msg(
+        &c.state,
+        2,
+        20,
+        "n@list.example",
+        &[("list-unsubscribe", "<https://unsub.list.example/u?id=1>")],
+    );
+    let v = json(&send(&c.app, get("/threads/20/unsubscribe"), true).await.1);
+    assert_eq!(v["host"], "unsub.list.example");
 }
 
 #[tokio::test]

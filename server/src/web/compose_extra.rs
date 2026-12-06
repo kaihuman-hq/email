@@ -186,9 +186,11 @@ async fn unsub_get(
 ) -> AppResult<Response> {
     let m = method_of(&s, id).await?;
     if wants_json(&h) {
-        return Ok(
-            axum::Json(serde_json::json!({"method": m.as_ref().map(Method::kind)})).into_response(),
-        );
+        return Ok(axum::Json(
+            m.as_ref()
+                .map_or_else(|| serde_json::json!({"method": null}), Method::details),
+        )
+        .into_response());
     }
     Ok(match m {
         Some(_) => tpl::unsubscribe_button(id).into_response(),
@@ -246,7 +248,7 @@ async fn unsub_post(
             let payload =
                 serde_json::to_string(&email).map_err(|e| AppError::bad(e.to_string()))?;
             let from = ident.email;
-            s.db.call(move |c| outbox::enqueue(c, &from, &payload, now_unix()))
+            s.db.call(move |c| outbox::enqueue(c, &from, &payload, now_unix() + UNDO_DELAY_SECS))
                 .await?;
         }
         Method::Link { url: u } => url = Some(u.clone()),

@@ -27,7 +27,23 @@ pub enum Method {
     Link { url: String },
 }
 
+/// Longest `mailto:` body that is sent.
+pub const MAX_MAILTO_BODY_CHARS: usize = 200;
+
 impl Method {
+    /// What the confirm step shows: where the request goes and what it says.
+    pub fn details(&self) -> serde_json::Value {
+        match self {
+            Method::OneClick { url } | Method::Link { url } => {
+                let host = check_target(url).map(|(h, _)| h).unwrap_or_default();
+                serde_json::json!({"method": self.kind(), "host": host})
+            }
+            Method::Mailto { to, subject, body } => serde_json::json!({
+                "method": self.kind(), "to": to, "subject": subject, "body": body,
+            }),
+        }
+    }
+
     pub fn kind(&self) -> &'static str {
         match self {
             Method::OneClick { .. } => "one_click",
@@ -124,11 +140,13 @@ fn parse_mailto(entry: &str) -> Option<Method> {
         .map(|s| s.replace(['\r', '\n'], " "))
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| "unsubscribe".into());
-    Some(Method::Mailto {
-        to,
-        subject,
-        body: body.unwrap_or_default(),
-    })
+    // The body is attacker text sent from the owner's address: cap it (and show it).
+    let body: String = body
+        .unwrap_or_default()
+        .chars()
+        .take(MAX_MAILTO_BODY_CHARS)
+        .collect();
+    Some(Method::Mailto { to, subject, body })
 }
 
 /// Best usable unsubscribe method: https one-click, else mailto, else a plain https link.
