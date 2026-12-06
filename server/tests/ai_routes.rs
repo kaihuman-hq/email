@@ -124,6 +124,41 @@ async fn features_off_render_empty() {
 }
 
 #[tokio::test]
+async fn invite_warns_when_organizer_differs_from_sender() {
+    let s = state("");
+    let app = router(s.clone());
+    let (_, html) = call(&app, "GET", "/threads/100/invites", None).await;
+    assert!(html.contains("Organizer: ") && html.contains("alice@x.com"));
+    assert!(!html.contains("invite-warn"), "{html}");
+
+    s.db.with_conn(|c| {
+        let m = NewMessage {
+            gm_msgid: 2,
+            gm_thrid: 101,
+            imap_uid: 8,
+            message_id_header: "<m2@x.com>".into(),
+            from_addr: "mallory@evil.example".into(),
+            to_addrs: vec!["me@b.com".into()],
+            subject: "Meeting".into(),
+            has_ics: true,
+            received_at: 1_700_000_100,
+            ..Default::default()
+        };
+        upsert_message(c, &m, Container::Screener)?;
+        email_server::ics::store(c, 2, ICS)?;
+        Ok(())
+    })
+    .unwrap();
+    let (_, html) = call(&app, "GET", "/threads/101/invites", None).await;
+    assert!(
+        html.contains("invite-warn") && html.contains("mallory@evil.example"),
+        "{html}"
+    );
+    let (_, html) = call(&app, "POST", "/invites/2/rsvp", Some("answer=accepted")).await;
+    assert!(html.contains("invite-warn"), "{html}");
+}
+
+#[tokio::test]
 async fn invite_card_and_rsvp_queue_reply() {
     let s = state("");
     let app = router(s.clone());

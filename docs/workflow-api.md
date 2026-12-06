@@ -626,3 +626,7 @@ Categories (key in the view): `1 finance`, `2 shopping`, `3 travel`, `4 dev` (Wo
 - View keys: `j`/`k` cursor, `x` pick, `1`-`9`/`0` set the sender (or picked), Shift + digit the
   whole domain, `a` accept the suggestion, `u` clear, Enter = the sender's mail, `/` search.
   Reach it with sidebar "Categories", palette, `g c`, hash `#categories`.
+
+## Invite organizer check
+
+`GET /threads/{id}/invites` cards show the organizer and, when the organizer address differs from the invite message's sender (case-insensitive), a `p.invite-warn` warning. The RSVP reply still goes to the organizer; the card returned by `POST /invites/{msgid}/rsvp` keeps the warning.

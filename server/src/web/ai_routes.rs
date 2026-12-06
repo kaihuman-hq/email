@@ -123,9 +123,17 @@ fn prefill_body(form: &str, text: &str) -> String {
 /// `GET /threads/:id/invites`: RSVP cards for `.ics` invites in the thread.
 async fn invites(State(s): State<AppState>, Path(id): Path<i64>) -> AppResult<Markup> {
     let rows = s.db.call(move |c| ics::for_thread(c, id)).await?;
+    let msgs = s.db.call(move |c| threads::thread_messages(c, id)).await?;
     let cards: Vec<_> = rows
         .into_iter()
-        .filter_map(|(msgid, text, rsvp)| ics::parse(&text).map(|inv| (msgid, inv, rsvp)))
+        .filter_map(|(msgid, text, rsvp)| {
+            let sender = msgs
+                .iter()
+                .find(|m| m.gm_msgid == msgid)
+                .map(|m| m.from_addr.clone())
+                .unwrap_or_default();
+            ics::parse(&text).map(|inv| (msgid, inv, rsvp, sender))
+        })
         .collect();
     Ok(t::invite_cards(&cards))
 }
@@ -182,10 +190,12 @@ async fn rsvp(
             Ok(id)
         })
         .await?;
+    let sender = parent.map(|m| m.from_addr.as_str()).unwrap_or_default();
     Ok(t::rsvp_sent(
         msgid,
         &inv,
         answer.as_str(),
+        sender,
         &id,
         outbox::UNDO_DELAY_SECS,
     ))
