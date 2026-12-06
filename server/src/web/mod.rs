@@ -99,6 +99,9 @@ pub fn router(state: AppState) -> Router {
     };
     let on = secret.as_deref().is_some_and(|s| !s.trim().is_empty());
     tracing::info!("proxy-secret check {}", if on { "on" } else { "off" });
+    if let Ok(token) = state.cfg.auth_token() {
+        auth::warn_short_token(&token);
+    }
     router_with_proxy_secret(state, secret)
 }
 

@@ -4,6 +4,7 @@
 mod common;
 use common::router;
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::Router;
 use axum::body::Body;
@@ -278,4 +279,32 @@ async fn legacy_cookie_is_cleared_on_https_config() {
     let c = common::session_cookie(&st);
     let (_, h) = get_with(&app, "/sidebar", &c).await;
     assert!(set_cookies(&h).is_empty(), "{:?}", set_cookies(&h));
+}
+
+#[tokio::test]
+async fn token_login_is_gated_to_one_per_second() {
+    let st = state(LOCAL);
+    let app = router(st.clone());
+    let mut tasks = Vec::new();
+    for _ in 0..20 {
+        let app = app.clone();
+        tasks.push(tokio::spawn(async move {
+            send(&app, post_with("/login", "", "token=wrong")).await.0
+        }));
+    }
+    let mut verified = 0;
+    for t in tasks {
+        match t.await.unwrap() {
+            StatusCode::UNAUTHORIZED => verified += 1,
+            StatusCode::TOO_MANY_REQUESTS => {}
+            s => panic!("unexpected {s}"),
+        }
+    }
+    assert!(verified <= 1, "{verified} verified");
+    // Within the same second a correct token is refused unverified, too.
+    assert_eq!(login(&app, "").await.0, StatusCode::TOO_MANY_REQUESTS);
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    let (s, h) = login(&app, "").await;
+    assert_eq!(s, StatusCode::SEE_OTHER);
+    assert!(set_session(&h).is_some());
 }

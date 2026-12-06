@@ -7,6 +7,7 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Redirect, Response};
 use maud::Markup;
+use ring::digest::{SHA256, digest};
 use serde::Deserialize;
 
 use super::session::{self, Current};
@@ -91,9 +92,30 @@ pub struct LoginForm {
     token: String,
 }
 
-/// Constant-time equality.
-fn ct_eq(a: &str, b: &str) -> bool {
-    a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |d, (x, y)| d | (x ^ y)) == 0
+/// Token check (L4): SHA-256 both sides, then a constant-time compare of the digests, so
+/// neither the content nor the length of the token leaks through timing.
+fn token_matches(expected: &str, given: &str) -> bool {
+    let a = digest(&SHA256, expected.as_bytes());
+    let b = digest(&SHA256, given.as_bytes());
+    a.as_ref()
+        .iter()
+        .zip(b.as_ref())
+        .fold(0u8, |d, (x, y)| d | (x ^ y))
+        == 0
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+/// Start-up check (no refusal): a short token is easier to guess.
+pub fn warn_short_token(token: &str) {
+    if token.chars().count() < 32 {
+        tracing::warn!("auth token is shorter than 32 characters; use a longer random token");
+    }
 }
 
 pub async fn login(
@@ -101,10 +123,27 @@ pub async fn login(
     headers: HeaderMap,
     Form(f): Form<LoginForm>,
 ) -> Response {
+    // Global gate (D1): one attempt per second; anything else is refused unverified.
+    let now = now_ms();
+    match state.db.call(move |c| db_auth::token_gate(c, now)).await {
+        Ok(true) => {}
+        Ok(false) => {
+            return (
+                StatusCode::TOO_MANY_REQUESTS,
+                templates::login(Some("Too many attempts, try again in a second")),
+            )
+                .into_response();
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "token gate failed");
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+    }
     let Ok(token) = state.cfg.auth_token() else {
         return (StatusCode::SERVICE_UNAVAILABLE, "auth token not configured").into_response();
     };
-    if !ct_eq(&token, &f.token) {
+    if !token_matches(&token, &f.token) {
+        tracing::warn!("token login failed");
         return (
             StatusCode::UNAUTHORIZED,
             templates::login(Some("Wrong token")),
@@ -161,5 +200,18 @@ pub async fn revoke_all(State(state): State<AppState>) -> Response {
             tracing::warn!(error = %e, "revoke-all failed");
             StatusCode::INTERNAL_SERVER_ERROR.into_response()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn token_compare() {
+        assert!(token_matches("secret-token", "secret-token"));
+        assert!(!token_matches("secret-token", "secret-tokeN"));
+        assert!(!token_matches("secret-token", "secret"));
+        assert!(!token_matches("secret-token", ""));
     }
 }

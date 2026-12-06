@@ -171,6 +171,11 @@ async fn auth_flow() {
 
     let (st, _, _) = call(&c.app, form("POST", "/login", "token=nope"), false).await;
     assert_eq!(st, StatusCode::UNAUTHORIZED);
+    // Reopen the one-per-second token gate (A3) instead of sleeping.
+    c.state
+        .db
+        .with_conn(|conn| email_server::db::auth::kv_delete(conn, "token_login_at"))
+        .unwrap();
     let (st, _, h) = call(
         &c.app,
         form("POST", "/login", &format!("token={}", urlenc(&token()))),
