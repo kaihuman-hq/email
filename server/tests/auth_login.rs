@@ -272,3 +272,20 @@ async fn password_stage_needs_a_passkey() {
     assert!(!b.contains("/auth/password/login"), "{b}");
     assert!(has_token_form(&b), "{b}");
 }
+
+#[tokio::test]
+async fn token_unset_login_leaves_the_gate_alone() {
+    let st = state(TOKEN_OFF);
+    let app = router(st.clone());
+    let (s, _, b) = post_form(&app, "/login", "", "token=nope").await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+    assert!(b.contains("Login failed"), "{b}");
+    assert_eq!(
+        st.db
+            .with_conn(|c| auth::kv_get(c, "token_login_at"))
+            .unwrap(),
+        None
+    );
+    let (s, _, _) = post_form(&app, "/login", "", "token=nope").await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED, "never 429");
+}

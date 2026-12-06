@@ -88,10 +88,10 @@ fn urlenc(s: &str) -> String {
     s.bytes().map(|b| format!("%{b:02X}")).collect()
 }
 
-/// Let the next gated attempt through (the global 1 / s gate is shared with token login).
+/// Let the next gated enrol attempt through (its own 1 / s gate, `enrol_attempt_at`).
 fn open_gate(st: &AppState) {
     st.db
-        .with_conn(|c| auth::kv_set(c, "token_login_at", "0"))
+        .with_conn(|c| auth::kv_set(c, "enrol_attempt_at", "0"))
         .unwrap();
 }
 
@@ -150,7 +150,7 @@ async fn wrong_secret_refused() {
 }
 
 #[tokio::test]
-async fn attempts_share_the_one_per_second_gate() {
+async fn attempts_have_a_one_per_second_gate() {
     let st = state();
     let app = router(st.clone());
     assert_eq!(enrol(&app, &st, "wrong").await.0, StatusCode::UNAUTHORIZED);
@@ -310,4 +310,28 @@ async fn enrol_session_reaches_only_enrol_routes() {
         rows[0].id_hash,
         session::hash_id(cookie.split('=').nth(1).unwrap())
     );
+}
+
+#[tokio::test]
+async fn token_login_attempts_do_not_block_enrol() {
+    let cfg = format!(
+        "[server]\nauth_token_env = \"PATH\"\nenrol_secret_env = \"PATH\"\nbase_url = \"{LOCAL}\"\n[gmail]\nusername = \"me@gmail.com\"\n"
+    );
+    let mut st = state();
+    st.cfg = Arc::new(Config::from_toml_str(&cfg).unwrap());
+    let app = router(st.clone());
+    for _ in 0..3 {
+        post_form(&app, "/login", "", "token=nope").await;
+    }
+    let (s, _, _) = post_form(&app, "/login", "", "token=nope").await;
+    assert_eq!(s, StatusCode::TOO_MANY_REQUESTS, "token gate closed");
+    let (s, h, _) = post_form(
+        &app,
+        "/auth/enrol",
+        "",
+        &format!("secret={}", urlenc(&secret())),
+    )
+    .await;
+    assert_eq!(s, StatusCode::SEE_OTHER);
+    assert!(set_session(&h).is_some());
 }

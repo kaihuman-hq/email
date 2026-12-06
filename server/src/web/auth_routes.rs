@@ -21,6 +21,7 @@ use super::auth::{login_failed, now_ms, token_matches};
 use super::auth_templates::{self, ENROL_FAILED, EnrolSession, LOGIN_FAILED};
 use super::security_routes::{Flash, message};
 use super::session::{self, Current};
+use crate::auth::challenge;
 use crate::auth::passkey::{self, Assertion, Rp, Stored};
 use crate::auth::password;
 use crate::db::{self, auth as db_auth};
@@ -132,32 +133,48 @@ fn rp(state: &AppState) -> Option<Rp> {
     Rp::from_base_url(&state.cfg.server.base_url)
 }
 
-/// Store a fresh challenge for `purpose` and return it.
-async fn new_challenge(state: &AppState, purpose: &'static str) -> db::DbResult<String> {
-    let chal = random_b64(32);
-    let c = chal.clone();
-    state
-        .db
-        .call(move |conn| db_auth::put_challenge(conn, &c, purpose, db::now_unix(), CEREMONY_SECS))
-        .await?;
-    Ok(chal)
+/// A fresh stateless challenge for `purpose`, bound to `binding` (session `id_hash` for
+/// `reg` / `stepup`, empty for `login`). Nothing is stored.
+fn new_challenge(purpose: &str, binding: &str) -> String {
+    challenge::issue(purpose, binding, db::now_unix() + CEREMONY_SECS)
 }
 
-/// Take the challenge a clientDataJSON claims; `Some` only when it existed, was live and was
-/// issued for `purpose` (single use either way).
-async fn take_challenge(state: &AppState, client_data: &[u8], purpose: &str) -> Option<String> {
+/// The challenge a clientDataJSON claims, when its MAC, purpose, binding and expiry check
+/// out. Not yet used up: call [`consume`] once the ceremony verified.
+fn open_challenge(
+    client_data: &[u8],
+    purpose: &str,
+    binding: &str,
+) -> Option<(String, challenge::Opened)> {
     let chal = passkey::client_challenge(client_data).ok()?;
-    if chal.is_empty() || chal.len() > 128 {
-        return None;
-    }
-    let key = format!("chal:{chal}");
-    let got = state
+    let opened = challenge::open(&chal, purpose, binding, db::now_unix())?;
+    Some((chal, opened))
+}
+
+/// Mark a verified challenge used (single use). False on replay, a full mark table or a
+/// DB error.
+async fn consume(state: &AppState, opened: challenge::Opened) -> bool {
+    let r = state
         .db
-        .call(move |c| db_auth::kv_take(c, &key, db::now_unix()))
-        .await
-        .ok()
-        .flatten()?;
-    (got == purpose).then_some(chal)
+        .call(move |c| {
+            db_auth::mark_challenge_used(c, &opened.nonce, opened.expires, db::now_unix())
+        })
+        .await;
+    match r {
+        Ok(db_auth::ChallengeMark::Fresh) => true,
+        Ok(db_auth::ChallengeMark::Replay) => {
+            tracing::warn!("passkey challenge replayed");
+            false
+        }
+        Ok(db_auth::ChallengeMark::Full) => {
+            tracing::warn!("used-challenge table full; ceremony refused");
+            false
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "challenge mark failed");
+            false
+        }
+    }
 }
 
 /// The WebAuthn user handle (16 random bytes), created on first use.
@@ -201,10 +218,7 @@ async fn register_start(
         Ok(rp) => rp,
         Err(why) => return json_err(StatusCode::FORBIDDEN, why),
     };
-    let chal = match new_challenge(&state, "reg").await {
-        Ok(c) => c,
-        Err(e) => return internal("challenge", e),
-    };
+    let chal = new_challenge("reg", &cur.id_hash);
     let r = state
         .db
         .call(|c| Ok((user_handle(c)?, db_auth::list_passkeys(c)?)))
@@ -275,7 +289,7 @@ async fn register_finish(
     ) else {
         return refused();
     };
-    let Some(chal) = take_challenge(&state, &cd, "reg").await else {
+    let Some((chal, opened)) = open_challenge(&cd, "reg", &cur.id_hash) else {
         return refused();
     };
     let cred = match passkey::verify_registration(&rp, &chal, &cd, &att) {
@@ -285,6 +299,9 @@ async fn register_finish(
             return refused();
         }
     };
+    if !consume(&state, opened).await {
+        return refused();
+    }
     let name = label(f.name);
     let n = name.clone();
     let stored = state
@@ -316,21 +333,18 @@ async fn login_start(State(state): State<AppState>) -> Response {
     let Some(rp) = rp(&state) else {
         return json_err(StatusCode::SERVICE_UNAVAILABLE, "bad base_url");
     };
-    match new_challenge(&state, "login").await {
-        Ok(chal) => Json(assert_options(&rp, &chal)).into_response(),
-        Err(e) => internal("challenge", e),
-    }
+    Json(assert_options(&rp, &new_challenge("login", ""))).into_response()
 }
 
-/// `POST /auth/stepup/start`: same options, purpose `stepup`.
-async fn stepup_start(State(state): State<AppState>) -> Response {
+/// `POST /auth/stepup/start`: same options, purpose `stepup`, bound to this session.
+async fn stepup_start(
+    State(state): State<AppState>,
+    Extension(cur): Extension<Current>,
+) -> Response {
     let Some(rp) = rp(&state) else {
         return json_err(StatusCode::SERVICE_UNAVAILABLE, "bad base_url");
     };
-    match new_challenge(&state, "stepup").await {
-        Ok(chal) => Json(assert_options(&rp, &chal)).into_response(),
-        Err(e) => internal("challenge", e),
-    }
+    Json(assert_options(&rp, &new_challenge("stepup", &cur.id_hash))).into_response()
 }
 
 #[derive(Deserialize)]
@@ -351,9 +365,10 @@ pub struct AssertFinish {
     response: AssertionResponse,
 }
 
-/// Verify an assertion against the stored passkey and the `purpose` challenge; on success
-/// the counter and `last_used` are stored. Errors are logged, never shown.
-async fn check_assertion(state: &AppState, f: AssertFinish, purpose: &str) -> bool {
+/// Verify an assertion against the stored passkey and the `purpose` challenge (bound to
+/// `binding`); on success the challenge is used up and the counter and `last_used` are
+/// stored. Errors are logged, never shown.
+async fn check_assertion(state: &AppState, f: AssertFinish, purpose: &str, binding: &str) -> bool {
     let Some(rp) = rp(state) else {
         return false;
     };
@@ -373,7 +388,7 @@ async fn check_assertion(state: &AppState, f: AssertFinish, purpose: &str) -> bo
             None => return false,
         },
     };
-    let Some(chal) = take_challenge(state, &cd, purpose).await else {
+    let Some((chal, opened)) = open_challenge(&cd, purpose, binding) else {
         return false;
     };
     let cred_id = b64url_encode(&raw_id);
@@ -410,6 +425,9 @@ async fn check_assertion(state: &AppState, f: AssertFinish, purpose: &str) -> bo
             return false;
         }
     };
+    if !consume(state, opened).await {
+        return false;
+    }
     state
         .db
         .call(move |c| db_auth::update_passkey_use(c, &cred_id, i64::from(count), db::now_unix()))
@@ -452,7 +470,7 @@ async fn login_finish(
     headers: HeaderMap,
     Json(f): Json<AssertFinish>,
 ) -> Response {
-    if !check_assertion(&state, f, "login").await {
+    if !check_assertion(&state, f, "login", "").await {
         return json_err(StatusCode::UNAUTHORIZED, LOGIN_FAILED);
     }
     let base = state.cfg.server.base_url.clone();
@@ -482,7 +500,15 @@ async fn login_finish(
             let set = state
                 .db
                 .call(move |c| {
-                    session::rotate(c, &b, old.as_deref(), "full", "passkey", db::now_unix())
+                    session::rotate(
+                        c,
+                        &b,
+                        old.as_deref(),
+                        "full",
+                        "passkey",
+                        db::now_unix(),
+                        true,
+                    )
                 })
                 .await;
             match set {
@@ -503,7 +529,7 @@ async fn stepup_finish(
     Extension(cur): Extension<Current>,
     Json(f): Json<AssertFinish>,
 ) -> Response {
-    if !check_assertion(&state, f, "stepup").await {
+    if !check_assertion(&state, f, "stepup", &cur.id_hash).await {
         return json_err(StatusCode::UNAUTHORIZED, "Step-up failed");
     }
     let until = db::now_unix() + session::STEPUP_SECS;
@@ -582,6 +608,7 @@ async fn password_login(
                 "full",
                 "passkey+password",
                 db::now_unix(),
+                true,
             )
         })
         .await;
@@ -688,8 +715,8 @@ pub struct EnrolForm {
     secret: String,
 }
 
-/// `POST /auth/enrol` (form `secret`). Window closed: 403. Shares the global 1 / s gate
-/// with token login (429). Wrong, unset or already used secret: 401 "Enrol failed". Right:
+/// `POST /auth/enrol` (form `secret`). Window closed: 403. Own global 1 / s gate
+/// (`enrol_attempt_at`, 429), separate from token login. Wrong, unset or already used secret: 401 "Enrol failed". Right:
 /// mark it used (`enrol_used:<sha256>`), delete ALL sessions, start a 15 min `enrol`
 /// session, 303 to `/auth/enrol`.
 async fn enrol_submit(State(state): State<AppState>, Form(f): Form<EnrolForm>) -> Response {
@@ -697,7 +724,11 @@ async fn enrol_submit(State(state): State<AppState>, Form(f): Form<EnrolForm>) -
         return enrol_form(&state, StatusCode::FORBIDDEN, None);
     }
     let now = now_ms();
-    match state.db.call(move |c| db_auth::token_gate(c, now)).await {
+    match state
+        .db
+        .call(move |c| db_auth::attempt_gate(c, db_auth::ENROL_GATE, now))
+        .await
+    {
         Ok(true) => {}
         Ok(false) => return enrol_form(&state, StatusCode::TOO_MANY_REQUESTS, Some(ENROL_FAILED)),
         Err(e) => return internal("enrol gate", e),
@@ -724,7 +755,7 @@ async fn enrol_submit(State(state): State<AppState>, Form(f): Form<EnrolForm>) -
             }
             db_auth::kv_set(&tx, &used_key, &now.to_string())?;
             let n = db_auth::delete_all_sessions(&tx)?;
-            let cookie = session::rotate(&tx, &base, None, "enrol", "enrol", now)?;
+            let cookie = session::rotate(&tx, &base, None, "enrol", "enrol", now, true)?;
             tx.commit()?;
             Ok(Some((cookie, n)))
         })

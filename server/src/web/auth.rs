@@ -154,9 +154,18 @@ pub async fn login(
     headers: HeaderMap,
     Form(f): Form<LoginForm>,
 ) -> Response {
+    // Token login off: refuse before the gate, so these posts never touch it.
+    let Ok(token) = state.cfg.auth_token() else {
+        tracing::warn!("token login refused: token login is off");
+        return login_failed(&state, StatusCode::UNAUTHORIZED).await;
+    };
     // Global gate (D1): one attempt per second; anything else is refused unverified.
     let now = now_ms();
-    match state.db.call(move |c| db_auth::token_gate(c, now)).await {
+    match state
+        .db
+        .call(move |c| db_auth::attempt_gate(c, db_auth::TOKEN_GATE, now))
+        .await
+    {
         Ok(true) => {}
         Ok(false) => {
             return login_failed(&state, StatusCode::TOO_MANY_REQUESTS).await;
@@ -166,19 +175,29 @@ pub async fn login(
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
     }
-    let Ok(token) = state.cfg.auth_token() else {
-        tracing::warn!("token login refused: token login is off");
-        return login_failed(&state, StatusCode::UNAUTHORIZED).await;
-    };
     if !token_matches(&token, &f.token) {
         tracing::warn!("token login failed");
         return login_failed(&state, StatusCode::UNAUTHORIZED).await;
     }
     let base = state.cfg.server.base_url.clone();
     let old = session::from_headers(&headers, &base).map(str::to_owned);
+    // Once a passkey exists, a token session gets no step-up window: adding a passkey or
+    // changing the password then needs a passkey assertion, so a leaked token cannot
+    // plant its own factor. With none yet, the login window is the bootstrap step-up.
     let set = state
         .db
-        .call(move |c| session::rotate(c, &base, old.as_deref(), "full", "token", db::now_unix()))
+        .call(move |c| {
+            let stepup = db_auth::passkey_count(c)? == 0;
+            session::rotate(
+                c,
+                &base,
+                old.as_deref(),
+                "full",
+                "token",
+                db::now_unix(),
+                stepup,
+            )
+        })
         .await;
     match set.ok().and_then(|s| HeaderValue::from_str(&s).ok()) {
         Some(v) => {

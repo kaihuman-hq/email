@@ -3,6 +3,7 @@
 //! one, so at most one argon2 buffer (19 MiB) exists at a time on the 256 MB VM.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, LazyLock};
 
 use argon2::{Algorithm, Argon2, Params, PasswordHash, PasswordHasher, PasswordVerifier, Version};
 use ring::rand::{SecureRandom, SystemRandom};
@@ -18,7 +19,7 @@ pub const T_COST: u32 = 2;
 pub const P_COST: u32 = 1;
 
 /// One argon2 job at a time, process-wide.
-static GATE: Semaphore = Semaphore::const_new(1);
+static GATE: LazyLock<Arc<Semaphore>> = LazyLock::new(|| Arc::new(Semaphore::new(1)));
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Policy {
@@ -63,14 +64,16 @@ pub fn peak_in_flight() -> usize {
     PEAK.load(Ordering::SeqCst)
 }
 
-/// Run `f` on the blocking pool while holding the global argon2 permit.
+/// Run `f` on the blocking pool while holding the global argon2 permit. The permit moves
+/// into the blocking job, so a caller dropped mid-hash does not free it early.
 pub async fn run_gated<F, R>(f: F) -> Option<R>
 where
     F: FnOnce() -> R + Send + 'static,
     R: Send + 'static,
 {
-    let _permit = GATE.acquire().await.ok()?;
+    let permit = Arc::clone(&GATE).acquire_owned().await.ok()?;
     tokio::task::spawn_blocking(move || {
+        let _permit = permit;
         let n = IN_FLIGHT.fetch_add(1, Ordering::SeqCst) + 1;
         PEAK.fetch_max(n, Ordering::SeqCst);
         let r = f();
@@ -114,7 +117,6 @@ pub async fn verify(pw: String, phc: String) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Arc;
 
     #[test]
     fn policy_counts_chars() {
@@ -160,6 +162,33 @@ mod tests {
             tokio::spawn(job(active.clone(), peak.clone())),
         );
         assert!(x.unwrap().is_some() && y.unwrap().is_some() && z.unwrap().is_some());
+        assert_eq!(peak.load(Ordering::SeqCst), 1);
+    }
+
+    /// A caller dropped mid-hash (client gone) must not free the permit while the
+    /// blocking job still runs.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn dropped_caller_keeps_the_permit_until_the_job_ends() {
+        let active = Arc::new(AtomicUsize::new(0));
+        let peak = Arc::new(AtomicUsize::new(0));
+        let started = Arc::new(tokio::sync::Notify::new());
+        let job =
+            |a: Arc<AtomicUsize>, p: Arc<AtomicUsize>, s: Option<Arc<tokio::sync::Notify>>| {
+                run_gated(move || {
+                    let now = a.fetch_add(1, Ordering::SeqCst) + 1;
+                    p.fetch_max(now, Ordering::SeqCst);
+                    if let Some(s) = s {
+                        s.notify_one();
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(200));
+                    a.fetch_sub(1, Ordering::SeqCst);
+                })
+            };
+        let first = tokio::spawn(job(active.clone(), peak.clone(), Some(started.clone())));
+        started.notified().await;
+        first.abort();
+        let _ = first.await;
+        assert!(job(active.clone(), peak.clone(), None).await.is_some());
         assert_eq!(peak.load(Ordering::SeqCst), 1);
     }
 

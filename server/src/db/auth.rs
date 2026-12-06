@@ -1,5 +1,5 @@
-//! Auth storage: sessions, passkeys and the small `auth_kv` store (tokens gate, challenges,
-//! pre-auth tickets, password-failure counter). Storage only: hashing/crypto is the caller's job
+//! Auth storage: sessions, passkeys and the small `auth_kv` store (attempt gates, used
+//! challenges, pre-auth tickets, password-failure counter). Storage only: hashing/crypto is the caller's job
 //! (`id_hash` is the lowercase hex SHA-256 of the raw session id). Times are unix seconds unless
 //! a name says `_ms`.
 
@@ -11,8 +11,12 @@ use super::DbResult;
 pub const IDLE_SECS: i64 = 7 * 24 * 3600;
 /// `last_seen` is rewritten at most once per this many seconds.
 pub const TOUCH_SECS: i64 = 60;
-/// Most outstanding `chal:` rows.
-pub const MAX_CHALLENGES: i64 = 64;
+/// Most live `chal_used:` rows; past it new marks are refused, never evicted.
+pub const MAX_USED_CHALLENGES: i64 = 4096;
+/// `auth_kv` gate key for token login (`POST /login`).
+pub const TOKEN_GATE: &str = "token_login_at";
+/// `auth_kv` gate key for the break-glass enrol form (`POST /auth/enrol`).
+pub const ENROL_GATE: &str = "enrol_attempt_at";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionRow {
@@ -257,7 +261,7 @@ pub fn kv_delete(conn: &Connection, key: &str) -> DbResult<bool> {
     Ok(conn.execute("DELETE FROM auth_kv WHERE key = ?1", [key])? > 0)
 }
 
-/// Store `<payload>|<expires>` (for `chal:` / `pre:` keys; read back with [`kv_take`]).
+/// Store `<payload>|<expires>` (for `pre:` keys; read back with [`kv_take`]).
 pub fn kv_set_expiring(conn: &Connection, key: &str, payload: &str, expires: i64) -> DbResult<()> {
     kv_set(conn, key, &format!("{payload}|{expires}"))
 }
@@ -278,43 +282,65 @@ pub fn kv_take(conn: &Connection, key: &str, now: i64) -> DbResult<Option<String
     }))
 }
 
-/// Store a challenge as `chal:<challenge>` = `<purpose>|<expires>` (`now + ttl`), after sweeping
-/// expired challenges, keeping at most [`MAX_CHALLENGES`] (the soonest-to-expire go first).
-pub fn put_challenge(
-    conn: &Connection,
-    challenge: &str,
-    purpose: &str,
-    now: i64,
-    ttl: i64,
-) -> DbResult<()> {
-    kv_set_expiring(conn, &format!("chal:{challenge}"), purpose, now + ttl)?;
-    // `chal:` values are `<purpose>|<expires>` and a purpose has no `|`.
-    conn.execute(
-        "DELETE FROM auth_kv WHERE key LIKE 'chal:%'
-           AND CAST(substr(value, instr(value, '|') + 1) AS INTEGER) <= ?1",
-        [now],
-    )?;
-    conn.execute(
-        "DELETE FROM auth_kv WHERE key LIKE 'chal:%' AND key NOT IN (
-           SELECT key FROM auth_kv WHERE key LIKE 'chal:%'
-           ORDER BY CAST(substr(value, instr(value, '|') + 1) AS INTEGER) DESC, key
-           LIMIT ?1)",
-        [MAX_CHALLENGES],
-    )?;
-    Ok(())
+/// Outcome of [`mark_challenge_used`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChallengeMark {
+    /// First use: recorded.
+    Fresh,
+    /// Already used.
+    Replay,
+    /// [`MAX_USED_CHALLENGES`] live marks exist: refused (only this caller fails).
+    Full,
 }
 
-/// Token-login gate: at most one attempt per second, globally. True = attempt allowed
-/// (and recorded). Atomic UPDATE on `token_login_at` (unix ms).
-pub fn token_gate(conn: &Connection, now_ms: i64) -> DbResult<bool> {
+/// Record a (MAC-checked) challenge nonce as used until `expires`: key
+/// `chal_used:<nonce>`, value `<expires>`. Expired marks are swept first.
+pub fn mark_challenge_used(
+    conn: &Connection,
+    nonce: &str,
+    expires: i64,
+    now: i64,
+) -> DbResult<ChallengeMark> {
+    // `chal_used:` .. `chal_used;` is exactly the prefix range (';' follows ':').
     conn.execute(
-        "INSERT OR IGNORE INTO auth_kv (key, value) VALUES ('token_login_at', '0')",
+        "DELETE FROM auth_kv WHERE key >= 'chal_used:' AND key < 'chal_used;'
+           AND CAST(value AS INTEGER) <= ?1",
+        [now],
+    )?;
+    let key = format!("chal_used:{nonce}");
+    if kv_get(conn, &key)?.is_some() {
+        return Ok(ChallengeMark::Replay);
+    }
+    let live: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM auth_kv WHERE key >= 'chal_used:' AND key < 'chal_used;'",
         [],
+        |r| r.get(0),
+    )?;
+    if live >= MAX_USED_CHALLENGES {
+        return Ok(ChallengeMark::Full);
+    }
+    let n = conn.execute(
+        "INSERT OR IGNORE INTO auth_kv (key, value) VALUES (?1, ?2)",
+        params![key, expires.to_string()],
+    )?;
+    Ok(if n > 0 {
+        ChallengeMark::Fresh
+    } else {
+        ChallengeMark::Replay
+    })
+}
+
+/// Attempt gate: at most one attempt per second, globally, per `key` ([`TOKEN_GATE`],
+/// [`ENROL_GATE`]). True = attempt allowed (and recorded). Atomic UPDATE (unix ms).
+pub fn attempt_gate(conn: &Connection, key: &str, now_ms: i64) -> DbResult<bool> {
+    conn.execute(
+        "INSERT OR IGNORE INTO auth_kv (key, value) VALUES (?1, '0')",
+        [key],
     )?;
     let n = conn.execute(
-        "UPDATE auth_kv SET value = ?1
-         WHERE key = 'token_login_at' AND CAST(value AS INTEGER) <= ?1 - 1000",
-        [now_ms],
+        "UPDATE auth_kv SET value = ?2
+         WHERE key = ?1 AND CAST(value AS INTEGER) <= ?2 - 1000",
+        params![key, now_ms],
     )?;
     Ok(n > 0)
 }
@@ -456,43 +482,51 @@ mod tests {
     }
 
     #[test]
-    fn challenges_sweep_and_cap() {
+    fn challenge_marks_single_use_sweep_and_cap() {
         let c = conn();
-        put_challenge(&c, "old", "reg", 0, 300).unwrap();
-        put_challenge(&c, "new", "login", 1000, 300).unwrap();
-        assert_eq!(kv_get(&c, "chal:old").unwrap(), None, "expired swept");
         assert_eq!(
-            kv_take(&c, "chal:new", 1001).unwrap().as_deref(),
-            Some("login")
+            mark_challenge_used(&c, "n1", 100, 50).unwrap(),
+            ChallengeMark::Fresh
         );
-        for i in 0..100 {
-            put_challenge(&c, &format!("c{i:03}"), "reg", 2000 + i, 300).unwrap();
+        assert_eq!(
+            mark_challenge_used(&c, "n1", 100, 60).unwrap(),
+            ChallengeMark::Replay
+        );
+        // Swept once expired (the challenge itself is refused by then anyway).
+        mark_challenge_used(&c, "n2", 500, 100).unwrap();
+        assert_eq!(kv_get(&c, "chal_used:n1").unwrap(), None);
+        for i in 1..MAX_USED_CHALLENGES {
+            mark_challenge_used(&c, &format!("x{i}"), 1000, 200).unwrap();
         }
-        let n: i64 = c
-            .query_row(
-                "SELECT COUNT(*) FROM auth_kv WHERE key LIKE 'chal:%'",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert_eq!(n, MAX_CHALLENGES);
-        assert!(
-            kv_take(&c, "chal:c099", 2100).unwrap().is_some(),
-            "newest kept"
+        assert_eq!(
+            mark_challenge_used(&c, "late", 1000, 200).unwrap(),
+            ChallengeMark::Full
         );
-        assert!(
-            kv_take(&c, "chal:c000", 2100).unwrap().is_none(),
-            "oldest dropped"
+        assert_eq!(
+            mark_challenge_used(&c, "x1", 1000, 200).unwrap(),
+            ChallengeMark::Replay,
+            "existing marks kept"
         );
+        assert_eq!(
+            mark_challenge_used(&c, "late", 1000, 500).unwrap(),
+            ChallengeMark::Fresh,
+            "room again once n2 expired"
+        );
+        assert!(kv_get(&c, "chal_usedXn").unwrap().is_none());
     }
 
     #[test]
-    fn token_gate_one_per_second() {
+    fn attempt_gates_one_per_second_each() {
         let c = conn();
-        assert!(token_gate(&c, 1_700_000_000_000).unwrap());
-        assert!(!token_gate(&c, 1_700_000_000_500).unwrap());
-        assert!(!token_gate(&c, 1_700_000_000_999).unwrap());
-        assert!(token_gate(&c, 1_700_000_001_000).unwrap());
+        assert!(attempt_gate(&c, TOKEN_GATE, 1_700_000_000_000).unwrap());
+        assert!(!attempt_gate(&c, TOKEN_GATE, 1_700_000_000_500).unwrap());
+        assert!(
+            attempt_gate(&c, ENROL_GATE, 1_700_000_000_500).unwrap(),
+            "own gate"
+        );
+        assert!(!attempt_gate(&c, ENROL_GATE, 1_700_000_000_600).unwrap());
+        assert!(!attempt_gate(&c, TOKEN_GATE, 1_700_000_000_999).unwrap());
+        assert!(attempt_gate(&c, TOKEN_GATE, 1_700_000_001_000).unwrap());
         assert_eq!(
             kv_get(&c, "token_login_at").unwrap().as_deref(),
             Some("1700000001000")

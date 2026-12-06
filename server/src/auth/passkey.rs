@@ -246,7 +246,15 @@ fn parse_cose(bytes: &[u8]) -> Result<(i64, PublicKey), Error> {
             let n = cose_bytes(map, -1).ok_or(Error::Key)?;
             let e = cose_bytes(map, -2).ok_or(Error::Key)?;
             let n: Vec<u8> = n.iter().copied().skip_while(|b| *b == 0).collect();
-            let bits = n.len() * 8 - n.first().map_or(8, |b| b.leading_zeros() as usize);
+            // Empty or all-zero `n` is no key (and would underflow the bit count).
+            let Some(first) = n.first() else {
+                return Err(Error::Key);
+            };
+            let bits = n
+                .len()
+                .checked_mul(8)
+                .and_then(|b| b.checked_sub(first.leading_zeros() as usize))
+                .ok_or(Error::Key)?;
             if bits < 2048 || e.is_empty() {
                 return Err(Error::Key);
             }
@@ -573,6 +581,15 @@ mod tests {
             (int(-2), Value::Bytes(vec![1, 0, 1])),
         ]));
         assert_eq!(parse_cose(&key), Err(Error::Key));
+        for n in [vec![], vec![0u8; 300]] {
+            let key = cbor(&Value::Map(vec![
+                (int(1), int(3)),
+                (int(3), int(-257)),
+                (int(-1), Value::Bytes(n)),
+                (int(-2), Value::Bytes(vec![1, 0, 1])),
+            ]));
+            assert_eq!(parse_cose(&key), Err(Error::Key), "empty / all-zero n");
+        }
         let other_alg = cbor(&Value::Map(vec![(int(1), int(1)), (int(3), int(-8))]));
         assert_eq!(parse_cose(&other_alg), Err(Error::Key));
     }

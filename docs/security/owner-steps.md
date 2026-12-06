@@ -35,7 +35,7 @@ this box). Test once on a staging machine; take a Fly volume snapshot first.
 ## WS-A (sessions, passkey, password)
 
 Done in code: A1-A9. Server-side sessions (`__Host-mail_session`, idle 7 d, absolute 30 d, `POST /logout`,
-"Revoke all" on `/security`), token login throttled to 1 attempt / s, passkeys (own WebAuthn verifier, D7) with
+"Revoke all" on `/security`), token login and `/auth/enrol` each throttled to 1 attempt / s (separate gates), passkeys (own WebAuthn verifier, D7) with
 an optional password as second stage, `/security` page, `/login` in four states, `AUTH_ENROLL` break-glass
 (`/auth/enrol`). Every failed login says only "Login failed".
 
@@ -53,7 +53,9 @@ Steps, in this order; each one is reversible until step 5:
    (the new tables stay, unused).
 3. **Enrol on `/security`** (sidebar or palette "Security"): set the password (14+ characters, keep it in a
    password manager), "Add a passkey" (this device), add passkey 2 (hardware key or phone). Do not keep both
-   in one synced account. Changes need a fresh login or "Confirm with passkey" (10 min window).
+   in one synced account. Changes need "Confirm with passkey" (10 min window). Only while no passkey exists
+   does a fresh token login count as that confirmation; once one does, a token login alone cannot add a
+   passkey or change the password (a leaked token cannot plant its own factor).
    Rollback: remove a passkey on `/security` (the last one stays); a new password replaces the old one.
 4. **Try it**: private window, `/login`, "Sign in with passkey", then the password. Repeat with passkey 2.
    Rollback: nothing to undo; the token still works.

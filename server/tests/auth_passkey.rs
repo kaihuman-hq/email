@@ -121,7 +121,11 @@ async fn register_options_shape() {
     assert_eq!(o["rp"], json!({"id": "localhost", "name": "Mail"}));
     assert_eq!(o["user"]["name"], "owner");
     assert_eq!(o["user"]["displayName"], "Owner");
-    assert_eq!(o["challenge"].as_str().unwrap().len(), 43);
+    assert_eq!(
+        o["challenge"].as_str().unwrap().len(),
+        75,
+        "stateless: nonce + expiry + MAC"
+    );
     assert_eq!(
         o["pubKeyCredParams"],
         json!([{"type":"public-key","alg":-7},{"type":"public-key","alg":-257}])
@@ -428,4 +432,117 @@ async fn anonymous_cannot_register_or_stepup() {
         let r = post_json(&app, p, "", &json!({})).await;
         assert_eq!(r.status, StatusCode::SEE_OTHER, "{p}");
     }
+}
+
+#[tokio::test]
+async fn login_start_flood_does_not_evict_owner_challenge() {
+    let st = state(LOCAL);
+    let app = router(st.clone());
+    let c = common::session_cookie(&st);
+    let mut soft = Soft::new(LOCAL, "localhost");
+    register(&app, &c, &mut soft).await;
+    let owner = post_json(&app, "/auth/passkey/login/start", "", &json!({})).await;
+    for _ in 0..200 {
+        let r = post_json(&app, "/auth/passkey/login/start", "", &json!({})).await;
+        assert_eq!(r.status, StatusCode::OK);
+    }
+    let fin = soft.get(&owner.body);
+    let r = post_json(&app, "/auth/passkey/login/finish", "", &fin).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+}
+
+#[tokio::test]
+async fn stepup_challenge_is_bound_to_its_session() {
+    let st = state(LOCAL);
+    let app = router(st.clone());
+    let a = common::session_cookie(&st);
+    let b = common::fresh_session_cookie(&st);
+    let mut soft = Soft::new(LOCAL, "localhost");
+    register(&app, &a, &mut soft).await;
+    let opts = post_json(&app, "/auth/stepup/start", &a, &json!({})).await;
+    let fin = soft.get(&opts.body);
+    let r = post_json(&app, "/auth/stepup/finish", &b, &fin).await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED, "other session");
+    let r = post_json(&app, "/auth/stepup/finish", &a, &fin).await;
+    assert_eq!(r.status, StatusCode::OK, "own session: {}", r.body);
+    let r = post_json(&app, "/auth/stepup/finish", &a, &fin).await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED, "replay");
+
+    // A registration challenge is bound too.
+    let opts = post_json(&app, "/auth/passkey/register/start", &a, &json!({})).await;
+    let mut other = Soft::new(LOCAL, "localhost");
+    let fin = other.create(&opts.body);
+    let r = post_json(&app, "/auth/passkey/register/finish", &b, &fin).await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.body);
+}
+
+fn urlenc(s: &str) -> String {
+    s.bytes().map(|b| format!("%{b:02X}")).collect()
+}
+
+/// Token login (`PATH` is the token); the new session cookie `name=value`.
+async fn token_login(app: &Router) -> String {
+    let token = std::env::var("PATH").unwrap();
+    let (s, h) = post_form(app, "/login", "", &format!("token={}", urlenc(&token))).await;
+    assert_eq!(s, StatusCode::SEE_OTHER);
+    first_part(&set_cookie(&h, "mail_session").expect("session cookie"))
+}
+
+async fn get_body(app: &Router, uri: &str, cookie: &str) -> String {
+    let req = Request::get(uri)
+        .header(header::COOKIE, cookie)
+        .body(Body::empty())
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    let b = res.into_body().collect().await.unwrap().to_bytes();
+    String::from_utf8_lossy(&b).into_owned()
+}
+
+#[tokio::test]
+async fn token_login_needs_a_passkey_stepup_once_one_exists() {
+    let st = state(LOCAL);
+    let app = router(st.clone());
+    let owner = common::session_cookie(&st);
+    let mut soft = Soft::new(LOCAL, "localhost");
+    register(&app, &owner, &mut soft).await;
+
+    let t = token_login(&app).await;
+    let r = post_json(&app, "/auth/passkey/register/start", &t, &json!({})).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    assert_eq!(r.body, json!({"error": "stepup"}));
+    let pw = "password=correct+horse+battery&confirm=correct+horse+battery";
+    let (s, h) = post_form(&app, "/auth/password", &t, pw).await;
+    assert_eq!(s, StatusCode::SEE_OTHER);
+    assert_eq!(h[header::LOCATION], "/security?err=stepup");
+    assert!(
+        st.db
+            .with_conn(|c| auth::kv_get(c, "password_hash"))
+            .unwrap()
+            .is_none()
+    );
+    let page = get_body(&app, "/security", &t).await;
+    assert!(page.contains(r#"data-auth="stepup""#), "{page}");
+
+    let opts = post_json(&app, "/auth/stepup/start", &t, &json!({})).await;
+    let fin = soft.get(&opts.body);
+    assert_eq!(
+        post_json(&app, "/auth/stepup/finish", &t, &fin)
+            .await
+            .status,
+        StatusCode::OK
+    );
+    let (_, h) = post_form(&app, "/auth/password", &t, pw).await;
+    assert_eq!(h[header::LOCATION], "/security?ok=password");
+}
+
+#[tokio::test]
+async fn token_login_without_passkeys_keeps_the_bootstrap_window() {
+    let st = state(LOCAL);
+    let app = router(st.clone());
+    let t = token_login(&app).await;
+    let pw = "password=correct+horse+battery&confirm=correct+horse+battery";
+    let (_, h) = post_form(&app, "/auth/password", &t, pw).await;
+    assert_eq!(h[header::LOCATION], "/security?ok=password");
+    let r = post_json(&app, "/auth/passkey/register/start", &t, &json!({})).await;
+    assert_eq!(r.status, StatusCode::OK);
 }

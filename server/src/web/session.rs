@@ -82,6 +82,17 @@ pub fn new_id() -> String {
 /// Store a new session (`full`: 30 d, `enrol`: 15 min; step-up window from now) and return
 /// its raw id (the cookie value).
 pub fn create(conn: &Connection, scope: &str, label: &str, now: i64) -> DbResult<String> {
+    create_with(conn, scope, label, now, true)
+}
+
+/// [`create`]; `stepup = false` starts without a step-up window (`stepup_until = 0`).
+fn create_with(
+    conn: &Connection,
+    scope: &str,
+    label: &str,
+    now: i64,
+    stepup: bool,
+) -> DbResult<String> {
     let raw = new_id();
     let life = if scope == "enrol" {
         ENROL_SECS
@@ -94,14 +105,15 @@ pub fn create(conn: &Connection, scope: &str, label: &str, now: i64) -> DbResult
         now,
         now + life,
         label,
-        now + STEPUP_SECS,
+        if stepup { now + STEPUP_SECS } else { 0 },
         scope,
     )?;
     Ok(raw)
 }
 
 /// Login: delete the session the request came with (if any), create a new one and return
-/// the `Set-Cookie` value.
+/// the `Set-Cookie` value. `stepup`: open the step-up window now (false: the session needs
+/// a passkey assertion before sensitive changes).
 pub fn rotate(
     conn: &Connection,
     base_url: &str,
@@ -109,11 +121,12 @@ pub fn rotate(
     scope: &str,
     label: &str,
     now: i64,
+    stepup: bool,
 ) -> DbResult<String> {
     if let Some(old) = old_raw {
         auth::delete_session(conn, &hash_id(old))?;
     }
-    let raw = create(conn, scope, label, now)?;
+    let raw = create_with(conn, scope, label, now, stepup)?;
     let max_age = if scope == "enrol" {
         ENROL_SECS
     } else {
@@ -229,10 +242,10 @@ mod tests {
         let cur = lookup(&c, &raw, 1001).unwrap().unwrap();
         assert_eq!((cur.scope.as_str(), cur.stepup_until), ("full", 1600));
         assert!(lookup(&c, "zz", 1001).unwrap().is_none());
-        let set = rotate(&c, "http://localhost", Some(&raw), "full", "", 1002).unwrap();
+        let set = rotate(&c, "http://localhost", Some(&raw), "full", "", 1002, false).unwrap();
         assert!(lookup(&c, &raw, 1003).unwrap().is_none(), "old id gone");
         let new = set.split(';').next().unwrap().split_once('=').unwrap().1;
-        assert!(lookup(&c, new, 1003).unwrap().is_some());
+        assert_eq!(lookup(&c, new, 1003).unwrap().unwrap().stepup_until, 0);
         let e = create(&c, "enrol", "", 0).unwrap();
         assert!(lookup(&c, &e, ENROL_SECS).unwrap().is_none());
     }
