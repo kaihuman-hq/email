@@ -36,6 +36,8 @@ export function replyView(bar: HTMLElement): void {
     const q = quote();
     const fwd = m === 'forward';
     if (choice) choice.hidden = fwd;
+    const ib = bar.querySelector<HTMLElement>('[data-act=intro]');
+    if (ib) ib.hidden = fwd;
     if (box) box.hidden = !fwd && q === 'none';
     if (title) title.textContent = fwd ? `Forwarded message from ${d.fromName ?? ''}` : q === 'selection' ? `${attr} (selection)` : attr;
     if (attNote) attNote.hidden = !(fwd && d.att === '1');

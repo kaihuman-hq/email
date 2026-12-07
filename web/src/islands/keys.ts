@@ -1,5 +1,5 @@
 import { GOTO, archive, closeReader, compose, goDev, goList, kaihuman, markStackRead, openCursor, reply, toggleNeeds, trash, undo, waiting } from './actions';
-import { clearPicks, cursor, extendPick, isHead, move, moveQuad, pickAll, quads, rows, setCursor, stackOf, stepQuad, toggleStack, togglePick } from '../list';
+import { clearPicks, cursor, extendPick, isHead, move, moveQuad, pickAll, pickRead, quads, rows, setCursor, stackOf, stepQuad, toggleStack, togglePick } from '../list';
 import { remindPicker, snoozePicker, toggleMute, togglePin, toggleTodo } from './state';
 import { unsubscribe } from './compose-extra';
 import { bulkAll, markRead, reportSpam } from './bulk';
@@ -70,6 +70,9 @@ export function keys(): void {
       goto = 0;
       if (e.key === 'd') { e.preventDefault(); goDev(); return; }
       if (e.key === 'z') { e.preventDefault(); enterZen(true); return; }
+      // Gmail / Superhuman: `g i` = inbox (Needs answer), `g l` = go to a label.
+      if (e.key === 'i') { e.preventDefault(); goList(GOTO.a!); return; }
+      if (e.key === 'l') { e.preventDefault(); palette('goto-label'); return; }
       const url = GOTO[e.key];
       if (url) { e.preventDefault(); goList(url); return; }
     }
@@ -81,6 +84,7 @@ export function keys(): void {
         if (e.key === 'a') pickAll(); else clearPicks();
         return;
       }
+      if (e.key === 'r' || e.key === 'u') { e.preventDefault(); pickRead(e.key === 'r'); return; }
     }
     // Shift+↓/↑ and Shift+J/K extend the selection from the cursor.
     if (!reading() && ((e.shiftKey && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) || e.key === 'J' || e.key === 'K')) {
@@ -145,6 +149,7 @@ export function keys(): void {
       case 'c': compose(); break;
       case 'O': if (!e.shiftKey) return; void unsubscribe(); break;
       case '?': toggleHelp(); break;
+      case '.': e.preventDefault(); palette(); break; // Gmail: more actions
       case '/': e.preventDefault(); (document.getElementById('rules-q') ?? document.getElementById('q'))?.focus(); break;
       case '1': case '2': case '3': case '4': case '5': case '6':
         document.querySelectorAll<HTMLElement>('#sidebar .container-link')[Number(e.key) - 1]?.click();

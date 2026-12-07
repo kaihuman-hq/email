@@ -5,6 +5,7 @@ use maud::{DOCTYPE, Markup, PreEscaped, html};
 mod devmail;
 mod services;
 mod snippet;
+mod trackers;
 use devmail::{DevInfo, Kind, Status};
 
 use super::filter_templates::{self, FilterBar};
@@ -1237,10 +1238,23 @@ fn search_results_in(
 /// True when `h` has remote images that are (or would be) blocked. Stored HTML is already
 /// sanitized at ingest (`src` moved to `data-src`), so check for that form as well.
 pub fn has_blocked_images(h: &str) -> bool {
-    h.contains(" data-src=\"") || block_remote_images(h) != h
+    // Tracking pixels never load, so they alone do not offer "Load images".
+    trackers::defuse(h).contains(" data-src=\"") || block_remote_images(h) != h
 }
 
 pub use crate::imap::parse::block_remote_images;
+
+/// "N trackers blocked" chip (hosts in the tooltip); empty when the message has none.
+pub fn tracker_chip(hosts: &[String]) -> Markup {
+    html! {
+        @if !hosts.is_empty() {
+            span.chip.chip-tracker title={"Tracking pixels removed, never loaded: " (hosts.join(", "))} {
+                (icon("shield"))
+                @if hosts.len() == 1 { "Tracker blocked" } @else { (hosts.len()) " trackers blocked" }
+            }
+        }
+    }
+}
 
 /// CSP of the message frame; "Load images" (`images.ts`) widens `img-src` to `data: https:`.
 const FRAME_CSP: &str = "default-src 'none'; img-src data:; style-src 'unsafe-inline'";
@@ -1251,7 +1265,9 @@ fn message_doc(h: &str) -> String {
          <meta http-equiv=\"Content-Security-Policy\" content=\"{FRAME_CSP}\"><base target=_blank>\
          <style>body{{font:15px/1.6 system-ui,-apple-system,'Segoe UI',sans-serif;margin:16px 20px;color:#1d1f23;background:#fff;word-break:normal;overflow-wrap:break-word}}\
          th,td{{overflow-wrap:normal;min-width:min-content}}img{{max-width:100%;height:auto}}a{{color:#0b6b57}}</style>{}",
-        block_remote_images(&crate::imap::parse::scrub_for_frame(h))
+        trackers::defuse(&block_remote_images(&crate::imap::parse::scrub_for_frame(
+            h
+        )))
     )
 }
 
@@ -1404,11 +1420,12 @@ pub fn thread_view(
                             @if mine { (avatar_me()) } @else { (avatar(who, &m.from_addr)) }
                             div.who {
                                 strong { @if mine { span.sender-me { "You" } } @else { (who) } }
-                                span.addr { (m.from_addr) }
+                                a.addr href={"/search?q=from:" (url_escape(&m.from_addr))} data-from-sender=(m.from_addr) title="All mail from this sender" { (m.from_addr) }
                                 @if spoofed { (claims_me_chip()) }
                                 @if i > 0 && !own_addr && crate::triage::rules::is_new_sender(messages[..i].iter().map(|e| e.from_addr.as_str()), &m.from_addr) {
                                     span.chip.chip-warn title="This address has not written earlier in this thread" { (icon("shield")) "New sender in this conversation" }
                                 }
+                                @if let Some(h) = m.body_html_clean.as_deref() { (tracker_chip(&trackers::find(h))) }
                                 @if !m.to_addrs.is_empty() {
                                     span.to { "to " (m.to_addrs.join(", ")) }
                                 }
@@ -1585,7 +1602,7 @@ pub fn compose(
                     button.btn.btn-primary type="submit" { (icon("send")) "Send" }
                     (super::compose_extra_templates::send_later())
                     (rt::summary_line(&summary))
-                    span.muted.small { kbd { "Ctrl/⌘ ↵" } " send · " kbd { "Esc" } " discard · undo for a few seconds after sending" }
+                    span.muted.small { kbd { "Ctrl/⌘ ↵" } " send · " kbd { "Esc" } " close (draft kept) · undo for a few seconds after sending" }
                 }
             }
         }
@@ -1611,6 +1628,20 @@ pub fn note(msg: &str) -> Markup {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn message_doc_drops_tracker_sources_and_chip_names_hosts() {
+        let h = r#"<p>x</p><img src="data:x" data-src="https://a.sendgrid.net/wf/open?u=1" width="1" height="1"><img src="data:x" data-src="https://cdn.example/a.png">"#;
+        let doc = message_doc(h);
+        assert!(!doc.contains("sendgrid"), "{doc}");
+        assert!(doc.contains("cdn.example/a.png"), "{doc}");
+        let chip = tracker_chip(&trackers::find(h)).into_string();
+        assert!(
+            chip.contains("Tracker blocked") && chip.contains("a.sendgrid.net"),
+            "{chip}"
+        );
+        assert!(tracker_chip(&[]).into_string().is_empty());
+    }
 
     #[test]
     fn head_links_versioned_css() {
