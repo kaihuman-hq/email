@@ -2,7 +2,7 @@
 //! choices per address or `@domain` in `sender_categories`, auto categories computed on read
 //! ([`auto::auto`]). Precedence: manual address > manual `@domain` (then parent domains) > auto.
 
-mod auto;
+pub mod auto;
 
 use std::collections::HashMap;
 use std::str::FromStr;

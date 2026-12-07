@@ -442,6 +442,8 @@ pub struct RowMeta {
     /// The row's sender uses one of my addresses without proof that I sent it (no Gmail
     /// `\Sent`, not in the outbox): shown with its address and a "Claims to be you" chip.
     pub spoofed: bool,
+    /// Delete proposal (v16): `(evidence, key)`; the row joins "To be deleted".
+    pub proposed: Option<(String, String)>,
 }
 
 /// True when the sender's address or display name matches a well-known service.
@@ -646,7 +648,7 @@ fn thread_row(
         div class={"thread-row" @if unread { " unread" } @if needs { " needs" } @if dev.is_some() { " dev" } @if m.mine { " mine" }}
             data-thrid=(t.gm_thrid) data-container=(t.container) data-status=[dev.as_ref().map(|d| d.status.as_str())]
             data-needs=[needs.then_some("1")] data-labels=(labels_json(&m.labels))
-            data-from=(m.from_addr.to_lowercase()) {
+            data-from=(m.from_addr.to_lowercase()) data-proposed=[m.proposed.as_ref().map(|p| p.1.as_str())] {
             span class={"lead" @if dev.is_none() && !m.mine { " " (activity_class(m.sender_count)) }}
                 title=[(dev.is_none() && !m.mine).then(|| activity_title(m.sender_count)).flatten()] {
                 @if let Some(d) = &dev {
@@ -671,6 +673,10 @@ fn thread_row(
                 span.snippet { @if let Some(e) = excerpt { (e) } @else { (snippet::clean(&t.snippet)) } }
             }
             span.meta {
+                @if let Some((why, _)) = &m.proposed {
+                    span.chip.chip-proposed title="Why this is proposed for deletion" { (why) }
+                    button.keep type="button" data-act="keep" title="Keep: never propose this mail again (y)" { "Keep" }
+                }
                 @if m.spoofed { (claims_me_chip()) }
                 @if let Some(w) = &m.warn {
                     span.chip.chip-warn title=(w) { (icon("shield")) "Double-check" }
@@ -1022,7 +1028,7 @@ pub(super) fn take_items(rows: Vec<(ThreadRow, RowMeta)>, n: usize) -> Vec<(Thre
 }
 
 pub fn thread_list(c: Container, rows: &[(ThreadRow, RowMeta)], total: i64) -> Markup {
-    thread_list_in(c, rows, total, None)
+    thread_list_in(c, rows, total, None, None)
 }
 
 /// `GET /containers/{name}` with quick filters.
@@ -1031,7 +1037,17 @@ pub fn thread_list_filtered(
     rows: &[(ThreadRow, RowMeta)],
     bar: &FilterBar,
 ) -> Markup {
-    thread_list_in(c, rows, bar.total, Some(bar))
+    thread_list_in(c, rows, bar.total, Some(bar), None)
+}
+
+/// [`thread_list_filtered`] with a trailing block (the "To be deleted" section, v16).
+pub fn thread_list_with(
+    c: Container,
+    rows: &[(ThreadRow, RowMeta)],
+    bar: &FilterBar,
+    trailing: Option<Markup>,
+) -> Markup {
+    thread_list_in(c, rows, bar.total, Some(bar), trailing)
 }
 
 fn thread_list_in(
@@ -1039,6 +1055,7 @@ fn thread_list_in(
     rows: &[(ThreadRow, RowMeta)],
     total: i64,
     bar: Option<&FilterBar>,
+    trailing: Option<Markup>,
 ) -> Markup {
     let now = crate::db::now_unix();
     html! {
@@ -1049,6 +1066,7 @@ fn thread_list_in(
             @else { (super::empty::view(c.as_str(), c.as_str(), &h.empty.0, &h.empty.1)) }
         }
         ul #threads data-container=(c.as_str()) { (list_items(rows, c.as_str(), true, now)) }
+        @if let Some(t) = trailing { (t) }
     }
 }
 

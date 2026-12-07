@@ -380,7 +380,7 @@ const AUTOMATED_LOCALS: &[&str] = &[
     "automated",
 ];
 
-fn is_automated(f: &Facts<'_>) -> bool {
+pub fn is_automated(f: &Facts<'_>) -> bool {
     let local = f
         .from_addr
         .trim()

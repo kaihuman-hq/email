@@ -6,6 +6,7 @@ import { bulkAll, markRead, reportSpam } from './bulk';
 import { loadVisibleImages } from '../images';
 import { toggleHelp, togglePreview } from '../view';
 import { enterZen, exitZen, peeking, toggleZen, togglePeek, zenOn } from '../zen';
+import { deleteAllProposed, keepCursor } from '../proposals';
 
 const typing = (t: EventTarget | null): boolean => {
   const el = t as HTMLElement | null;
@@ -73,6 +74,7 @@ export function keys(): void {
       // Gmail / Superhuman: `g i` = inbox (Needs answer), `g l` = go to a label.
       if (e.key === 'i') { e.preventDefault(); goList(GOTO.a!); return; }
       if (e.key === 'l') { e.preventDefault(); palette('goto-label'); return; }
+      if (e.key === 'x') { e.preventDefault(); goList('/view/proposed'); return; } // v16: To be deleted
       const url = GOTO[e.key];
       if (url) { e.preventDefault(); goList(url); return; }
     }
@@ -148,6 +150,8 @@ export function keys(): void {
       case 'Z': if (!e.shiftKey) return; toggleZen(); break;
       case 'c': compose(); break;
       case 'O': if (!e.shiftKey) return; void unsubscribe(); break;
+      case 'D': if (!e.shiftKey || reading()) return; e.preventDefault(); void deleteAllProposed(); break;
+      case 'y': if (reading()) return; keepCursor(); break;
       case '?': toggleHelp(); break;
       case '.': e.preventDefault(); palette(); break; // Gmail: more actions
       case '/': e.preventDefault(); (document.getElementById('rules-q') ?? document.getElementById('q'))?.focus(); break;

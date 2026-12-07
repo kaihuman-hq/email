@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use tokio::sync::oneshot;
 
-use crate::db::{now_unix, trash};
+use crate::db::{delete_log, now_unix, trash};
 use crate::imap::{IMAP_OFFLINE, ImapCommand, MoveDest};
 use crate::web::{AppState, UiEvent};
 
@@ -19,6 +19,13 @@ const IMAP_WAIT: Duration = Duration::from_secs(60);
 
 fn delay(s: &AppState) -> i64 {
     s.cfg.workflow.trash_delay_secs as i64
+}
+
+/// My addresses (identities and the Gmail account).
+fn own_addrs(s: &AppState) -> Vec<String> {
+    let mut me: Vec<String> = s.cfg.identities.iter().map(|i| i.email.clone()).collect();
+    me.push(s.cfg.gmail.username.clone());
+    me
 }
 
 /// Commit `gm_thrid` once the undo window has passed (spawned by the trash route).
@@ -74,10 +81,19 @@ pub async fn commit(s: &AppState, gm_thrid: i64) -> Result<bool, CommitError> {
     let res = move_out(s, gm_thrid, uids.clone(), dest).await;
     match res {
         Ok(()) => {
+            // Delete history for proposals (v16): Trash only, never Spam; before the purge.
+            let me = own_addrs(s);
+            let log = dest == MoveDest::Trash;
             // Only the claimed messages: a reply ingested meanwhile is still in All Mail.
-            s.db.call(move |c| trash::purge(c, gm_thrid, &uids))
-                .await
-                .map_err(unavailable)?;
+            s.db.call(move |c| {
+                // Best effort: the Gmail move already happened, the purge must run.
+                if log && let Err(e) = delete_log::record(c, gm_thrid, &me, now_unix()) {
+                    tracing::warn!(gm_thrid, error = %e, "delete history not recorded");
+                }
+                trash::purge(c, gm_thrid, &uids)
+            })
+            .await
+            .map_err(unavailable)?;
             let _ = s.ui_tx.send(UiEvent::ThreadUpdated { gm_thrid });
             Ok(true)
         }

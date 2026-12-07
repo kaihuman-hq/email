@@ -646,3 +646,18 @@ Categories (key in the view): `1 finance`, `2 shopping`, `3 travel`, `4 dev` (Wo
 ## AI data flow and budget
 
 With `[ai] enabled = true` (and the key env var set) the server sends, per model call, the latest 8 messages of one thread (From, To, Date, Subject, text body cut at 6000 chars) plus a fixed instruction to `[ai] base_url` (Anthropic or OpenAI-compatible). No attachments, other threads or credentials leave, except the API key header. Results are cached in `ai_cache` per latest message. Calls run only in the triage worker and on-demand routes, never in sync. `[ai] daily_budget` caps model calls per UTC day, process-wide, in memory (0 or unset = 500); over budget the worker backs off and routes answer 429 "AI daily call budget used up".
+
+## Delete proposals
+
+Learns from deletes and proposes mail to delete; never deletes on its own (v16 WP-B, design `docs/plans/v16-r2.md`).
+
+- History: `trash::commit` writes one `delete_log` row per thread moved to Gmail's Trash (sender, domain, stack key, `List-Id`, category, container, opened, age; no subject or body), just before the local purge. Undone deletes never reach commit; reported spam is not logged. Cap 365 days / 5000 rows. Migration 019.
+- Keys, most specific first: `stack:<group_key>`, `from:<addr>`, `list:<list-id>`, `domain:<d>` (no free-mail domains). The first key with `du + do + kr >= 5` (domain 10) decides: `p = (du + 0.5 ig) / (du + do + kr + 0.5 ig + 2)`, +0.05 for list-unsubscribe / automated sender, +0.05 for News / Shopping / Social. Propose when `p >= 0.80`, `du >= 4` and the last delete is at most 90 days old; Finance, Health, Gov & Utilities, Personal need `p >= 0.92`, `du >= 8`. `kr` = stored read threads of the key, `ig` = unread for over 14 days in Feed / Records.
+- Never proposed: own mail, a thread with a message of mine, a sender I wrote to, a human sender in Needs answer, read threads, needs-action, set aside, snoozed, reminder, To do, Dev, user label, invite, attachment, Screener / Done, a sender / stack / smart rule that sends to Needs answer or flags, a Keep verdict.
+- `GET /containers/{needs-answer|waiting|feed|paper-trail}`: proposed rows leave the list and render in `section.proposed[data-view]` at the bottom ("To be deleted · n", Keep all, Delete all); rows carry `data-proposed=<key>`, chip "9 of 10 deleted unopened · sender", Keep button.
+- `GET /view/proposed` (`#proposed`, `g x`): every proposal plus the learned keys (Forget).
+- `POST /proposals/trash` form `view=<container|all>&ids=1,2` -> `{trashed:[ids]}`: the server recomputes and trashes only ids that are still proposals in that view (`db::trash::trash` + `trash::schedule`, logged with `via_proposal = 1`). Undo = `POST /threads/{id}/untrash` per id.
+- `POST /proposals/keep` `thrid=<id[,id]>` -> `{kept, keys}`: the thread is never proposed again; its proposing key pauses 30 days, for good on the second Keep.
+- `POST /proposals/forget` `key=<kind:value>` -> `{key, removed}`: drops the key's verdict and its delete history.
+- Keys: `Shift D` delete all proposed (confirm with count), `y` keep the cursor row, `g x` the view; palette "Delete all proposed…", "Keep this mail", "To be deleted".
+- Gaps: learning starts at deploy (Gmail Trash is not read); deletes made in Gmail are not learned; no section in overview / zen / search; no in-memory cache yet (no history = no work; keys under 4 unopened deletes skip the kept count).
