@@ -185,6 +185,7 @@ pub(crate) fn row_meta(
         category: None,
         mine: pick.is_some_and(|p| p.4),
         spoofed: pick.is_some_and(|p| p.3 && !p.4),
+        proposed: None,
         labels: info.map(|i| i.labels).unwrap_or_default(),
     })
 }
@@ -269,7 +270,7 @@ pub async fn container(
         return Ok(templates::screener_list(&rows, total));
     }
     let me = my_addrs(&s);
-    let (rows, lf, shown) =
+    let (rows, proposed, lf, shown) =
         s.db.call(move |c0| {
             let lf = list_filter(c0, &fq.f, &me)?;
             let shown = if lf.is_empty() {
@@ -288,11 +289,14 @@ pub async fn container(
                     fill_sender_counts(c0, &mut rows)?;
                     Ok(rows)
                 })?;
-            Ok((rows, lf, shown))
+            // v16: proposals leave the list for the "To be deleted" section.
+            let (rows, proposed) = super::proposal_routes::split(c0, &me, c.as_str(), rows)?;
+            Ok((rows, proposed, lf, shown))
         })
         .await?;
     let b = bar(format!("/containers/{}", c.as_str()), &lf, shown, total);
-    Ok(templates::thread_list_filtered(c, &rows, &b))
+    let tail = super::proposal_routes::section(c.as_str(), &proposed);
+    Ok(templates::thread_list_with(c, &rows, &b, tail))
 }
 
 /// `GET /view/needs-action`: flagged threads across containers.

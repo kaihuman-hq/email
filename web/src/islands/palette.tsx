@@ -17,6 +17,7 @@ import { openScheduled, openSnippets, unsubscribe } from './compose-extra';
 import { openIdentities, openSignatures } from './signature';
 import { searchFrom, searchOp, searchSort } from '../search';
 import { instantIntro } from './intro';
+import { deleteAllProposed, keepCursor } from '../proposals';
 
 interface Cmd {
   group: string;
@@ -82,6 +83,9 @@ const commands: Cmd[] = [
   { group: 'Actions', label: 'Instant intro (reply all, introducer to Bcc)', key: 'Ctrl/⌘ ⇧I', run: () => { instantIntro(); } },
   { group: 'Actions', label: 'Done all in this list…', run: () => void bulkAll('done') },
   { group: 'Actions', label: 'Delete all in this list…', run: () => void bulkAll('trash') },
+  { group: 'Actions', label: 'Delete all proposed…', key: 'Shift D', run: () => void deleteAllProposed() },
+  { group: 'Actions', label: 'Keep this mail (not to be deleted)', key: 'y', run: () => keepCursor() },
+  { group: 'Go to', label: 'To be deleted (delete proposals)', key: 'g x', run: () => goList('/view/proposed') },
   { group: 'View', label: 'Load remote images', key: 'i', run: loadVisibleImages },
   { group: 'View', label: 'Toggle preview pane', key: 'v', run: togglePreview },
   { group: 'View', label: 'Zen mode: this list', key: 'Shift Z', run: toggleZen },

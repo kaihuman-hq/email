@@ -8,6 +8,8 @@ use std::sync::Arc;
 
 #[path = "demo/extra.rs"]
 mod extra;
+#[path = "demo/proposals.rs"]
+mod proposals;
 #[path = "demo/zero.rs"]
 mod zero;
 
@@ -984,6 +986,7 @@ async fn main() -> anyhow::Result<()> {
     seed_workflow(&db, &cfg)?;
     extra::seed(&db, &cfg)?;
     zero::seed(&db)?;
+    proposals::seed(&db)?;
     let state = AppState {
         senders: Arc::new(SenderRegistry::new(cfg.identities.clone())),
         cfg,

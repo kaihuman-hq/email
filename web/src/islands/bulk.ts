@@ -102,7 +102,7 @@ function bulkScope(): { view: string; f: string } | null {
   return { view, f: quad ? '' : f };
 }
 
-function confirmDialog(text: string, ok: string, danger: boolean): Promise<boolean> {
+export function confirmDialog(text: string, ok: string, danger: boolean): Promise<boolean> {
   return new Promise((resolve) => {
     const dlg = document.createElement('dialog');
     dlg.className = 'confirm-all';

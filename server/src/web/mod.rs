@@ -25,6 +25,8 @@ pub mod mock;
 pub mod move_routes;
 pub mod notify_routes;
 pub mod overview;
+pub mod proposal_routes;
+pub mod proposal_templates;
 pub mod reply_templates;
 pub mod routes;
 pub mod rules_routes;
@@ -208,6 +210,7 @@ fn limited_routes() -> Router<AppState> {
         .merge(category_routes::router())
         .merge(zen::router())
         .merge(zero_routes::router())
+        .merge(proposal_routes::router())
         .merge(ai_routes::routes())
         .fallback(routes::static_asset)
 }
