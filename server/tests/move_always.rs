@@ -186,10 +186,122 @@ async fn always_json_reports_created_rule() {
     assert_eq!(v["rule"]["pattern"], "a@b.c");
     assert_eq!(v["rule"]["created"], true);
     assert_eq!(v["previous"], "screener");
-    // Plain move: no rule in the answer.
-    let (_, body) = post(&c.app, "/threads/10/container", "container=feed", true).await;
+    // `always=0` opts out: no rule change in the answer.
+    let (_, body) = post(
+        &c.app,
+        "/threads/10/container",
+        "container=feed&always=0",
+        true,
+    )
+    .await;
     let v: serde_json::Value = serde_json::from_str(&body).unwrap();
     assert!(v["rule"].is_null(), "{body}");
+    assert_eq!(
+        rule(&c.state, "a@b.c").unwrap().target_container,
+        Container::NeedsAnswer
+    );
+}
+
+#[tokio::test]
+async fn plain_move_saves_sender_rule_implicitly() {
+    let c = ctx();
+    add(&c.state, 1, 10, "a@b.c", Container::NeedsAnswer);
+    c.state
+        .db
+        .with_conn(|x| rules::upsert_rule(x, "a@b.c", RuleAction::Allow, Container::NeedsAnswer))
+        .unwrap();
+    let (st, body) = post(&c.app, "/threads/10/container", "container=feed", true).await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["rule"]["kind"], "sender");
+    assert_eq!(v["rule"]["pattern"], "a@b.c");
+    assert_eq!(v["rule"]["previous"], "needs-answer");
+    assert_eq!(
+        rule(&c.state, "a@b.c").unwrap().target_container,
+        Container::Feed
+    );
+    let (_, body) = post(
+        &c.app,
+        "/threads/10/container",
+        "container=paper-trail",
+        false,
+    )
+    .await;
+    assert!(body.contains("new mail from a@b.c goes there"), "{body}");
+
+    // Done creates no rule.
+    add(&c.state, 2, 20, "d@e.f", Container::NeedsAnswer);
+    let (st, body) = post(&c.app, "/threads/20/container", "container=done", true).await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    assert!(rule(&c.state, "d@e.f").is_none());
+    assert!(serde_json::from_str::<serde_json::Value>(&body).unwrap()["rule"].is_null());
+}
+
+#[tokio::test]
+async fn plain_move_of_a_stack_thread_saves_a_stack_rule() {
+    use email_server::db::{smart_rules, workflow};
+    use email_server::workflow::Group;
+    let c = ctx();
+    add(&c.state, 1, 10, "support@npmjs.com", Container::Screener);
+    c.state
+        .db
+        .with_conn(|x| {
+            workflow::set_group(
+                x,
+                10,
+                Some(&Group {
+                    kind: "npm".into(),
+                    key: "npm:left-pad".into(),
+                    title: "left-pad".into(),
+                }),
+            )
+        })
+        .unwrap();
+    let (st, body) = post(&c.app, "/threads/10/container", "container=feed", true).await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["rule"]["kind"], "stack");
+    assert_eq!(v["rule"]["key"], "npm:left-pad");
+    assert_eq!(v["rule"]["created"], true);
+    assert!(v["rule"]["id"].is_number(), "{body}");
+    assert!(rule(&c.state, "support@npmjs.com").is_none());
+    let found = c
+        .state
+        .db
+        .with_conn(|x| smart_rules::find_stack_rule(x, "npm:left-pad"))
+        .unwrap();
+    assert!(found.is_some());
+    let (_, body) = post(
+        &c.app,
+        "/threads/10/container",
+        "container=paper-trail",
+        false,
+    )
+    .await;
+    assert!(body.contains("new mail in left-pad goes there"), "{body}");
+}
+
+#[tokio::test]
+async fn plain_move_never_fails_for_own_or_blocked_senders() {
+    let c = ctx();
+    add(&c.state, 1, 10, "me@a.com", Container::NeedsAnswer);
+    add(&c.state, 2, 20, "bad@spam.biz", Container::Screener);
+    c.state
+        .db
+        .with_conn(|x| rules::upsert_rule(x, "bad@spam.biz", RuleAction::Block, Container::Done))
+        .unwrap();
+    let (st, body) = post(&c.app, "/threads/10/container", "container=feed", true).await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    assert!(serde_json::from_str::<serde_json::Value>(&body).unwrap()["rule"].is_null());
+    let (st, body) = post(&c.app, "/threads/20/container", "container=feed", true).await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert!(v["rule"].is_null());
+    assert_eq!(v["blocked"], "bad@spam.biz");
+    assert_eq!(
+        rule(&c.state, "bad@spam.biz").unwrap().action,
+        RuleAction::Block
+    );
 }
 
 #[tokio::test]

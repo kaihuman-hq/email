@@ -170,22 +170,23 @@ export function moveContext(): { n: number; current: string; senders: string[] }
   return { n: items.length, current: froms.size === 1 ? [...froms][0]! : '', senders };
 }
 
-interface SavedRule { pattern: string; created: boolean; previous: string | null }
-/** Outcome of one "always" move: the rule the server saved, or the sender it refused (blocked). */
+interface SavedRule { kind?: 'sender' | 'stack'; pattern?: string; id?: number; key?: string; title?: string; created: boolean; previous: string | null }
+/** Outcome of one move to a sorting container: the rule the server saved, or the sender it refused (blocked). */
 interface AlwaysResult { rule: SavedRule | null; blocked?: string }
+const SORTING = new Set(['needs-answer', 'feed', 'paper-trail']);
 
 const errorText = async (r: Response): Promise<string> =>
   new DOMParser().parseFromString(await r.text(), 'text/html').body.textContent?.trim() ?? '';
 
 /** Move with `always=1` (also saves a sender rule). A thread with no other sender (my own
  * mail, 400) or a blocked sender (409, the block stays) is moved plainly. */
-async function postAlways(id: string, container: string): Promise<AlwaysResult> {
+async function postAlways(id: string, container: string, always = true): Promise<AlwaysResult> {
   let r: Response | undefined;
   try {
     r = await fetch(`/threads/${encodeURIComponent(id)}/container`, {
       method: 'POST',
       headers: { 'HX-Request': 'true', Accept: 'application/json' },
-      body: new URLSearchParams({ container, always: '1' }),
+      body: new URLSearchParams(always ? { container, always: '1' } : { container }),
     });
   } catch { /* offline: reported below */ }
   if (r?.status === 400 || r?.status === 409) {
@@ -197,12 +198,17 @@ async function postAlways(id: string, container: string): Promise<AlwaysResult> 
     toast('That change could not be saved.');
     throw new Error('move failed');
   }
-  const v = (await r.json()) as { rule: SavedRule | null };
-  return { rule: v.rule };
+  const v = (await r.json()) as { rule: SavedRule | null; blocked?: string };
+  return { rule: v.rule, blocked: v.blocked };
 }
 
 /** Undo the rule a successful "always" request saved: delete a new one, restore a replaced one. */
 function undoRule(r: SavedRule): Promise<unknown> {
+  if (r.kind === 'stack') {
+    if (r.created) return fetch(`/smart-rules/${r.id}`, { method: 'DELETE', headers: { 'HX-Request': 'true' } });
+    return r.previous && r.key ? send('/groups/rule', { key: r.key, to: r.previous }) : Promise.resolve();
+  }
+  if (!r.pattern) return Promise.resolve();
   if (r.created) return fetch(`/rules/${encodeURIComponent(r.pattern)}`, { method: 'DELETE', headers: { 'HX-Request': 'true' } });
   if (!r.previous) return Promise.resolve();
   return fetch('/rules', { method: 'POST', headers: { 'HX-Request': 'true' }, body: new URLSearchParams({ pattern: r.pattern, container: r.previous }) });
@@ -227,7 +233,9 @@ export function moveTo(container: string, row?: HTMLElement | null, always = fal
   clearPicks();
   // Per thread, also for a stack: undo then restores exactly what moved. Settled, so one
   // failure does not hide the rules other requests saved.
-  const sent = Promise.allSettled(items.map((t) => (always ? postAlways(t.id, container) : post(t.id, container).then((): AlwaysResult => ({ rule: null })))));
+  // Sorting targets: the server saves a rule by itself (stack, else sender) unless blocked / own mail.
+  const ruled = always || SORTING.has(container);
+  const sent = Promise.allSettled(items.map((t) => (ruled ? postAlways(t.id, container, always) : post(t.id, container).then((): AlwaysResult => ({ rule: null })))));
   void sent.then(refresh);
   const base = `${count(items.length)} moved to ${NAMES[container] ?? container}`;
   let undone = false;
@@ -244,14 +252,17 @@ export function moveTo(container: string, row?: HTMLElement | null, always = fal
     toast(items.length === 1 ? 'Move undone' : `${items.length} moves undone`);
   };
   toast(base, undo); // origin unknown: no undo to offer
-  if (!always) return;
+  if (!ruled) return;
   // Name the senders the server actually used once it answered.
   void sent.then((results) => {
     const ok = results.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
-    const pats = [...new Set(ok.flatMap((r) => (r.rule ? [r.rule.pattern] : [])))];
+    const pats = [...new Set(ok.flatMap((r) => (r.rule?.kind !== 'stack' && r.rule?.pattern ? [r.rule.pattern] : [])))];
+    const stacks = [...new Set(ok.flatMap((r) => (r.rule?.kind === 'stack' ? [r.rule.title ?? r.rule.key ?? 'stack'] : [])))];
+    const word = always ? 'always for' : 'new mail from';
     const blocked = [...new Set(ok.flatMap((r) => (r.blocked ? [r.blocked] : [])))];
     let msg = base;
-    if (pats.length) msg += pats.length === 1 ? ` · always for ${pats[0]}` : ` · always for ${pats.length} senders`;
+    if (pats.length) msg += pats.length === 1 ? ` · ${word} ${pats[0]}${always ? '' : ' will go there'}` : ` · ${word} ${pats.length} senders${always ? '' : ' will go there'}`;
+    if (stacks.length) msg += stacks.length === 1 ? ` · new mail in ${stacks[0]} will go there` : ` · new mail in ${stacks.length} stacks will go there`;
     if (blocked.length) msg += ` · ${blocked.length === 1 ? blocked[0] : `${blocked.length} senders`} blocked, not remembered`;
     if (undone || msg === base || !showing(base)) return;
     toast(msg, undo);
