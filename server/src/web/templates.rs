@@ -1420,7 +1420,7 @@ pub fn thread_view(
                             @if mine { (avatar_me()) } @else { (avatar(who, &m.from_addr)) }
                             div.who {
                                 strong { @if mine { span.sender-me { "You" } } @else { (who) } }
-                                span.addr { (m.from_addr) }
+                                a.addr href={"/search?q=from:" (url_escape(&m.from_addr))} data-from-sender=(m.from_addr) title="All mail from this sender" { (m.from_addr) }
                                 @if spoofed { (claims_me_chip()) }
                                 @if i > 0 && !own_addr && crate::triage::rules::is_new_sender(messages[..i].iter().map(|e| e.from_addr.as_str()), &m.from_addr) {
                                     span.chip.chip-warn title="This address has not written earlier in this thread" { (icon("shield")) "New sender in this conversation" }

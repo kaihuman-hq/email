@@ -133,6 +133,25 @@ export function searchOp(token: string, op: string): void {
   void htmx.ajax('get', `/search?q=${encodeURIComponent(el.value)}`, '#list');
 }
 
+/** All mail from one address: a `from:` search (palette, sender address in the thread header). */
+export function searchFrom(addr: string): void {
+  const a = addr.trim().toLowerCase();
+  if (!a) return;
+  const el = q();
+  const query = `from:${a}`;
+  if (el) el.value = query;
+  document.getElementById('app')?.classList.remove('has-pane');
+  document.getElementById('list')?.removeAttribute('inert');
+  void htmx.ajax('get', `/search?q=${encodeURIComponent(query)}`, '#list');
+}
+
+document.addEventListener('click', (e) => {
+  const a = (e.target as Element).closest?.<HTMLElement>('[data-from-sender]');
+  if (!a || (e as MouseEvent).ctrlKey || (e as MouseEvent).metaKey) return;
+  e.preventDefault();
+  searchFrom(a.dataset.fromSender ?? '');
+});
+
 /** Sort the shown results (palette). */
 export function searchSort(label: string): void {
   const b = [...document.querySelectorAll<HTMLElement>('#list nav.sfilters .seg')].find((x) => x.textContent?.trim() === label);
