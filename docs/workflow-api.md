@@ -423,6 +423,7 @@ Personal follow-ups parked out of the lists. Truth is the Gmail user label `To d
 (`thread_state::TODO_LABEL`, in `thread_labels`), so a label set in Gmail lists the thread too.
 Migration 016 adds `threads.todo_prev` (container a put-back returns to). Handlers:
 `web/state_routes.rs`, `web/move_routes.rs`, `web/routes.rs::apply_container`.
+Ingest marks live own mail addressed only to my own addresses as a to-do (`todo_prev` = needs-answer); not on backfill.
 
 | Method | Path | Input | Effect |
 |---|---|---|---|

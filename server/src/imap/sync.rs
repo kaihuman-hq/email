@@ -1043,11 +1043,23 @@ pub fn ingest(
         !known && in_inbox && label_container.is_none() && current == Some(Container::Done);
     let prior = if reopen { None } else { current };
 
+    // Own mail whose recipients (To + Cc; Bcc is not parsed) are all my addresses.
+    let to_self = own
+        && !known
+        && !(parsed.to_addrs.is_empty() && parsed.cc_addrs.is_empty())
+        && parsed
+            .to_addrs
+            .iter()
+            .chain(&parsed.cc_addrs)
+            .all(|a| cfg.is_own_address(a));
     let mut suggest_feed = false;
     let container = if known {
         current.or(label_container).unwrap_or(Container::Done)
     } else if backfill && prior.is_none() && (label_container.is_some() || !in_inbox) {
         label_container.unwrap_or(Container::Done)
+    } else if to_self && !backfill && prior.is_none() && label_container.is_none() {
+        // Mail to myself, in any folder: a to-do (marked after the upsert, below).
+        Container::Done
     } else if own && in_inbox && prior.is_none() && label_container.is_none() {
         // Mail I sent to myself (or from another own address) that Gmail put in the Inbox:
         // something to act on, not archived like plain sent mail.
@@ -1198,6 +1210,14 @@ pub fn ingest(
             container = c;
         }
         container_changed |= st.container_changed;
+        if to_self
+            && prior.is_none()
+            && label_container.is_none()
+            && let Some(todo_ops) = thread_state::set_todo(conn, gm_thrid, true)?
+        {
+            ops.extend(todo_ops);
+            container = Container::Done;
+        }
     }
     Ok(Ingested {
         gm_thrid,
@@ -1303,8 +1323,19 @@ mod tests {
     }
 
     fn fetched(uid: u32, msgid: u64, thrid: u64, from: &str, labels: &[&str]) -> FetchedMessage {
+        fetched_to(uid, msgid, thrid, from, "me@gmail.com", labels)
+    }
+
+    fn fetched_to(
+        uid: u32,
+        msgid: u64,
+        thrid: u64,
+        from: &str,
+        to: &str,
+        labels: &[&str],
+    ) -> FetchedMessage {
         let raw = format!(
-            "From: {from}\r\nTo: me@gmail.com\r\nSubject: s{msgid}\r\nMessage-ID: <{msgid}@t>\r\n\r\nbody {msgid}\r\n"
+            "From: {from}\r\nTo: {to}\r\nSubject: s{msgid}\r\nMessage-ID: <{msgid}@t>\r\n\r\nbody {msgid}\r\n"
         );
         FetchedMessage {
             uid,
@@ -1515,49 +1546,97 @@ mod tests {
     }
 
     #[test]
-    fn ingest_own_mail_in_inbox_needs_answer() {
+    fn ingest_own_mail_triage() {
         let db = Db::open_in_memory().unwrap();
         let cfg = cfg();
+        let todo_prev = |c: &Connection, t: i64| -> Option<String> {
+            c.query_row(
+                "SELECT todo_prev FROM threads WHERE gm_thrid = ?1",
+                [t],
+                |r| r.get(0),
+            )
+            .unwrap()
+        };
         db.with_conn(|c| {
-            // Mail to myself lands in Gmail's Inbox: Needs answer, Inbox kept.
+            // To myself in the Inbox: a to-do (Done + `To do` label, back to Needs answer).
             let r = ingest(
                 c,
                 &cfg,
                 &fetched(1, 11, 100, "me@gmail.com", &["\\Inbox", "\\Sent"]),
                 false,
             )?;
-            assert_eq!(r.container, Container::NeedsAnswer);
-            assert!(
-                r.labels
-                    .as_ref()
-                    .is_some_and(|l| !l.remove.iter().any(|x| x == "\\Inbox"))
-            );
-            // A new mail to myself on a Done thread reopens it into Needs answer.
+            assert_eq!(r.container, Container::Done);
+            assert_eq!(threads::get_thread(c, 100)?.unwrap().container, "done");
+            assert!(thread_state::get(c, 100)?.unwrap().todo);
+            assert_eq!(todo_prev(c, 100).as_deref(), Some("needs-answer"));
+            assert!(!r.ops.is_empty());
+            // To myself, Sent only: also a to-do.
+            ingest(
+                c,
+                &cfg,
+                &fetched(2, 12, 200, "me@gmail.com", &["\\Sent"]),
+                false,
+            )?;
+            assert!(thread_state::get(c, 200)?.unwrap().todo);
+            assert_eq!(todo_prev(c, 200).as_deref(), Some("needs-answer"));
+            // To myself reopening a plain Done thread: a to-do.
             threads::set_container(c, 100, Container::Done)?;
+            ingest(
+                c,
+                &cfg,
+                &fetched(3, 13, 300, "friend@home.org", &["\\Sent"]),
+                false,
+            )?;
+            threads::set_container(c, 300, Container::Done)?;
+            ingest(
+                c,
+                &cfg,
+                &fetched(4, 14, 300, "me@gmail.com", &["\\Inbox", "\\Sent"]),
+                false,
+            )?;
+            assert!(thread_state::get(c, 300)?.unwrap().todo);
+            // Own mail to someone else in the Inbox: Needs answer.
             let r = ingest(
                 c,
                 &cfg,
-                &fetched(2, 12, 100, "me@gmail.com", &["\\Inbox", "\\Sent"]),
+                &fetched_to(
+                    5,
+                    15,
+                    500,
+                    "me@gmail.com",
+                    "you@x.org",
+                    &["\\Inbox", "\\Sent"],
+                ),
                 false,
             )?;
             assert_eq!(r.container, Container::NeedsAnswer);
-            // My reply in an existing thread (not in Inbox) keeps its container.
-            threads::set_container(c, 100, Container::Waiting)?;
+            assert!(!thread_state::get(c, 500)?.is_some_and(|s| s.todo));
+            // My reply in an existing Waiting thread keeps its container.
+            threads::set_container(c, 500, Container::Waiting)?;
             let r = ingest(
                 c,
                 &cfg,
-                &fetched(3, 13, 100, "me@gmail.com", &["\\Sent"]),
+                &fetched(6, 16, 500, "me@gmail.com", &["\\Sent"]),
                 false,
             )?;
             assert_eq!(r.container, Container::Waiting);
-            // Sent-only mail starting a thread stays Done.
+            // Sent to others, starting a thread: Done, no to-do.
             let r = ingest(
                 c,
                 &cfg,
-                &fetched(4, 14, 400, "me@gmail.com", &["\\Sent"]),
+                &fetched_to(7, 17, 700, "me@gmail.com", "you@x.org", &["\\Sent"]),
                 false,
             )?;
             assert_eq!(r.container, Container::Done);
+            assert!(!thread_state::get(c, 700)?.is_some_and(|s| s.todo));
+            // Backfill of mail to myself is not marked.
+            ingest(
+                c,
+                &cfg,
+                &fetched(8, 18, 800, "me@gmail.com", &["\\Sent"]),
+                true,
+            )?;
+            assert!(!thread_state::get(c, 800)?.is_some_and(|s| s.todo));
             Ok(())
         })
         .unwrap();
@@ -1635,7 +1714,7 @@ mod tests {
         .unwrap();
     }
 
-    /// C5: mail to myself written in Gmail web carries `\Inbox` and `\Sent`: Needs answer.
+    /// C5: mail to myself written in Gmail web carries `\Inbox` and `\Sent`: a to-do (Done + `To do`).
     #[test]
     fn ingest_mail_to_myself_from_gmail_web() {
         let db = Db::open_in_memory().unwrap();
@@ -1647,7 +1726,7 @@ mod tests {
                 &fetched(1, 11, 100, "me@gmail.com", &["\\Inbox", "\\Sent"]),
                 false,
             )?;
-            assert_eq!(r.container, Container::NeedsAnswer);
+            assert_eq!(r.container, Container::Done);
             Ok(())
         })
         .unwrap();
