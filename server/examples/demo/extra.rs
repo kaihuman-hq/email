@@ -123,7 +123,7 @@ SEQUENCE:0\r\nSUMMARY:{summary}\r\nLOCATION:{place}\r\nDESCRIPTION:Agenda is in 
 fn newsletter_html() -> String {
     let mut h = String::from(
         "<h1>The Example Review: December</h1>\
-<img src=\"https://cdn.example.org/banner.png\" width=\"600\" alt=\"banner\">\
+<img src=\"https://cdn.example.org/banner.png\" width=\"600\" alt=\"banner\"><img src=\"https://u1.list-manage.com/track/open.php?u=1\" width=\"1\" height=\"1\">\
 <p>Welcome to this month's long read. Remote images are blocked until you load them.</p>",
     );
     for (i, t) in [
@@ -229,7 +229,7 @@ pub fn seed(db: &Db, cfg: &Config) -> anyhow::Result<()> {
 
         // Long newsletter with blocked remote images.
         put(conn, Msg {
-            thrid: 340,
+            thrid: 339, // 340 is the comdirect bank thread
             c: Feed,
             from: ("The Example Review", "editor@review.example.org"),
             subject: "The Example Review: December issue",
