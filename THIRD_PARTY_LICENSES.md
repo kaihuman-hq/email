@@ -243,7 +243,7 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | serde | 1.0.229 | MIT OR Apache-2.0 | yes | no | https://github.com/serde-rs/serde |
 | cargo | serde_core | 1.0.229 | MIT OR Apache-2.0 | no | no | https://github.com/serde-rs/serde |
 | cargo | serde_derive | 1.0.229 | MIT OR Apache-2.0 | no | no | https://github.com/serde-rs/serde |
-| cargo | serde_json | 1.0.154 | MIT OR Apache-2.0 | yes | no | https://github.com/serde-rs/json |
+| cargo | serde_json | 1.0.157 | MIT OR Apache-2.0 | yes | no | https://github.com/serde-rs/json |
 | cargo | serde_path_to_error | 0.1.20 | MIT OR Apache-2.0 | no | no | https://github.com/dtolnay/path-to-error |
 | cargo | serde_spanned | 1.1.3 | MIT OR Apache-2.0 | no | no | https://github.com/toml-rs/toml |
 | cargo | serde_urlencoded | 0.7.1 | MIT/Apache-2.0 | no | no | https://github.com/nox/serde_urlencoded |
