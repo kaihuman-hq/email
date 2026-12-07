@@ -440,10 +440,16 @@ impl Syncer<'_> {
             for f in &changed {
                 st.highest_modseq = st.highest_modseq.max(f.modseq.unwrap_or(0));
             }
+            // A move made while the fetch was in flight is still queued: its labels would
+            // revert it, so those threads keep their container (flags still update).
+            while let Ok(cmd) = self.rx.try_recv() {
+                self.pending.push_back(cmd);
+            }
+            let skip = queued_label_threads(self.pending.iter());
             let thrids = self
                 .state
                 .db
-                .call(move |c| apply_flag_changes(c, &changed))
+                .call(move |c| apply_flag_changes(c, &changed, &skip))
                 .await?;
             for gm_thrid in thrids {
                 let _ = self.state.ui_tx.send(UiEvent::ThreadUpdated { gm_thrid });
@@ -1037,11 +1043,23 @@ pub fn ingest(
         !known && in_inbox && label_container.is_none() && current == Some(Container::Done);
     let prior = if reopen { None } else { current };
 
+    // Own mail whose recipients (To + Cc; Bcc is not parsed) are all my addresses.
+    let to_self = own
+        && !known
+        && !(parsed.to_addrs.is_empty() && parsed.cc_addrs.is_empty())
+        && parsed
+            .to_addrs
+            .iter()
+            .chain(&parsed.cc_addrs)
+            .all(|a| cfg.is_own_address(a));
     let mut suggest_feed = false;
     let container = if known {
         current.or(label_container).unwrap_or(Container::Done)
     } else if backfill && prior.is_none() && (label_container.is_some() || !in_inbox) {
         label_container.unwrap_or(Container::Done)
+    } else if to_self && !backfill && prior.is_none() && label_container.is_none() {
+        // Mail to myself, in any folder: a to-do (marked after the upsert, below).
+        Container::Done
     } else if own && in_inbox && prior.is_none() && label_container.is_none() {
         // Mail I sent to myself (or from another own address) that Gmail put in the Inbox:
         // something to act on, not archived like plain sent mail.
@@ -1192,6 +1210,14 @@ pub fn ingest(
             container = c;
         }
         container_changed |= st.container_changed;
+        if to_self
+            && prior.is_none()
+            && label_container.is_none()
+            && let Some(todo_ops) = thread_state::set_todo(conn, gm_thrid, true)?
+        {
+            ops.extend(todo_ops);
+            container = Container::Done;
+        }
     }
     Ok(Ingested {
         gm_thrid,
@@ -1235,10 +1261,29 @@ fn classify_message(
     Ok((group, dev))
 }
 
+/// Threads with a label change still queued for Gmail (their local container is newer
+/// than whatever labels the server reports).
+fn queued_label_threads<'a>(
+    cmds: impl Iterator<Item = &'a ImapCommand>,
+) -> std::collections::HashSet<i64> {
+    cmds.filter_map(|c| match c {
+        ImapCommand::SetLabels {
+            gm_thrid: Some(t), ..
+        } => Some(*t),
+        _ => None,
+    })
+    .collect()
+}
+
 /// Apply `CHANGEDSINCE` results to known messages. A message carrying a `c/*`
 /// label that differs from its thread's container moves the thread (Gmail-side
-/// move). Returns the threads that changed.
-pub fn apply_flag_changes(conn: &mut Connection, changed: &[FetchedMessage]) -> DbResult<Vec<i64>> {
+/// move), except threads in `skip` (a local move is still queued). Returns the
+/// threads that changed.
+pub fn apply_flag_changes(
+    conn: &mut Connection,
+    changed: &[FetchedMessage],
+    skip: &std::collections::HashSet<i64>,
+) -> DbResult<Vec<i64>> {
     let tx = conn.transaction()?;
     let mut out: Vec<i64> = Vec::new();
     for f in changed {
@@ -1255,6 +1300,7 @@ pub fn apply_flag_changes(conn: &mut Connection, changed: &[FetchedMessage]) -> 
             threads::get_thread(&tx, thrid)?.and_then(|t| t.container.parse::<Container>().ok())
             && !label_containers.is_empty()
             && !label_containers.contains(&current)
+            && !skip.contains(&thrid)
         {
             threads::set_container(&tx, thrid, label_containers[0])?;
         }
@@ -1277,8 +1323,19 @@ mod tests {
     }
 
     fn fetched(uid: u32, msgid: u64, thrid: u64, from: &str, labels: &[&str]) -> FetchedMessage {
+        fetched_to(uid, msgid, thrid, from, "me@gmail.com", labels)
+    }
+
+    fn fetched_to(
+        uid: u32,
+        msgid: u64,
+        thrid: u64,
+        from: &str,
+        to: &str,
+        labels: &[&str],
+    ) -> FetchedMessage {
         let raw = format!(
-            "From: {from}\r\nTo: me@gmail.com\r\nSubject: s{msgid}\r\nMessage-ID: <{msgid}@t>\r\n\r\nbody {msgid}\r\n"
+            "From: {from}\r\nTo: {to}\r\nSubject: s{msgid}\r\nMessage-ID: <{msgid}@t>\r\n\r\nbody {msgid}\r\n"
         );
         FetchedMessage {
             uid,
@@ -1489,49 +1546,97 @@ mod tests {
     }
 
     #[test]
-    fn ingest_own_mail_in_inbox_needs_answer() {
+    fn ingest_own_mail_triage() {
         let db = Db::open_in_memory().unwrap();
         let cfg = cfg();
+        let todo_prev = |c: &Connection, t: i64| -> Option<String> {
+            c.query_row(
+                "SELECT todo_prev FROM threads WHERE gm_thrid = ?1",
+                [t],
+                |r| r.get(0),
+            )
+            .unwrap()
+        };
         db.with_conn(|c| {
-            // Mail to myself lands in Gmail's Inbox: Needs answer, Inbox kept.
+            // To myself in the Inbox: a to-do (Done + `To do` label, back to Needs answer).
             let r = ingest(
                 c,
                 &cfg,
                 &fetched(1, 11, 100, "me@gmail.com", &["\\Inbox", "\\Sent"]),
                 false,
             )?;
-            assert_eq!(r.container, Container::NeedsAnswer);
-            assert!(
-                r.labels
-                    .as_ref()
-                    .is_some_and(|l| !l.remove.iter().any(|x| x == "\\Inbox"))
-            );
-            // A new mail to myself on a Done thread reopens it into Needs answer.
+            assert_eq!(r.container, Container::Done);
+            assert_eq!(threads::get_thread(c, 100)?.unwrap().container, "done");
+            assert!(thread_state::get(c, 100)?.unwrap().todo);
+            assert_eq!(todo_prev(c, 100).as_deref(), Some("needs-answer"));
+            assert!(!r.ops.is_empty());
+            // To myself, Sent only: also a to-do.
+            ingest(
+                c,
+                &cfg,
+                &fetched(2, 12, 200, "me@gmail.com", &["\\Sent"]),
+                false,
+            )?;
+            assert!(thread_state::get(c, 200)?.unwrap().todo);
+            assert_eq!(todo_prev(c, 200).as_deref(), Some("needs-answer"));
+            // To myself reopening a plain Done thread: a to-do.
             threads::set_container(c, 100, Container::Done)?;
+            ingest(
+                c,
+                &cfg,
+                &fetched(3, 13, 300, "friend@home.org", &["\\Sent"]),
+                false,
+            )?;
+            threads::set_container(c, 300, Container::Done)?;
+            ingest(
+                c,
+                &cfg,
+                &fetched(4, 14, 300, "me@gmail.com", &["\\Inbox", "\\Sent"]),
+                false,
+            )?;
+            assert!(thread_state::get(c, 300)?.unwrap().todo);
+            // Own mail to someone else in the Inbox: Needs answer.
             let r = ingest(
                 c,
                 &cfg,
-                &fetched(2, 12, 100, "me@gmail.com", &["\\Inbox", "\\Sent"]),
+                &fetched_to(
+                    5,
+                    15,
+                    500,
+                    "me@gmail.com",
+                    "you@x.org",
+                    &["\\Inbox", "\\Sent"],
+                ),
                 false,
             )?;
             assert_eq!(r.container, Container::NeedsAnswer);
-            // My reply in an existing thread (not in Inbox) keeps its container.
-            threads::set_container(c, 100, Container::Waiting)?;
+            assert!(!thread_state::get(c, 500)?.is_some_and(|s| s.todo));
+            // My reply in an existing Waiting thread keeps its container.
+            threads::set_container(c, 500, Container::Waiting)?;
             let r = ingest(
                 c,
                 &cfg,
-                &fetched(3, 13, 100, "me@gmail.com", &["\\Sent"]),
+                &fetched(6, 16, 500, "me@gmail.com", &["\\Sent"]),
                 false,
             )?;
             assert_eq!(r.container, Container::Waiting);
-            // Sent-only mail starting a thread stays Done.
+            // Sent to others, starting a thread: Done, no to-do.
             let r = ingest(
                 c,
                 &cfg,
-                &fetched(4, 14, 400, "me@gmail.com", &["\\Sent"]),
+                &fetched_to(7, 17, 700, "me@gmail.com", "you@x.org", &["\\Sent"]),
                 false,
             )?;
             assert_eq!(r.container, Container::Done);
+            assert!(!thread_state::get(c, 700)?.is_some_and(|s| s.todo));
+            // Backfill of mail to myself is not marked.
+            ingest(
+                c,
+                &cfg,
+                &fetched(8, 18, 800, "me@gmail.com", &["\\Sent"]),
+                true,
+            )?;
+            assert!(!thread_state::get(c, 800)?.is_some_and(|s| s.todo));
             Ok(())
         })
         .unwrap();
@@ -1609,7 +1714,7 @@ mod tests {
         .unwrap();
     }
 
-    /// C5: mail to myself written in Gmail web carries `\Inbox` and `\Sent`: Needs answer.
+    /// C5: mail to myself written in Gmail web carries `\Inbox` and `\Sent`: a to-do (Done + `To do`).
     #[test]
     fn ingest_mail_to_myself_from_gmail_web() {
         let db = Db::open_in_memory().unwrap();
@@ -1621,7 +1726,7 @@ mod tests {
                 &fetched(1, 11, 100, "me@gmail.com", &["\\Inbox", "\\Sent"]),
                 false,
             )?;
-            assert_eq!(r.container, Container::NeedsAnswer);
+            assert_eq!(r.container, Container::Done);
             Ok(())
         })
         .unwrap();
@@ -1978,10 +2083,115 @@ mod tests {
             f.flags = vec!["\\Seen".into()];
             f.raw = None;
             let unknown = fetched(9, 99, 900, "x@a.com", &[]);
-            assert_eq!(apply_flag_changes(c, &[f, unknown])?, vec![100]);
+            assert_eq!(
+                apply_flag_changes(c, &[f, unknown], &Default::default())?,
+                vec![100]
+            );
             let t = threads::get_thread(c, 100)?.unwrap();
             assert_eq!(t.container, "paper-trail");
             assert_eq!(t.unread_count, 0);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn flag_changes_keep_container_of_threads_with_a_queued_move() {
+        let db = Db::open_in_memory().unwrap();
+        let cfg = cfg();
+        db.with_conn(|c| {
+            ingest(
+                c,
+                &cfg,
+                &fetched(1, 11, 100, "x@a.com", &["\\Inbox", "c/feed"]),
+                true,
+            )?;
+            threads::set_container(c, 100, Container::NeedsAnswer)?;
+            let mut f = fetched(1, 11, 100, "x@a.com", &["c/feed"]);
+            f.flags = vec!["\\Seen".into()];
+            f.raw = None;
+            let cmds = [ImapCommand::SetLabels {
+                gm_thrid: Some(100),
+                uids: vec![],
+                add: vec!["c/needs-answer".into()],
+                remove: vec!["c/feed".into()],
+            }];
+            let skip = queued_label_threads(cmds.iter());
+            assert_eq!(
+                apply_flag_changes(c, std::slice::from_ref(&f), &skip)?,
+                vec![100]
+            );
+            let t = threads::get_thread(c, 100)?.unwrap();
+            assert_eq!((t.container.as_str(), t.unread_count), ("needs-answer", 0));
+            // Without the queued move the stale label wins.
+            apply_flag_changes(c, &[f], &Default::default())?;
+            assert_eq!(threads::get_thread(c, 100)?.unwrap().container, "feed");
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn moved_sender_rule_routes_same_thread_and_new_threads() {
+        use crate::db::rules::{Remembered, remember_sender};
+        let db = Db::open_in_memory().unwrap();
+        let cfg = cfg();
+        db.with_conn(|c| {
+            upsert_rule(c, "a@letter.com", RuleAction::Allow, Container::NeedsAnswer)?;
+            let r = ingest(
+                c,
+                &cfg,
+                &fetched(1, 11, 100, "a@letter.com", &["\\Inbox"]),
+                false,
+            )?;
+            assert_eq!(r.container, Container::NeedsAnswer);
+            // The move route: remember the sender, then set the container.
+            assert!(matches!(
+                remember_sender(c, "a@letter.com", Container::Feed)?,
+                Remembered::Saved { .. }
+            ));
+            threads::set_container(c, 100, Container::Feed)?;
+            let r = ingest(
+                c,
+                &cfg,
+                &fetched(2, 12, 100, "a@letter.com", &["\\Inbox"]),
+                false,
+            )?;
+            assert_eq!(r.container, Container::Feed);
+            let r = ingest(
+                c,
+                &cfg,
+                &fetched(3, 13, 300, "a@letter.com", &["\\Inbox"]),
+                false,
+            )?;
+            assert_eq!(r.container, Container::Feed);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn moved_stack_rule_routes_new_live_mail_of_the_stack() {
+        use crate::db::smart_rules::upsert_stack_rule;
+        let db = Db::open_in_memory().unwrap();
+        let cfg = cfg();
+        let npm = |uid: u32, msgid: u64, thrid: u64| {
+            let mut f = fetched(uid, msgid, thrid, "support@npmjs.com", &["\\Inbox"]);
+            f.raw = Some(
+                format!(
+                    "From: support@npmjs.com\r\nTo: me@gmail.com\r\nSubject: Successfully published left-pad@1.{msgid}.0\r\nMessage-ID: <{msgid}@t>\r\n\r\nbody\r\n"
+                )
+                .into_bytes(),
+            );
+            f
+        };
+        db.with_conn(|c| {
+            ingest(c, &cfg, &npm(1, 11, 100), false)?;
+            let key = wf::thread_info(c, 100)?.unwrap().group.unwrap().key;
+            assert_eq!(key, "npm:left-pad");
+            upsert_stack_rule(c, &key, "Stack: npm → Feed", Container::Feed).unwrap();
+            let r = ingest(c, &cfg, &npm(2, 12, 200), false)?;
+            assert_eq!(r.container, Container::Feed);
             Ok(())
         })
         .unwrap();

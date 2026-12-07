@@ -43,13 +43,13 @@ pub struct TrashForm {
 }
 
 #[derive(Serialize)]
-struct RuleOut {
-    id: i64,
-    name: String,
+pub(super) struct RuleOut {
+    pub(super) id: i64,
+    pub(super) name: String,
     /// Newly created by this request (undo deletes it, `DELETE /smart-rules/{id}`).
-    created: bool,
+    pub(super) created: bool,
     /// Target before this request changed it (undo: `POST /groups/rule`).
-    previous: Option<Container>,
+    pub(super) previous: Option<Container>,
 }
 
 #[derive(Serialize)]
@@ -83,7 +83,7 @@ fn scope(f: &Option<String>) -> AppResult<Option<Container>> {
     }
 }
 
-fn title_of(c: &Connection, key: &str) -> DbResult<String> {
+pub(super) fn title_of(c: &Connection, key: &str) -> DbResult<String> {
     let t: Option<String> = c
         .query_row(
             "SELECT group_title FROM threads WHERE group_key = ?1 AND group_title IS NOT NULL LIMIT 1",
@@ -169,7 +169,7 @@ pub async fn group_move(
     }))
 }
 
-async fn save_rule(s: &AppState, key: &str, to: Container) -> AppResult<RuleOut> {
+pub(super) async fn save_rule(s: &AppState, key: &str, to: Container) -> AppResult<RuleOut> {
     let key = key.to_string();
     let r =
         s.db.call(move |c| {

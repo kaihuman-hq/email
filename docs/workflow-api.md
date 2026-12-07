@@ -157,7 +157,17 @@ An action fails with `502` when the spam mailbox changed (UIDVALIDITY); refresh 
 
 | Method | Path | Input | Output |
 |---|---|---|---|
-| POST | `/threads/{id}/container` | `container`, `always` = `1` (optional) | note "Moved to Feed · always for a@b.c" (JSON: `{"gm_thrid", "container", "previous", "rule": {"pattern", "created", "previous"} \| null}`); `409` when the sender is blocked |
+| POST | `/threads/{id}/container` | `container`, `always` (optional: `1` explicit, `0` = no rule) | note "Moved to Feed · new mail from a@b.c goes there" (stack: "· new mail in <title> goes there"; explicit: "· always for a@b.c") (JSON: `{"gm_thrid", "container", "previous", "rule": {"kind": "sender"\|"stack", "pattern"\|"id","key","name","title", "created", "previous"} \| null, "blocked"?}`); explicit `always=1`: `409` when the sender is blocked |
+
+- Implicit rule: a move to `needs-answer`, `feed` or `paper-trail` WITHOUT `always` (or `always` not
+  `0/false/off/no`) saves a rule so later mail follows the move: the thread's stack rule
+  (`group_key` set; same upsert as `POST /groups/move`, `kind: "stack"`, undo `DELETE
+  /smart-rules/{id}` when `created` else `POST /groups/rule`), else the sender rule (`kind: "sender"`).
+  It never fails the move: own-only threads give `rule: null`; a blocked sender gives `rule: null`
+  and `blocked: <pattern>`. Done / waiting / screener / trash / spam / todo make no rule.
+  Explicit `always=1` keeps the sender rule and the `400` / `409` errors.
+- IMAP refresh: a `c/*` label echo (CHANGEDSINCE) does not move threads that still have a queued
+  `SetLabels`, so a local move made while the fetch was in flight is not reverted.
 | POST | `/rules` | `pattern`, `container` (sorting containers) | note; saves an allow rule (undo of a replaced one); `409` on a blocked pattern |
 
 - `always=1` also saves an allow sender rule (`sender_rules`, the same table the Screener
@@ -413,6 +423,7 @@ Personal follow-ups parked out of the lists. Truth is the Gmail user label `To d
 (`thread_state::TODO_LABEL`, in `thread_labels`), so a label set in Gmail lists the thread too.
 Migration 016 adds `threads.todo_prev` (container a put-back returns to). Handlers:
 `web/state_routes.rs`, `web/move_routes.rs`, `web/routes.rs::apply_container`.
+Ingest marks live own mail addressed only to my own addresses as a to-do (`todo_prev` = needs-answer); not on backfill.
 
 | Method | Path | Input | Effect |
 |---|---|---|---|
@@ -487,6 +498,8 @@ without it, every container but `done` is covered.
   `previous` -> `POST /groups/rule` with it. Moves to done / waiting / screener create no rule (done
   would hide new mail, waiting is per conversation, screener is the absence of a rule) and leave an
   existing stack rule alone.
+- A single-thread move of a stacked thread (`POST /threads/{id}/container`) upserts the same stack
+  rule implicitly (see that section).
 - Precedence at ingest: the sender rule / screener decides the container first, then smart rules run in
   position order (live mail only, never backfill); a container set by a later rule wins. So a stack
   rule overrides a sender rule (also an allow or block rule) for mail that lands in that stack; the
