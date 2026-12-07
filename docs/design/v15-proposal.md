@@ -1,9 +1,25 @@
-# v15 design proposal: "Ink & paper" (opt-in)
+# v15 design proposal: "Ink & paper" (adopted)
 
 Re-verification of the current UI (after v13-v14) on mock data, and a prototype of a calmer look.
-The prototype is an opt-in theme: `web/src/v15.css` (every rule scoped under `:root[data-theme-v15]`) and
-`web/src/v15.ts`. Turn it on with `?v15=1` (kept in localStorage `theme-v15`), off with `?v15=0`;
-`public/theme-init.js` sets the attribute before first paint. The default look is unchanged.
+The prototype was an opt-in theme (`v15.css` scoped under `:root[data-theme-v15]`, `?v15=1`). It is now the
+default look; see "Adopted" below. The critique and proposal sections describe the state before adoption.
+
+## Adopted (2026-12-07)
+
+- Tokens and rules live in `web/src/app.css` (`:root` / `:root[data-theme='dark']`, rules folded into the
+  existing selectors). `v15.css`, `v15.ts`, the `?v15` switch, localStorage `theme-v15` and the
+  `data-theme-v15` attribute in `public/theme-init.js` are gone. Light / dark switch unchanged.
+- Bug fixes in base CSS: overview stack members no longer overlap (they use the shared row grid);
+  `.chip.chip-warn` sizes to its text; `#pane` has no page-wide focus outline.
+- Row alignment (owner feedback `v15/feedback-alignment.webp`): one column grid for plain rows, stack heads
+  and stack members, in lists, overview quads and zen: `lead | sender (--sender-w) | subject 1fr | chips auto
+  | time (--time-w 112px)`. Every subject starts at the same x; chips end against the time column. Stack heads
+  put name + count in the sender column and the member subjects (up to two lines) in the subject column;
+  stack members leave the sender cell empty and show their icon at its right end. `--sender-w` is 184px,
+  148px at 721-1100px, 132px in quads, 104px in zen quads. Phones keep their own layout.
+- Contrast (`web/design-check.mjs`, needs list 1440 / 390): `--warn` darkened to 0.47 so "need you" on a
+  selected row passes 4.5:1. Remaining errors are pre-existing brand avatar tiles and `sr-only` text.
+- Shots in `v15/after/` show the adopted look (mock mode, 1440 / 390, light / dark).
 
 Method: `DEMO_MOCK=1 cargo run -p email-server --example demo`, Playwright, deviceScaleFactor 2,
 1440 and 390 wide, light and dark, 10 screens (80 shots: `v15/before/`, `v15/after/`, JPEG q55).
@@ -72,7 +88,7 @@ Known limits: screener cards, rules, signatures, identities and search pages onl
 
 ## Before / after
 
-Left = current default, right = v15 (`?v15=1`).
+Left = before v15, right = adopted v15 (with the row grid).
 
 ### needs
 
