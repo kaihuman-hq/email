@@ -10,8 +10,9 @@ Done in code: D1 (three deploy workflows: SHA pins where a sha was known, `permi
 `persist-credentials: false`, `environment: production`, run only after `ci` succeeded on that SHA via
 `workflow_run`, or manually), D2 wrangler (exact devDependency `3.114.17`, `pnpm exec wrangler`), D3
 (`.dockerignore`, digest-pinned base images, non-root `app` uid 10001 via `deploy/entrypoint.sh`, DB file
-mode 0600), D4 (`pnpm audit --prod --audit-level high`, `cargo deny check advisories` in
-`scripts/ci-extra.sh`; the same script fails on a `uses:` without a 40-hex sha).
+mode 0600), D4 (`pnpm audit --prod --audit-level high` in `scripts/ci-extra.sh`; Rust advisories stay in
+the CI deny step with the dated ignores of `deny.local.toml`; the same script fails on a `uses:` without a
+40-hex sha).
 
 Not verified here: a Docker image build and a start on a root-created volume (no Fly access, no full build in
 this box). Test once on a staging machine; take a Fly volume snapshot first.

@@ -15,10 +15,9 @@ if [ -n "$unpinned" ]; then
   exit 1
 fi
 
-# Advisories visible in the CI log; high/critical npm findings fail.
+# npm advisories: high/critical findings fail. Rust advisories are checked by the CI deny step
+# (`node scripts/deny.mjs`, which merges the dated ignores in deny.local.toml); a raw
+# `cargo deny check advisories` here would skip those ignores.
 if command -v pnpm >/dev/null && [ -f web/pnpm-lock.yaml ]; then
   (cd web && pnpm audit --prod --audit-level high)
-fi
-if command -v cargo-deny >/dev/null; then
-  cargo deny check advisories
 fi
