@@ -158,6 +158,7 @@ An action fails with `502` when the spam mailbox changed (UIDVALIDITY); refresh 
 | Method | Path | Input | Output |
 |---|---|---|---|
 | POST | `/threads/{id}/container` | `container`, `always` (optional: `1` explicit, `0` = no rule) | note "Moved to Feed · new mail from a@b.c goes there" (stack: "· new mail in <title> goes there"; explicit: "· always for a@b.c") (JSON: `{"gm_thrid", "container", "previous", "rule": {"kind": "sender"\|"stack", "pattern"\|"id","key","name","title", "created", "previous"} \| null, "blocked"?}`); explicit `always=1`: `409` when the sender is blocked |
+| POST | `/rules` | `pattern`, `container` (sorting containers) | note; saves an allow rule (undo of a replaced one); `409` on a blocked pattern |
 
 - Implicit rule: a move to `needs-answer`, `feed` or `paper-trail` WITHOUT `always` (or `always` not
   `0/false/off/no`) saves a rule so later mail follows the move: the thread's stack rule
@@ -168,8 +169,6 @@ An action fails with `502` when the spam mailbox changed (UIDVALIDITY); refresh 
   Explicit `always=1` keeps the sender rule and the `400` / `409` errors.
 - IMAP refresh: a `c/*` label echo (CHANGEDSINCE) does not move threads that still have a queued
   `SetLabels`, so a local move made while the fetch was in flight is not reverted.
-| POST | `/rules` | `pattern`, `container` (sorting containers) | note; saves an allow rule (undo of a replaced one); `409` on a blocked pattern |
-
 - `always=1` also saves an allow sender rule (`sender_rules`, the same table the Screener
   writes) for the thread's newest sender who is not one of my identities, so later mail
   from that address is routed to `container` at ingest. Only for `needs-answer`, `feed`
