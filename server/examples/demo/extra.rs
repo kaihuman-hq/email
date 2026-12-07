@@ -5,8 +5,8 @@
 //! senders that features key on (`notifications@github.com`, `support@npmjs.com`) are real.
 //!
 //! Intentionally empty: the Gmail label `Newsletters` (sidebar entry, `/view/label?name=Newsletters`
-//! shows the empty state). Not seedable: the agenda strip (`/agenda`, needs Google Calendar
-//! credentials and network) and trashed threads are hidden everywhere by design (only the
+//! shows the empty state). The agenda strip (`/agenda`) is fed by `demo_ics` served on
+//! `127.0.0.1:8098` (run with `GOOGLE_CALENDAR_ICAL_URL=http://127.0.0.1:8098/cal.ics`). Not seedable: trashed threads are hidden everywhere by design (only the
 //! undo toast reaches them).
 
 use email_server::config::Config;
@@ -355,4 +355,57 @@ pub fn seed(db: &Db, cfg: &Config) -> anyhow::Result<()> {
         Ok(())
     })?;
     Ok(())
+}
+
+/// A Google-style iCal feed with events relative to now (UTC times, a weekly recurring event,
+/// an all-day event, one cancelled). Served by the demo for the agenda strip in mock mode.
+pub fn demo_ics() -> String {
+    let now = now_unix();
+    let day0 = now - now.rem_euclid(DAY);
+    let at = |d: i64, h: i64| email_server::ics::ics_utc(day0 + d * DAY + h * HOUR);
+    let date = |d: i64| at(d, 0)[..8].to_string();
+    let ev = |uid: &str, extra: &str| {
+        format!("BEGIN:VEVENT\r\nUID:{uid}@calendar.example\r\n{extra}END:VEVENT\r\n")
+    };
+    let mut s = String::from("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//demo//EN\r\n");
+    s += &ev(
+        "a",
+        &format!(
+            "SUMMARY:Design review\r\nLOCATION:Room 4\r\nDTSTART:{}\r\nDTEND:{}\r\n",
+            at(0, 15),
+            at(0, 16)
+        ),
+    );
+    s += &ev(
+        "b",
+        &format!(
+            "SUMMARY:Dentist\r\nDTSTART:{}\r\nDTEND:{}\r\n",
+            at(1, 8),
+            at(1, 9)
+        ),
+    );
+    s += &ev(
+        "c",
+        &format!(
+            "SUMMARY:Team offsite\r\nDTSTART;VALUE=DATE:{}\r\nDTEND;VALUE=DATE:{}\r\n",
+            date(3),
+            date(4)
+        ),
+    );
+    s += &ev(
+        "d",
+        &format!(
+            "SUMMARY:Weekly sync\r\nDTSTART:{}\r\nDTEND:{}\r\nRRULE:FREQ=WEEKLY\r\n",
+            at(-14, 9),
+            at(-14, 10)
+        ),
+    );
+    s += &ev(
+        "e",
+        &format!(
+            "SUMMARY:Cancelled call\r\nSTATUS:CANCELLED\r\nDTSTART:{}\r\n",
+            at(2, 12)
+        ),
+    );
+    s + "END:VCALENDAR\r\n"
 }

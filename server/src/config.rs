@@ -460,6 +460,13 @@ pub struct CalendarConfig {
     pub token_url: String,
     #[serde(default = "default_gcal_api_base")]
     pub api_base: String,
+    /// Env NAME holding the calendar's "Secret address in iCal format" (read-only HTTPS URL;
+    /// the value is a bearer secret and never logged). Wins over the OAuth secrets when set.
+    #[serde(default = "default_gcal_ical_url_env")]
+    pub ical_url_env: String,
+    /// Minutes added to UTC (`Z`) times of the iCal feed (no tz database: fixed, no DST).
+    #[serde(default)]
+    pub ical_offset_minutes: i32,
 }
 
 impl Default for CalendarConfig {
@@ -473,10 +480,15 @@ impl Default for CalendarConfig {
             days: default_agenda_days(),
             token_url: default_gcal_token_url(),
             api_base: default_gcal_api_base(),
+            ical_url_env: default_gcal_ical_url_env(),
+            ical_offset_minutes: 0,
         }
     }
 }
 
+fn default_gcal_ical_url_env() -> String {
+    "GOOGLE_CALENDAR_ICAL_URL".into()
+}
 fn default_gcal_client_id_env() -> String {
     "GOOGLE_CLIENT_ID".into()
 }

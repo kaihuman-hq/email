@@ -90,14 +90,14 @@ impl Invite {
     }
 }
 
-struct Prop<'a> {
-    name: String,
-    params: Vec<(String, String)>,
-    value: &'a str,
+pub(crate) struct Prop<'a> {
+    pub(crate) name: String,
+    pub(crate) params: Vec<(String, String)>,
+    pub(crate) value: &'a str,
 }
 
 impl Prop<'_> {
-    fn param(&self, key: &str) -> Option<&str> {
+    pub(crate) fn param(&self, key: &str) -> Option<&str> {
         self.params
             .iter()
             .find(|(k, _)| k.eq_ignore_ascii_case(key))
@@ -106,7 +106,7 @@ impl Prop<'_> {
 }
 
 /// RFC 5545 §3.1 unfolding.
-fn unfold(text: &str) -> Vec<String> {
+pub(crate) fn unfold(text: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for line in text.split('\n') {
         let line = line.strip_suffix('\r').unwrap_or(line);
@@ -124,7 +124,7 @@ fn unfold(text: &str) -> Vec<String> {
 }
 
 /// `NAME;P=V;Q="a:b":value` → parts (colons inside quotes do not split).
-fn parse_line(line: &str) -> Option<Prop<'_>> {
+pub(crate) fn parse_line(line: &str) -> Option<Prop<'_>> {
     let mut in_q = false;
     let mut colon = None;
     for (i, c) in line.char_indices() {
@@ -170,7 +170,7 @@ fn parse_line(line: &str) -> Option<Prop<'_>> {
     })
 }
 
-fn unescape(v: &str) -> String {
+pub(crate) fn unescape(v: &str) -> String {
     let mut out = String::with_capacity(v.len());
     let mut it = v.chars();
     while let Some(c) = it.next() {

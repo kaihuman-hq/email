@@ -117,6 +117,10 @@ client_secret_env = "GOOGLE_CLIENT_SECRET"
 refresh_token_env = "GOOGLE_REFRESH_TOKEN"
 calendar_id = "primary"
 days = 7
+# Simpler, no OAuth: Calendar settings > "Secret address in iCal format" (read-only; treat it as a
+# password). Put the URL in this env var (value never logged); it wins over the OAuth secrets.
+ical_url_env = "GOOGLE_CALENDAR_ICAL_URL"
+ical_offset_minutes = 0            # added to UTC times of the feed, e.g. 60 for CET (no DST)
 
 # Export conversations into a GitHub repository (docs/kaihuman-integration.md). On when a
 # token is available: the kaihuman sign-in (login_url) or the env var below. All optional.
