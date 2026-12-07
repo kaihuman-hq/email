@@ -1,6 +1,8 @@
 //! Delete (trash) tests: hidden from every list at once, moved to Gmail Trash after the
 //! undo window, then removed locally; failed commits are retried by the sweep.
 
+mod common;
+use common::{cookie, router};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -13,7 +15,7 @@ use email_server::db::workflow as wf;
 use email_server::db::{Container, Db};
 use email_server::imap::{ImapCommand, MoveDest};
 use email_server::sender::SenderRegistry;
-use email_server::web::{AppState, router};
+use email_server::web::AppState;
 use email_server::workflow::Group;
 use http_body_util::BodyExt;
 use tokio::sync::{broadcast, mpsc};
@@ -67,15 +69,6 @@ fn add(state: &AppState, msgid: i64, thrid: i64, from: &str, c: Container, label
             Ok(())
         })
         .unwrap();
-}
-
-fn cookie() -> String {
-    let hex: String = std::env::var("PATH")
-        .unwrap()
-        .bytes()
-        .map(|b| format!("{b:02x}"))
-        .collect();
-    format!("mail_session={hex}")
 }
 
 struct Res {

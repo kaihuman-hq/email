@@ -1,5 +1,7 @@
 //! Workflow route tests (docs/workflow-api.md): in-memory DB, fake IMAP worker.
 
+mod common;
+use common::{cookie, router};
 use std::sync::Arc;
 
 use axum::Router;
@@ -11,7 +13,7 @@ use email_server::db::workflow::{self as wf, SpamRow};
 use email_server::db::{Container, Db};
 use email_server::imap::{ImapCommand, SpamAction};
 use email_server::sender::SenderRegistry;
-use email_server::web::{AppState, router};
+use email_server::web::AppState;
 use email_server::workflow::Group;
 use http_body_util::BodyExt;
 use tokio::sync::{broadcast, mpsc};
@@ -84,15 +86,6 @@ fn set_group(state: &AppState, thrid: i64, key: &str) {
         .db
         .with_conn(|c| wf::set_group(c, thrid, Some(&g)).map(|_| ()))
         .unwrap();
-}
-
-fn cookie() -> String {
-    let hex: String = std::env::var("PATH")
-        .unwrap()
-        .bytes()
-        .map(|b| format!("{b:02x}"))
-        .collect();
-    format!("mail_session={hex}")
 }
 
 async fn send(app: &Router, mut req: Request<Body>, json: bool) -> (StatusCode, String) {
@@ -820,4 +813,35 @@ async fn dev_view_hidden_when_disabled() {
     );
     let (_, side) = send(&c.app, get("/sidebar"), false).await;
     assert!(!side.contains("#dev"), "{side}");
+}
+
+#[tokio::test]
+async fn new_sender_in_known_thread_is_flagged() {
+    let c = ctx();
+    add(&c.state, 1, 900, "ann@x.com", Container::NeedsAnswer, &[]);
+    add(&c.state, 2, 900, "ann@x.com", Container::NeedsAnswer, &[]);
+    add(
+        &c.state,
+        3,
+        900,
+        "eve@evil.example",
+        Container::NeedsAnswer,
+        &[],
+    );
+    let (st, body) = send(
+        &c.app,
+        Request::get("/threads/900")
+            .header("hx-request", "true")
+            .body(Body::empty())
+            .unwrap(),
+        false,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(
+        body.matches("New sender in this conversation").count(),
+        1,
+        "{body}"
+    );
+    assert!(body.contains("eve@evil.example"));
 }

@@ -203,6 +203,14 @@ pub struct ServerConfig {
     pub db_path: PathBuf,
     #[serde(default = "default_auth_token_env")]
     pub auth_token_env: String,
+    /// Env var holding the shared secret the front proxy sends as `X-Proxy-Auth`.
+    /// Unset or empty: no check.
+    #[serde(default = "default_proxy_secret_env")]
+    pub proxy_secret_env: String,
+    /// Env var holding the break-glass enrol secret (D12): `/auth/enrol`, 15 min from
+    /// process start, single use. Unset: enrolment closed.
+    #[serde(default = "default_enrol_secret_env")]
+    pub enrol_secret_env: String,
 }
 
 impl Default for ServerConfig {
@@ -212,6 +220,8 @@ impl Default for ServerConfig {
             base_url: default_base_url(),
             db_path: default_db_path(),
             auth_token_env: default_auth_token_env(),
+            proxy_secret_env: default_proxy_secret_env(),
+            enrol_secret_env: default_enrol_secret_env(),
         }
     }
 }
@@ -227,6 +237,12 @@ fn default_db_path() -> PathBuf {
 }
 fn default_auth_token_env() -> String {
     "APP_TOKEN".into()
+}
+fn default_proxy_secret_env() -> String {
+    "PROXY_SECRET".into()
+}
+fn default_enrol_secret_env() -> String {
+    "AUTH_ENROLL".into()
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -351,6 +367,9 @@ pub struct AiConfig {
     /// Per-request timeout; 0 = 60 s.
     #[serde(default)]
     pub timeout_secs: u64,
+    /// Model calls per UTC day (process-wide); 0 = 500.
+    #[serde(default)]
+    pub daily_budget: u32,
 }
 
 pub const DEFAULT_TRIAGE_MODEL: &str = "claude-haiku-5-5";
@@ -396,6 +415,14 @@ impl AiConfig {
         } else {
             self.timeout_secs
         })
+    }
+
+    pub fn daily_budget(&self) -> u32 {
+        if self.daily_budget == 0 {
+            500
+        } else {
+            self.daily_budget
+        }
     }
 
     /// API key when AI is enabled and configured; `None` = AI off.

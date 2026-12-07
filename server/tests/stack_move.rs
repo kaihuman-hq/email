@@ -1,6 +1,8 @@
 //! Whole-stack move / delete (`POST /groups/move`, `/groups/trash`, `/groups/rule`):
 //! every thread of the stack, Gmail mirroring, the stack rule and its undo data.
 
+mod common;
+use common::router;
 use std::sync::Arc;
 
 use axum::Router;
@@ -14,7 +16,7 @@ use email_server::db::{Container, Db};
 use email_server::imap::client::FetchedMessage;
 use email_server::imap::{ImapCommand, sync};
 use email_server::sender::SenderRegistry;
-use email_server::web::{AppState, router};
+use email_server::web::AppState;
 use email_server::workflow::Group;
 use http_body_util::BodyExt;
 use tokio::sync::{broadcast, mpsc};
@@ -79,16 +81,11 @@ fn add(state: &AppState, n: i64, key: &str, c: Container) {
 }
 
 async fn post(app: &Router, uri: &str, body: &str) -> (StatusCode, serde_json::Value) {
-    let hex: String = std::env::var("PATH")
-        .unwrap()
-        .bytes()
-        .map(|b| format!("{b:02x}"))
-        .collect();
     let req = Request::builder()
         .method("POST")
         .uri(uri)
         .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-        .header(header::COOKIE, format!("mail_session={hex}"))
+        .header(header::COOKIE, common::cookie())
         .header(header::ACCEPT, "application/json")
         .body(Body::from(body.to_string()))
         .unwrap();

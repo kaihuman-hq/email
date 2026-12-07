@@ -1,6 +1,8 @@
 //! Web Push: settings, subscriptions, pending notes, dispatcher against a mock push service,
 //! SSE hello, notify scope.
 
+mod common;
+use common::{cookie, router};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -15,7 +17,7 @@ use email_server::db::threads::{NewMessage, upsert_message};
 use email_server::db::{Db, now_unix};
 use email_server::sender::SenderRegistry;
 use email_server::web::notify_routes::compute;
-use email_server::web::{AppState, UiEvent, router};
+use email_server::web::{AppState, UiEvent};
 use http_body_util::BodyExt;
 use tokio::sync::{broadcast, mpsc};
 use tower::ServiceExt;
@@ -52,15 +54,6 @@ fn add(db: &Db, id: i64, from: &str, cont: Container) {
         upsert_message(c, &m, cont)
     })
     .unwrap();
-}
-
-fn cookie() -> String {
-    let hex: String = std::env::var("PATH")
-        .unwrap()
-        .bytes()
-        .map(|b| format!("{b:02x}"))
-        .collect();
-    format!("mail_session={hex}")
 }
 
 async fn call(app: &Router, method: &str, uri: &str, ct: &str, body: &str) -> (StatusCode, String) {
@@ -184,7 +177,11 @@ async fn settings_subscribe_pending_and_test() {
     let bad = r#"{"endpoint":"http://push.example/x","keys":{"p256dh":"a","auth":"b"}}"#;
     let (code, _) = call(&app, "POST", "/push/subscribe", "application/json", bad).await;
     assert_eq!(code, StatusCode::BAD_REQUEST);
-    let ok = r#"{"endpoint":"https://push.example/x","keys":{"p256dh":"a","auth":"b"}}"#;
+    let evil = r#"{"endpoint":"https://evil.example/x","keys":{"p256dh":"a","auth":"b"}}"#;
+    let (code, _) = call(&app, "POST", "/push/subscribe", "application/json", evil).await;
+    assert_eq!(code, StatusCode::BAD_REQUEST);
+    let ok =
+        r#"{"endpoint":"https://fcm.googleapis.com/fcm/send/x","keys":{"p256dh":"a","auth":"b"}}"#;
     for _ in 0..2 {
         let (code, b) = call(&app, "POST", "/push/subscribe", "application/json", ok).await;
         assert_eq!(code, StatusCode::OK);
@@ -195,7 +192,7 @@ async fn settings_subscribe_pending_and_test() {
         "POST",
         "/push/unsubscribe",
         "application/json",
-        r#"{"endpoint":"https://push.example/x"}"#,
+        r#"{"endpoint":"https://fcm.googleapis.com/fcm/send/x"}"#,
     )
     .await;
     assert_eq!(code, StatusCode::OK);

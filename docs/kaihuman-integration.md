@@ -16,7 +16,7 @@ palette ("Export selected to GitHub…", "Export this conversation to GitHub…"
 | `GET /github/repos` | `[{full_name, default_branch}]`, pushable, most recently pushed first (100) |
 | `GET /github/branches?repo=` | `["main", …]` (100) |
 | `POST /export/github` | form `ids, repo, branch?, path?, format=files\|combined, name?, message?` → `{repo, branch, files: [{path, url, updated}]}` |
-| `GET /github/login` | 303 to `github.login_url` + `state` (kept in server memory, single use, 10 minutes) |
+| `POST /github/login` | 303 to `github.login_url` + `state` (kept in server memory, single use, 10 minutes) |
 | `POST /github/callback` | form; `state, access_token, refresh_token?, expires_in?`; 303 to `/?github=connected\|failed` |
 | `POST /github/logout` | forgets the sign-in token |
 

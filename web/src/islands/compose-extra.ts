@@ -227,11 +227,14 @@ export async function unsubscribe(id?: string): Promise<void> {
   if (!(pendingUnsub && pendingUnsub.thrid === thrid && Date.now() < pendingUnsub.until)) {
     // Ask only when there is something to do.
     const m = await fetch(`/threads/${encodeURIComponent(thrid)}/unsubscribe`, { headers: { Accept: 'application/json' } })
-      .then((x) => (x.ok ? (x.json() as Promise<{ method?: string | null }>) : null), () => null);
+      .then((x) => (x.ok ? (x.json() as Promise<{ method?: string | null; to?: string; subject?: string; body?: string; host?: string }>) : null), () => null);
     if (!m?.method) return toast('No unsubscribe link in this conversation');
     pendingUnsub = { thrid, until: Date.now() + CONFIRM_MS };
-    const who = document.querySelector(`#list .thread-row[data-thrid="${CSS.escape(thrid)}"] .sender`)?.textContent?.trim() || 'this sender';
-    return toast(`Unsubscribe from ${who}?`, () => { void unsubscribe(thrid); }, { label: 'Confirm', key: 'O' });
+    // Show the real target: the list header is sender-controlled.
+    const what = m.method === 'mailto'
+      ? `Send mail to ${m.to} · "${m.subject}"${m.body ? ` · "${m.body}"` : ''}`
+      : `Unsubscribe via ${m.host || 'the sender'}`;
+    return toast(`${what}?`, () => { void unsubscribe(thrid); }, { label: 'Confirm', key: 'O' });
   }
   pendingUnsub = undefined;
   let r: Response;

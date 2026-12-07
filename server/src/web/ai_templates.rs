@@ -110,7 +110,7 @@ pub fn draft(gm_thrid: i64, text: &str) -> Markup {
         div.ai-draft {
             textarea name="body" rows="14" aria-label="Draft reply" data-island="composer" { (text) }
             div.ai-draft-foot {
-                button.btn.btn-primary type="button" hx-get={"/threads/" (gm_thrid) "/ai/reply"}
+                button.btn.btn-primary type="button" hx-post={"/threads/" (gm_thrid) "/ai/reply"}
                     hx-target="#pane" { "Reply with this draft" }
                 button.btn.btn-ghost type="button"
                     hx-post={"/threads/" (gm_thrid) "/ai/draft?fresh=1"} hx-target="closest .ai-draft"
@@ -126,13 +126,20 @@ pub fn ai_error(msg: &str) -> Markup {
 }
 
 /// `GET /threads/:id/invites`: one RSVP card per stored invite.
-pub fn invite_cards(cards: &[(i64, Invite, Option<String>)]) -> Markup {
+pub fn invite_cards(cards: &[(i64, Invite, Option<String>, String)]) -> Markup {
     html! {
-        @for (id, inv, rsvp) in cards { (invite_card(*id, inv, rsvp.as_deref())) }
+        @for (id, inv, rsvp, sender) in cards { (invite_card(*id, inv, rsvp.as_deref(), sender)) }
     }
 }
 
-pub fn invite_card(gm_msgid: i64, inv: &Invite, rsvp: Option<&str>) -> Markup {
+/// Organizer differs from the message sender (case-insensitive): a spoofing hint.
+fn organizer_mismatch(inv: &Invite, sender: &str) -> bool {
+    inv.organizer
+        .as_deref()
+        .is_some_and(|o| !o.trim().eq_ignore_ascii_case(sender.trim()))
+}
+
+pub fn invite_card(gm_msgid: i64, inv: &Invite, rsvp: Option<&str>, sender: &str) -> Markup {
     let title = if inv.summary.is_empty() {
         "(no title)"
     } else {
@@ -152,6 +159,12 @@ pub fn invite_card(gm_msgid: i64, inv: &Invite, rsvp: Option<&str>) -> Markup {
             @if let Some(o) = &inv.organizer {
                 p.invite-organizer { "Organizer: "
                     @if inv.organizer_name.is_empty() { (o) } @else { (inv.organizer_name) " <" (o) ">" }
+                }
+            }
+            @if organizer_mismatch(inv, sender) {
+                p.invite-warn role="alert" {
+                    "Warning: this invite was sent by " strong { (sender) }
+                    " but the organizer is a different address. Your answer goes to the organizer."
                 }
             }
             @if !inv.attendees.is_empty() {
@@ -190,9 +203,16 @@ fn rsvp_label(r: &str) -> &'static str {
 }
 
 /// RSVP card after sending, plus the undo toast (out-of-band into `#toast-root`).
-pub fn rsvp_sent(gm_msgid: i64, inv: &Invite, rsvp: &str, outbox_id: &str, secs: i64) -> Markup {
+pub fn rsvp_sent(
+    gm_msgid: i64,
+    inv: &Invite,
+    rsvp: &str,
+    sender: &str,
+    outbox_id: &str,
+    secs: i64,
+) -> Markup {
     html! {
-        (invite_card(gm_msgid, inv, Some(rsvp)))
+        (invite_card(gm_msgid, inv, Some(rsvp), sender))
         div #toast-root hx-swap-oob="innerHTML" { (templates::toast(outbox_id, secs)) }
     }
 }

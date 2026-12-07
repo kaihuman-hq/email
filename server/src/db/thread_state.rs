@@ -20,6 +20,50 @@ pub const MUTED_LABEL: &str = "Muted";
 /// Gmail user label carried by to-dos (docs/plans/v14-d-todos.md).
 pub const TODO_LABEL: &str = "To do";
 
+// ---- own mail (X7) ------------------------------------------------------------------
+
+/// Gmail's system label on mail I sent (`X-GM-LABELS`).
+pub const SENT_LABEL: &str = "\\Sent";
+
+/// Proof that a message with one of my addresses in `From` was really sent by me:
+/// Gmail's `\Sent` label, or its Message-ID is in the outbox (sent from here). A bare
+/// own `From` proves nothing; anyone can write it.
+pub fn sent_by_me(conn: &Connection, labels: &[String], message_id: &str) -> DbResult<bool> {
+    if labels.iter().any(|l| l.eq_ignore_ascii_case(SENT_LABEL)) {
+        return Ok(true);
+    }
+    let id = message_id.trim();
+    if id.is_empty() {
+        return Ok(false);
+    }
+    Ok(conn
+        .query_row(
+            "SELECT 1 FROM outbox WHERE json_extract(payload_json, '$.message_id') = ?1 LIMIT 1",
+            [id],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some())
+}
+
+/// `gm_msgid`s of `msgs` that are from one of my addresses (`me`) with proof
+/// ([`sent_by_me`]): the messages to show as "You".
+pub fn sent_ids(
+    conn: &Connection,
+    me: &[String],
+    msgs: &[threads::MessageRow],
+) -> DbResult<Vec<i64>> {
+    let mut out = Vec::new();
+    for m in msgs {
+        if me.iter().any(|a| a.eq_ignore_ascii_case(&m.from_addr))
+            && sent_by_me(conn, &m.labels, &m.message_id_header)?
+        {
+            out.push(m.gm_msgid);
+        }
+    }
+    Ok(out)
+}
+
 /// Per-thread state (the columns added by migration 007).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct ThreadState {

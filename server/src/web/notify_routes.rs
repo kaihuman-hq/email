@@ -226,7 +226,9 @@ async fn subscribe(
     Json(b): Json<SubscribeBody>,
 ) -> AppResult<Json<serde_json::Value>> {
     if !crate::push::endpoint_allowed(&b.endpoint) {
-        return Err(AppError::bad("push endpoint must be https"));
+        return Err(AppError::bad(
+            "push endpoint must be a known https push service",
+        ));
     }
     let sub = store::Subscription {
         endpoint: b.endpoint,

@@ -1,5 +1,7 @@
 //! Route tests: in-memory DB, `tower::ServiceExt::oneshot`.
 
+mod common;
+use common::{cookie, router};
 use std::sync::Arc;
 
 use axum::Router;
@@ -11,7 +13,7 @@ use email_server::db::Db;
 use email_server::db::threads::{NewMessage, upsert_message};
 use email_server::imap::ImapCommand;
 use email_server::sender::SenderRegistry;
-use email_server::web::{AppState, router};
+use email_server::web::AppState;
 use http_body_util::BodyExt;
 use tokio::sync::{broadcast, mpsc};
 use tower::ServiceExt;
@@ -89,11 +91,6 @@ fn ctx(kaihuman: &str) -> Ctx {
         state,
         imap_rx,
     }
-}
-
-fn cookie() -> String {
-    let hex: String = token().bytes().map(|b| format!("{b:02x}")).collect();
-    format!("mail_session={hex}")
 }
 
 async fn call(
@@ -174,6 +171,11 @@ async fn auth_flow() {
 
     let (st, _, _) = call(&c.app, form("POST", "/login", "token=nope"), false).await;
     assert_eq!(st, StatusCode::UNAUTHORIZED);
+    // Reopen the one-per-second token gate (A3) instead of sleeping.
+    c.state
+        .db
+        .with_conn(|conn| email_server::db::auth::kv_delete(conn, "token_login_at"))
+        .unwrap();
     let (st, _, h) = call(
         &c.app,
         form("POST", "/login", &format!("token={}", urlenc(&token()))),
@@ -186,11 +188,16 @@ async fn auth_flow() {
         set.contains("HttpOnly") && set.contains("SameSite=Lax"),
         "{set}"
     );
-    assert!(set.starts_with(&cookie()));
-    assert_eq!(
-        call(&c.app, get("/containers/screener"), true).await.0,
-        StatusCode::OK
+    // A new server-side session, not the token (round 3, A2).
+    let session = set.split(';').next().unwrap();
+    assert!(
+        session.starts_with("mail_session=") && session != cookie(),
+        "{set}"
     );
+    let mut req = get("/containers/screener");
+    req.headers_mut()
+        .insert(header::COOKIE, session.parse().unwrap());
+    assert_eq!(call(&c.app, req, false).await.0, StatusCode::OK);
 }
 
 fn urlenc(s: &str) -> String {
@@ -385,6 +392,65 @@ async fn send_and_undo() {
             .0,
         StatusCode::BAD_REQUEST
     );
+    // Strict addr-spec in To, Cc and Bcc.
+    for body in [
+        "to=a%40x.com&cc=b%40y&body=x",
+        "to=a%40x.com&bcc=%22q%22%40y.com&body=x",
+        "to=a%40x.com%0D%0ABcc%3A+z%40y.com&body=x",
+        "to=a+b%40x.com&body=x",
+    ] {
+        assert_eq!(
+            call(&c.app, form("POST", "/send", body), true).await.0,
+            StatusCode::BAD_REQUEST,
+            "{body}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn send_drops_unsafe_message_ids() {
+    let c = ctx("");
+    c.state
+        .db
+        .with_conn(|conn| {
+            conn.execute(
+                "UPDATE messages SET message_id_header = '<m1@x.com> <evil@x.com>',
+                        references_header = '<ok@x.com> bad\u{1}id'
+                 WHERE gm_thrid = 100",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    let (st, body, _) = call(
+        &c.app,
+        form(
+            "POST",
+            "/send",
+            "from=me%40b.com&to=alice%40x.com&body=yo&thread=100",
+        ),
+        true,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    let id = body
+        .split("data-outbox-id=\"")
+        .nth(1)
+        .unwrap()
+        .split('"')
+        .next()
+        .unwrap()
+        .to_string();
+    let row = c
+        .state
+        .db
+        .with_conn(|conn| email_server::db::outbox::get(conn, &id))
+        .unwrap()
+        .unwrap();
+    let mail: email_server::sender::OutgoingEmail =
+        serde_json::from_str(&row.payload_json).unwrap();
+    assert_eq!(mail.in_reply_to, None);
+    assert_eq!(mail.references, ["<ok@x.com>"]);
 }
 
 #[tokio::test]
@@ -689,9 +755,9 @@ async fn rules_view_lists_and_deletes() {
 #[tokio::test]
 async fn default_view_counts_and_row_meta() {
     let c = ctx("");
-    // Screener has thread 100, so the shell opens on it.
+    // The shell is the same with Screener mail (no oracle for mailbox state).
     let (_, body, _) = call(&c.app, get("/"), true).await;
-    assert!(body.contains("/containers/screener"), "{body}");
+    assert!(!body.contains("/containers/screener\""), "{body}");
     // Thread 200: Bob writes (with attachment), then I reply; the row shows Bob.
     c.state
         .db
@@ -711,6 +777,8 @@ async fn default_view_counts_and_row_meta() {
                     body_text: "hi".into(),
                     has_attachments: att,
                     received_at: 1_700_000_000 + id,
+                    // My reply is proven mine by Gmail's `\Sent` label (X7).
+                    labels: if att { vec![] } else { vec!["\\Sent".into()] },
                     ..Default::default()
                 };
                 upsert_message(conn, &m, Container::NeedsAnswer)?;
@@ -730,7 +798,7 @@ async fn default_view_counts_and_row_meta() {
     // Empty search is a prompt, not "no results".
     let (_, body, _) = call(&c.app, hx(get("/search?q=")), true).await;
     assert!(body.contains("Type to search") && !body.contains("No local results"));
-    // With the Screener empty, the shell keeps Needs answer.
+    // With the Screener empty, the shell is unchanged.
     c.state
         .db
         .with_conn(|conn| email_server::db::threads::set_container(conn, 100, Container::Done))

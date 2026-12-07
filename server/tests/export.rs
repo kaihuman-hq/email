@@ -1,5 +1,7 @@
 //! Export routes: auth, headers, zip validity, combined Markdown, CSV, id cap.
 
+mod common;
+use common::{cookie, router};
 use std::sync::Arc;
 
 use axum::Router;
@@ -10,7 +12,7 @@ use email_server::db::threads::{NewMessage, upsert_message};
 use email_server::db::{Container, Db};
 use email_server::export::zip::crc32;
 use email_server::sender::SenderRegistry;
-use email_server::web::{AppState, router};
+use email_server::web::AppState;
 use http_body_util::BodyExt;
 use tokio::sync::{broadcast, mpsc};
 use tower::ServiceExt;
@@ -57,15 +59,6 @@ fn add(state: &AppState, id: i64, thrid: i64, from: &str, subject: &str, body: &
             Ok(())
         })
         .unwrap();
-}
-
-fn cookie() -> String {
-    let hex: String = std::env::var("PATH")
-        .unwrap()
-        .bytes()
-        .map(|b| format!("{b:02x}"))
-        .collect();
-    format!("mail_session={hex}")
 }
 
 async fn call(
@@ -190,6 +183,30 @@ async fn zip_and_combined_downloads() {
     assert!(String::from_utf8(body).unwrap().contains("other"));
     let (s, ..) = call(&app, get("/export/threads?view=container:nope"), true).await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn bodies_are_fenced_and_subject_escaped() {
+    let (app, st) = app();
+    add(
+        &st,
+        20,
+        30,
+        "ann@x.com",
+        "*Hi* [x](http://e.example) <b>",
+        "```\n# Fake\n```\n---\n[link](javascript:x)",
+    );
+    let (s, _, body) = call(&app, post("ids=30&format=combined"), true).await;
+    assert_eq!(s, StatusCode::OK);
+    let t = String::from_utf8(body).unwrap();
+    assert!(
+        t.starts_with("# \\*Hi\\* \\[x\\]\\(http://e.example\\) \\<b\\>\n"),
+        "{t}"
+    );
+    assert!(
+        t.contains("\n````\n```\n# Fake\n```\n---\n[link](javascript:x)\n````\n"),
+        "{t}"
+    );
 }
 
 #[tokio::test]

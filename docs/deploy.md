@@ -24,6 +24,20 @@ Three targets: backend on Fly.io, app and landing on Cloudflare Pages. CI deploy
 
 The image sets `EMAIL_BIND=0.0.0.0:8080` and `EMAIL_DB_PATH=/data/mail.db`; they override `server.bind` and `server.db_path` from the TOML. Manual deploy: `fly deploy -c deploy/fly.toml --dockerfile deploy/Dockerfile .` (repo root). Health: `GET /healthz`.
 
+## Login and recovery
+
+- `/login` shows what is usable: the token form while `APP_TOKEN` (`server.auth_token_env`) is set; "Sign in
+  with passkey" once a passkey exists, followed by the password when one is set; with neither, how to enrol.
+  Every failure says "Login failed". Enrol and manage passkeys, password and sessions on `/security`.
+- Sessions live server-side (cookie `__Host-mail_session`, idle 7 d, absolute 30 d); "Revoke all" on
+  `/security` ends them all. Token login takes 1 attempt / s; the password stage allows 5 failures, then backs
+  off up to 15 min.
+- Break-glass: `fly secrets set -a kaihuman-email AUTH_ENROLL=<value from openssl rand -hex 32>` (name:
+  `server.enrol_secret_env`). `/auth/enrol` takes it for 15 min after a start (`fly machine restart -a
+  kaihuman-email` or a deploy opens a new window), once per value; it ends every session and gives a 15 min
+  session that can only add a passkey and set a password. Then `fly secrets unset -a kaihuman-email AUTH_ENROLL`.
+- Order of steps, rollback and the lock-out checklist: `docs/security/owner-steps.md`, "WS-A".
+
 ## Notifications / Web Push (v11-c)
 - Nothing to set: a VAPID key is generated on first start and kept in SQLite (`app_kv.vapid_pkcs8`). Optional `[push]` in the TOML: `enabled` (default true), `subject` (default `mailto:<gmail>`), `vapid_key_env` (env var holding a base64url PKCS#8 P-256 key, e.g. a Fly secret). Changing the key invalidates existing browser subscriptions (turn push off/on in the bell popover).
 - `/sw.js` must be served by Pages (it is excluded in `web/public/_routes.json`); `/events` goes through the Pages Function with `Cache-Control: no-cache, no-transform`.

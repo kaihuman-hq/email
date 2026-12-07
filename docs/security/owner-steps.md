@@ -1,0 +1,84 @@
+# Owner steps (security round 3)
+
+Helper: `scripts/security-setup.sh <step>` (no step = list) runs the Fly / GitHub / Pages parts below
+(`status`, `snapshot`, `github-env`, `proxy`, `token-off`, `token-on`, `break-glass`, `break-glass-off`);
+secret values go through stdin only.
+
+## WS-D (deploy, CI, supply chain, container)
+
+Done in code: D1 (three deploy workflows: SHA pins where a sha was known, `permissions: contents: read`,
+`persist-credentials: false`, `environment: production`, run only after `ci` succeeded on that SHA via
+`workflow_run`, or manually), D2 wrangler (exact devDependency `3.114.17`, `pnpm exec wrangler`), D3
+(`.dockerignore`, digest-pinned base images, non-root `app` uid 10001 via `deploy/entrypoint.sh`, DB file
+mode 0600), D4 (`pnpm audit --prod --audit-level high` in `scripts/ci-extra.sh`; Rust advisories stay in
+the CI deny step with the dated ignores of `deny.local.toml`; the same script fails on a `uses:` without a
+40-hex sha).
+
+Not verified here: a Docker image build and a start on a root-created volume (no Fly access, no full build in
+this box). Test once on a staging machine; take a Fly volume snapshot first.
+
+1. **GitHub environment `production`**: deployment branch `main` only (optional required reviewer = you).
+   Move `FLY_API_TOKEN`, `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` into it; delete the repo-level copies.
+   Until then the `environment: production` jobs run but read repo secrets as before.
+2. **Tokens**: `fly tokens create deploy -a kaihuman-email -x 2160h` (90 days, calendar reminder), replace the
+   1-year token. Scope the Cloudflare token to Pages edit on `email-app` and `email-landing` only.
+3. **Branch ruleset on `main`**: PR + CI required.
+4. **Pins I could not resolve (repo scope blocks reading other repos).** Both lines carry `owner-pin-pending`,
+   which `scripts/ci-extra.sh` exempts; remove the marker once pinned:
+   - `deploy-server.yml`: `superfly/flyctl-actions/setup-flyctl@master` -> `@<40-hex sha> # <tag>` and add
+     `with: version: <flyctl version>`.
+   - `deploy-landing.yml`: `cargo install --git https://github.com/cascivo/cascivo cascivo-web --locked` ->
+     add `--rev <sha>` and put the rev in the `actions/cache` key (the cache step was dropped; re-add it with
+     a sha-pinned `actions/cache` if build time matters).
+5. **`renovate.json` (template-owned, guard refuses)**: add `"docker:pinDigests"` to `extends` so Renovate
+   keeps the `@sha256` digests in `deploy/Dockerfile` current. Via `splice update --all` or the owner's PR.
+6. Landing deploy now skips unless `landing/**` or its workflow changed in the CI-tested commit
+   (`git diff HEAD~1`); a squash-merge keeps that accurate. Use `workflow_dispatch` to force.
+7. Web and server deploys now run on every green `main` CI run (the old `paths:` filters do not apply to
+   `workflow_run`).
+
+## WS-A (sessions, passkey, password)
+
+Done in code: A1-A9. Server-side sessions (`__Host-mail_session`, idle 7 d, absolute 30 d, `POST /logout`,
+"Revoke all" on `/security`), token login and `/auth/enrol` each throttled to 1 attempt / s (separate gates), passkeys (own WebAuthn verifier, D7) with
+an optional password as second stage, `/security` page, `/login` in four states, `AUTH_ENROLL` break-glass
+(`/auth/enrol`). Every failed login says only "Login failed".
+
+Never locked out: while `APP_TOKEN` is set, the token form stays on `/login` whatever is enrolled.
+
+Steps, in this order; each one is reversible until step 5:
+
+1. **Check `base_url`.** The passkey RP ID comes from it (D10). In your local `config.toml` (the source of
+   `EMAIL_CONFIG_TOML`): `[server] base_url = "https://mail.kaihuman.com"`. If it differs, fix it and apply:
+   `fly secrets set -a kaihuman-email EMAIL_CONFIG_TOML="$(cat config.toml)"`.
+   Rollback: set the previous TOML the same way.
+2. **Deploy** (merge to `main`, or `fly deploy -c deploy/fly.toml --dockerfile deploy/Dockerfile .`). Old
+   cookies are ignored: log in once more with the token.
+   Rollback: `fly releases -a kaihuman-email`, then `fly deploy -a kaihuman-email --image <previous image>`
+   (the new tables stay, unused).
+3. **Enrol on `/security`** (sidebar or palette "Security"): set the password (14+ characters, keep it in a
+   password manager), "Add a passkey" (this device), add passkey 2 (hardware key or phone). Do not keep both
+   in one synced account. Changes need "Confirm with passkey" (10 min window). Only while no passkey exists
+   does a fresh token login count as that confirmation; once one does, a token login alone cannot add a
+   passkey or change the password (a leaked token cannot plant its own factor).
+   Rollback: remove a passkey on `/security` (the last one stays); a new password replaces the old one.
+4. **Try it**: private window, `/login`, "Sign in with passkey", then the password. Repeat with passkey 2.
+   Rollback: nothing to undo; the token still works.
+5. **Remove the token** after 1-2 weeks of passkey logins: `fly secrets unset -a kaihuman-email APP_TOKEN`
+   (restarts the app), then log in with passkey + password. `/security` shows "Token login: off".
+   Rollback: `openssl rand -hex 32` (keep the value), then `fly secrets set -a kaihuman-email APP_TOKEN=<value>`.
+6. **Recovery drill, once**: `openssl rand -hex 32` (keep the value), then
+   `fly secrets set -a kaihuman-email AUTH_ENROLL=<value>` (restarts the app), open
+   `https://mail.kaihuman.com/auth/enrol` within 15 min, enter the value, add a passkey, "Done, log out", then
+   `fly secrets unset -a kaihuman-email AUTH_ENROLL`. Using it ends every session.
+   Rollback: none needed; the unset is the cleanup.
+7. **Fly, GitHub, Cloudflare accounts**: 2FA with a hardware key; each of them equals mailbox access.
+
+If you are locked out:
+
+- Token still set: log in with the token on `/login`.
+- Token unset: break-glass. `fly secrets set -a kaihuman-email AUTH_ENROLL=<new value>` restarts the app,
+  which opens the 15 min window; open `/auth/enrol` and enter the value. Window already over:
+  `fly machine restart -a kaihuman-email` (or any deploy) opens a new one. A value works once (its SHA-256 is
+  kept); use a new value next time. Unset it right afterwards.
+- Fly access lost too: read and send mail on gmail.com; this app is a client, Gmail is the store.

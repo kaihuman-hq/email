@@ -19,10 +19,12 @@ path = "src/lib.rs"
 
 [dependencies]
 ammonia = "=4.2.5"
+argon2 = "=0.6.0"
 anyhow = "=1.0.105"
 async-imap = { version = "=0.12.0", default-features = false, features = ["runtime-tokio"] }
 async-trait = "=0.1.92"
 axum = "=0.8.9"
+ciborium = "=0.2.2"
 futures = "=0.3.34"
 imap-proto = "=0.17.0"
 lettre = { version = "=0.11.24", default-features = false, features = ["tokio1-rustls-tls", "smtp-transport", "builder"] }
@@ -36,12 +38,13 @@ rusqlite = { version = "=0.43.0", features = ["bundled"] }
 ring = "=0.17.14"
 rust-embed = { version = "=8.14.0", features = ["mime-guess"] }
 serde = { version = "=1.0.229", features = ["derive"] }
-serde_json = "=1.0.154"
+serde_json = "=1.0.157"
 thiserror = "=2.0.21"
+tower = { version = "=0.5.3", features = ["limit", "util"] }
 tokio = { version = "=1.54.1", features = ["full"] }
 tokio-rustls = "=0.26.6"
 toml = "=1.2.3"
-tower-http = { version = "=0.7.1", features = ["trace", "fs"] }
+tower-http = { version = "=0.7.1", features = ["trace", "fs", "timeout", "limit"] }
 tracing = "=0.1.44"
 tracing-subscriber = { version = "=0.3.23", features = ["env-filter", "fmt"] }
 uuid = { version = "=1.29.3", features = ["v4", "serde"] }
@@ -49,4 +52,3 @@ webpki-roots = "=1.0.12"
 
 [dev-dependencies]
 http-body-util = "=0.1.5"
-tower = { version = "=0.5.3", features = ["util"] }

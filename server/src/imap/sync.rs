@@ -472,8 +472,7 @@ impl Syncer<'_> {
         st: &mut SyncState,
     ) -> anyhow::Result<()> {
         for chunk in uids.chunks(FETCH_CHUNK) {
-            let fetched =
-                client::uid_fetch(s, &client::uid_set(chunk), &self.items(FETCH_FULL)).await?;
+            let fetched = client::uid_fetch_capped(s, chunk, &self.items(FETCH_FULL)).await?;
             for f in fetched {
                 st.last_uid = st.last_uid.max(f.uid);
                 st.highest_modseq = st.highest_modseq.max(f.modseq.unwrap_or(0));
@@ -782,7 +781,7 @@ impl Syncer<'_> {
         let newest = &uids[uids.len().saturating_sub(limit)..];
         let mut rows = Vec::with_capacity(newest.len());
         for chunk in newest.chunks(FETCH_CHUNK) {
-            for f in client::uid_fetch(s, &client::uid_set(chunk), FETCH_FULL).await? {
+            for f in client::uid_fetch_capped(s, chunk, FETCH_FULL).await? {
                 rows.push(spam_row(&f, self.junk_validity));
             }
         }
@@ -910,7 +909,7 @@ impl Syncer<'_> {
             .map(|i| meta[i].uid)
             .collect();
         for chunk in missing.chunks(FETCH_CHUNK) {
-            for f in client::uid_fetch(s, &client::uid_set(chunk), FETCH_FULL).await? {
+            for f in client::uid_fetch_capped(s, chunk, FETCH_FULL).await? {
                 self.ingest_one(s, f, true).await?;
             }
         }
@@ -1025,7 +1024,11 @@ pub fn ingest(
             ..Default::default()
         });
     let known = threads::message_exists(conn, gm_msgid)?;
-    let own = cfg.is_own_address(&parsed.from_addr);
+    // Mine only with proof (Gmail `\Sent` or an outbox Message-ID); a bare own `From`
+    // is forged and triaged like a stranger's mail (X7).
+    let own_from = cfg.is_own_address(&parsed.from_addr);
+    let own = own_from && thread_state::sent_by_me(conn, &f.labels, &parsed.message_id)?;
+    let forged = own_from && !own;
     let current: Option<Container> =
         threads::get_thread(conn, gm_thrid)?.and_then(|t| t.container.parse().ok());
     let label_container = f.labels.iter().find_map(|l| Container::from_gmail_label(l));
@@ -1043,6 +1046,9 @@ pub fn ingest(
         // Mail I sent to myself (or from another own address) that Gmail put in the Inbox:
         // something to act on, not archived like plain sent mail.
         Container::NeedsAnswer
+    } else if forged && prior.is_none() && label_container.is_none() {
+        // Claims to be me: never trusted by a sender rule for my own address.
+        Container::Screener
     } else {
         let d = decide(
             conn,
@@ -1287,6 +1293,28 @@ mod tests {
     }
 
     #[test]
+    fn oversized_message_is_ingested_as_header_and_stub() {
+        let db = Db::open_in_memory().unwrap();
+        let cfg = cfg();
+        let mut f = fetched(1, 11, 100, "friend@home.org", &["\\Inbox"]);
+        f.raw = Some(client::stub_message(
+            b"From: friend@home.org\r\nTo: me@gmail.com\r\nSubject: huge\r\nMessage-ID: <h@t>\r\n\r\n",
+            Some(40 * 1024 * 1024),
+        ));
+        db.with_conn(|c| {
+            ingest(c, &cfg, &f, false)?;
+            let body: String = c.query_row(
+                "SELECT COALESCE(body_text, '') FROM messages WHERE gm_msgid = 11",
+                [],
+                |r| r.get(0),
+            )?;
+            assert!(body.contains("Message too large"), "{body}");
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
     fn label_deltas() {
         let l = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         assert_eq!(
@@ -1325,7 +1353,12 @@ mod tests {
             thread_state::snooze(c, 100, 9_999_999_999)?;
             assert!(thread_state::get(c, 100)?.unwrap().snoozed_until.is_some());
             // Own mail (a reply sent from here) keeps the snooze.
-            ingest(c, &cfg, &fetched(2, 12, 100, "me@gmail.com", &[]), false)?;
+            ingest(
+                c,
+                &cfg,
+                &fetched(2, 12, 100, "me@gmail.com", &["\\Sent"]),
+                false,
+            )?;
             assert!(thread_state::get(c, 100)?.unwrap().snoozed_until.is_some());
             let out = ingest(
                 c,
@@ -1464,7 +1497,7 @@ mod tests {
             let r = ingest(
                 c,
                 &cfg,
-                &fetched(1, 11, 100, "me@gmail.com", &["\\Inbox"]),
+                &fetched(1, 11, 100, "me@gmail.com", &["\\Inbox", "\\Sent"]),
                 false,
             )?;
             assert_eq!(r.container, Container::NeedsAnswer);
@@ -1478,17 +1511,117 @@ mod tests {
             let r = ingest(
                 c,
                 &cfg,
-                &fetched(2, 12, 100, "me@gmail.com", &["\\Inbox"]),
+                &fetched(2, 12, 100, "me@gmail.com", &["\\Inbox", "\\Sent"]),
                 false,
             )?;
             assert_eq!(r.container, Container::NeedsAnswer);
             // My reply in an existing thread (not in Inbox) keeps its container.
             threads::set_container(c, 100, Container::Waiting)?;
-            let r = ingest(c, &cfg, &fetched(3, 13, 100, "me@gmail.com", &[]), false)?;
+            let r = ingest(
+                c,
+                &cfg,
+                &fetched(3, 13, 100, "me@gmail.com", &["\\Sent"]),
+                false,
+            )?;
             assert_eq!(r.container, Container::Waiting);
             // Sent-only mail starting a thread stays Done.
-            let r = ingest(c, &cfg, &fetched(4, 14, 400, "me@gmail.com", &[]), false)?;
+            let r = ingest(
+                c,
+                &cfg,
+                &fetched(4, 14, 400, "me@gmail.com", &["\\Sent"]),
+                false,
+            )?;
             assert_eq!(r.container, Container::Done);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    /// C5 (X7): an own `From` without Gmail's `\Sent` label or an outbox Message-ID is
+    /// forged: Screener, not "mine", and a muted thread stays muted.
+    #[test]
+    fn ingest_forged_own_from_goes_to_screener() {
+        let db = Db::open_in_memory().unwrap();
+        let cfg = cfg();
+        db.with_conn(|c| {
+            let r = ingest(
+                c,
+                &cfg,
+                &fetched(1, 11, 100, "me@gmail.com", &["\\Inbox"]),
+                false,
+            )?;
+            assert_eq!(r.container, Container::Screener);
+            // A forged own reply on a muted thread is archived like any other mail.
+            ingest(
+                c,
+                &cfg,
+                &fetched(2, 12, 200, "friend@home.org", &["\\Inbox"]),
+                false,
+            )?;
+            thread_state::set_muted(c, 200, true)?;
+            let r = ingest(
+                c,
+                &cfg,
+                &fetched(3, 13, 200, "me@gmail.com", &["\\Inbox"]),
+                false,
+            )?;
+            assert_eq!(r.container, Container::Done);
+            assert!(thread_state::get(c, 200)?.unwrap().muted);
+            assert_eq!(threads::get_thread(c, 200)?.unwrap().unread_count, 0);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    /// C5: real sent mail is mine, by `\Sent` or by a Message-ID from the outbox.
+    #[test]
+    fn ingest_real_sent_mail_is_mine() {
+        let db = Db::open_in_memory().unwrap();
+        let cfg = cfg();
+        db.with_conn(|c| {
+            // Sent from Gmail: Done.
+            let r = ingest(
+                c,
+                &cfg,
+                &fetched(1, 11, 100, "me@gmail.com", &["\\Sent"]),
+                false,
+            )?;
+            assert_eq!(r.container, Container::Done);
+            // Sent from here (e.g. via Resend): the Message-ID is in the outbox, so a copy
+            // without `\Sent` keeps the thread's container like my own reply.
+            ingest(
+                c,
+                &cfg,
+                &fetched(2, 12, 200, "friend@home.org", &["\\Inbox"]),
+                false,
+            )?;
+            threads::set_container(c, 200, Container::Waiting)?;
+            let payload = r#"{"from":"me@gmail.com","from_name":"","to":[],"cc":[],"bcc":[],
+                "subject":"","text":"","html":null,"message_id":"<13@t>","in_reply_to":null,
+                "references":[],"attachments":[]}"#;
+            crate::db::outbox::enqueue(c, "me@gmail.com", payload, 0)?;
+            assert!(thread_state::sent_by_me(c, &[], "<13@t>")?);
+            assert!(!thread_state::sent_by_me(c, &[], "<14@t>")?);
+            let r = ingest(c, &cfg, &fetched(3, 13, 200, "me@gmail.com", &[]), false)?;
+            assert_eq!(r.container, Container::Waiting);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    /// C5: mail to myself written in Gmail web carries `\Inbox` and `\Sent`: Needs answer.
+    #[test]
+    fn ingest_mail_to_myself_from_gmail_web() {
+        let db = Db::open_in_memory().unwrap();
+        let cfg = cfg();
+        db.with_conn(|c| {
+            let r = ingest(
+                c,
+                &cfg,
+                &fetched(1, 11, 100, "me@gmail.com", &["\\Inbox", "\\Sent"]),
+                false,
+            )?;
+            assert_eq!(r.container, Container::NeedsAnswer);
             Ok(())
         })
         .unwrap();
@@ -1868,7 +2001,12 @@ mod tests {
             )?;
             assert!(trash::trash(c, 100)?);
             // My own reply keeps it deleted.
-            ingest(c, &cfg, &fetched(2, 12, 100, "me@gmail.com", &[]), false)?;
+            ingest(
+                c,
+                &cfg,
+                &fetched(2, 12, 100, "me@gmail.com", &["\\Sent"]),
+                false,
+            )?;
             assert_eq!(trash::due(c, 0, i64::MAX / 2)?, vec![100]);
             // A reply from someone else brings it back (Gmail puts it in the Inbox).
             ingest(

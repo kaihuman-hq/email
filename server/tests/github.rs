@@ -1,6 +1,8 @@
 //! GitHub export: the client against a mock GitHub API, the routes (auth, origin check,
 //! file layout) and the kaihuman sign-in hand-over (state check, refresh).
 
+mod common;
+use common::router;
 use std::sync::{Arc, Mutex};
 
 use axum::Router;
@@ -13,7 +15,7 @@ use email_server::db::threads::{NewMessage, upsert_message};
 use email_server::db::{Container, Db};
 use email_server::github::{self, Client, GithubError, base64};
 use email_server::sender::SenderRegistry;
-use email_server::web::{AppState, router};
+use email_server::web::AppState;
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use tokio::sync::{broadcast, mpsc};
@@ -265,12 +267,7 @@ fn add(state: &AppState, id: i64, subject: &str, body: &str) {
 }
 
 fn session_cookie() -> String {
-    let hex: String = std::env::var("PATH")
-        .unwrap()
-        .bytes()
-        .map(|b| format!("{b:02x}"))
-        .collect();
-    format!("mail_session={hex}")
+    common::cookie_for("https://mail.test")
 }
 
 struct Res {
@@ -320,6 +317,8 @@ async fn export_needs_the_app_session_and_same_origin() {
     let r = call(&app, post("/export/github", body), "").await;
     assert_eq!(r.status, StatusCode::SEE_OTHER);
     let mut req = post("/export/github", body);
+    req.headers_mut()
+        .insert("sec-fetch-site", "cross-site".parse().unwrap());
     req.headers_mut()
         .insert(header::ORIGIN, "https://app.kaihuman.test".parse().unwrap());
     let r = call(&app, req, &session_cookie()).await;
@@ -460,7 +459,7 @@ async fn sign_in_stores_the_token_only_when_the_state_matches() {
     );
     let auth = session_cookie();
 
-    let r = call(&app, get("/github/login"), &auth).await;
+    let r = call(&app, post("/github/login", ""), &auth).await;
     assert_eq!(r.status, StatusCode::SEE_OTHER);
     let location = r.headers[header::LOCATION].to_str().unwrap().to_string();
     let state = location
@@ -494,7 +493,7 @@ async fn sign_in_stores_the_token_only_when_the_state_matches() {
     let r = call(&app, get(&format!("/github/callback?{good}")), &auth).await;
     assert_eq!(r.status, StatusCode::METHOD_NOT_ALLOWED);
 
-    let r = call(&app, get("/github/login"), &auth).await;
+    let r = call(&app, post("/github/login", ""), &auth).await;
     let state = r.headers[header::LOCATION]
         .to_str()
         .unwrap()

@@ -1,6 +1,8 @@
 //! Phase 3 routes: AI fragments, `.ics` RSVP, agenda. In-memory DB and local
 //! mock servers for the LLM and kaihuman.
 
+mod common;
+use common::{cookie, router};
 use std::sync::{Arc, Mutex};
 
 use axum::body::Body;
@@ -10,22 +12,13 @@ use email_server::config::Config;
 use email_server::db::threads::{NewMessage, upsert_message};
 use email_server::db::{Container, Db};
 use email_server::sender::{OutgoingEmail, SenderRegistry};
-use email_server::web::{AppState, router};
+use email_server::web::AppState;
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use tokio::sync::{broadcast, mpsc};
 use tower::ServiceExt;
 
 // `PATH` is always set: it doubles as token / API key env var without `set_var`.
-fn cookie() -> String {
-    let hex: String = std::env::var("PATH")
-        .unwrap()
-        .bytes()
-        .map(|b| format!("{b:02x}"))
-        .collect();
-    format!("mail_session={hex}")
-}
-
 const ICS: &str = "BEGIN:VCALENDAR\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\nUID:ev1@x.com\r\n\
 DTSTART:20261215T100000Z\r\nDTEND:20261215T110000Z\r\nORGANIZER;CN=Alice:mailto:alice@x.com\r\n\
 ATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:me@b.com\r\nSUMMARY:Planning\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
@@ -119,6 +112,41 @@ async fn features_off_render_empty() {
     );
     let (st, _) = call(&app, "POST", "/threads/100/ai/draft", None).await;
     assert_eq!(st, StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn invite_warns_when_organizer_differs_from_sender() {
+    let s = state("");
+    let app = router(s.clone());
+    let (_, html) = call(&app, "GET", "/threads/100/invites", None).await;
+    assert!(html.contains("Organizer: ") && html.contains("alice@x.com"));
+    assert!(!html.contains("invite-warn"), "{html}");
+
+    s.db.with_conn(|c| {
+        let m = NewMessage {
+            gm_msgid: 2,
+            gm_thrid: 101,
+            imap_uid: 8,
+            message_id_header: "<m2@x.com>".into(),
+            from_addr: "mallory@evil.example".into(),
+            to_addrs: vec!["me@b.com".into()],
+            subject: "Meeting".into(),
+            has_ics: true,
+            received_at: 1_700_000_100,
+            ..Default::default()
+        };
+        upsert_message(c, &m, Container::Screener)?;
+        email_server::ics::store(c, 2, ICS)?;
+        Ok(())
+    })
+    .unwrap();
+    let (_, html) = call(&app, "GET", "/threads/101/invites", None).await;
+    assert!(
+        html.contains("invite-warn") && html.contains("mallory@evil.example"),
+        "{html}"
+    );
+    let (_, html) = call(&app, "POST", "/invites/2/rsvp", Some("answer=accepted")).await;
+    assert!(html.contains("invite-warn"), "{html}");
 }
 
 #[tokio::test]
@@ -238,7 +266,7 @@ async fn ai_suggests_extracts_drafts_and_feeds_kaihuman() {
     let (st, html) = call(&app, "POST", "/threads/100/ai/draft", None).await;
     assert_eq!(st, StatusCode::OK);
     assert!(html.contains("Thanks Alice, &lt;paid&gt;"), "{html}");
-    let (st, html) = call(&app, "GET", "/threads/100/ai/reply", None).await;
+    let (st, html) = call(&app, "POST", "/threads/100/ai/reply", None).await;
     assert_eq!(st, StatusCode::OK);
     assert!(
         html.contains("data-island=\"composer\">Thanks Alice, &lt;paid&gt; today.</textarea>"),

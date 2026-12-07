@@ -21,7 +21,7 @@ pub fn routes() -> Router<AppState> {
         .route("/threads/{id}/ai/triage", post(triage))
         .route("/threads/{id}/ai/extract", post(extract))
         .route("/threads/{id}/ai/draft", post(draft))
-        .route("/threads/{id}/ai/reply", get(reply))
+        .route("/threads/{id}/ai/reply", post(reply))
         .route("/threads/{id}/invites", get(invites))
         .route("/invites/{msgid}/rsvp", post(rsvp))
         .route("/agenda", get(agenda))
@@ -32,6 +32,10 @@ fn ai_err(e: AiError) -> AppError {
         AiError::Disabled => AppError(StatusCode::CONFLICT, "AI is not configured".into()),
         AiError::NotFound(_) => AppError::not_found("thread not found"),
         AiError::Db(e) => e.into(),
+        AiError::Budget => AppError(
+            StatusCode::TOO_MANY_REQUESTS,
+            "AI daily call budget used up".into(),
+        ),
         AiError::Refused => AppError(
             StatusCode::UNPROCESSABLE_ENTITY,
             "The model declined this thread".into(),
@@ -97,7 +101,7 @@ async fn draft(
     Ok(t::draft(id, &text))
 }
 
-/// `GET /threads/:id/ai/reply`: the normal reply composer, body prefilled
+/// `POST /threads/:id/ai/reply`: the normal reply composer, body prefilled
 /// with the cached (or a new) draft.
 async fn reply(State(s): State<AppState>, Path(id): Path<i64>) -> AppResult<Markup> {
     let text = ai::draft_reply(&s, id, false).await.map_err(ai_err)?;
@@ -123,9 +127,17 @@ fn prefill_body(form: &str, text: &str) -> String {
 /// `GET /threads/:id/invites`: RSVP cards for `.ics` invites in the thread.
 async fn invites(State(s): State<AppState>, Path(id): Path<i64>) -> AppResult<Markup> {
     let rows = s.db.call(move |c| ics::for_thread(c, id)).await?;
+    let msgs = s.db.call(move |c| threads::thread_messages(c, id)).await?;
     let cards: Vec<_> = rows
         .into_iter()
-        .filter_map(|(msgid, text, rsvp)| ics::parse(&text).map(|inv| (msgid, inv, rsvp)))
+        .filter_map(|(msgid, text, rsvp)| {
+            let sender = msgs
+                .iter()
+                .find(|m| m.gm_msgid == msgid)
+                .map(|m| m.from_addr.clone())
+                .unwrap_or_default();
+            ics::parse(&text).map(|inv| (msgid, inv, rsvp, sender))
+        })
         .collect();
     Ok(t::invite_cards(&cards))
 }
@@ -182,10 +194,12 @@ async fn rsvp(
             Ok(id)
         })
         .await?;
+    let sender = parent.map(|m| m.from_addr.as_str()).unwrap_or_default();
     Ok(t::rsvp_sent(
         msgid,
         &inv,
         answer.as_str(),
+        sender,
         &id,
         outbox::UNDO_DELAY_SECS,
     ))

@@ -3,6 +3,8 @@
 pub mod ai_routes;
 pub mod ai_templates;
 pub mod auth;
+pub mod auth_routes;
+pub mod auth_templates;
 pub mod bulk_routes;
 pub mod category_routes;
 pub mod category_templates;
@@ -15,6 +17,8 @@ pub mod error;
 pub mod export_routes;
 pub mod filter_templates;
 pub mod github_routes;
+pub mod guard;
+pub mod headers;
 pub mod help;
 pub mod identity_routes;
 pub mod mock;
@@ -26,6 +30,8 @@ pub mod routes;
 pub mod rules_routes;
 pub mod rules_templates;
 pub mod search_templates;
+pub mod security_routes;
+pub mod session;
 pub mod signature_routes;
 pub mod sse;
 pub mod stack_routes;
@@ -39,11 +45,16 @@ pub mod workflow_templates;
 pub mod zen;
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::Router;
+use axum::http::StatusCode;
 use axum::middleware;
 use axum::routing::{delete, get, post};
 use tokio::sync::{broadcast, mpsc};
+use tower::limit::ConcurrencyLimitLayer;
+use tower_http::limit::RequestBodyLimitLayer;
+use tower_http::timeout::TimeoutLayer;
 
 use crate::config::Config;
 use crate::db::Db;
@@ -81,22 +92,86 @@ pub fn asset_url(path: &str) -> String {
 
 /// Full application router (spec §8 + `/login`, `/healthz`), behind the token auth.
 pub fn router(state: AppState) -> Router {
-    routes()
+    let secret = match crate::config::resolve_secret(&state.cfg.server.proxy_secret_env) {
+        Ok(s) => Some(s),
+        Err(_) => {
+            // Not the error text: a misconfigured `*_env` may hold a pasted value.
+            tracing::warn!("proxy secret env var not resolved; proxy-secret check is off");
+            None
+        }
+    };
+    let on = secret.as_deref().is_some_and(|s| !s.trim().is_empty());
+    tracing::info!("proxy-secret check {}", if on { "on" } else { "off" });
+    if let Ok(token) = state.cfg.auth_token() {
+        auth::warn_short_token(&token);
+    }
+    router_with_proxy_secret(state, secret)
+}
+
+/// [`router`] with the proxy secret injected (`None`: open). Tests use this to avoid env races.
+pub fn router_with_proxy_secret(state: AppState, secret: Option<String>) -> Router {
+    router_with_limits(state, secret, REQUEST_TIMEOUT)
+}
+
+/// [`router_with_proxy_secret`] with the request timeout injected (tests use a short one).
+pub fn router_with_limits(state: AppState, secret: Option<String>, timeout: Duration) -> Router {
+    // The break-glass window (A9) runs from the first router build, i.e. process start.
+    auth_routes::start_enrol_window(std::time::Instant::now());
+    routes_with(timeout)
         .layer(middleware::from_fn_with_state(
             state.clone(),
             auth::require_auth,
         ))
+        .layer(middleware::from_fn_with_state(state.clone(), guard::guard))
+        .layer(middleware::from_fn_with_state(
+            guard::ProxySecret(secret.map(Arc::from)),
+            guard::proxy_secret,
+        ))
         .layer(tower_http::trace::TraceLayer::new_for_http())
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            headers::headers,
+        ))
         .with_state(state)
 }
 
 /// Every route, without auth or tracing layers. `router` adds the auth; only the demo
 /// example's mock mode (`mock::router`) serves it without.
 fn routes() -> Router<AppState> {
+    routes_with(REQUEST_TIMEOUT)
+}
+
+/// Request timeout for everything except the `/events` stream (round 3, D11).
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+/// Concurrent requests served at once (the `/events` stream does not count).
+const MAX_CONCURRENT: usize = 64;
+/// Body limit on `/login*`.
+const LOGIN_BODY_LIMIT: usize = 16 * 1024;
+
+/// [`routes`] with limits: timeout and concurrency cap on all but `/events` (a long-lived
+/// SSE stream must neither time out nor hold a concurrency slot).
+fn routes_with(timeout: Duration) -> Router<AppState> {
+    let limited = limited_routes()
+        .layer(ConcurrencyLimitLayer::new(MAX_CONCURRENT))
+        .layer(TimeoutLayer::with_status_code(
+            StatusCode::REQUEST_TIMEOUT,
+            timeout,
+        ));
+    limited.route("/events", get(routes::events))
+}
+
+fn limited_routes() -> Router<AppState> {
     Router::new()
         .route("/healthz", get(routes::healthz))
         .route("/", get(routes::index))
-        .route("/login", get(auth::login_page).post(auth::login))
+        .route(
+            "/login",
+            get(auth::login_page)
+                .post(auth::login)
+                .layer(RequestBodyLimitLayer::new(LOGIN_BODY_LIMIT)),
+        )
+        .route("/logout", post(auth::logout))
+        .route("/sessions/revoke-all", post(auth::revoke_all))
         .route("/sidebar", get(routes::sidebar))
         .route("/containers/{name}", get(routes::container))
         .route("/threads/{id}", get(routes::thread))
@@ -111,7 +186,8 @@ fn routes() -> Router<AppState> {
         .route("/contacts/suggest", get(compose::suggest_contacts))
         .route("/send", post(compose::send))
         .route("/outbox/{id}", delete(compose::cancel))
-        .route("/events", get(routes::events))
+        .merge(auth_routes::router())
+        .merge(security_routes::router())
         .merge(workflow_routes::router())
         .merge(export_routes::router())
         .merge(github_routes::router())

@@ -1,5 +1,7 @@
 //! Sender categories: `GET /categories`, `POST /categories/set`, row chips, `category:` search.
 
+mod common;
+use common::router;
 use std::sync::Arc;
 
 use axum::Router;
@@ -9,7 +11,7 @@ use email_server::config::Config;
 use email_server::db::threads::{NewMessage, upsert_message};
 use email_server::db::{Container, Db};
 use email_server::sender::SenderRegistry;
-use email_server::web::{AppState, router};
+use email_server::web::AppState;
 use http_body_util::BodyExt;
 use tokio::sync::{broadcast, mpsc};
 use tower::ServiceExt;
@@ -61,16 +63,11 @@ async fn call(
     body: &str,
     hx_target: Option<&str>,
 ) -> (StatusCode, Option<String>, String) {
-    let hex: String = std::env::var("PATH")
-        .unwrap()
-        .bytes()
-        .map(|b| format!("{b:02x}"))
-        .collect();
     let mut req = Request::builder()
         .method(method)
         .uri(uri)
         .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-        .header(header::COOKIE, format!("mail_session={hex}"));
+        .header(header::COOKIE, common::cookie());
     if let Some(t) = hx_target {
         req = req.header("hx-target", t);
     }

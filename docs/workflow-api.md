@@ -443,8 +443,8 @@ Handlers: `server/src/web/compose_extra.rs` (markup in `compose_extra_templates.
 | GET | `/snippets` | none | Pane page, or JSON `[{"name","body"}]` sorted by name |
 | POST | `/snippets` | `name` (`[a-z0-9_-]{1,32}`, lowercased), `body` (1 byte to 8 KiB) | Upsert; refreshed list; `400` on bad input |
 | DELETE | `/snippets/{name}` | none | Refreshed list; `404` unknown |
-| GET | `/threads/{id}/unsubscribe` | none | Button fragment, empty when unavailable; JSON `{"method": "one_click" \| "mailto" \| "link" \| null}` |
-| POST | `/threads/{id}/unsubscribe` | none | Acts, then moves the thread to Done. JSON `{"method","url"?}` (`url` only for `link`). `400` no usable header, `404` unknown thread, `502` the sender's server refused or the host is not public |
+| GET | `/threads/{id}/unsubscribe` | none | Button fragment, empty when unavailable; JSON `{"method": "one_click" \| "mailto" \| "link" \| null}` plus `host` (one_click / link) or `to`, `subject`, `body` (mailto; body capped at 200 chars) for the confirm step |
+| POST | `/threads/{id}/unsubscribe` | none | Acts, then moves the thread to Done (a mailto goes through the outbox with the `UNDO_DELAY_SECS` window). JSON `{"method","url"?}` (`url` only for `link`). `400` no usable header, `404` unknown thread, `502` the sender's server refused or the host is not public |
 
 Notes:
 
@@ -592,7 +592,7 @@ the chip bar edits it and the address bar mirrors it (`#search?q=…`). Parser:
 - `GET /events`: first frame `event: hello`, data `{"type":"hello","now":<unix>}`; `Cache-Control: no-cache, no-transform`. The client reconnects itself (1-30 s backoff) when the EventSource closes on an HTTP error, and refreshes lists after a reconnect.
 - `GET /notify/info?thrid=` honours the scope. Scope `important` (default): Screener / Needs answer; `all`: any non-trashed thread. Always unread and newest message not mine.
 - `GET /notify/settings` -> `{"scope":"important"|"all","push":{"enabled":bool,"public_key":"<b64url P-256>","subscriptions":n}}`; `POST /notify/settings` JSON `{"scope"}` or form `scope=` -> `{"scope"}` (400 otherwise).
-- `POST /push/subscribe` JSON `PushSubscription.toJSON()` (`{endpoint, keys:{p256dh, auth}}`, https only) -> `{"subscriptions":n}`; `POST /push/unsubscribe` `{"endpoint"}`.
+- `POST /push/subscribe` JSON `PushSubscription.toJSON()` (`{endpoint, keys:{p256dh, auth}}`, https to FCM, Mozilla, Apple or WNS hosts only; push sends never follow redirects) -> `{"subscriptions":n}`; `POST /push/unsubscribe` `{"endpoint"}`.
 - `GET /notify/pending?since=<unix>` -> up to 5 notes `[{id, created_at, thrid|null, title, body}]`, newest first, at most 10 min old. The service worker (`/sw.js`) calls it after an empty (payload-less, VAPID-signed) push.
 - `POST /notify/test` -> records a test note, pushes it to all subscriptions -> `{"pushed":n,"errors":[...]}`.
 - Dispatcher `push::run_dispatcher`: on `new_mail` that passes the filter, stores a note and pushes to every subscription (404/410 removes it, other errors land in `last_error`).
@@ -626,3 +626,11 @@ Categories (key in the view): `1 finance`, `2 shopping`, `3 travel`, `4 dev` (Wo
 - View keys: `j`/`k` cursor, `x` pick, `1`-`9`/`0` set the sender (or picked), Shift + digit the
   whole domain, `a` accept the suggestion, `u` clear, Enter = the sender's mail, `/` search.
   Reach it with sidebar "Categories", palette, `g c`, hash `#categories`.
+
+## Invite organizer check
+
+`GET /threads/{id}/invites` cards show the organizer and, when the organizer address differs from the invite message's sender (case-insensitive), a `p.invite-warn` warning. The RSVP reply still goes to the organizer; the card returned by `POST /invites/{msgid}/rsvp` keeps the warning.
+
+## AI data flow and budget
+
+With `[ai] enabled = true` (and the key env var set) the server sends, per model call, the latest 8 messages of one thread (From, To, Date, Subject, text body cut at 6000 chars) plus a fixed instruction to `[ai] base_url` (Anthropic or OpenAI-compatible). No attachments, other threads or credentials leave, except the API key header. Results are cached in `ai_cache` per latest message. Calls run only in the triage worker and on-demand routes, never in sync. `[ai] daily_budget` caps model calls per UTC day, process-wide, in memory (0 or unset = 500); over budget the worker backs off and routes answer 429 "AI daily call budget used up".

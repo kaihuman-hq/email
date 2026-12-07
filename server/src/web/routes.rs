@@ -32,7 +32,7 @@ pub async fn healthz(State(state): State<AppState>) -> Response {
         .await
     {
         Ok(()) => (StatusCode::OK, "ok").into_response(),
-        Err(e) => (StatusCode::SERVICE_UNAVAILABLE, e.to_string()).into_response(),
+        Err(_) => (StatusCode::SERVICE_UNAVAILABLE, "unavailable").into_response(),
     }
 }
 
@@ -55,24 +55,9 @@ fn vary_hx(mut r: Response) -> Response {
     r
 }
 
-/// `GET /`: the app shell, opening on the Screener when it has items.
-pub async fn index(State(s): State<AppState>) -> Response {
-    let screener: i64 =
-        s.db.call(|c| {
-            Ok(c.query_row(
-                "SELECT COUNT(*) FROM threads WHERE container = 'screener' AND trashed_at IS NULL",
-                [],
-                |r| r.get(0),
-            )?)
-        })
-        .await
-        .unwrap_or(0);
-    let html = shell_html();
-    html_response(if screener > 0 {
-        templates::list_shell(&html, Container::Screener)
-    } else {
-        html
-    })
+/// `GET /`: the app shell. Identical whatever the mailbox holds (no state oracle).
+pub async fn index() -> Response {
+    html_response(shell_html())
 }
 
 /// Embedded asset, else the index (client-side fallback, direct navigation only).
@@ -147,22 +132,29 @@ pub(crate) fn row_meta(
     gm_thrid: i64,
 ) -> crate::db::DbResult<templates::RowMeta> {
     let mut stmt = c.prepare_cached(
-        "SELECT from_name, from_addr, has_attachments FROM messages
-         WHERE gm_thrid = ?1 ORDER BY received_at DESC, id DESC",
+        "SELECT from_name, from_addr, has_attachments, labels_json, message_id_header
+         FROM messages WHERE gm_thrid = ?1 ORDER BY received_at DESC, id DESC",
     )?;
-    let rows = stmt
+    let raw = stmt
         .query_map([gm_thrid], |r| {
             Ok((
                 r.get::<_, String>(0)?,
                 r.get::<_, String>(1)?,
                 r.get::<_, bool>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, String>(4)?,
             ))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    let pick = rows
-        .iter()
-        .find(|(_, a, _)| !me.iter().any(|m| m.eq_ignore_ascii_case(a)))
-        .or(rows.first());
+    // (name, addr, attachments, own address, proven mine: X7)
+    let mut rows = Vec::with_capacity(raw.len());
+    for (name, addr, att, labels, mid) in raw {
+        let own = me.iter().any(|m| m.eq_ignore_ascii_case(&addr));
+        let labels: Vec<String> = serde_json::from_str(&labels).unwrap_or_default();
+        let mine = own && crate::db::thread_state::sent_by_me(c, &labels, &mid)?;
+        rows.push((name, addr, att, own, mine));
+    }
+    let pick = rows.iter().find(|r| !r.4).or(rows.first());
     let info = wf::thread_info(c, gm_thrid)?;
     let from_name = pick.map(|p| p.0.clone()).unwrap_or_default();
     let from_addr = pick.map(|p| p.1.clone()).unwrap_or_default();
@@ -191,7 +183,8 @@ pub(crate) fn row_meta(
         needs_action: info.as_ref().is_some_and(|i| i.needs_action),
         sender_count: 0,
         category: None,
-        mine: pick.is_some_and(|p| me.iter().any(|m| m.eq_ignore_ascii_case(&p.1))),
+        mine: pick.is_some_and(|p| p.4),
+        spoofed: pick.is_some_and(|p| p.3 && !p.4),
         labels: info.map(|i| i.labels).unwrap_or_default(),
     })
 }
@@ -418,7 +411,8 @@ pub async fn thread(
             templates::thread_preview(&t, &msgs).into_response(),
         ));
     }
-    let (t, msgs, read_uids, info) =
+    let me = my_addrs(&s);
+    let (t, msgs, read_uids, info, sent) =
         s.db.call(move |c| {
             let t = threads::get_thread(c, id)?;
             let read_uids = if t.is_some() {
@@ -427,12 +421,9 @@ pub async fn thread(
                 Vec::new()
             };
             let t = threads::get_thread(c, id)?;
-            Ok((
-                t,
-                threads::thread_messages(c, id)?,
-                read_uids,
-                wf::thread_info(c, id)?,
-            ))
+            let msgs = threads::thread_messages(c, id)?;
+            let sent = crate::db::thread_state::sent_ids(c, &me, &msgs)?;
+            Ok((t, msgs, read_uids, wf::thread_info(c, id)?, sent))
         })
         .await?;
     let t = t.ok_or_else(|| AppError::not_found("thread not found"))?;
@@ -457,6 +448,7 @@ pub async fn thread(
             info.as_ref().map_or(&[], |i| i.labels.as_slice()),
             info.as_ref().is_some_and(|i| i.needs_action),
             &my_addrs(&s),
+            &sent,
         )
         .into_response(),
     ))
@@ -676,8 +668,12 @@ pub async fn promote(State(s): State<AppState>, Path(id): Path<i64>) -> AppResul
     }
 }
 
+/// How often `/events` re-checks that its session still exists.
+const EVENTS_SESSION_CHECK: std::time::Duration = std::time::Duration::from_secs(30);
+
 pub async fn events(
     State(s): State<AppState>,
+    cur: Option<axum::extract::Extension<super::session::Current>>,
 ) -> (
     HeaderMap,
     Sse<impl Stream<Item = Result<Event, Infallible>>>,
@@ -687,15 +683,34 @@ pub async fn events(
     let first = futures::stream::once(async move {
         Ok::<_, Infallible>(Event::default().event("hello").data(hello))
     });
-    let live = futures::stream::unfold(rx, |mut rx| async move {
+    // Re-check the session every 30 s and end the stream once it is gone (logout, revoke,
+    // expiry). No session extension (mock mode): no check.
+    let check = cur.map(|c| (s.db.clone(), c.0.id_hash));
+    let tick = tokio::time::interval_at(
+        tokio::time::Instant::now() + EVENTS_SESSION_CHECK,
+        EVENTS_SESSION_CHECK,
+    );
+    let live = futures::stream::unfold((rx, tick, check), |(mut rx, mut tick, check)| async move {
         loop {
-            match rx.recv().await {
-                Ok(ev) => {
-                    let data = serde_json::to_string(&ev).unwrap_or_default();
-                    return Some((Ok(Event::default().event(ev.name()).data(data)), rx));
+            tokio::select! {
+                r = rx.recv() => match r {
+                    Ok(ev) => {
+                        let data = serde_json::to_string(&ev).unwrap_or_default();
+                        let ev = Event::default().event(ev.name()).data(data);
+                        return Some((Ok(ev), (rx, tick, check)));
+                    }
+                    Err(RecvError::Lagged(_)) => continue,
+                    Err(RecvError::Closed) => return None,
+                },
+                _ = tick.tick(), if check.is_some() => {
+                    let Some((db, h)) = check.clone() else { continue };
+                    let live = db
+                        .call(move |c| crate::db::auth::get_session(c, &h, crate::db::now_unix()))
+                        .await;
+                    if !matches!(live, Ok(Some(_))) {
+                        return None;
+                    }
                 }
-                Err(RecvError::Lagged(_)) => continue,
-                Err(RecvError::Closed) => return None,
             }
         }
     });

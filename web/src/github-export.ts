@@ -79,7 +79,9 @@ function notConnected(dlg: HTMLDialogElement, body: HTMLElement, foot: HTMLEleme
   const go = el('button', { type: 'button', className: 'btn btn-primary', textContent: 'Sign in with GitHub' });
   go.addEventListener('click', () => {
     try { sessionStorage.setItem(PENDING, ids.join(',')); } catch { /* reopen by hand */ }
-    location.href = '/github/login';
+    const f = el('form', { method: 'post', action: '/github/login' });
+    document.body.append(f);
+    f.submit();
   });
   foot.append(go);
   go.focus();

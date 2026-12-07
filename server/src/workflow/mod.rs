@@ -109,9 +109,10 @@ pub fn builtin_group_rules() -> Vec<GroupRule> {
     };
     vec![
         // `List-ID: owner/repo <repo.owner.github.com>` (owners have no dots; repos may).
+        // Only from `@github.com` (exact domain): anyone can send a `List-ID` header.
         r(
             "github",
-            None,
+            Some(r"@github\.com$"),
             Some(r"<(?P<repo>[^<>]+)\.(?P<owner>[^.<>]+)\.github\.com>"),
             None,
             "github:{owner}/{repo}",
@@ -294,16 +295,15 @@ impl Engine {
     }
 
     /// GitHub mail that asks for the user's action: `X-GitHub-Reason` in the
-    /// configured list, or a body matching a configured pattern.
+    /// configured list, or a body matching a configured pattern. Only mail from
+    /// `@github.com` (exact domain) or a configured `github` stack counts: the
+    /// header alone is attacker-controlled.
     pub fn needs_action(&self, f: &Facts<'_>, group: Option<&Group>) -> bool {
-        let reason = f.header("x-github-reason");
-        let github = reason.is_some()
-            || group.is_some_and(|g| g.kind == "github")
-            || f.from_addr.to_ascii_lowercase().ends_with("@github.com");
+        let github = is_github_sender(f.from_addr) || group.is_some_and(|g| g.kind == "github");
         if !github {
             return false;
         }
-        if let Some(r) = reason
+        if let Some(r) = f.header("x-github-reason")
             && self
                 .reasons
                 .iter()
@@ -313,6 +313,13 @@ impl Engine {
         }
         self.body.iter().any(|re| re.is_match(f.body))
     }
+}
+
+/// `From` is exactly at `github.com` (no subdomain, no lookalike).
+fn is_github_sender(addr: &str) -> bool {
+    addr.trim()
+        .rsplit_once('@')
+        .is_some_and(|(_, d)| d.eq_ignore_ascii_case("github.com"))
 }
 
 fn apply_group(g: &CompiledGroup, f: &Facts<'_>) -> Option<Group> {

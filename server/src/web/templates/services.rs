@@ -71,8 +71,6 @@ const SERVICES: &[Service] = &[
             "amazon.com.tr",
             "amazon.co.za",
             "aws.com",
-            "amazonaws.com",
-            "awsapps.com",
             "amazonpay.com",
             "primevideo.com",
             "amzn.to",
@@ -88,7 +86,6 @@ const SERVICES: &[Service] = &[
         "#fff",
         &[
             "paypal.com",
-            "paypal.me",
             "paypalobjects.com",
             "paypal.de",
             "paypal.at",
@@ -151,14 +148,7 @@ const SERVICES: &[Service] = &[
             "aka.ms",
         ],
     ),
-    svc(
-        "GitHub",
-        "github",
-        "gh",
-        "#24292f",
-        "#fff",
-        &["github.com", "githubusercontent.com", "github.io"],
-    ),
+    svc("GitHub", "github", "gh", "#24292f", "#fff", &["github.com"]),
     svc(
         "Netflix",
         "netflix",
@@ -347,27 +337,75 @@ fn push_host(out: &mut Vec<String>, rest: &str) {
     }
 }
 
+/// Host part of one link value after browser-style normalisation: control characters are
+/// dropped, `\\` counts as `/`, the scheme is case-insensitive, `//host` is scheme-relative.
+fn link_value_host(out: &mut Vec<String>, value: &str) {
+    let v: String = value
+        .chars()
+        .filter(|c| !c.is_control())
+        .map(|c| if c == '\\' { '/' } else { c })
+        .collect();
+    let v = v.trim();
+    let low = v.to_ascii_lowercase();
+    let rest = if let Some(r) = low.strip_prefix("//") {
+        &v[v.len() - r.len()..]
+    } else if let Some(r) = low
+        .strip_prefix("https:")
+        .or_else(|| low.strip_prefix("http:"))
+    {
+        let t = r.trim_start_matches('/');
+        // `http:host` (no slash) is a relative path, not a link to a host.
+        if t.len() == r.len() {
+            return;
+        }
+        &v[v.len() - t.len()..]
+    } else {
+        return;
+    };
+    push_host(out, rest);
+}
+
 /// Distinct link hosts of a message, sorted: `href`s of the HTML part, else URLs in the text.
 pub fn link_hosts(html: Option<&str>, text: &str) -> Vec<String> {
     let mut out = Vec::new();
     let html = html.filter(|h| !h.trim().is_empty());
-    let (src, marks): (&str, &[&str]) = match html {
-        Some(h) => (
-            h,
-            &[
-                "href=\"http://",
-                "href=\"https://",
-                "href='http://",
-                "href='https://",
-            ],
-        ),
-        None => (text, &["http://", "https://"]),
-    };
-    for m in marks {
-        let mut rest = src;
-        while let Some(i) = rest.find(m) {
-            rest = &rest[i + m.len()..];
-            push_host(&mut out, rest);
+    match html {
+        Some(h) => {
+            let low = h.to_ascii_lowercase();
+            let mut from = 0;
+            while let Some(i) = low[from..].find("href") {
+                let mut j = from + i + 4;
+                from = j;
+                let b = low.as_bytes();
+                while j < b.len() && b[j].is_ascii_whitespace() {
+                    j += 1;
+                }
+                if b.get(j) != Some(&b'=') {
+                    continue;
+                }
+                j += 1;
+                while j < b.len() && b[j].is_ascii_whitespace() {
+                    j += 1;
+                }
+                let (start, end_pat): (usize, &[char]) = match b.get(j) {
+                    Some(b'"') => (j + 1, &['"']),
+                    Some(b'\'') => (j + 1, &['\'']),
+                    _ => (j, &['>', ' ', '\t', '\n', '\r']),
+                };
+                let end = h[start..].find(end_pat).map_or(h.len(), |e| start + e);
+                link_value_host(&mut out, &h[start..end]);
+            }
+        }
+        None => {
+            let t = text.replace('\\', "/");
+            let low = t.to_ascii_lowercase();
+            for m in ["http://", "https://"] {
+                let mut rest = 0;
+                while let Some(i) = low[rest..].find(m) {
+                    rest += i + m.len();
+                    push_host(&mut out, &t[rest..]);
+                }
+            }
         }
     }
     out.sort();
@@ -404,15 +442,29 @@ pub fn check(
         });
     }
     let s = by_addr(from_addr)?;
-    if hosts.is_empty() || hosts.iter().any(|h| host_in(h, s.domains)) {
+    let foreign: Vec<String> = hosts
+        .iter()
+        .filter(|h| !host_in(h, s.domains))
+        .cloned()
+        .collect();
+    if foreign.is_empty() {
         return None;
     }
-    Some(LinkWarning {
-        service: s.name,
-        reason: format!(
+    let reason = if foreign.len() == hosts.len() {
+        format!(
             "This looks like {}, but none of its links go to {}.",
             s.name, s.name
-        ),
+        )
+    } else {
+        format!(
+            "This looks like {}, but some links go elsewhere: {}.",
+            s.name,
+            foreign.join(", ")
+        )
+    };
+    Some(LinkWarning {
+        service: s.name,
+        reason,
         hosts,
     })
 }
@@ -495,10 +547,18 @@ mod tests {
                 "Amazon",
                 "order@amazon.com",
                 None,
-                "https://www.amazon.com/orders https://cdn.example/x"
+                "https://www.amazon.com/orders https://amazon.de/x"
             )
             .is_none()
         );
+        let w = check(
+            "Amazon",
+            "order@amazon.com",
+            None,
+            "https://www.amazon.com/orders https://cdn.example/x",
+        )
+        .unwrap();
+        assert!(w.reason.contains("cdn.example"), "{}", w.reason);
         assert!(check("Amazon", "order@amazon.com", None, "no links").is_none());
         assert!(
             check(
@@ -552,16 +612,12 @@ mod tests {
             )
             .is_none()
         );
-        assert!(
-            check(
-                "Amazon Web Services",
-                "x@amazonaws.com",
-                None,
-                "https://console.aws.com/x"
-            )
-            .is_none()
-        );
-        assert!(check("Amazon Web Services", "x@signin.awsapps.com", None, "").is_none());
+        // User-content domains are not brand domains.
+        assert!(by_addr("x@evil.s3.amazonaws.com").is_none());
+        assert!(by_addr("x@evil.awsapps.com").is_none());
+        assert!(by_addr("x@evil.github.io").is_none());
+        assert!(by_addr("x@raw.githubusercontent.com").is_none());
+        assert!(by_addr("x@paypal.me").is_none());
         assert!(check("Amazon", "x@amazon.at", None, "https://amazon.ch/x").is_none());
         // Real lookalikes still flagged.
         assert!(
@@ -575,5 +631,30 @@ mod tests {
         );
         assert!(check("PayPal", "x@paypal.de.evil.example", None, "").is_some());
         assert!(check("Amazon Web Services", "x@aws.com.evil.example", None, "").is_some());
+    }
+
+    #[test]
+    fn normalises_link_forms() {
+        let h = r#"<A HREF="HTTPS://Evil.example/x">a</A><a href="//evil2.example/">b</a><a href="\\evil3.example/">c</a><a href=http://evil4.example/z>d</a><a href="https:\\evil5.example">e</a><a href="/relative">f</a>"#;
+        assert_eq!(
+            link_hosts(Some(h), ""),
+            [
+                "evil.example",
+                "evil2.example",
+                "evil3.example",
+                "evil4.example",
+                "evil5.example"
+            ]
+        );
+        assert_eq!(link_hosts(None, "go HTTPS://Up.example/a"), ["up.example"]);
+        assert!(
+            check(
+                "Amazon",
+                "o@amazon.com",
+                Some(r#"<a href="//evil.example/">x</a>"#),
+                ""
+            )
+            .is_some()
+        );
     }
 }
