@@ -25,6 +25,12 @@ jobs:
       - run: corepack enable
       - run: pnpm install --frozen-lockfile --ignore-scripts && pnpm build
         working-directory: web
+      # Clear error for bad credentials or an unreachable API (wrangler only says "fetch failed").
+      - name: Check Cloudflare credentials
+        run: node scripts/cf-preflight.mjs email-app
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       # run from web/ so functions/ is picked up
       - run: pnpm exec wrangler pages deploy dist --project-name=email-app --branch=main
         working-directory: web
