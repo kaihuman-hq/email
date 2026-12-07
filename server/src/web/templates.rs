@@ -1602,7 +1602,7 @@ pub fn compose(
                     button.btn.btn-primary type="submit" { (icon("send")) "Send" }
                     (super::compose_extra_templates::send_later())
                     (rt::summary_line(&summary))
-                    span.muted.small { kbd { "Ctrl/⌘ ↵" } " send · " kbd { "Esc" } " discard · undo for a few seconds after sending" }
+                    span.muted.small { kbd { "Ctrl/⌘ ↵" } " send · " kbd { "Esc" } " close (draft kept) · undo for a few seconds after sending" }
                 }
             }
         }
