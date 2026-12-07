@@ -14,6 +14,7 @@ import './zen.css';
 import './search.css';
 import './notify.css';
 import './categories.css';
+import './zero.css';
 import htmx from 'htmx.org';
 import { install as installCascivoHtmx } from '@cascivo/elements/htmx';
 import { mountIslands } from './islands/mount';
@@ -43,6 +44,7 @@ import { initOverview, overviewFirst } from './overview';
 import { initZen, zenFromHash, zenHash } from './zen';
 import { initSearch } from './search';
 import { initCategories } from './categories';
+import { initZero } from './zero';
 
 (window as unknown as { htmx: typeof htmx }).htmx = htmx;
 installCascivoHtmx();
@@ -53,6 +55,7 @@ initRules();
 initNotify();
 initSearch();
 initCategories();
+initZero();
 
 document.body.addEventListener('htmx:responseError', (e) => {
   const xhr = (e as CustomEvent).detail?.xhr as XMLHttpRequest | undefined;

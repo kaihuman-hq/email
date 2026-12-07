@@ -43,6 +43,7 @@ mod view_bulk_routes;
 pub mod workflow_routes;
 pub mod workflow_templates;
 pub mod zen;
+pub mod zero_routes;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -206,6 +207,7 @@ fn limited_routes() -> Router<AppState> {
         .merge(overview::router())
         .merge(category_routes::router())
         .merge(zen::router())
+        .merge(zero_routes::router())
         .merge(ai_routes::routes())
         .fallback(routes::static_asset)
 }

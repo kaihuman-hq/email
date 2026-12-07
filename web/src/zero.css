@@ -1,0 +1,25 @@
+/* Inbox-zero game: one calm line and a slow ring pulse; the global reduced-motion rule applies. */
+.zero-line { margin: 2px 0 0; color: var(--ok); font-size: var(--fs); font-weight: 600; letter-spacing: -0.005em; animation: zero-in .9s ease-out both; }
+.zero-pulse::after { animation: zero-ring 1.8s ease-out 1; }
+.zen-done-ring.zero-pulse { animation: zero-ring-box 1.8s ease-out 1; }
+.fact.zero-now { cursor: pointer; }
+@keyframes zero-in { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
+@keyframes zero-ring { 0% { transform: scale(1); opacity: .55; } 60% { transform: scale(1.12); opacity: 0; } 100% { transform: scale(1.12); opacity: 0; } }
+@keyframes zero-ring-box { 0% { transform: scale(1); } 40% { transform: scale(1.08); } 100% { transform: scale(1); } }
+
+.zero-page { max-width: 640px; margin: 0 auto; padding: 32px 24px 56px; display: grid; gap: 18px; }
+.zero-head h1 { margin: 0 0 4px; font-size: 22px; letter-spacing: -0.02em; }
+.zero-head p { margin: 0; max-width: 52ch; }
+.zero-stats { display: flex; align-items: flex-end; gap: 28px; }
+.zero-streak { display: grid; gap: 0; }
+.zero-big { font-size: 56px; line-height: 1; font-weight: 650; letter-spacing: -0.04em; font-variant-numeric: tabular-nums; color: var(--ok); }
+.zero-big.soft { font-size: 30px; color: var(--mut); }
+.zero-grid { display: grid; grid-auto-flow: column; grid-template-rows: repeat(7, 14px); grid-auto-columns: 14px; gap: 4px; }
+.zero-cell { display: inline-block; width: 14px; height: 14px; border-radius: 4px; background: var(--hover); }
+.zero-cell[data-cell='future'] { background: transparent; box-shadow: inset 0 0 0 1px var(--line); opacity: .5; }
+.zero-cell[data-cell='visited'], .zero-cell[data-legend='visited'] { background: color-mix(in oklab, var(--ok) 30%, var(--hover)); }
+.zero-cell[data-cell='zero'], .zero-cell[data-legend='zero'] { background: var(--ok); }
+.zero-legend { display: flex; align-items: center; gap: 4px; margin: 0; font-size: var(--fs-11_5); }
+.zero-legend .zero-cell { width: 10px; height: 10px; margin-left: 10px; border-radius: 3px; }
+.zero-legend .zero-cell:first-child { margin-left: 0; }
+.zero-pref { margin: 0; }

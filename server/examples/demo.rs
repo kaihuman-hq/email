@@ -8,6 +8,8 @@ use std::sync::Arc;
 
 #[path = "demo/extra.rs"]
 mod extra;
+#[path = "demo/zero.rs"]
+mod zero;
 
 use email_server::config::Config;
 use email_server::db::smart_rules::{self, RuleInput};
@@ -981,6 +983,7 @@ async fn main() -> anyhow::Result<()> {
     seed(&db)?;
     seed_workflow(&db, &cfg)?;
     extra::seed(&db, &cfg)?;
+    zero::seed(&db)?;
     let state = AppState {
         senders: Arc::new(SenderRegistry::new(cfg.identities.clone())),
         cfg,

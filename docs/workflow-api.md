@@ -646,3 +646,13 @@ Categories (key in the view): `1 finance`, `2 shopping`, `3 travel`, `4 dev` (Wo
 ## AI data flow and budget
 
 With `[ai] enabled = true` (and the key env var set) the server sends, per model call, the latest 8 messages of one thread (From, To, Date, Subject, text body cut at 6000 chars) plus a fixed instruction to `[ai] base_url` (Anthropic or OpenAI-compatible). No attachments, other threads or credentials leave, except the API key header. Results are cached in `ai_cache` per latest message. Calls run only in the triage worker and on-demand routes, never in sync. `[ai] daily_budget` caps model calls per UTC day, process-wide, in memory (0 or unset = 500); over budget the worker backs off and routes answer 429 "AI daily call budget used up".
+
+## Inbox zero game
+
+Counts only, no mail data. Table `zero_days(day, visits, peak, zero_at, zero_hits)` (migration 018, `db/zero.rs`); switch `app_kv.zero_game` (default on; off = no recording, no chip).
+
+- `POST /zero/tick` form `day=YYYY-MM-DD` (browser local day; 400 when more than 1 day from server UTC): JSON `{on, open, zero, first_today, streak, best, peak}`. `open` = threads in Screener / Needs answer plus flagged mail outside Done (zero = the `empty::load` definition). `first_today` is true once per day, on the first zero. `on=false` returns zeros and records nothing.
+- `GET /zero`: page with streak, best, 12-week grid (`data-cell` none / visited / zero / future), on/off form.
+- `POST /zero/pref` form `on=0|1|toggle`; returns the page.
+- Streak: consecutive visited days that reached zero; days without a row are skipped, a past visited day without zero ends it, today in progress does not.
+- Empty-state facts show `Inbox zero · day n` (class `zero-now`); browser `zero.ts` adds the "From 14 to zero" line + ring pulse once per local day (localStorage `zero-shown`). Keys: `g y`; palette "Inbox zero streak", "Toggle inbox-zero game".

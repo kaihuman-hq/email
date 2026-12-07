@@ -22,6 +22,7 @@ pub mod thread_state;
 pub mod threads;
 pub mod trash;
 pub mod workflow;
+pub mod zero;
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -55,6 +56,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     ),
     (16, include_str!("../../migrations/016_todo.sql")),
     (17, include_str!("../../migrations/017_auth.sql")),
+    (18, include_str!("../../migrations/018_zero_days.sql")),
 ];
 
 #[derive(Debug, thiserror::Error)]
