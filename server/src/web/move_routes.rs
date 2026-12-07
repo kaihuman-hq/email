@@ -24,12 +24,24 @@ pub struct MoveForm {
     always: String,
 }
 
+/// The rule a move saved. `kind` `sender`: `pattern` (undo: `/rules`); `stack`: `id`, `key`,
+/// `name` (undo: `DELETE /smart-rules/{id}` when `created`, else `POST /groups/rule`).
 #[derive(Serialize)]
 struct RuleOut {
-    pattern: String,
+    kind: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pattern: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    id: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    key: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    title: Option<String>,
     /// Newly created by this request (undo deletes it only then).
     created: bool,
-    /// Target of the allow rule this request replaced (undo restores it via `POST /rules`).
+    /// Target of the rule this request replaced (undo restores it).
     previous: Option<Container>,
 }
 
@@ -39,6 +51,9 @@ struct Moved {
     container: Container,
     previous: Container,
     rule: Option<RuleOut>,
+    /// Sender whose block rule kept the implicit rule from being saved.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    blocked: Option<String>,
 }
 
 /// Containers a sender rule may route to: the sorting ones. Done would hide new mail,
@@ -70,6 +85,53 @@ fn other_sender(c: &Connection, cfg: &Config, gm_thrid: i64) -> DbResult<Option<
     ))
 }
 
+/// Stack key and title of a thread, when it belongs to a stack.
+fn thread_stack(c: &Connection, gm_thrid: i64) -> DbResult<Option<(String, String)>> {
+    use rusqlite::OptionalExtension;
+    let key: Option<String> = c
+        .query_row(
+            "SELECT group_key FROM threads WHERE gm_thrid = ?1",
+            [gm_thrid],
+            |r| r.get(0),
+        )
+        .optional()?
+        .flatten();
+    match key.filter(|k| !k.is_empty()) {
+        Some(k) => {
+            let title = super::stack_routes::title_of(c, &k)?;
+            Ok(Some((k, title)))
+        }
+        None => Ok(None),
+    }
+}
+
+/// Save the sender rule; `Err(pattern)` when a block rule keeps it.
+async fn remember(
+    s: &AppState,
+    sender: String,
+    target: Container,
+) -> AppResult<Result<RuleOut, String>> {
+    Ok(
+        match s
+            .db
+            .call(move |c| rules::remember_sender(c, &sender, target))
+            .await?
+        {
+            Remembered::Saved { rule, previous } => Ok(RuleOut {
+                kind: "sender",
+                pattern: Some(rule.pattern),
+                id: None,
+                key: None,
+                name: None,
+                title: None,
+                created: previous.is_none(),
+                previous,
+            }),
+            Remembered::Blocked(r) => Err(r.pattern),
+        },
+    )
+}
+
 pub async fn move_thread(
     State(s): State<AppState>,
     h: HeaderMap,
@@ -80,8 +142,11 @@ pub async fn move_thread(
         return mark_todo(&s, &h, id).await;
     }
     let target: Container = f.container.parse().map_err(AppError::bad)?;
-    let always = matches!(f.always.trim(), "1" | "true" | "on" | "yes");
+    let flag = f.always.trim().to_ascii_lowercase();
+    let always = matches!(flag.as_str(), "1" | "true" | "on" | "yes");
+    let implicit = !always && !matches!(flag.as_str(), "0" | "false" | "off" | "no");
     let mut rule = None;
+    let mut blocked_by = None;
     if always {
         if !always_allowed(target) {
             return Err(AppError::bad(format!(
@@ -95,25 +160,58 @@ pub async fn move_thread(
                 .await?
                 .ok_or_else(|| AppError::not_found("thread not found"))?
                 .ok_or_else(|| AppError::bad("No other sender in this conversation to remember"))?;
-        rule = Some(
-            match s
-                .db
-                .call(move |c| rules::remember_sender(c, &sender, target))
-                .await?
-            {
-                Remembered::Saved { rule, previous } => RuleOut {
-                    pattern: rule.pattern,
-                    created: previous.is_none(),
-                    previous,
-                },
-                Remembered::Blocked(r) => return Err(blocked(&r.pattern)),
+        match remember(&s, sender, target).await? {
+            Ok(r) => rule = Some(r),
+            Err(p) => return Err(blocked(&p)),
+        }
+    } else if implicit && always_allowed(target) {
+        // Moving is a decision: new mail of the stack (else the sender) follows it. Never
+        // fails the move.
+        let cfg = std::sync::Arc::clone(&s.cfg);
+        let plan =
+            s.db.call(move |c| {
+                let stack = thread_stack(c, id)?;
+                let sender = other_sender(c, &cfg, id)?.flatten();
+                Ok((stack, sender))
+            })
+            .await?;
+        match plan {
+            (Some((key, title)), _) => {
+                let r = super::stack_routes::save_rule(&s, &key, target).await?;
+                rule = Some(RuleOut {
+                    kind: "stack",
+                    pattern: None,
+                    id: Some(r.id),
+                    key: Some(key),
+                    name: Some(r.name),
+                    title: Some(title),
+                    created: r.created,
+                    previous: r.previous,
+                });
+            }
+            (None, Some(sender)) => match remember(&s, sender, target).await? {
+                Ok(r) => rule = Some(r),
+                Err(p) => blocked_by = Some(p),
             },
-        );
+            (None, None) => {}
+        }
     }
     let previous = apply_container(&s, id, target).await?;
     let mut note = format!("Moved to {}", templates::label(target));
-    if let Some(r) = &rule {
-        note.push_str(&format!(" · always for {}", r.pattern));
+    match &rule {
+        Some(r) if r.kind == "stack" => note.push_str(&format!(
+            " · new mail in {} goes there",
+            r.title.as_deref().unwrap_or_default()
+        )),
+        Some(r) if always => note.push_str(&format!(
+            " · always for {}",
+            r.pattern.as_deref().unwrap_or_default()
+        )),
+        Some(r) => note.push_str(&format!(
+            " · new mail from {} goes there",
+            r.pattern.as_deref().unwrap_or_default()
+        )),
+        None => {}
     }
     let wants_json = h
         .get(header::ACCEPT)
@@ -125,6 +223,7 @@ pub async fn move_thread(
             container: target,
             previous,
             rule,
+            blocked: blocked_by,
         })
         .into_response()
     } else {
@@ -163,6 +262,7 @@ async fn mark_todo(s: &AppState, h: &HeaderMap, id: i64) -> AppResult<Response> 
             container: Container::Done,
             previous,
             rule: None,
+            blocked: None,
         })
         .into_response()
     } else {

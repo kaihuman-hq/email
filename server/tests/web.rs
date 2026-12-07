@@ -1198,12 +1198,16 @@ async fn rows_show_sender_mail_count() {
             .unwrap();
     }
     let (_, body, _) = call(&c.app, hx(get("/containers/needs-answer")), true).await;
-    assert_eq!(body.matches("class=\"av-n\"").count(), 3, "{body}");
+    // Single-message threads: no count badge; the ring carries sender activity.
+    assert!(!body.contains("av-n"), "{body}");
     assert!(
-        body.contains(r#"title="3 emails from this sender">3"#),
+        body.contains(r#"class="lead act-lo" title="3 emails from this sender""#),
         "{body}"
     );
-    assert!(!body.contains("1 emails from this sender"), "{body}");
+    assert!(
+        body.contains(r#"title="1 email from this sender""#),
+        "{body}"
+    );
 }
 
 async fn sent_mail(c: &Ctx, body: &str) -> email_server::sender::OutgoingEmail {

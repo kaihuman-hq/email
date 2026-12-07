@@ -556,9 +556,29 @@ fn row_id(t: &ThreadRow) -> String {
     format!("t-{}", t.gm_thrid)
 }
 
-/// Count badge on the corner of an avatar (emails from this sender); nothing for one mail.
+/// Count badge on the corner of an avatar (messages in the thread / stack); nothing for one.
 fn sender_n(n: i64) -> Markup {
-    html! { @if n > 1 { span.av-n title={(n) " emails from this sender"} { (n) } } }
+    html! { @if n > 1 { span.av-n title={(n) " messages"} { (n) } } }
+}
+
+/// Ring class for sender activity (emails received from the sender): many / mid / few.
+/// Empty for unknown (0).
+fn activity_class(n: i64) -> &'static str {
+    match n {
+        20.. => "act-hi",
+        5..=19 => "act-mid",
+        1..=4 => "act-lo",
+        _ => "",
+    }
+}
+
+fn activity_title(n: i64) -> Option<String> {
+    (n > 0).then(|| {
+        format!(
+            "{n} email{} from this sender",
+            if n == 1 { "" } else { "s" }
+        )
+    })
 }
 
 /// Hover actions of a row: the same six buttons in the same places on every row (v14-c).
@@ -626,7 +646,8 @@ fn thread_row(
             data-thrid=(t.gm_thrid) data-container=(t.container) data-status=[dev.as_ref().map(|d| d.status.as_str())]
             data-needs=[needs.then_some("1")] data-labels=(labels_json(&m.labels))
             data-from=(m.from_addr.to_lowercase()) {
-            span.lead {
+            span class={"lead" @if dev.is_none() && !m.mine { " " (activity_class(m.sender_count)) }}
+                title=[(dev.is_none() && !m.mine).then(|| activity_title(m.sender_count)).flatten()] {
                 @if let Some(d) = &dev {
                     span class={"ev ev-" (d.status.as_str())} title={(kind_label(d.kind)) " · " (d.status.as_str())} {
                         (icon(kind_icon(d)))
@@ -636,7 +657,7 @@ fn thread_row(
                 } @else {
                     (avatar(who, &m.from_addr))
                 }
-                @if dev.is_none() && !m.mine { (sender_n(m.sender_count)) }
+                @if dev.is_none() { (sender_n(m.messages)) }
                 @if actions { span.pick-box aria-hidden="true" { (icon("check")) } }
             }
             span.sender { @if let Some(d) = &dev { (dev_sender(d)) } @else if m.mine { span.sender-me { "You" } } @else { (who) } }
@@ -791,6 +812,7 @@ fn stack_item(
                 role="button" tabindex="-1" aria-expanded="false" {
                 span.lead {
                     span.src { (icon(src_icon(&g.kind))) }
+                    (sender_n(members.iter().map(|&i| rows[i].1.messages).sum()))
                     span.pick-box aria-hidden="true" { (icon("check")) }
                 }
                 span.sender {
@@ -888,6 +910,7 @@ fn screener_row(r: &ScreenerRow, now: i64) -> Markup {
         from_name: r.from_name.clone(),
         from_addr: r.from_addr.clone(),
         sender_count: r.sender_count,
+        messages: r.messages,
         // No body here: the name/address mismatch is the part that matters for new senders.
         warn: sender_warning(&r.from_name, &r.from_addr, None, &t.snippet),
         ..RowMeta::default()
@@ -897,7 +920,7 @@ fn screener_row(r: &ScreenerRow, now: i64) -> Markup {
             div.screener-who {
                 input.pick type="checkbox" name="gm_thrid" value=(t.gm_thrid) form="screener-bulk"
                     aria-label={"Select " (who) " for bulk decision"};
-                span.av-wrap { (avatar(who, &r.from_addr)) (sender_n(r.sender_count)) }
+                span class={"av-wrap " (activity_class(r.sender_count))} title=[activity_title(r.sender_count)] { (avatar(who, &r.from_addr)) (sender_n(r.messages)) }
                 div.who {
                     strong { (who) }
                     span.addr { (r.from_addr) }
@@ -1862,6 +1885,52 @@ mod tests {
             real.contains("sender-me") && !real.contains("Claims to be you"),
             "{real}"
         );
+    }
+
+    #[test]
+    fn badge_counts_thread_messages_ring_shows_sender_activity() {
+        let mut m = meta("Dana", "dana@x.com");
+        m.messages = 4;
+        m.sender_count = 25;
+        let h = thread_list(Container::NeedsAnswer, &[(row(1, "S", "", 0), m)], 1).into_string();
+        assert!(
+            h.contains(r#"<span class="av-n" title="4 messages">4</span>"#),
+            "{h}"
+        );
+        assert!(
+            h.contains("act-hi") && h.contains("25 emails from this sender"),
+            "{h}"
+        );
+        let mut m = meta("Eve", "eve@x.com");
+        m.sender_count = 7;
+        let h = thread_list(Container::NeedsAnswer, &[(row(2, "S", "", 0), m)], 1).into_string();
+        assert!(!h.contains("av-n") && h.contains("act-mid"), "{h}");
+        let mut m = meta("Fay", "fay@x.com");
+        m.sender_count = 2;
+        let h = thread_list(Container::NeedsAnswer, &[(row(3, "S", "", 0), m)], 1).into_string();
+        assert!(h.contains("act-lo"), "{h}");
+        let mut m = meta("Me", "me@x.com");
+        m.mine = true;
+        m.sender_count = 30;
+        let h = thread_list(Container::NeedsAnswer, &[(row(4, "S", "", 0), m)], 1).into_string();
+        assert!(!h.contains("act-"), "{h}");
+    }
+
+    #[test]
+    fn stack_head_badge_sums_member_messages() {
+        let g = grp("github", "github:a/b", "a/b");
+        let mut m1 = meta("Dana", "notifications@github.com");
+        m1.group = g.clone();
+        m1.messages = 3;
+        let mut m2 = meta("Eve", "notifications@github.com");
+        m2.group = g;
+        m2.messages = 2;
+        let rows = vec![
+            (row(1, "[a/b] A (PR #1)", "", 0), m1),
+            (row(2, "[a/b] B (PR #2)", "", 0), m2),
+        ];
+        let h = thread_list(Container::NeedsAnswer, &rows, 2).into_string();
+        assert!(h.contains(r#"title="5 messages">5</span>"#), "{h}");
     }
 
     #[test]
