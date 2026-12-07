@@ -4,7 +4,9 @@ FROM node:24.12.0-bookworm-slim@sha256:7326fb2dbdce998edd72140946851be64ef4a643e
 RUN corepack enable
 WORKDIR /app/web
 COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
-RUN pnpm install --frozen-lockfile
+# --ignore-scripts: wrangler pulls esbuild, sharp and workerd, whose install scripts pnpm refuses
+# unless approved; the vite build needs none of them (same flag as the deploy workflows).
+RUN pnpm install --frozen-lockfile --ignore-scripts
 COPY web/ ./
 RUN pnpm build
 

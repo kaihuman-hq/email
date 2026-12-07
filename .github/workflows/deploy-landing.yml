@@ -18,6 +18,7 @@ jobs:
         with:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           persist-credentials: false
+          fetch-depth: 2 # the change check below diffs HEAD~1
       - name: Landing changed?
         id: changed
         run: |
@@ -26,6 +27,9 @@ jobs:
         if: steps.changed.outputs.run
         with:
           node-version: 22
+      # packageManager in web/package.json pins pnpm; corepack provides it (the runner has no pnpm).
+      - run: corepack enable
+        if: steps.changed.outputs.run
       - name: Install cascivo-web (pinned rev, built from source)
         if: steps.changed.outputs.run
         # OWNER: add `--rev <sha>` of a reviewed cascivo commit (docs/security/owner-steps.md, D2).
@@ -39,3 +43,4 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          WRANGLER_LOG: debug # shows the cause of a bare "fetch failed"; secrets stay masked
