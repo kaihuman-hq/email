@@ -27,6 +27,8 @@ RUN groupadd --system --gid 10001 app \
     && mkdir -p /data && chown app:app /data
 COPY --from=server /app/target/release/email /usr/local/bin/email
 COPY deploy/entrypoint.sh /usr/local/bin/entrypoint.sh
+# Explicit: a non-executable entrypoint fails to start ("permission denied") whatever the git mode.
+RUN chmod 0755 /usr/local/bin/entrypoint.sh
 ENV EMAIL_BIND=0.0.0.0:8080 \
     EMAIL_DB_PATH=/data/mail.db
 WORKDIR /data
