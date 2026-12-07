@@ -401,6 +401,8 @@ pub struct ScreenerRow {
     pub from_name: String,
     /// Messages received from this address (filled by the route; 0 until then).
     pub sender_count: i64,
+    /// Messages in the thread.
+    pub messages: i64,
 }
 
 /// Threads in the screener with their latest sender, newest first.
@@ -410,13 +412,15 @@ pub fn list_screener(conn: &Connection, limit: i64) -> DbResult<Vec<ScreenerRow>
             (SELECT m.from_addr FROM messages m WHERE m.gm_thrid = t.gm_thrid
              ORDER BY m.received_at DESC, m.id DESC LIMIT 1) AS from_addr,
             (SELECT m.from_name FROM messages m WHERE m.gm_thrid = t.gm_thrid
-             ORDER BY m.received_at DESC, m.id DESC LIMIT 1) AS from_name
+             ORDER BY m.received_at DESC, m.id DESC LIMIT 1) AS from_name,
+            (SELECT COUNT(*) FROM messages m WHERE m.gm_thrid = t.gm_thrid) AS n_msgs
          FROM threads t WHERE t.container = 'screener' AND t.trashed_at IS NULL
          ORDER BY t.last_message_at DESC LIMIT ?1"
     ))?;
     let rows = stmt.query_map([limit], |r| {
         Ok(ScreenerRow {
             sender_count: 0,
+            messages: r.get("n_msgs")?,
             thread: ThreadRow::from_row(r)?,
             from_addr: r.get::<_, Option<String>>("from_addr")?.unwrap_or_default(),
             from_name: r.get::<_, Option<String>>("from_name")?.unwrap_or_default(),

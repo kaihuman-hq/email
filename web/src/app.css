@@ -877,3 +877,10 @@ dialog.confirm-all p { margin: 0 0 14px; }
 /* Served inside the key-hint bar (#hints, after its spacer), so it covers nothing; pages without the bar get a fixed corner badge. */
 .mock-badge { position: fixed; right: 12px; bottom: 12px; z-index: 60; padding: 1px 8px; border-radius: 999px; border: 1px dashed color-mix(in oklab, var(--fg) 30%, transparent); background: var(--side); color: var(--mut); font: 600 var(--fs-10_5)/var(--fs-18) var(--font); letter-spacing: .04em; text-transform: uppercase; pointer-events: none; opacity: .85; }
 #hints .mock-badge { position: static; opacity: 1; }
+/* Sender activity ring (act-hi / act-mid / act-lo = many / some / few mails from the sender); own mail keeps its accent ring. */
+:root { --act-hi: #2f9e5a; --act-mid: #c99a06; --act-lo: #d4493e; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --act-hi: #4cc77f; --act-mid: #e6b73a; --act-lo: #ef6b60; } }
+:root[data-theme="dark"] { --act-hi: #4cc77f; --act-mid: #e6b73a; --act-lo: #ef6b60; }
+.act-hi .avatar { box-shadow: 0 0 0 2px var(--bg), 0 0 0 3.5px var(--act-hi); }
+.act-mid .avatar { box-shadow: 0 0 0 2px var(--bg), 0 0 0 3.5px var(--act-mid); }
+.act-lo .avatar { box-shadow: 0 0 0 2px var(--bg), 0 0 0 3.5px var(--act-lo); }
