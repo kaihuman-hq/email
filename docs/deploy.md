@@ -69,6 +69,11 @@ DEMO_MOCK=1 cargo run -p email-server --example demo   # or: ... --example demo 
 
 Without `DEMO_MOCK` the demo asks for a token: `DEMO_TOKEN=demo cargo run -p email-server --example demo`.
 
+Calendar config (`[calendar]`; owner steps: `docs/security/owner-steps.md`, "v18 calendar"): `enabled = true`;
+`public_origin = "https://<origin>"` builds the OAuth redirect URI (never taken from `Host`); `token_key_env` (default
+`CAL_TOKEN_KEY`) names the env var whose value seals the stored refresh token; `client_id_env` / `client_secret_env`
+(`GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`); `days` (agenda length); `ical_url_env` (read-only feed); the rest are test overrides.
+
 Calendar in the demo (`/calendar`, `#calendar`): the demo serves a fake Google Calendar API on
 `127.0.0.1:8098` (`server/examples/demo/calendar.rs`; seeded relative to today, in memory, never real
 Google). `DEMO_CAL` picks the state:

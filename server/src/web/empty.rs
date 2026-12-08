@@ -29,6 +29,9 @@ pub fn go_key(c: Container) -> &'static str {
     }
 }
 
+/// `g` then this key opens the calendar (`GOTO`, palette "Go to").
+pub const CALENDAR_GO_KEY: &str = "g k";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Act {
     Go(Container),
@@ -243,6 +246,8 @@ mod tests {
         keys.sort_unstable();
         keys.dedup();
         assert_eq!(keys.len(), 6);
+        assert_eq!(CALENDAR_GO_KEY, "g k");
+        assert!(!keys.contains(&CALENDAR_GO_KEY));
     }
 
     #[test]

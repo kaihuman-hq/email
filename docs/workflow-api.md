@@ -717,10 +717,30 @@ writes carry wall time + IANA zone. All routes sit behind the session + same-ori
 | `GET /calendar/connect` | OAuth start (full session + step-up); 302 to Google, PKCE S256, `state` HMAC (session-bound, 10 min, single use) |
 | `GET /calendar/oauth/callback` | checks `state`, granted scope must contain `SCOPE`, stores sealed refresh token, 302 `/#calendar` |
 | `POST /calendar/disconnect` | step-up; revoke at Google, delete account row and cache |
-| `GET /agenda?tzo=<minutes>` | existing fragment; `tzo` = `Date.getTimezoneOffset()` for the local "today" |
+| `GET /agenda?tzo=<minutes>` | sidebar fragment (HTML); `tzo` = `Date.getTimezoneOffset()` (local = UTC - tzo min, clamped to +-840, missing or garbage = 0): local "today" and day buckets |
 
 Ids match `[A-Za-z0-9_]{1,1024}`. A write emits SSE `cal-changed` (open tabs refetch). Limits: summary 1 KiB, description 8 KiB,
 attendees 100.
+
+### Behavior (final)
+
+- Source order, best first: connected account (read + write through the cache) > secret iCal feed (`GOOGLE_CALENDAR_ICAL_URL`,
+  read-only, v15 recurrence limits) > legacy refresh token (`GOOGLE_REFRESH_TOKEN`, read-only for the app: no write scope).
+- `GET /calendar/events`: one cache window = a UTC month padded by a day; a window older than 60 s is served at once with
+  `stale:true` and refreshed in the background; `fresh=1` refetches every month window in the range and waits.
+- Writes call Google first, then upsert the answer (single events) or drop the touched windows (series); `notify` false (default)
+  sends no mails (`sendUpdates=none`), true sends updates to guests. RSVP sends updates to the organizer. A write emits SSE
+  `cal-changed` (`UiEvent::CalChanged`); open calendar views refetch.
+- `scope: following` is two Google calls (not atomic). If the second fails the first is rolled back; when the rollback fails too
+  the error is 502 `google` with `reason: rollback_failed` (the series may be cut at the instance; a refetch shows the truth).
+- Agenda: `GET /agenda?tzo=` reads `cal_events` (through the same store, so the cache fills; today 00:00 local for
+  `[calendar] days` days) when an account is connected, else the feed / legacy read. The `<aside class="agenda" data-today>`
+  lists days as links `href="#calendar?v=day&d=YYYY-MM-DD"`; an event link carries `data-ev=<id>` (cache path). Cancelled and
+  declined events are left out; an all-day event is shown under its start day (ongoing ones under today). The browser adds
+  `tzo` in an `htmx:configRequest` listener (`web/src/agenda.ts`; the CSP forbids `hx-vals="js:..."`).
+- Invite cards (`GET /threads/{id}/invites`) get a "Show in calendar" link `href="#calendar?v=day&d=<invite date>"` with
+  `data-ical-uid=<UID>` (by date: the invite's start as displayed).
+- Help (`?`): the "Calendar" column is rendered from `help::CALENDAR_KEYS` into `index.html` (`<div data-calendar-keys>` marker).
 
 ### `Event` (JSON, = `cal_events` columns)
 

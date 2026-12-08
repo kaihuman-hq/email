@@ -1,5 +1,7 @@
 //! One source of truth for helper copy: sidebar tooltips, list subtitles, empty states.
 
+use maud::{Markup, html};
+
 use crate::db::Container;
 
 /// Copy for one view.
@@ -121,6 +123,52 @@ pub fn search() -> Help {
     )
 }
 
+/// Keys of the calendar view (v18 D6): the one table behind the `?` dialog column.
+pub const CALENDAR_KEYS: &[(&[&str], &str)] = &[
+    (&["g", "k"], "Open the calendar"),
+    (&["d", "w", "m"], "Day / Week / Month"),
+    (&["t"], "Today"),
+    (&["j", "k"], "Next / previous period"),
+    (&["←", "→", "↑", "↓"], "Move the selection"),
+    (&["Tab"], "Next event (Shift Tab: previous)"),
+    (&["↵", "o"], "Open the event (month: that day)"),
+    (&["e"], "Edit the selected event"),
+    (&["c"], "New event at the selection"),
+    (&["q"], "Quick add (\"Lunch tomorrow 12:30\")"),
+    (&["#", "Del"], "Delete the selected event"),
+    (
+        &["y", "n", "Shift M"],
+        "Reply yes / no / maybe to an invitation",
+    ),
+    (&["z"], "Undo the last calendar change"),
+    (&["r"], "Refresh from Google"),
+    (&["Esc"], "Close the popover, clear the selection"),
+    (&["Ctrl/⌘ ↵"], "Editor: save (Esc cancels)"),
+];
+
+/// The "Calendar" column of the `?` dialog.
+pub fn calendar_keys() -> Markup {
+    html! {
+        h3 { "Calendar" }
+        dl {
+            @for (keys, what) in CALENDAR_KEYS {
+                div {
+                    dt { @for (i, k) in keys.iter().enumerate() { @if i > 0 { " " } kbd { (k) } } }
+                    dd { (what) }
+                }
+            }
+        }
+    }
+}
+
+/// Marker in `web/index.html` replaced by [`calendar_keys`].
+const CALENDAR_KEYS_MARK: &str = "<div hidden data-calendar-keys></div>";
+
+/// Put the calendar key table into the shell's help dialog.
+pub fn inject_calendar_keys(html: &str) -> String {
+    html.replacen(CALENDAR_KEYS_MARK, &calendar_keys().into_string(), 1)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -161,5 +209,21 @@ mod tests {
             assert!(!all.to_lowercase().contains("paper trail"));
         }
         assert_eq!(name(Container::PaperTrail), "Records");
+    }
+
+    #[test]
+    fn help_lists_the_calendar_keys() {
+        let html = calendar_keys().into_string();
+        assert!(html.contains("<h3>Calendar</h3>"));
+        for k in ["Day / Week / Month", "Today", "Quick add", "Undo the last"] {
+            assert!(html.contains(k), "{k}: {html}");
+        }
+        assert!(html.contains("<kbd>g</kbd> <kbd>k</kbd>"));
+        for (keys, what) in CALENDAR_KEYS {
+            assert!(!keys.is_empty() && !what.is_empty());
+        }
+        let shell = format!("<dl></dl>{CALENDAR_KEYS_MARK}<p>x</p>");
+        let out = inject_calendar_keys(&shell);
+        assert!(out.contains("Calendar") && !out.contains("data-calendar-keys"));
     }
 }

@@ -320,6 +320,7 @@ pub fn events(text: &str, today: i64, days: i64, off: i32) -> Vec<AgendaEvent> {
             }
             let summary = r.summary.trim();
             out.push(AgendaEvent {
+                id: String::new(),
                 summary: if summary.is_empty() {
                     "(no title)".into()
                 } else {
