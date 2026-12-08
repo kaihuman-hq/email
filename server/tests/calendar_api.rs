@@ -416,10 +416,17 @@ async fn shell_has_the_contract_attributes() {
         r#"data-date="2026-12-15""#,
         r#"data-writable="true""#,
         r#"data-connected="true""#,
-        "data-cal-quick",
-        "data-cal-sync",
     ] {
         assert!(r.text.contains(p), "{p}");
+    }
+    // The toolbar is built by the browser (view.ts); the shell must not render a second one.
+    for p in [
+        "data-cal-quick",
+        "data-cal-sync",
+        "data-cal=\"new\"",
+        "cal-toolbar",
+    ] {
+        assert!(!r.text.contains(p), "{p} must not be in the shell");
     }
     let r = send(&app, "GET", "/calendar?v=evil%22&d=x", &ck, None).await;
     assert!(r.text.contains(r#"data-view="week""#) && !r.text.contains("evil"));
