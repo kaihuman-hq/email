@@ -1,0 +1,88 @@
+/* v18 WP-C: editing (editor dialog, quick create popover, quick-add hint, ghost / drag, scope + notify choice). Tokens only. */
+.cal-btn.primary { background: var(--acc); border-color: var(--acc); color: var(--on-acc); }
+.cal-btn.primary:hover { background: color-mix(in oklab, var(--acc) 88%, var(--fg)); }
+.cal-btn.primary:disabled { opacity: 0.5; cursor: default; }
+.cal-btn.primary kbd { color: inherit; opacity: 0.8; }
+
+/* ghost block (quick add, create popover) and drag preview */
+#calendar .cal-ev.ghost {
+  z-index: 4; pointer-events: none; color: var(--acc-text);
+  background: color-mix(in oklab, var(--acc) 14%, var(--card));
+  box-shadow: inset 3px 0 0 var(--acc), 0 0 0 1px color-mix(in oklab, var(--acc) 55%, transparent);
+  outline: 1px dashed color-mix(in oklab, var(--acc) 60%, transparent); outline-offset: -1px;
+}
+#calendar .cal-ev.ghost.dragging { box-shadow: inset 3px 0 0 var(--acc), var(--shadow-lg); outline: 0; }
+#calendar .cal-ev.drag-src, #calendar [data-ev].drag-src { opacity: 0.35; }
+#calendar .cal-ev::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 6px; cursor: ns-resize; }
+#calendar .cal-ev.cont-bot::after, #calendar .cal-ev.ghost::after { display: none; }
+#calendar .cal-cell.ghost-day, #calendar .cal-cell.drop { background: var(--acc-sub); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--acc) 50%, transparent); }
+:root.cal-dragging, :root.cal-dragging * { cursor: grabbing !important; user-select: none; }
+#calendar[data-writable='false'] .cal-ev::after { display: none; }
+
+/* quick-add hint under the toolbar field */
+#calendar .cal-bar { position: relative; }
+.cal-quick-hint {
+  position: absolute; top: calc(100% - 4px); right: 16px; z-index: 6; margin: 0; max-width: min(520px, 90%);
+  padding: 6px 10px; font-size: var(--fs-12_5); color: var(--fg2); background: var(--card);
+  border: 1px solid var(--line2); border-radius: var(--r); box-shadow: var(--shadow); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.cal-quick-hint[hidden] { display: none; }
+
+/* quick create popover */
+.cal-create { width: 320px; }
+.cc-form { display: flex; flex-direction: column; gap: 8px; padding: 14px 14px 12px; }
+.cc-title { height: 34px; padding: 0 10px; font: 600 var(--fs-14) var(--font); color: var(--fg); background: var(--bg); border: 1px solid var(--line2); border-radius: var(--r); }
+.cc-title:focus { outline: 2px solid var(--acc); outline-offset: -1px; }
+.cc-when { margin: 0; font-size: var(--fs-12_5); color: var(--fg2); }
+.cc-acts { display: flex; justify-content: flex-end; gap: 6px; }
+
+/* editor dialog */
+dialog.cal-editor { width: min(560px, calc(100vw - 32px)); max-height: calc(100vh - 32px); margin: 8vh auto auto; padding: 0; border: 0; background: transparent; color: var(--fg); overflow: visible; }
+dialog.cal-editor::backdrop, dialog.cal-choice::backdrop { background: oklch(0.2 0.02 262 / 0.3); }
+.ce-sheet { display: flex; flex-direction: column; max-height: calc(100vh - 16vh); box-shadow: var(--shadow-lg); border-radius: 12px; overflow: hidden; }
+.ce-head { padding: 12px 16px; border-bottom: 1px solid var(--line); font-size: var(--fs-13); color: var(--mut); }
+.ce-body { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; overflow: auto; }
+.ce-sheet input.ce-title { height: 40px; font: 600 var(--fs-18) var(--font); border-bottom: 1px solid var(--line2); }
+.ce-sheet input.ce-title:focus { border-bottom-color: var(--acc); }
+.ce-when { display: grid; grid-template-columns: 1fr 1fr auto; gap: 10px; align-items: end; }
+.ce-field { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.ce-label { font-size: var(--fs-11_5); color: var(--mut); }
+.ce-dt { display: flex; gap: 6px; }
+.ce-sheet .ce-field :is(input, select, textarea), .ce-tz select {
+  height: 32px; padding: 0 8px; font: var(--fs-13) var(--font); color: var(--fg); background: var(--bg);
+  border: 1px solid var(--line2); border-radius: var(--r);
+}
+.ce-sheet .ce-field :is(input, select, textarea):focus, .ce-tz select:focus { outline: 2px solid var(--acc); outline-offset: -1px; }
+.ce-sheet .ce-field textarea { height: auto; min-height: 72px; padding: 6px 8px; resize: vertical; line-height: 1.4; }
+.ce-sheet .ce-dt input[type='time'] { width: 7.2em; flex: none; }
+.ce-check { display: inline-flex; align-items: center; gap: 6px; height: 32px; font-size: var(--fs-13); white-space: nowrap; }
+.ce-sheet .ce-check input { width: auto; height: auto; }
+.ce-tz summary { font-size: var(--fs-12_5); color: var(--acc-text); cursor: pointer; }
+.ce-tz select { margin-top: 6px; width: 100%; }
+.ce-sheet .ce-guests.row { display: block; padding: 0; border: 0; box-shadow: none; }
+.ce-sheet .ce-guests.row input { width: 100%; }
+.ce-status { margin: -4px 0 0; }
+.ce-foot { display: flex; align-items: center; gap: 8px; padding: 10px 16px; border-top: 1px solid var(--line); background: var(--bg); }
+.ce-what { margin: 0; min-width: 0; font-size: var(--fs-12_5); color: var(--fg2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ce-what.err { color: var(--bad); }
+.ce-spacer { flex: 1; }
+@media (max-width: 720px) {
+  dialog.cal-editor { width: 100vw; max-width: 100vw; max-height: 100vh; margin: 0; }
+  .ce-sheet { max-height: 100vh; height: 100vh; border-radius: 0; }
+  .ce-when { grid-template-columns: 1fr; }
+  .ce-foot { flex-wrap: wrap; }
+  .ce-what { flex-basis: 100%; white-space: normal; }
+  .ce-foot kbd { display: none; }
+}
+
+/* scope / notify choice */
+dialog.cal-choice { width: min(360px, calc(100vw - 32px)); margin: 18vh auto auto; padding: 0; border: 0; background: transparent; color: var(--fg); }
+dialog.cal-choice .sheet { display: flex; flex-direction: column; gap: 10px; padding: 16px; box-shadow: var(--shadow-lg); border-radius: 12px; }
+dialog.cal-choice h3 { margin: 0; font: 600 var(--fs-15)/1.3 var(--font); }
+dialog.cal-choice p { margin: -4px 0 0; font-size: var(--fs-12_5); color: var(--mut); }
+.cal-choices { display: flex; flex-direction: column; gap: 6px; }
+.cal-choices .cal-btn { justify-content: space-between; height: 36px; }
+.cal-choices .cal-btn small { color: var(--mut); font-weight: 400; }
+dialog.cal-choice .cal-btn.ghost { align-self: flex-end; color: var(--mut); }
+dialog.cal-choice.notify .cal-choices { flex-direction: row; }
+dialog.cal-choice.notify .cal-choices .cal-btn { flex: 1; }

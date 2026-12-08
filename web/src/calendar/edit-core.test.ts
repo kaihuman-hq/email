@@ -142,3 +142,11 @@ test('whatHappens', () => {
   assert.equal(whatHappens({ ...d, rrule: ['RRULE:FREQ=DAILY'], meet: true }, { isNew: true, notify: true }),
     'Saves to Google Calendar · repeats · adds Google Meet');
 });
+
+test('zonedTs inverts wallTime, also around DST', async () => {
+  const { zonedTs, wallTime } = await import('./edit-core.ts');
+  for (const [w, tz] of [['2026-12-15T10:00', 'Europe/Berlin'], ['2026-03-29T03:30', 'Europe/Berlin'], ['2026-10-25T01:30', 'Europe/Berlin'], ['2026-12-15T10:00', 'Pacific/Auckland'], ['2026-07-01T00:00', 'America/New_York']]) {
+    assert.equal(wallTime(zonedTs(w, tz), tz), w);
+  }
+  assert.equal(zonedTs('2026-12-15T10:00', 'UTC'), Date.UTC(2026, 11, 15, 10) / 1000);
+});

@@ -1,31 +1,8 @@
 // Pure editing logic for the calendar (draft <-> EventInput, patches, undo, scope). No DOM.
 
-export interface Attendee { email: string; name: string; status: string; optional: boolean; me: boolean }
+import type { Attendee, CalEvent } from './types.ts';
 
-export interface CalEvent {
-  id: string;
-  etag: string;
-  recurring_id: string | null;
-  ical_uid: string;
-  all_day: boolean;
-  start_ts: number;
-  end_ts: number;
-  start_date: string | null;
-  end_date: string | null;
-  tz: string;
-  status: string;
-  summary: string;
-  location: string;
-  description: string;
-  html_link: string;
-  meet_link: string;
-  organizer: string;
-  is_organizer: boolean;
-  my_status: string;
-  attendees: Attendee[];
-  rrule: string[];
-  color: string;
-}
+export type { Attendee, CalEvent };
 
 export type When = { local: string; tz: string } | { date: string };
 
@@ -253,4 +230,18 @@ export function whatHappens(d: Draft, opts: { isNew: boolean; before?: CalEvent;
   if (d.rrule.length > 0) parts.push('repeats');
   if (d.meet) parts.push('adds Google Meet');
   return parts.join(' · ');
+}
+
+/** UTC seconds of wall time `YYYY-MM-DDTHH:MM` in `tz` (two passes, so DST edges land on the later offset). */
+export function zonedTs(wall: string, tz: string): number {
+  const asUtc = (w: string): number => {
+    const [d, t = '00:00'] = w.split('T');
+    const [y, m, dd] = (d ?? '').split('-').map(Number);
+    const [h, mi] = t.split(':').map(Number);
+    return Date.UTC(y!, m! - 1, dd!, h!, mi!) / 1000;
+  };
+  const guess = asUtc(wall);
+  let ts = guess - (asUtc(wallTime(guess, tz)) - guess);
+  ts = guess - (asUtc(wallTime(ts, tz)) - ts);
+  return ts;
 }
