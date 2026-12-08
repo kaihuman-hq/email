@@ -8,6 +8,8 @@ pub mod auth;
 pub mod auth_routes;
 pub mod auth_templates;
 pub mod bulk_routes;
+pub mod calendar_routes;
+pub mod calendar_templates;
 pub mod category_routes;
 pub mod category_templates;
 pub mod compose;
@@ -217,6 +219,7 @@ fn limited_routes() -> Router<AppState> {
         .merge(zero_routes::router())
         .merge(proposal_routes::router())
         .merge(attachments::router())
+        .merge(calendar_routes::router())
         .merge(ai_routes::routes())
         .fallback(routes::static_asset)
 }

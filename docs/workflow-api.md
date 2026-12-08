@@ -698,3 +698,119 @@ offline, 502 / 504 other IMAP failure / timeout.
 - Outbox: `outbox_id` set on enqueue; `DELETE /outbox/{id}` (undo, or cancel of a scheduled mail)
   releases uploads back to pending and drops forwarded copies; the worker loads the files before
   send / APPEND; rows are deleted when the outbox row becomes `sent` or `failed`.
+
+## Calendar (v18; decisions `docs/plans/v18-r2.md`)
+
+Google Calendar API v3 on `primary`, scope `calendar.events.owned` only; Google is the truth, `cal_events` (migration 022) is a
+read cache of expanded instances. Times: instants (UTC seconds) and date strings; the browser buckets days in its own zone;
+writes carry wall time + IANA zone. All routes sit behind the session + same-origin middleware; every mutation is `POST`.
+
+| Route | Purpose |
+|---|---|
+| `GET /calendar` | HTML shell for `#list`; `v` (`day\|week\|month`), `d` (`YYYY-MM-DD`) go into `<section id="calendar" data-view data-date data-writable data-connected>` |
+| `GET /calendar/events?from=&to=[&fresh=1]` | `{connected, writable, tz, synced_at, stale, events: [Event]}`; `from`/`to` = UTC seconds, range <= 100 days; months older than 60 s are served at once with `stale:true` and refreshed (`fresh=1` waits) |
+| `GET /calendar/events/{id}` | one `Event` incl. `rrule` (lazy master fetch) |
+| `POST /calendar/events` | create: `EventInput` + `notify` -> `Event` |
+| `POST /calendar/events/{id}` | update: partial `EventInput` + `etag`, `scope: this\|following\|all` (default `this`), `notify` -> `Event` |
+| `POST /calendar/events/{id}/delete` | `{etag, scope, notify}` -> `{ok:true}` |
+| `POST /calendar/events/{id}/rsvp` | `{answer: accepted\|declined\|tentative, scope: this\|all}` -> `Event` |
+| `GET /calendar/connect` | OAuth start (full session + step-up); 302 to Google, PKCE S256, `state` HMAC (session-bound, 10 min, single use) |
+| `GET /calendar/oauth/callback` | checks `state`, granted scope must contain `SCOPE`, stores sealed refresh token, 302 `/#calendar` |
+| `POST /calendar/disconnect` | step-up; revoke at Google, delete account row and cache |
+| `GET /agenda?tzo=<minutes>` | sidebar fragment (HTML); `tzo` = `Date.getTimezoneOffset()` (local = UTC - tzo min, clamped to +-840, missing or garbage = 0): local "today" and day buckets |
+
+Ids match `[A-Za-z0-9_]{1,1024}`. A write emits SSE `cal-changed` (open tabs refetch). Limits: summary 1 KiB, description 8 KiB,
+attendees 100.
+
+### Behavior (final)
+
+- Source order, best first: connected account (read + write through the cache) > secret iCal feed (`GOOGLE_CALENDAR_ICAL_URL`,
+  read-only, v15 recurrence limits) > legacy refresh token (`GOOGLE_REFRESH_TOKEN`, read-only for the app: no write scope).
+- `GET /calendar/events`: one cache window = a UTC month padded by a day; a window older than 60 s is served at once with
+  `stale:true` and refreshed in the background; `fresh=1` refetches every month window in the range and waits.
+- Writes call Google first, then upsert the answer (single events) or drop the touched windows (series); `notify` false (default)
+  sends no mails (`sendUpdates=none`), true sends updates to guests. RSVP sends updates to the organizer. A write emits SSE
+  `cal-changed` (`UiEvent::CalChanged`); open calendar views refetch.
+- `scope: following` is two Google calls (not atomic). If the second fails the first is rolled back; when the rollback fails too
+  the error is 502 `google` with `reason: rollback_failed` (the series may be cut at the instance; a refetch shows the truth).
+- Agenda: `GET /agenda?tzo=` reads `cal_events` (through the same store, so the cache fills; today 00:00 local for
+  `[calendar] days` days) when an account is connected, else the feed / legacy read. The `<aside class="agenda" data-today>`
+  lists days as links `href="#calendar?v=day&d=YYYY-MM-DD"`; an event link carries `data-ev=<id>` (cache path). Cancelled and
+  declined events are left out; an all-day event is shown under its start day (ongoing ones under today). The browser adds
+  `tzo` in an `htmx:configRequest` listener (`web/src/agenda.ts`; the CSP forbids `hx-vals="js:..."`).
+- Invite cards (`GET /threads/{id}/invites`) get a "Show in calendar" link `href="#calendar?v=day&d=<invite date>"` with
+  `data-ical-uid=<UID>` (by date: the invite's start as displayed).
+- Help (`?`): the "Calendar" column is rendered from `help::CALENDAR_KEYS` into `index.html` (`<div data-calendar-keys>` marker).
+
+### `Event` (JSON, = `cal_events` columns)
+
+```text
+id            string   instance id (recurring: `<master>_<start>`)
+etag          string
+recurring_id  string|null  master id when the event is an instance of a series
+ical_uid      string
+all_day       bool
+start_ts end_ts  int   UTC seconds (all-day: the dates at 00:00 UTC; end exclusive)
+start_date end_date  string|null  YYYY-MM-DD, all-day only (end exclusive); the browser uses these for all-day
+tz            string   IANA zone of the event ("" = display zone)
+status        confirmed|tentative|cancelled
+summary location description  string   description = plain text (tags stripped), render with textContent
+html_link meet_link  string  "" or https URL on google.com / meet.google.com
+organizer     string   address
+is_organizer  bool
+my_status     ""|needsAction|accepted|declined|tentative   "" = not a guest
+attendees     [{email, name, status, optional, me}]   status as my_status
+rrule         [string]  master `recurrence` lines; only set by GET /calendar/events/{id}, [] in lists
+color         string   "" or hue 0-359 as decimal string (client falls back to a hash of ical_uid)
+```
+
+### `EventInput` (create / partial update)
+
+```text
+summary      string
+start end    {"local":"2026-12-15T10:00","tz":"Europe/Berlin"}  |  {"date":"2026-12-15"}   (all-day end exclusive; both the same shape)
+location description  string
+attendees    [email]      on update: the full new list
+rrule        [string]     e.g. ["RRULE:FREQ=WEEKLY;BYDAY=TU"]; [] = not repeating
+meet         bool         add a Google Meet link
+```
+
+`local` matches `^\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d)?$` (no offset); `tz` matches `[A-Za-z_+\-/]{1,64}`. Body extras: `notify`
+(bool, absent = false -> `sendUpdates=none`, true -> `all`), `etag` (sent as `If-Match`), `scope`.
+Scope: `this` patches the instance; `all` patches the master (time changes as a delta on its start / end); `following` patches the
+master `UNTIL` = instance start - 1 s, then inserts a new series from the instance (delete: first call only; two calls, on
+failure the old RRULE is restored).
+
+### Errors (`{"error": "<code>", "message"?: short}`)
+
+- 400 `invalid` (bad shape, zone, local time, id, end <= start, limits, bad address).
+- 409 `read_only` (feed-only or legacy token without write scope), `changed` (Google 412; month refetched, client shows "Changed
+  elsewhere, reloaded"), `not_connected`.
+- 502 `google` (short `reason` code such as `rateLimitExceeded`; never an upstream body, URL or token).
+- `GET /calendar/events` while not connected: 200 `{connected:false, writable:false, events:[]}`; feed-only: `connected:false,
+  writable:false` with the feed's events.
+
+### Contract for the browser packages (WP-B views, WP-C editing)
+
+Fixture: `web/src/calendar/fixture.json` = `{"tz","now","events":[Event]}`; WP-B/WP-C develop and test against it.
+
+- DOM: root `section#calendar[data-view][data-date][data-writable][data-connected]`; event blocks / chips `[data-ev=<id>]`
+  (one element per day piece of a split event, all with the same id); day columns (day, week) and month cells
+  `[data-day=YYYY-MM-DD]`; day columns set row height through CSS variable `--cal-hour` (44px); all-day band `[data-allday]`;
+  selection `.sel`; ghost block `.ghost`.
+- `CustomEvent`s dispatched on `#calendar` (bubbling): `cal-select` `{id}`; `cal-open` `{id}` (popover / double click);
+  `cal-slot` `{day, minutes}` (click or drag start on empty space; `minutes` = minutes since local midnight, 15-min snap, month:
+  `null`); `cal-changed` (store has new data; re-render).
+- `store` (`web/src/calendar/store.ts`): `get(from, to)`, `refresh(fresh?)`, `apply(op)` = optimistic change of the in-memory
+  events (`op = {kind:'create'|'update'|'delete', id, event?, patch?}`), `revert(op)` = restore the previous state (also used for
+  undo). Rolling back on a failed call uses `revert`; on `changed` the store refetches the month.
+
+## Invite rows
+
+`POST /threads/{thrid}/rsvp`, form `answer=accepted|tentative|declined|remove`. Answers the invite in the thread's newest message
+(the one the list row shows).
+
+- Path: when Google Calendar is connected and the invite's UID is cached (`cal_events`), the event's RSVP is set in Google (`via: "calendar"`, stored locally too); otherwise (or when Google fails) a REPLY is queued in the outbox (`via: "outbox"`, `outbox_id`).
+- `remove` (cancelled invites): deletes the cached calendar event (`via: "calendar"`); 400 when the event is not in the connected calendar.
+- Response: `{ok, via, answer, label, outbox_id?}`, `label` = Going / Maybe / Not going (Removed). Unknown answer 400, no invite in the thread 404.
+- Row markup: `.chip-invite[data-kind=invite|update|cancelled|reply][data-rsvp]` and `.rsvp-row[data-msgid][data-uid][data-cal-id?]` with `button.rsvp[data-answer]` (`aria-pressed` = current answer) or `button.rsvp[data-act-rsvp=remove]`. Keys Shift Y / T / N act on the cursor row.

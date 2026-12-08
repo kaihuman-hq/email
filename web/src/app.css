@@ -131,7 +131,7 @@ code { font: var(--fs-12_5) var(--mono); }
 /* Short windows: the label list scrolls on its own, so Compose, Spam and Trash stay in view. */
 @media (min-width: 721px) {
   #sidebar > *, #sidebar > .labels > * { flex: none; }
-  #sidebar > .labels { flex: 0 1 auto; min-height: 96px; overflow-y: auto; overscroll-behavior: contain; }
+  #sidebar > .labels { flex: 0 1 auto; min-height: 48px; overflow-y: auto; overscroll-behavior: contain; }
 }
 @keyframes rise { from { opacity: 0; transform: translateY(4px); } }
 @media (min-width: 981px) {
@@ -585,16 +585,23 @@ button.fact:hover .icon, button.fact:hover strong { color: inherit; }
 .chip-label.tinted::before { content: ''; flex: none; width: 6px; height: 6px; border-radius: 50%; background: oklch(0.62 0.14 var(--h)); }
 :root[data-theme='dark'] .chip-label.tinted::before { background: oklch(0.74 0.13 var(--h)); }
 #agenda:empty { display: none; }
+/* v18: the agenda scrolls on its own (capped), so Compose stays in view; time sits on its own line, so it never overlaps the title. */
+@media (min-width: 721px) {
+  #sidebar > #agenda { flex: 0 1 auto; min-height: 150px; max-height: 38vh; overflow-y: auto; overscroll-behavior: contain; }
+  #sidebar > .sidebar-foot { position: sticky; bottom: -8px; z-index: 1; background: var(--side); }
+}
 #agenda { margin-top: 10px; padding: 10px 9px 0; border-top: 1px solid var(--line); font-size: 12px; }
-.agenda-title { font-size: var(--fs-11); font-weight: 600; color: var(--mut); letter-spacing: .02em; margin-bottom: 4px; }
+.agenda-title { position: sticky; top: 0; background: var(--side); font-size: var(--fs-11); font-weight: 600; color: var(--mut); letter-spacing: .02em; margin-bottom: 4px; }
 .agenda-day h3 { margin: 8px 0 2px; font-size: var(--fs-11_5); font-weight: 600; color: var(--fg2); }
+.agenda-day h3 a { color: inherit; text-decoration: none; }
+.agenda-day h3 a:hover { text-decoration: underline; }
 .agenda ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; }
-.agenda-event { display: grid; grid-template-columns: 62px minmax(0, 1fr); column-gap: 6px; padding-left: 7px; border-left: 2px solid var(--acc); }
+.agenda-event { display: grid; grid-template-columns: minmax(0, 1fr); padding-left: 7px; border-left: 2px solid var(--acc); }
 .agenda-event.all-day { border-left-color: var(--line2); }
-.agenda-time { color: var(--mut); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.agenda-time { color: var(--mut); font-size: var(--fs-11_5); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .agenda-summary { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); }
 a.agenda-summary:hover { text-decoration: underline; }
-.agenda-where { grid-column: 2; color: var(--mut); font-size: var(--fs-11_5); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agenda-where { color: var(--mut); font-size: var(--fs-11_5); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agenda-empty, .agenda-unavailable { color: var(--mut); }
 
 /* ── Spam ──────────────────────────────────────────── */

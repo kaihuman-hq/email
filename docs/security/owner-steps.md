@@ -82,3 +82,29 @@ If you are locked out:
   `fly machine restart -a kaihuman-email` (or any deploy) opens a new one. A value works once (its SHA-256 is
   kept); use a new value next time. Unset it right afterwards.
 - Fly access lost too: read and send mail on gmail.com; this app is a client, Gmail is the store.
+
+## v18 calendar
+
+Editing Google Calendar from the app (`/calendar`, `g k`). Until these are done the view is read-only
+(iCal URL) or off.
+
+Shortcut: `PROJECT=<gcloud project> bash scripts/calendar-setup.sh https://<origin>` enables the API, prints
+console links for steps 2-3, reads the client id / secret (hidden) and sets the three Fly secrets of step 4
+(`fly secrets import`); steps 5-6 stay manual. Re-running rotates `CAL_TOKEN_KEY` (reconnect once).
+
+1. Google Cloud console -> new project `email-calendar` -> "APIs & Services" -> "Library" -> enable "Google Calendar API".
+2. "Google Auth Platform" (OAuth consent screen): user type External; app name, support and contact mail = the Gmail address.
+   "Data access" -> add scope `.../auth/calendar.events.owned`. "Audience" -> "Publish app" (status "In production"; no
+   verification request needed for own use). In "Testing" the connection dies every 7 days.
+3. "Clients" -> "Create client" -> type "Web application" -> authorized redirect URI
+   `https://<the origin you open the app at>/calendar/oauth/callback` (add `http://127.0.0.1:8099/calendar/oauth/callback` for
+   local runs). Copy client id and secret into a password manager, not into chat or the repo.
+4. `fly secrets set -a kaihuman-email GOOGLE_CLIENT_ID=... GOOGLE_CLIENT_SECRET=... CAL_TOKEN_KEY="$(openssl rand -base64 32)"`.
+5. Config: `[calendar] enabled = true` and `public_origin = "https://<origin>"` (used to build the redirect URI; never taken
+   from the `Host` header); apply with the usual `EMAIL_CONFIG_TOML` secret.
+6. Open the app -> `g k` -> "Connect Google Calendar" -> approve (one "Google hasn't verified this app" screen: Advanced ->
+   continue). Optional afterwards: unset `GOOGLE_REFRESH_TOKEN` and `GOOGLE_CALENDAR_ICAL_URL`.
+
+Fallback: if Google refuses the scope `calendar.events.owned` (consent error / `invalid_scope`), change
+`calendar/oauth.rs::SCOPE` to `https://www.googleapis.com/auth/calendar.events`, add that scope in step 2 instead, and
+redeploy; reconnect afterwards (a stored account with another scope is refused).

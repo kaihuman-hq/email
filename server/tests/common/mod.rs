@@ -3,6 +3,7 @@
 #![allow(dead_code)]
 
 pub mod authn;
+pub mod gcal;
 
 use axum::Router;
 use axum::extract::Request;

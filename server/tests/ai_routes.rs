@@ -294,3 +294,95 @@ async fn ai_suggests_extracts_drafts_and_feeds_kaihuman() {
             .contains("<thread>")
     );
 }
+
+// ---- agenda: browser time zone, cache, links ----
+
+mod agenda_cal {
+    use super::common::gcal::{self, ev};
+    use super::common::{self, gcal::send};
+    use axum::http::StatusCode;
+    use email_server::calendar::rfc3339_utc;
+    use email_server::db::now_unix;
+
+    /// `YYYY-MM-DD` of `ts` shifted by `-tzo` minutes (the browser's `getTimezoneOffset`).
+    fn local_date(ts: i64, tzo: i64) -> String {
+        rfc3339_utc(ts - tzo * 60)[..10].to_string()
+    }
+
+    /// 23:00 UTC of the next UTC day, as the mock's RFC 3339 `Z` time.
+    fn event_ts() -> i64 {
+        (now_unix().div_euclid(86_400) + 1) * 86_400 + 23 * 3600
+    }
+
+    async fn connected() -> (axum::Router, String, std::sync::Arc<gcal::Mock>) {
+        let (base, m) = gcal::mock().await;
+        let t = event_ts();
+        m.events.lock().unwrap().push(ev(
+            "a1",
+            "Late call",
+            &rfc3339_utc(t),
+            &rfc3339_utc(t + 1800),
+        ));
+        let (app, st) = gcal::app(&base);
+        gcal::connect(&st);
+        (app, common::cookie_for("https://mail.test"), m)
+    }
+
+    #[tokio::test]
+    async fn tzo_picks_the_local_today_and_day() {
+        let (app, ck, _m) = connected().await;
+        let t = event_ts();
+        for (tzo, hhmm) in [(-600_i64, "09:00"), (720, "11:00")] {
+            let r = send(&app, "GET", &format!("/agenda?tzo={tzo}"), &ck, None).await;
+            assert_eq!(r.status, StatusCode::OK, "{}", r.text);
+            let today = local_date(now_unix(), tzo);
+            assert!(
+                r.text.contains(&format!(r#"data-today="{today}""#)),
+                "tzo {tzo}: {}",
+                r.text
+            );
+            let day = local_date(t, tzo);
+            assert!(
+                r.text.contains(&format!(r#"data-day="{day}""#)),
+                "tzo {tzo}: {}",
+                r.text
+            );
+            assert!(r.text.contains(hhmm), "tzo {tzo}: {}", r.text);
+            assert!(r.text.contains("Late call"));
+        }
+    }
+
+    #[tokio::test]
+    async fn tzo_is_clamped_and_garbage_means_utc() {
+        let (app, ck, _m) = connected().await;
+        let r = send(&app, "GET", "/agenda?tzo=99999", &ck, None).await;
+        let today = local_date(now_unix(), 840);
+        assert!(r.text.contains(&format!(r#"data-today="{today}""#)));
+        let r = send(&app, "GET", "/agenda?tzo=abc", &ck, None).await;
+        assert_eq!(r.status, StatusCode::OK);
+        let today = local_date(now_unix(), 0);
+        assert!(r.text.contains(&format!(r#"data-today="{today}""#)));
+    }
+
+    #[tokio::test]
+    async fn connected_agenda_reads_the_cache_and_links_to_the_calendar() {
+        let (app, ck, m) = connected().await;
+        let r = send(&app, "GET", "/agenda?tzo=0", &ck, None).await;
+        let day = local_date(event_ts(), 0);
+        assert!(
+            r.text
+                .contains(&format!(r##"href="#calendar?v=day&amp;d={day}""##)),
+            "{}",
+            r.text
+        );
+        assert!(r.text.contains(r#"data-ev="a1""#), "{}", r.text);
+        assert!(!r.text.contains("calendar.google.com"));
+        let lists = m.lists();
+        assert!(lists >= 1, "fetched through the store");
+        // Second call is served from the cache: no new upstream list.
+        let _ = send(&app, "GET", "/agenda?tzo=0", &ck, None).await;
+        assert_eq!(m.lists(), lists);
+        // The calendar API serves the same rows from the same cache.
+        assert!(r.text.contains("Late call"));
+    }
+}

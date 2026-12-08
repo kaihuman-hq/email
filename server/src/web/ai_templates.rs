@@ -170,6 +170,11 @@ pub fn invite_card(gm_msgid: i64, inv: &Invite, rsvp: Option<&str>, sender: &str
             @if !inv.attendees.is_empty() {
                 p.invite-guests { (inv.attendees.len()) @if inv.attendees.len() == 1 { " guest" } @else { " guests" } }
             }
+            @if let Some(d) = invite_day(inv) {
+                p.invite-cal {
+                    a.invite-cal-link href=(day_href(d)) data-ical-uid=(inv.uid) { "Show in calendar" }
+                }
+            }
             @if inv.is_request() {
                 @if let Some(r) = rsvp { p.invite-rsvp { "You replied: " strong { (rsvp_label(r)) } } }
                 form.invite-actions hx-post={"/invites/" (gm_msgid) "/rsvp"}
@@ -181,6 +186,12 @@ pub fn invite_card(gm_msgid: i64, inv: &Invite, rsvp: Option<&str>, sender: &str
             }
         }
     }
+}
+
+/// `YYYY-MM-DD` the invite starts on (as displayed), when it has one.
+fn invite_day(inv: &Invite) -> Option<&str> {
+    let d = inv.start.get(..10)?;
+    ymd(d).filter(|_| d.as_bytes()[4] == b'-').map(|_| d)
 }
 
 fn method_label(m: &str) -> &'static str {
@@ -227,14 +238,14 @@ pub fn agenda(events: &[AgendaEvent], days: u32, today: &str) -> Markup {
         }
     }
     html! {
-        aside.agenda aria-label="Agenda" {
+        aside.agenda aria-label="Agenda" data-today=(today) {
             h2.agenda-title { "Next " (days) " days" }
             @if groups.is_empty() {
                 p.agenda-empty { "Nothing scheduled." }
             }
             @for (day, list) in &groups {
                 section.agenda-day data-day=(day) {
-                    h3 { (day_label(day, today)) }
+                    h3 { a.day-link href=(day_href(day)) { (day_label(day, today)) } }
                     ul {
                         @for e in list {
                             li.agenda-event.all-day[e.start.is_none()] {
@@ -245,11 +256,8 @@ pub fn agenda(events: &[AgendaEvent], days: u32, today: &str) -> Markup {
                                         _ => "All day",
                                     }
                                 }
-                                @if e.html_link.is_empty() {
-                                    span.agenda-summary { (e.summary) }
-                                } @else {
-                                    a.agenda-summary href=(e.html_link) target="_blank" rel="noopener noreferrer" { (e.summary) }
-                                }
+                                a.agenda-summary title=(e.summary) href=(day_href(day))
+                                    data-ev=[(!e.id.is_empty()).then_some(e.id.as_str())] { (e.summary) }
                                 @if !e.location.is_empty() { span.agenda-where { (e.location) } }
                             }
                         }
@@ -258,6 +266,11 @@ pub fn agenda(events: &[AgendaEvent], days: u32, today: &str) -> Markup {
             }
         }
     }
+}
+
+/// Calendar view link for one day (`YYYY-MM-DD`); the hash is read by the calendar view.
+fn day_href(day: &str) -> String {
+    format!("#calendar?v=day&d={day}")
 }
 
 /// Agenda could not be loaded (kept quiet: the strip is optional).
@@ -325,6 +338,7 @@ mod tests {
     #[test]
     fn agenda_groups_by_day() {
         let ev = |day: &str, start: Option<&str>, s: &str| AgendaEvent {
+            id: String::new(),
             summary: s.into(),
             day: day.into(),
             start: start.map(String::from),
@@ -351,5 +365,46 @@ mod tests {
                 .into_string()
                 .contains("Nothing scheduled")
         );
+    }
+
+    #[test]
+    fn invite_card_links_to_the_calendar_day() {
+        let ics = "BEGIN:VCALENDAR\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\nUID:ev1@x.com\r\n\
+DTSTART:20261215T100000Z\r\nDTEND:20261215T110000Z\r\nORGANIZER:mailto:a@x.com\r\n\
+SUMMARY:Planning\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        let inv = crate::ics::parse(ics).unwrap();
+        let html = invite_card(1, &inv, None, "a@x.com").into_string();
+        assert!(html.contains("Show in calendar"), "{html}");
+        assert!(
+            html.contains(r##"href="#calendar?v=day&amp;d=2026-12-15""##),
+            "{html}"
+        );
+        assert!(html.contains(r#"data-ical-uid="ev1@x.com""#), "{html}");
+        let mut no_date = inv.clone();
+        no_date.start = "soon".into();
+        assert!(
+            !invite_card(1, &no_date, None, "a@x.com")
+                .into_string()
+                .contains("Show in calendar")
+        );
+    }
+
+    #[test]
+    fn agenda_links_days_and_events() {
+        let e = AgendaEvent {
+            id: "a1".into(),
+            summary: "Standup".into(),
+            day: "2026-12-01".into(),
+            start: Some("09:00".into()),
+            end: None,
+            location: String::new(),
+            html_link: "https://calendar.google.com/x".into(),
+        };
+        let html = agenda(&[e], 7, "2026-12-01").into_string();
+        assert!(
+            html.contains(r##"href="#calendar?v=day&amp;d=2026-12-01""##),
+            "{html}"
+        );
+        assert!(html.contains(r#"data-today="2026-12-01""#));
     }
 }

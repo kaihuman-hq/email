@@ -7,6 +7,7 @@ import { composeExtra } from './compose-extra';
 import { replyView } from './reply';
 import { signature } from './signature';
 import { attachments } from './attachments';
+import '../agenda';
 
 type Mount = (el: HTMLElement) => void;
 const registry: Record<string, Mount> = { keys, palette, composer, 'undo-toast': undoToast, 'rule-editor': ruleEditor, 'compose-extra': composeExtra, reply: replyView, signature, attachments };

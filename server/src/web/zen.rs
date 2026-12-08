@@ -64,7 +64,7 @@ fn load(c: &rusqlite::Connection, me: &[String]) -> DbResult<Vec<Group>> {
         if rows.is_empty() {
             continue;
         }
-        fill_sender_counts(c, &mut rows)?;
+        fill_sender_counts(c, me, &mut rows)?;
         out.push((container, rows));
     }
     Ok(out)

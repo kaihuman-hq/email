@@ -96,7 +96,7 @@ async fn view(State(s): State<AppState>) -> AppResult<Markup> {
                 mark(&mut m, p);
                 rows.push((t, m));
             }
-            fill_sender_counts(c, &mut rows)?;
+            fill_sender_counts(c, &me, &mut rows)?;
             Ok((rows, delete_log::learned(c)?))
         })
         .await?;

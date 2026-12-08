@@ -18,6 +18,9 @@ import { openIdentities, openSignatures } from './signature';
 import { searchFrom, searchOp, searchSort } from '../search';
 import { instantIntro } from './intro';
 import { deleteAllProposed, keepCursor } from '../proposals';
+import { calendarCommand } from '../calendar/view';
+import { answerCursor, toggleSet } from './rsvp-rows';
+import { toast } from '../toast';
 
 interface Cmd {
   group: string;
@@ -62,6 +65,16 @@ const commands: Cmd[] = [
   { group: 'Actions', label: 'Log out', run: () => void fetch('/logout', { method: 'POST' }).finally(() => location.assign('/login')) },
   { group: 'Go to', label: 'Overview (four lists at once)', key: 'g o', run: () => goList('/overview') },
   { group: 'Go to', label: 'Categories (sender categories)', key: 'g c', run: () => goList('/categories') },
+  { group: 'Go to', label: 'Calendar', key: 'g k', run: () => goList('/calendar') },
+  { group: 'Calendar', label: 'New event', key: 'c', run: () => calendarCommand('new') },
+  { group: 'Calendar', label: 'Quick add event', key: 'q', run: () => calendarCommand('quick') },
+  { group: 'Calendar', label: 'Today', key: 't', run: () => calendarCommand('today') },
+  { group: 'Calendar', label: 'Day view', key: 'd', run: () => calendarCommand('day') },
+  { group: 'Calendar', label: 'Week view', key: 'w', run: () => calendarCommand('week') },
+  { group: 'Calendar', label: 'Month view', key: 'm', run: () => calendarCommand('month') },
+  { group: 'Calendar', label: 'Refresh from Google', key: 'r', run: () => calendarCommand('refresh') },
+  { group: 'Calendar', label: 'Connect Google Calendar', run: () => calendarCommand('connect') },
+  { group: 'Calendar', label: 'Disconnect Google Calendar', run: () => calendarCommand('disconnect') },
   { group: 'Go to', label: 'Inbox zero streak', key: 'g y', run: () => goList('/zero') },
   { group: 'Actions', label: 'Toggle inbox-zero game', run: () => { void fetch('/zero/pref', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'HX-Request': 'true' }, body: 'on=toggle' }).then(() => location.reload()); } },
   { group: 'Go to', label: 'Needs you', key: 'g n', run: () => goList('/view/needs-action') },
@@ -85,6 +98,10 @@ const commands: Cmd[] = [
   { group: 'Actions', label: 'Delete all in this list…', run: () => void bulkAll('trash') },
   { group: 'Actions', label: 'Delete all proposed…', key: 'Shift D', run: () => void deleteAllProposed() },
   { group: 'Actions', label: 'Keep this mail (not to be deleted)', key: 'y', run: () => keepCursor() },
+  { group: 'Calendar', label: 'Accept invite', key: 'Shift Y', run: () => { if (!answerCursor('accepted')) toast('No invite on this row'); } },
+  { group: 'Calendar', label: 'Maybe (invite)', key: 'Shift T', run: () => { if (!answerCursor('tentative')) toast('No invite on this row'); } },
+  { group: 'Calendar', label: 'Decline invite', key: 'Shift N', run: () => { if (!answerCursor('declined')) toast('No invite on this row'); } },
+  { group: 'Calendar', label: 'Toggle calendar / mail actions on the row', key: 'Shift C', run: () => { if (!toggleSet(cursor())) toast('No invite on this row'); } },
   { group: 'Go to', label: 'To be deleted (delete proposals)', key: 'g x', run: () => goList('/view/proposed') },
   { group: 'View', label: 'Load remote images', key: 'i', run: loadVisibleImages },
   { group: 'View', label: 'Toggle preview pane', key: 'v', run: togglePreview },
