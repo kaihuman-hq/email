@@ -92,7 +92,7 @@ pub async fn set_read(
             add,
             remove,
         };
-        queue_imap(&s, cmd, id);
+        queue_imap(&s, cmd, id)?;
     }
     let _ = s.ui_tx.send(UiEvent::ThreadUpdated { gm_thrid: id });
     let r = if wants_json(&h) {

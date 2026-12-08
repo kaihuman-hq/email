@@ -46,7 +46,9 @@ pub async fn tick(state: &AppState, now: i64) -> usize {
         .await;
     match res {
         Ok((changed, ops)) => {
-            queue_ops(state, ops).await;
+            if let Err(e) = queue_ops(state, ops).await {
+                tracing::warn!(error = %e.1, "timer ops not queued");
+            }
             notify(state, &changed);
             changed.len()
         }

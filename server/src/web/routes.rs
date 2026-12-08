@@ -573,7 +573,7 @@ pub async fn thread(
                 remove: Vec::new(),
             },
             id,
-        );
+        )?;
     }
     let from = super::compose::reply_identity(&s, &msgs);
     let page = templates::thread_view(
@@ -711,66 +711,65 @@ pub async fn search(State(s): State<AppState>, Query(p): Query<SearchQuery>) -> 
 }
 
 /// Queue a Gmail mutation without waiting: the row goes to `imap_queue` (durable, v20 WP-B),
-/// then the worker is woken. A full channel only drops the wake-up (the worker reads the
-/// table on its next pass); request / reply commands are sent as before.
-pub(super) fn queue_imap(s: &AppState, cmd: ImapCommand, gm_thrid: i64) {
-    use tokio::sync::mpsc::error::TrySendError;
+/// then the worker is woken. An insert failure is a 503 (no channel fallback); a full channel
+/// only drops the wake-up. Request / reply commands are sent as before.
+pub(super) fn queue_imap(s: &AppState, cmd: ImapCommand, gm_thrid: i64) -> AppResult<()> {
     let cmd = match cmd.durable() {
-        Some(op) => match s
-            .db
-            .with_conn(|c| crate::db::imap_queue::push_gmail_op(c, op, crate::db::now_unix()))
-        {
-            Ok(_) => ImapCommand::Wake,
-            Err(e) => {
-                tracing::warn!(gm_thrid, error = %e, "imap_queue insert failed; sending directly");
-                cmd
-            }
-        },
+        Some(op) => {
+            s.db.with_conn(|c| crate::db::imap_queue::push_gmail_op(c, op, crate::db::now_unix()))
+                .map_err(super::workflow_routes::queue_failed)?;
+            ImapCommand::Wake
+        }
         None => cmd,
     };
     let wake = matches!(cmd, ImapCommand::Wake);
-    match s.imap_tx.try_send(cmd) {
-        Ok(()) => {}
-        Err(TrySendError::Full(_)) if wake => {}
-        Err(TrySendError::Full(_)) => {
-            tracing::warn!(
-                gm_thrid,
-                "imap command queue full; change not synced to Gmail"
-            )
-        }
-        Err(TrySendError::Closed(_)) if wake => {}
-        Err(TrySendError::Closed(_)) => {
-            tracing::warn!(gm_thrid, "imap worker gone; change not synced to Gmail")
-        }
+    if s.imap_tx.try_send(cmd).is_err() && !wake {
+        tracing::warn!(
+            gm_thrid,
+            "imap command not sent (queue full or worker gone)"
+        );
     }
+    Ok(())
 }
 
-/// Move a thread, update SQLite, queue the Gmail label change and notify the UI.
+/// Move a thread, update SQLite, queue the Gmail label change and notify the UI. The queue rows
+/// are stored in the same transaction as the move: a failed insert leaves the thread untouched.
 pub async fn apply_container(
     s: &AppState,
     gm_thrid: i64,
     target: Container,
 ) -> AppResult<Container> {
-    let (prev, uids, todo_ops) =
+    let prev =
         s.db.call(move |c| {
+            let tx = c.transaction()?;
             // An explicit move ends a to-do (label removed).
-            let todo_ops = crate::db::thread_state::clear_todo_for_move(c, gm_thrid)?;
-            let prev = threads::set_container(c, gm_thrid, target)?;
-            Ok((prev, threads::thread_uids(c, gm_thrid)?, todo_ops))
+            let todo_ops = crate::db::thread_state::clear_todo_for_move(&tx, gm_thrid)?;
+            let prev = threads::set_container(&tx, gm_thrid, target)?;
+            let mut ops = crate::db::workflow::merge_ops(todo_ops);
+            if let Some(prev) = prev.filter(|p| *p != target) {
+                let (add, remove) = crate::imap::sync::thread_move_delta(Some(prev), target);
+                let uids = threads::thread_uids(&tx, gm_thrid)?;
+                if let Some(op) = (ImapCommand::SetLabels {
+                    gm_thrid: Some(gm_thrid),
+                    uids,
+                    add,
+                    remove,
+                })
+                .durable()
+                {
+                    ops.push(op);
+                }
+            }
+            if prev.is_some() {
+                super::workflow_routes::push_ops(&tx, ops)?;
+                tx.commit()?;
+            }
+            Ok(prev)
         })
-        .await?;
-    super::workflow_routes::queue_ops(s, crate::db::workflow::merge_ops(todo_ops)).await;
+        .await
+        .map_err(super::workflow_routes::queue_failed)?;
     let prev = prev.ok_or_else(|| AppError::not_found("thread not found"))?;
-    if prev != target {
-        let (add, remove) = crate::imap::sync::thread_move_delta(Some(prev), target);
-        let cmd = ImapCommand::SetLabels {
-            gm_thrid: Some(gm_thrid),
-            uids,
-            add,
-            remove,
-        };
-        queue_imap(s, cmd, gm_thrid);
-    }
+    let _ = s.imap_tx.try_send(ImapCommand::Wake);
     let _ = s.ui_tx.send(UiEvent::ThreadUpdated { gm_thrid });
     Ok(prev)
 }

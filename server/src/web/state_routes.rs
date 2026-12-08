@@ -62,7 +62,7 @@ async fn finish(
     ops: Option<Vec<GmailOp>>,
 ) -> AppResult<Response> {
     let ops = ops.ok_or_else(|| AppError::not_found("thread not found"))?;
-    queue_ops(s, merge_ops(ops)).await;
+    queue_ops(s, merge_ops(ops)).await?;
     notify(s, &[id]);
     let st =
         s.db.call(move |c| load(c, id))
