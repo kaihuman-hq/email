@@ -116,11 +116,11 @@ pub fn bar(q: &str, parsed: &Query) -> Markup {
             span.sgroup role="group" aria-label="Sort" {
                 span.slabel { "Sort" }
                 @for s in Sort::ALL {
-                    @let target = if s == Sort::Newest { None } else { Some(s.token()) };
+                    @let target = if s == Sort::Best { None } else { Some(s.token()) };
                     button.fchip.seg type="button" aria-pressed=(s == cur)
                         data-f=[(s == cur.next()).then_some("sort")]
                         hx-get=(url(&set_key(q, "sort", target))) hx-target="#list"
-                        title={"Sort: " (s.label()) (if s == Sort::Relevance && !parsed.has_text() { " (needs words; else newest)" } else { "" }) " (f s cycles)"} {
+                        title={"Sort: " (s.label()) (if s == Sort::Best && !parsed.has_text() { " (needs words; else newest)" } else { "" }) " (f s cycles)"} {
                         (s.label())
                     }
                 }
@@ -175,10 +175,10 @@ mod tests {
             "{h}"
         );
         assert!(h.contains(r#"data-search-q="invoice""#), "{h}");
-        // Newest is the default: Oldest is next for `f s`.
+        // Best is the default: Newest is next for `f s`.
         assert!(
             h.contains(
-                r#"aria-pressed="false" data-f="sort" hx-get="/search?q=invoice%20sort%3Aoldest""#
+                r#"aria-pressed="false" data-f="sort" hx-get="/search?q=invoice%20sort%3Anewest""#
             ),
             "{h}"
         );
@@ -197,7 +197,7 @@ mod tests {
             h.contains(r#"data-f="clear" hx-get="/search?q=invoice""#),
             "{h}"
         );
-        // Picking Newest drops `sort:`.
+        // Picking Best (the default) drops `sort:`.
         assert!(h.contains(r#"hx-get="/search?q=invoice%20is%3Aunread%20newer_than%3A30d""#));
     }
 

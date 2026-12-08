@@ -221,13 +221,20 @@ fn main() -> anyhow::Result<()> {
         let me2 = me.clone();
         for (label, q) in [
             ("search text (8%)", NEEDLE.to_string()),
-            ("search text (8%) sort:relevance", format!("{NEEDLE} sort:relevance")),
+            ("search text (8%) best (default)", format!("{NEEDLE} sort:best")),
+            ("search text (8%) newest", format!("{NEEDLE} sort:newest")),
+            ("search 2 words best", "invoice meeting".to_string()),
             ("search operators (from: is:unread)", "from:sender3@domain3.example is:unread".to_string()),
             ("search has:attachment", "has:attachment".to_string()),
         ] {
             let parsed = search_query::parse(&q);
             time(label, 10, || email_server::db::search::search(c, &parsed, &me2, 1_800_000_000, 100))?;
         }
+        // Ladder miss: steps 1-4 all run (`invoice` is in ~3/4 of the messages, `zzz` in none).
+        let miss = search_query::parse("invoice zzz");
+        time("search ladder miss (4 steps, target < 60)", 10, || email_server::db::search::search_ladder(c, &miss, &me2, 1_800_000_000, 100))?;
+        let two = search_query::parse("review budget");
+        time("search ladder (2 common words)", 10, || email_server::db::search::search_ladder(c, &two, &me2, 1_800_000_000, 100))?;
         time("contacts::suggest (\"sen\")", 50, || contacts::suggest(c, "sen", &me, 8))?;
         time("contacts::suggest (\"peer\")", 50, || contacts::suggest(c, "peer", &me, 8))?;
         time("categories::list_senders", 5, || {
