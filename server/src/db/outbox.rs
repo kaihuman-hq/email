@@ -259,6 +259,26 @@ pub fn recover_stale_sending(conn: &Connection) -> DbResult<usize> {
     )?)
 }
 
+// ---- v20 WP-D: sidebar counts --------------------------------------------------------
+
+/// Scheduled sends (queued, still in the future; same rows as [`list_scheduled`]).
+pub fn count_scheduled(conn: &Connection, now: i64) -> DbResult<i64> {
+    Ok(conn.query_row(
+        "SELECT COUNT(*) FROM outbox WHERE status = 'queued' AND attempts = 0 AND send_at > ?1",
+        [now + UNDO_DELAY_SECS],
+        |r| r.get(0),
+    )?)
+}
+
+/// Sends that gave up (`failed`).
+pub fn count_failed(conn: &Connection) -> DbResult<i64> {
+    Ok(conn.query_row(
+        "SELECT COUNT(*) FROM outbox WHERE status = 'failed'",
+        [],
+        |r| r.get(0),
+    )?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

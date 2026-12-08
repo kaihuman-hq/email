@@ -475,6 +475,121 @@ pub fn on_new_message(conn: &Connection, gm_thrid: i64, own: bool) -> DbResult<N
     Ok(out)
 }
 
+// ---- v20 WP-D: paging and Parked counts ----------------------------------------------
+
+use super::filters::ListFilter;
+use rusqlite::params_from_iter;
+use rusqlite::types::Value;
+use std::collections::HashSet;
+
+fn keyed(conn: &Connection, ids: &[i64]) -> DbResult<std::collections::HashMap<i64, String>> {
+    let json = serde_json::to_string(ids).unwrap_or_else(|_| "[]".into());
+    let mut stmt = conn.prepare_cached(
+        "SELECT gm_thrid, group_key FROM threads
+         WHERE gm_thrid IN (SELECT value FROM json_each(?1)) AND group_key IS NOT NULL",
+    )?;
+    let rows = stmt.query_map([json], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// One page of a container list (`limit` rows from `offset`, newest first) that never splits a
+/// stack: a stack belongs to the page of its newest thread, so rows whose stack key already
+/// showed up on an earlier page are left out and the older members of a stack that starts on
+/// this page are pulled in (they follow the window). Returns the rows in list order.
+pub fn container_page(
+    conn: &Connection,
+    container: Container,
+    f: &ListFilter,
+    limit: i64,
+    offset: i64,
+) -> DbResult<Vec<ThreadRow>> {
+    let window = threads::list_container_filtered(conn, container, f, limit, offset)?;
+    let ids: Vec<i64> = window.iter().map(|t| t.gm_thrid).collect();
+    let keys = keyed(conn, &ids)?;
+    let earlier: HashSet<String> = if offset > 0 {
+        let prev = threads::list_container_filtered(conn, container, f, offset, 0)?;
+        let pids: Vec<i64> = prev.iter().map(|t| t.gm_thrid).collect();
+        keyed(conn, &pids)?.into_values().collect()
+    } else {
+        HashSet::new()
+    };
+    let mut out: Vec<ThreadRow> = window
+        .into_iter()
+        .filter(|t| keys.get(&t.gm_thrid).is_none_or(|k| !earlier.contains(k)))
+        .collect();
+    let mine: Vec<&String> = out
+        .iter()
+        .filter_map(|t| keys.get(&t.gm_thrid))
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect();
+    if !mine.is_empty() {
+        let json = serde_json::to_string(&mine).unwrap_or_else(|_| "[]".into());
+        let (extra, vals) = f.sql("t", 3);
+        let mut stmt = conn.prepare_cached(&format!(
+            "SELECT {THREAD_COLS} FROM threads t WHERE t.container = ?1 AND t.trashed_at IS NULL
+             AND t.group_key IN (SELECT value FROM json_each(?2)){extra}
+             ORDER BY t.last_message_at DESC"
+        ))?;
+        let mut p: Vec<Value> = vec![container.as_str().to_string().into(), json.into()];
+        p.extend(vals);
+        let have: HashSet<i64> = ids.iter().copied().collect();
+        let more = stmt.query_map(params_from_iter(p), ThreadRow::from_row)?;
+        for t in more {
+            let t = t?;
+            if !have.contains(&t.gm_thrid) {
+                out.push(t);
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Sidebar "Parked": (set aside, snoozed, next snooze wake, scheduled sends, failed sends).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Parked {
+    pub aside: i64,
+    pub snoozed: i64,
+    pub next_wake: Option<i64>,
+    pub scheduled: i64,
+    pub failed: i64,
+    pub sync_problems: i64,
+}
+
+pub fn parked_counts(conn: &Connection, now: i64) -> DbResult<Parked> {
+    let (aside, snoozed, next_wake) = conn.query_row(
+        "SELECT COALESCE(SUM(pinned = 1), 0), COALESCE(SUM(snoozed_until IS NOT NULL), 0),
+                MIN(snoozed_until)
+         FROM threads WHERE trashed_at IS NULL",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
+    let scheduled = super::outbox::count_scheduled(conn, now)?;
+    let failed = super::outbox::count_failed(conn)?;
+    // WP-B's `sync_problems` table; absent (older branch / schema) counts as zero.
+    let has: bool = conn
+        .query_row(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sync_problems'",
+            [],
+            |_| Ok(true),
+        )
+        .optional()?
+        .unwrap_or(false);
+    let sync_problems = if has {
+        conn.query_row("SELECT COUNT(*) FROM sync_problems", [], |r| r.get(0))?
+    } else {
+        0
+    };
+    Ok(Parked {
+        aside,
+        snoozed,
+        next_wake,
+        scheduled,
+        failed,
+        sync_problems,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

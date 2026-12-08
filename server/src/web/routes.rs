@@ -89,7 +89,7 @@ fn parse_container(s: &str) -> AppResult<Container> {
 
 pub async fn sidebar(State(s): State<AppState>) -> AppResult<Markup> {
     let dev_on = s.cfg.dev.enabled;
-    let (counts, needs, labels, dev, todo) =
+    let (counts, needs, labels, dev, todo, parked) =
         s.db.call(move |c| {
             let mut out = Vec::new();
             for (container, total) in threads::container_counts(c)? {
@@ -122,10 +122,13 @@ pub async fn sidebar(State(s): State<AppState>) -> AppResult<Markup> {
                 wf::list_labels(c)?,
                 dev,
                 crate::db::thread_state::todo_counts(c)?,
+                crate::db::thread_state::parked_counts(c, crate::db::now_unix())?,
             ))
         })
         .await?;
-    Ok(templates::sidebar(&counts, None, needs, &labels, dev, todo))
+    Ok(templates::sidebar(
+        &counts, None, needs, &labels, dev, todo, &parked,
+    ))
 }
 
 /// List-row extras: stack, flag and labels from the workflow tables; the latest sender who is not one of my identities (else
@@ -263,6 +266,33 @@ pub struct FilterQuery {
     pub(super) f: String,
 }
 
+/// `?offset=` / `?limit=` of a paged list (v20 D4). `offset` > 0 asks for rows only;
+/// `limit` (refresh of a list that grew by scrolling) is the first page's size, at most `MAX_LIMIT`.
+#[derive(Deserialize, Default)]
+pub struct PagedQuery {
+    #[serde(default)]
+    pub(super) f: String,
+    #[serde(default)]
+    offset: i64,
+    #[serde(default)]
+    limit: i64,
+}
+
+const MAX_LIMIT: i64 = 1000;
+
+impl PagedQuery {
+    /// (offset, window size).
+    fn window(&self) -> (i64, i64) {
+        let offset = self.offset.max(0);
+        let size = if offset == 0 {
+            self.limit.clamp(PAGE, MAX_LIMIT)
+        } else {
+            PAGE
+        };
+        (offset, size)
+    }
+}
+
 /// Load the filter context (known senders only when needed) inside a db call.
 pub(super) fn list_filter(
     c: &rusqlite::Connection,
@@ -284,9 +314,10 @@ fn bar(base: String, lf: &ListFilter, shown: i64, total: i64) -> FilterBar {
 pub async fn container(
     State(s): State<AppState>,
     Path(name): Path<String>,
-    Query(fq): Query<FilterQuery>,
+    Query(fq): Query<PagedQuery>,
 ) -> AppResult<Markup> {
     let c = parse_container(&name)?;
+    let (offset, size) = fq.window();
     let total: i64 =
         s.db.call(move |c0| {
             Ok(c0.query_row(
@@ -314,6 +345,7 @@ pub async fn container(
         return Ok(templates::screener_list(&rows, total));
     }
     let me = my_addrs(&s);
+    let fparam = fq.f.clone();
     let (rows, proposed, lf, shown) =
         s.db.call(move |c0| {
             let lf = list_filter(c0, &fq.f, &me)?;
@@ -322,7 +354,7 @@ pub async fn container(
             } else {
                 threads::count_container_filtered(c0, c, &lf)?
             };
-            let rows = threads::list_container_filtered(c0, c, &lf, PAGE, 0)?
+            let rows = crate::db::thread_state::container_page(c0, c, &lf, size, offset)?
                 .into_iter()
                 .map(|t| {
                     let m = row_meta(c0, &me, t.gm_thrid)?;
@@ -333,21 +365,43 @@ pub async fn container(
                     fill_sender_counts(c0, &me, &mut rows)?;
                     Ok(rows)
                 })?;
-            // v16: proposals leave the list for the "To be deleted" section.
-            let (rows, proposed) = super::proposal_routes::split(c0, &me, c.as_str(), rows)?;
+            // v16: proposals leave the list for the "To be deleted" section (first page only).
+            let (rows, proposed) = if offset == 0 {
+                super::proposal_routes::split(c0, &me, c.as_str(), rows)?
+            } else {
+                (rows, Vec::new())
+            };
             Ok((rows, proposed, lf, shown))
         })
         .await?;
-    let b = bar(format!("/containers/{}", c.as_str()), &lf, shown, total);
+    let base = format!("/containers/{}", c.as_str());
+    let page = templates::Page {
+        offset,
+        size,
+        more: offset + size < shown,
+    };
+    let more = templates::more_tail(&base, &fparam, page);
+    if offset > 0 {
+        return Ok(templates::list_page(&rows, c.as_str(), true, more));
+    }
+    let b = bar(base, &lf, shown, total);
     let tail = super::proposal_routes::section(c.as_str(), &proposed);
-    Ok(templates::thread_list_with(c, &rows, &b, tail))
+    Ok(templates::thread_list_paged(
+        c,
+        &rows,
+        &b,
+        tail,
+        Some((page, more)),
+    ))
 }
 
 /// `GET /view/needs-action`: flagged threads across containers.
 pub async fn needs_action_view(
     State(s): State<AppState>,
-    Query(fq): Query<FilterQuery>,
+    Query(fq): Query<PagedQuery>,
 ) -> AppResult<Markup> {
+    let (offset, size) = fq.window();
+    let fparam = fq.f.clone();
     let me = my_addrs(&s);
     let (rows, lf, shown, total) =
         s.db.call(move |c| {
@@ -358,8 +412,9 @@ pub async fn needs_action_view(
             } else {
                 wf::count_needs_action(c, &lf)?
             };
-            let rows = wf::needs_action_threads_filtered(c, &lf, PAGE)?
+            let rows = wf::needs_action_threads_filtered(c, &lf, offset + size)?
                 .into_iter()
+                .skip(offset as usize)
                 .map(|i| {
                     let m = row_meta(c, &me, i.thread.gm_thrid)?;
                     Ok((i.thread, m))
@@ -372,8 +427,17 @@ pub async fn needs_action_view(
             Ok((rows, lf, shown, total))
         })
         .await?;
+    let page = templates::Page {
+        offset,
+        size,
+        more: offset + size < shown,
+    };
+    let more = templates::more_tail("/view/needs-action", &fparam, page);
+    if offset > 0 {
+        return Ok(templates::list_page(&rows, "", false, more));
+    }
     let b = bar("/view/needs-action".into(), &lf, shown, total);
-    Ok(templates::needs_action_list_filtered(&rows, &b))
+    Ok(templates::needs_action_list_paged(&rows, &b, (page, more)))
 }
 
 #[derive(Deserialize)]
@@ -381,6 +445,10 @@ pub struct LabelViewQuery {
     label: String,
     #[serde(default)]
     f: String,
+    #[serde(default)]
+    offset: i64,
+    #[serde(default)]
+    limit: i64,
 }
 
 /// `GET /view/label?label=X`: threads carrying a label.
@@ -388,6 +456,12 @@ pub async fn label_view(
     State(s): State<AppState>,
     Query(q): Query<LabelViewQuery>,
 ) -> AppResult<Markup> {
+    let (offset, size) = PagedQuery {
+        f: String::new(),
+        offset: q.offset,
+        limit: q.limit,
+    }
+    .window();
     let me = my_addrs(&s);
     let name = q.label.clone();
     let f = q.f.clone();
@@ -400,8 +474,9 @@ pub async fn label_view(
             } else {
                 wf::count_label_threads(c, &name, &lf)?
             };
-            let rows = wf::label_threads_filtered(c, &name, &lf, PAGE)?
+            let rows = wf::label_threads_filtered(c, &name, &lf, offset + size)?
                 .into_iter()
+                .skip(offset as usize)
                 .map(|i| {
                     let m = row_meta(c, &me, i.thread.gm_thrid)?;
                     Ok((i.thread, m))
@@ -415,8 +490,22 @@ pub async fn label_view(
         })
         .await?;
     let base = format!("/view/label?label={}", templates::url_escape(&q.label));
+    let page = templates::Page {
+        offset,
+        size,
+        more: offset + size < shown,
+    };
+    let more = templates::more_tail(&base, &q.f, page);
+    if offset > 0 {
+        return Ok(templates::list_page(&rows, "", false, more));
+    }
     let b = bar(base, &lf, shown, total);
-    Ok(templates::label_list_filtered(&q.label, &rows, &b))
+    Ok(templates::label_list_paged(
+        &q.label,
+        &rows,
+        &b,
+        (page, more),
+    ))
 }
 
 /// `GET /threads/:id`: HTMX fragment, or (direct navigation, e.g. a kaihuman
@@ -463,13 +552,14 @@ pub async fn thread(
     let (t, msgs, read_uids, info, sent, atts) =
         s.db.call(move |c| {
             let t = threads::get_thread(c, id)?;
+            // Read before marking read: the fold (v20) keeps unread messages open.
+            let msgs = threads::thread_messages(c, id)?;
             let read_uids = if t.is_some() {
                 threads::mark_thread_read(c, id)?
             } else {
                 Vec::new()
             };
             let t = threads::get_thread(c, id)?;
-            let msgs = threads::thread_messages(c, id)?;
             let sent = crate::db::thread_state::sent_ids(c, &me, &msgs)?;
             let ids: Vec<i64> = msgs
                 .iter()
@@ -517,6 +607,8 @@ pub struct SearchQuery {
     gmail: String,
     #[serde(default)]
     f: String,
+    #[serde(default)]
+    offset: i64,
 }
 
 pub async fn search(State(s): State<AppState>, Query(p): Query<SearchQuery>) -> AppResult<Markup> {
@@ -535,23 +627,47 @@ pub async fn search(State(s): State<AppState>, Query(p): Query<SearchQuery>) -> 
         return Ok(templates::search_prompt());
     }
     let me = my_addrs(&s);
-    let hits = {
+    let offset = p.offset.max(0);
+    let (hits, has_more) = {
         let parsed = parsed.clone();
         s.db.call(move |c| {
-            let hits = crate::db::search::search(c, &parsed, &me, crate::db::now_unix(), PAGE)?;
+            // One extra hit tells whether a next page exists.
+            let hits = crate::db::search::search(
+                c,
+                &parsed,
+                &me,
+                crate::db::now_unix(),
+                offset + PAGE + 1,
+            )?;
+            let has_more = hits.len() as i64 > offset + PAGE;
             let mut rows = hits
                 .into_iter()
+                .skip(offset as usize)
+                .take(PAGE as usize)
                 .map(|h| {
                     let m = row_meta(c, &me, h.thread.gm_thrid)?;
                     Ok((h, m))
                 })
                 .collect::<crate::db::DbResult<Vec<_>>>()?;
             fill_sender_counts(c, &me, &mut rows)?;
-            Ok(rows)
+            Ok((rows, has_more))
         })
         .await?
     };
-    Ok(templates::search_results_bar(&q, &parsed, &hits))
+    let page = templates::Page {
+        offset,
+        size: PAGE,
+        more: has_more,
+    };
+    let more = templates::more_tail(
+        &format!("/search?q={}", templates::url_escape(&q)),
+        "",
+        page,
+    );
+    if offset > 0 {
+        return Ok(templates::search_page(&hits, more));
+    }
+    Ok(templates::search_results_paged(&q, &parsed, &hits, more))
 }
 
 /// Queue a Gmail mutation without waiting: the row goes to `imap_queue` (durable, v20 WP-B),
