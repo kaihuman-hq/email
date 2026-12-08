@@ -903,3 +903,29 @@ Send checks (`send-core.ts`, `islands/send-check.ts`, on `htmx:confirm` of `#com
 without `@` or with a space blocks (field marked `.field-bad`); a body (before signature / quote)
 with attach / anbei / Anhang and no file, or an empty subject, opens one dialog (Enter = send anyway,
 Esc = back to the body). `manifest.webmanifest` + `icon-192/512.png` make the app installable.
+
+## Sync gaps (v21 WP-E)
+
+- IMAP bounds (`imap/sync.rs::Timing`, `bounded`): connect + TLS + login 30 s, any command 60 s, body
+  FETCH chunk and APPEND 300 s. Expiry = connection error (`io::ErrorKind::TimedOut`): the session is
+  dropped and the worker reconnects; `imap_queue` rows stay; a waiting request (search, spam, fetch raw,
+  APPEND) gets `IMAP_OFFLINE`.
+- Queue insert failure: `queue_imap` / `queue_ops` return `503` ("Could not queue the Gmail change;
+  nothing was changed. Retry."); no channel fallback. Rolled back in the same transaction: container
+  move (`apply_container`), labels / stack / dev bulk, mark to-do. Mark-read, `set_read`, state finish and
+  smart-rule apply answer 503 with the local change kept. Worker `absorb` failures run in memory and
+  count in "Sync problems" (`imap_queue::count_problems`).
+- Flags supersede: an accepted flags row drops older parked flags rows on a subset of its UIDs that touch
+  the same flags.
+- Sent copy (migration 025: `outbox.append_tries`, `append_next_at`): APPEND backoff 30 s * 2^(n-1), cap
+  1 h; after 12 tries the row stays `sent_unarchived` and is listed under "Send failed" as "Sent, but not
+  filed in Gmail". `POST /outbox/{id}/refile` (Retry) resets the tries; the worker files it on its next
+  pass (about 30 s). The mail is never sent again. `count_failed` includes these rows.
+- Failed send keeps its files (`outbox_attachments`) until `DELETE /outbox/{id}/failed` (Discard), which
+  deletes them. `GET /outbox/{id}/resend` (Edit and resend) renders compose with from, to, cc, bcc,
+  subject, body and copies of the files (`resend_atts`, fixed chips); a failed reply keeps its thread
+  (`quote=none`). `POST /send` with `resend=<id>` deletes the failed row and its files when the new row is
+  queued.
+- Backfill marker: `app_kv['backfill']` = `{"done":bool,"stored":n}`, written at backfill start, per
+  chunk and at the end (`sync::read_backfill`); a normal delta start writes nothing (absent = ready).
+- Demo: `DEMO_MOCK=1 DEMO_SEND_FAILED=1` seeds one failed send with a file and one not-filed row.
