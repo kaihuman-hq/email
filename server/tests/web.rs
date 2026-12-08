@@ -238,7 +238,7 @@ async fn container_thread_and_search() {
     );
 
     let (_, body, _) = call(&c.app, get("/search?q=pineap"), true).await;
-    assert!(body.contains("Invoice pineapple"), "{body}");
+    assert!(body.contains("Invoice <mark>pineap</mark>ple"), "{body}");
     let (_, body, _) = call(&c.app, get("/search?q=zzzz"), true).await;
     assert!(body.contains("No local results"));
 }

@@ -36,6 +36,7 @@ pub mod resend_routes;
 pub mod routes;
 pub mod rules_routes;
 pub mod rules_templates;
+pub mod search_extra;
 pub mod search_templates;
 pub mod security_routes;
 pub mod session;
@@ -206,6 +207,10 @@ fn limited_routes() -> Router<AppState> {
         .route("/view/needs-action", get(routes::needs_action_view))
         .route("/view/label", get(routes::label_view))
         .route("/search", get(routes::search))
+        .route(
+            "/search/recent",
+            get(search_extra::recent).post(search_extra::remember),
+        )
         .route("/screener/decide", post(routes::screener_decide))
         .route("/rules", post(move_routes::save_rule))
         .route("/compose", get(compose::compose_form))

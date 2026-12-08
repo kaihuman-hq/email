@@ -1468,88 +1468,92 @@ pub fn search_prompt() -> Markup {
     }
 }
 
-pub fn search_results(q: &str, hits: &[(SearchHit, RowMeta)], gmail_note: bool) -> Markup {
-    search_results_in(q, hits, gmail_note, None, html! {})
-}
-
-/// `GET /search?q=` with the sort / filter chip bar (operators live in `q`).
-pub fn search_results_bar(
-    q: &str,
-    parsed: &crate::db::search_query::Query,
-    hits: &[(SearchHit, RowMeta)],
-) -> Markup {
-    search_results_in(
-        q,
-        hits,
-        false,
-        Some(super::search_templates::bar(q, parsed)),
-        html! {},
-    )
-}
-
-/// Search page 1 with the `li.more` tail.
+/// `GET /search?q=` page 1 with the sort / filter chip bar (operators live in `q`), the ladder
+/// notice and the `li.more` tail. Also the Gmail search page (`ctx.gmail`).
 pub fn search_results_paged(
     q: &str,
     parsed: &crate::db::search_query::Query,
     hits: &[(SearchHit, RowMeta)],
     more: Markup,
+    ctx: &super::search_templates::Ctx,
 ) -> Markup {
-    search_results_in(
-        q,
-        hits,
-        false,
-        Some(super::search_templates::bar(q, parsed)),
-        more,
-    )
+    search_results_in(q, parsed, hits, more, ctx)
 }
 
 /// Search rows for `?offset=n` (rows and tail only).
-pub fn search_page(hits: &[(SearchHit, RowMeta)], more: Markup) -> Markup {
+pub fn search_page(hits: &[(SearchHit, RowMeta)], more: Markup, words: &[String]) -> Markup {
     let now = crate::db::now_unix();
     html! {
         @for (h, m) in hits {
             @let ex = (!h.excerpt.is_empty()).then_some(h.excerpt.as_str());
-            li role="option" id=(row_id(&h.thread)) aria-selected="false" { (thread_row(&h.thread, m, ex, now, true)) }
+            li role="option" id=(row_id(&h.thread)) aria-selected="false" { (search_row(h, m, ex, now, words)) }
         }
         (more)
     }
 }
 
+/// One result row: the ordinary row, then excerpt markers / hit words become `<mark>`.
+fn search_row(h: &SearchHit, m: &RowMeta, ex: Option<&str>, now: i64, words: &[String]) -> Markup {
+    let row = thread_row(&h.thread, m, ex, now, true).into_string();
+    PreEscaped(super::search_templates::mark_row(&row, words))
+}
+
 fn search_results_in(
     q: &str,
+    parsed: &crate::db::search_query::Query,
     hits: &[(SearchHit, RowMeta)],
-    gmail_note: bool,
-    bar: Option<Markup>,
     more: Markup,
+    ctx: &super::search_templates::Ctx,
 ) -> Markup {
+    use super::search_templates as st;
     let now = crate::db::now_unix();
-    let filtered = bar.is_some() && super::search_templates::cleared(q).trim() != q.trim();
+    let gmail = ctx.gmail.as_ref();
+    let filtered = gmail.is_none() && st::cleared(q).trim() != q.trim();
+    let failed = gmail.is_some_and(|g| g.error.is_some());
+    let retry = format!("/search?gmail=1&q={}", url_escape(q));
     html! {
         header.list-head {
             div {
-                h1 { "Results" @if !hits.is_empty() { " " span.list-n title="Newest first unless sorted otherwise" { (hits.len()) } } }
-                p.muted { "for “" (q) "”" }
+                h1 { @if gmail.is_some() { "Gmail results" } @else { "Results" } @if !hits.is_empty() { " " span.list-n title="Newest first unless sorted otherwise" { (hits.len()) } } }
+                p.muted { "for “" (q) "”" @if gmail.is_some() { " · searched in Gmail" } }
             }
         }
-        @if let Some(b) = bar { (b) }
-        @if gmail_note {
-            (empty_state("search", "Gmail search is not available yet", "Only mail synced to this client can be searched for now."))
+        @if gmail.is_none() {
+            (st::notice(ctx.step))
+            (st::bar(q, parsed))
         }
-        @if hits.is_empty() && !gmail_note {
-            @if filtered { (super::empty::filtered(&super::search_templates::url(&super::search_templates::cleared(q)))) }
+        @if let Some(g) = gmail {
+            @if let Some(e) = &g.error {
+                div.gmail-error role="alert" {
+                    p { "Gmail search failed: " (e) }
+                    button.btn.btn-ghost.gmail-retry type="button" hx-get=(retry) hx-target="#list" { "Retry" }
+                }
+            } @else if g.missing > 0 {
+                p.muted.gmail-missing {
+                    (g.missing) @if g.missing == 1 { " result is" } @else { " results are" } " not stored locally"
+                }
+            }
+        }
+        @if hits.is_empty() && !failed {
+            @if gmail.is_some() { (super::empty::view("search", "search", "Nothing found in Gmail", "Gmail has no mail matching this search.")) }
+            @else if filtered { (super::empty::filtered(&st::url(&st::cleared(q)))) }
             @else { (super::empty::view("search", "search", &help::search().empty.0, &help::search().empty.1)) }
         }
         ul #threads role="listbox" aria-label="Search results" tabindex="0" {
             @for (n, (h, m)) in hits.iter().enumerate() {
                 @let ex = (!h.excerpt.is_empty()).then_some(h.excerpt.as_str());
-                li role="option" id=(row_id(&h.thread)) aria-selected=(n == 0) { (thread_row(&h.thread, m, ex, now, true)) }
+                li role="option" id=(row_id(&h.thread)) aria-selected=(n == 0) { (search_row(h, m, ex, now, &ctx.words)) }
             }
             (more)
         }
-        @if !q.is_empty() && !gmail_note {
+        @if !q.is_empty() {
             div.list-foot {
-                button.btn.btn-ghost.gmail-search hx-get="/search" hx-vals=(serde_json::json!({"q": q, "gmail": "1"}).to_string())
-                    hx-target="#list" { (icon("search")) "Search Gmail instead" }
+                @if gmail.is_some() {
+                    button.btn.btn-ghost type="button" hx-get=(st::url(q)) hx-target="#list" { (icon("search")) "Search stored mail" }
+                } @else {
+                    button.btn.btn-ghost.gmail-search type="button" data-f="gmail" hx-get={"/search?gmail=1&q=" (url_escape(q))}
+                        hx-target="#list" { (icon("search")) "Search Gmail instead" }
+                }
             }
         }
     }

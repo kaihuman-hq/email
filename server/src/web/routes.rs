@@ -653,7 +653,7 @@ pub struct SearchQuery {
 pub async fn search(State(s): State<AppState>, Query(p): Query<SearchQuery>) -> AppResult<Markup> {
     use crate::db::search_query;
     if !p.gmail.is_empty() {
-        return Ok(templates::search_results(&p.q, &[], true));
+        return super::search_extra::gmail(&s, p.q.trim()).await;
     }
     // Old `?f=` links (v8 quick filters) become operators: the query is the only state.
     let q = if p.f.is_empty() {
@@ -672,17 +672,19 @@ pub async fn search(State(s): State<AppState>, Query(p): Query<SearchQuery>) -> 
         limit: p.limit,
     }
     .window();
-    let (hits, has_more) = {
+    let (hits, has_more, step) = {
         let parsed = parsed.clone();
         s.db.call(move |c| {
             // One extra hit tells whether a next page exists.
-            let hits = crate::db::search::search(
+            let ladder = crate::db::search::search_ladder(
                 c,
                 &parsed,
                 &me,
                 crate::db::now_unix(),
                 offset + size + 1,
             )?;
+            let step = ladder.step;
+            let hits = ladder.hits;
             let has_more = hits.len() as i64 > offset + size;
             let mut rows = hits
                 .into_iter()
@@ -694,7 +696,7 @@ pub async fn search(State(s): State<AppState>, Query(p): Query<SearchQuery>) -> 
                 })
                 .collect::<crate::db::DbResult<Vec<_>>>()?;
             fill_sender_counts(c, &me, &mut rows)?;
-            Ok((rows, has_more))
+            Ok((rows, has_more, step))
         })
         .await?
     };
@@ -708,10 +710,17 @@ pub async fn search(State(s): State<AppState>, Query(p): Query<SearchQuery>) -> 
         "",
         page,
     );
+    let ctx = super::search_templates::Ctx {
+        step,
+        words: search_query::highlight_words(&parsed),
+        gmail: None,
+    };
     if offset > 0 {
-        return Ok(templates::search_page(&hits, more));
+        return Ok(templates::search_page(&hits, more, &ctx.words));
     }
-    Ok(templates::search_results_paged(&q, &parsed, &hits, more))
+    Ok(templates::search_results_paged(
+        &q, &parsed, &hits, more, &ctx,
+    ))
 }
 
 /// Queue a Gmail mutation without waiting: the row goes to `imap_queue` (durable, v20 WP-B),
