@@ -6,6 +6,10 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 pub mod feed;
+pub mod model;
+pub mod oauth;
+pub mod recur;
+pub mod seal;
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct AgendaEvent {
@@ -159,7 +163,7 @@ async fn agenda_with(cfg: &CalendarConfig, s: Secrets) -> Result<Vec<AgendaEvent
     Ok(parse_events(&body))
 }
 
-fn urlencode(s: &str) -> String {
+pub(crate) fn urlencode(s: &str) -> String {
     let mut o = String::new();
     for b in s.bytes() {
         if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {

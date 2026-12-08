@@ -477,6 +477,17 @@ pub struct CalendarConfig {
     /// Minutes added to UTC (`Z`) times of the iCal feed (no tz database: fixed, no DST).
     #[serde(default)]
     pub ical_offset_minutes: i32,
+    /// `https://<origin>` of this app; the OAuth redirect URI is built from it (never from `Host`).
+    #[serde(default)]
+    pub public_origin: String,
+    /// Env NAME holding the key that seals the stored refresh token (value never in config).
+    #[serde(default = "default_cal_token_key_env")]
+    pub token_key_env: String,
+    /// Overrides for tests: Google's consent page and revoke endpoint.
+    #[serde(default = "default_gcal_auth_url")]
+    pub auth_url: String,
+    #[serde(default = "default_gcal_revoke_url")]
+    pub revoke_url: String,
 }
 
 impl Default for CalendarConfig {
@@ -492,6 +503,10 @@ impl Default for CalendarConfig {
             api_base: default_gcal_api_base(),
             ical_url_env: default_gcal_ical_url_env(),
             ical_offset_minutes: 0,
+            public_origin: String::new(),
+            token_key_env: default_cal_token_key_env(),
+            auth_url: default_gcal_auth_url(),
+            revoke_url: default_gcal_revoke_url(),
         }
     }
 }
@@ -516,6 +531,15 @@ fn default_agenda_days() -> u32 {
 }
 fn default_gcal_token_url() -> String {
     "https://oauth2.googleapis.com/token".into()
+}
+fn default_cal_token_key_env() -> String {
+    "CAL_TOKEN_KEY".into()
+}
+fn default_gcal_auth_url() -> String {
+    "https://accounts.google.com/o/oauth2/v2/auth".into()
+}
+fn default_gcal_revoke_url() -> String {
+    "https://oauth2.googleapis.com/revoke".into()
 }
 fn default_gcal_api_base() -> String {
     "https://www.googleapis.com/calendar/v3".into()
@@ -939,6 +963,16 @@ mod tests {
         assert!(!cfg.calendar.enabled);
         assert_eq!(cfg.calendar.days, 7);
         assert_eq!(cfg.calendar.calendar_id, "primary");
+        assert_eq!(cfg.calendar.public_origin, "");
+        assert_eq!(cfg.calendar.token_key_env, "CAL_TOKEN_KEY");
+        assert_eq!(
+            cfg.calendar.auth_url,
+            "https://accounts.google.com/o/oauth2/v2/auth"
+        );
+        assert_eq!(
+            cfg.calendar.revoke_url,
+            "https://oauth2.googleapis.com/revoke"
+        );
         assert_eq!(cfg.default_identity().unwrap().provider, "gmail");
     }
 
