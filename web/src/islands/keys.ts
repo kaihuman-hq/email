@@ -77,6 +77,7 @@ export function keys(): void {
       if (e.key === 'i') { e.preventDefault(); goList(GOTO.a!); return; }
       if (e.key === 'l') { e.preventDefault(); palette('goto-label'); return; }
       if (e.key === 'x') { e.preventDefault(); goList('/view/proposed'); return; } // v16: To be deleted
+      if (e.key === ',') { e.preventDefault(); location.assign('/security'); return; } // v19: full page
       const url = GOTO[e.key];
       if (url) { e.preventDefault(); goList(url); return; }
     }

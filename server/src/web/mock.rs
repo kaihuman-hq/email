@@ -17,6 +17,7 @@ pub const BADGE: &str = r#"<div class="mock-badge" role="note" title="Mock mode:
 /// The app router with no auth: `/login` redirects to `/`, pages carry the badge.
 pub fn router(state: AppState) -> Router {
     super::routes()
+        .layer(middleware::from_fn_with_state(state.clone(), session))
         .layer(middleware::from_fn(badge))
         .layer(tower_http::trace::TraceLayer::new_for_http())
         // Same headers as production, so design reviews and Playwright runs see CSP violations.
@@ -25,6 +26,32 @@ pub fn router(state: AppState) -> Router {
             super::headers::headers,
         ))
         .with_state(state)
+}
+
+/// Session row the mock treats as "this session" (`/security`); the demo seeds it. Without
+/// that row a stand-in with no step-up window is used.
+pub const SESSION_ID: &str = "mock-session";
+
+/// Stands in for `auth::require_auth`: every request runs as [`SESSION_ID`], so pages that
+/// read the current session (`/security`, logout) render.
+async fn session(
+    axum::extract::State(s): axum::extract::State<AppState>,
+    mut req: Request,
+    next: Next,
+) -> Response {
+    let now = crate::db::now_unix();
+    let row =
+        s.db.call(move |c| crate::db::auth::get_session(c, SESSION_ID, now))
+            .await
+            .ok()
+            .flatten();
+    req.extensions_mut().insert(super::session::Current {
+        id_hash: SESSION_ID.to_owned(),
+        scope: "full".to_owned(),
+        stepup_until: row.as_ref().map_or(0, |r| r.stepup_until),
+        created: row.map_or(now, |r| r.created),
+    });
+    next.run(req).await
 }
 
 /// Serve the mock router until `shutdown` resolves.

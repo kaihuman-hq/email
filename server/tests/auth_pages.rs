@@ -107,9 +107,9 @@ async fn page_renders_passkeys_sessions_and_token_state() {
     assert!(body.contains("Laptop &lt;b&gt;x&lt;/b&gt;"), "{body}");
     assert!(!body.contains("<b>x</b>"));
     assert!(body.contains("Phone"));
-    assert!(body.contains("Token login: <strong>on</strong>"), "{body}");
+    assert!(body.contains(r#"data-token-state="on""#), "{body}");
     assert!(body.contains("confirmed until"), "{body}");
-    assert!(body.contains("this session"), "{body}");
+    assert!(body.contains("This session"), "{body}");
     assert_eq!(body.matches("data-session").count(), 2, "{body}");
     assert!(body.contains("/assets/auth.js"));
     assert!(body.contains("/sessions/revoke-all"));
@@ -120,7 +120,7 @@ async fn page_renders_passkeys_sessions_and_token_state() {
     let c = common::session_cookie(&off);
     end_stepup(&off, &c);
     let (_, _, body) = get(&app, "/security", &c).await;
-    assert!(body.contains("Token login: <strong>off</strong>"), "{body}");
+    assert!(body.contains(r#"data-token-state="off""#), "{body}");
     assert!(body.contains("fresh login"), "no passkey yet: {body}");
 }
 

@@ -32,6 +32,9 @@ pub fn go_key(c: Container) -> &'static str {
 /// `g` then this key opens the calendar (`GOTO`, palette "Go to").
 pub const CALENDAR_GO_KEY: &str = "g k";
 
+/// `g` then this key opens `/security` (a full page, so a plain link; palette "Security").
+pub const SECURITY_GO_KEY: &str = "g ,";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Act {
     Go(Container),
