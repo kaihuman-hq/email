@@ -56,8 +56,20 @@ let anchor: HTMLElement | null = null;
 // Picks made before the current range started: a range shrinks back to these.
 let base = new Set<string>();
 
+/** ARIA for the listbox (v20 A1): the option of the cursor row is selected and active. */
+function paintAria(row: HTMLElement | null): void {
+  document.querySelectorAll('#list [role=option][aria-selected=true]').forEach((o) => o.setAttribute('aria-selected', 'false'));
+  const opt = row?.matches('[role=option]') ? row : (row?.closest<HTMLElement>('[role=option]') ?? null);
+  opt?.setAttribute('aria-selected', 'true');
+  const box = document.getElementById('threads');
+  if (!box) return;
+  if (opt?.id) box.setAttribute('aria-activedescendant', opt.id);
+  else box.removeAttribute('aria-activedescendant');
+}
+
 export function setCursor(row: HTMLElement | null, scroll = true): void {
   document.querySelectorAll('#list .thread-row.selected').forEach((r) => r.classList.remove('selected'));
+  paintAria(row);
   if (!row) return;
   row.classList.add('selected');
   cursorKey = keyOf(row);
@@ -89,7 +101,8 @@ export function toggleStack(li: HTMLElement | null, open?: boolean): void {
   if (on) openStacks.add(key);
   else openStacks.delete(key);
   const head = li.querySelector('.stack-head');
-  head?.setAttribute('aria-expanded', String(on));
+  // In the listbox the head is an option (no aria-expanded there): the state is `data-expanded`.
+  head?.setAttribute(head.getAttribute('role') === 'option' ? 'data-expanded' : 'aria-expanded', String(on));
   const btn = head?.querySelector<HTMLElement>('[data-act=toggle]');
   if (btn) btn.title = on ? 'Collapse (←)' : 'Expand (→)';
   // A cursor on a row that just got hidden moves up to the stack head.
@@ -268,4 +281,10 @@ export function restore(fresh: boolean): void {
   const r = rows();
   const same = cursorKey ? r.find((x) => keyOf(x) === cursorKey) : undefined;
   setCursor(same ?? r[Math.min(cursorIndex, r.length - 1)] ?? null, false);
+  // A new view: the listbox takes focus (unless a field has it), so arrow keys and a screen reader start there.
+  if (fresh) {
+    const box = document.getElementById('threads');
+    const a = document.activeElement;
+    if (box && (!a || a === document.body || a.closest('#sidebar, nav')) && !(a instanceof HTMLInputElement)) box.focus({ preventScroll: true });
+  }
 }

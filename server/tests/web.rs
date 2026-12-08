@@ -880,7 +880,7 @@ async fn workflow_lists_sidebar_and_thread_hooks() {
 
     let (_, body, _) = call(&c.app, hx(get("/containers/needs-answer")), true).await;
     assert!(
-        body.contains(r#"<li class="stack" id="s-github:o/r" data-stack="github:o/r" data-source="github" data-container="needs-answer">"#),
+        body.contains(r#"<li class="stack" id="s-github:o/r" data-stack="github:o/r" data-source="github" data-container="needs-answer" role="none">"#),
         "{body}"
     );
     assert!(
@@ -1011,9 +1011,15 @@ async fn list_rows_carry_stable_ids() {
         "{body}"
     );
     let (_, body, _) = call(&c.app, hx(get("/containers/needs-answer")), true).await;
-    assert!(body.contains(r#"<li id="t-800">"#), "{body}");
+    assert!(
+        body.contains(r#"<li role="option" id="t-800" aria-selected="true">"#),
+        "{body}"
+    );
     let (_, body, _) = call(&c.app, hx(get("/search?q=subject")), true).await;
-    assert!(body.contains(r#"<li id="t-800">"#), "{body}");
+    assert!(
+        body.contains(r#"<li role="option" id="t-800" aria-selected="true">"#),
+        "{body}"
+    );
 }
 
 fn post_form(uri: &str, body: &str) -> Request<Body> {

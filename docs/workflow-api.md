@@ -814,3 +814,11 @@ Fixture: `web/src/calendar/fixture.json` = `{"tz","now","events":[Event]}`; WP-B
 - `remove` (cancelled invites): deletes the cached calendar event (`via: "calendar"`); 400 when the event is not in the connected calendar.
 - Response: `{ok, via, answer, label, outbox_id?}`, `label` = Going / Maybe / Not going (Removed). Unknown answer 400, no invite in the thread 404.
 - Row markup: `.chip-invite[data-kind=invite|update|cancelled|reply][data-rsvp]` and `.rsvp-row[data-msgid][data-uid][data-cal-id?]` with `button.rsvp[data-answer]` (`aria-pressed` = current answer) or `button.rsvp[data-act-rsvp=remove]`. Keys Shift Y / T / N act on the cursor row.
+
+## List paging, fold, Parked (v20 WP-D)
+
+- `GET /containers/{c}`, `GET /view/needs-action`, `GET /view/label?label=`, `GET /search?q=`: `?offset=n` (n > 0) returns rows only (`li` items) plus, while more exist, a tail `li.more[hx-get][hx-trigger=revealed][hx-swap=outerHTML]` with `data-next`. Page size 100. `?limit=n` (offset 0, 100..1000) renders the first page with n raw rows (list refresh). `f` quick filters carry over into the tail URL. Head: `100 of 2,431` while more rows remain; `ul#threads[data-loaded]` = raw rows loaded.
+- Container pages never split a stack: a stack sits on the page of its newest thread; older members beyond the window are pulled in, and rows whose stack key appeared on an earlier page are dropped. Needs-action, label and search lists are unstacked.
+- `GET /threads/{id}`: threads of 4+ messages render read messages except the last as `li.message.folded` (`data-i`, header line, `button.fold-line`, frame in `template.fold-tpl` with `data-srcdoc`, no `srcdoc`). Unread messages and the last one are never folded. The unread state is read before the thread is marked read.
+- `GET /sidebar`: group `div.parked` (`a[data-parked=aside|snoozed|scheduled]`, plus `failed` / `sync` only when their counts are non-zero). Counts: `thread_state::parked_counts`.
+- Roles: `ul#threads[role=listbox][tabindex=0]`, rows `li[role=option][id][aria-selected]`.

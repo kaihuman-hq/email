@@ -104,6 +104,7 @@ pub fn icon(name: &str) -> Markup {
         "grid" => {
             r#"<rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/>"#
         }
+        "pin" => r#"<path d="M9 3h6l-1 6 3 3v2H7v-2l3-3z"/><path d="M12 14v7"/>"#,
         "waiting" | "clock" => r#"<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>"#,
         "feed" => {
             r#"<path d="M4 5h13v14H6a2 2 0 0 1-2-2z"/><path d="M17 9h3v8a2 2 0 0 1-2 2"/><path d="M8 9h5M8 13h5"/>"#
@@ -240,6 +241,7 @@ pub fn sidebar(
     dev: Option<(i64, i64)>,
     // To do: (threads, unread).
     todo: (i64, i64),
+    parked: &crate::db::thread_state::Parked,
 ) -> Markup {
     html! {
         nav.containers aria-label="Containers" {
@@ -283,6 +285,7 @@ pub fn sidebar(
                 @if todo.1 > 0 { span.count.count-unread aria-label={(todo.1) " unread"} { (todo.1) } }
                 @else if todo.0 > 0 { span.count aria-label={(todo.0) " to-dos"} { (todo.0) } }
             }
+            (parked_group(parked))
             a.container-link href="#categories" hx-get="/categories" hx-target="#list"
                 hx-push-url="false" title="Categorize senders (g c)" {
                 (icon("categories"))
@@ -333,6 +336,58 @@ pub fn sidebar(
             }
         }
     }
+}
+
+/// Sidebar group under To do: Set aside, Snoozed, Scheduled; "Send failed" and "Sync problems"
+/// only when non-zero.
+fn parked_group(p: &crate::db::thread_state::Parked) -> Markup {
+    let n = |c: i64| html! { @if c > 0 { span.count aria-label={(c) " conversations"} { (c) } } };
+    let wake = p.next_wake.map_or_else(
+        || "Snoozed: back in your lists later (h).".to_string(),
+        |w| format!("Snoozed. Next wake {} UTC.", fmt_time(w)),
+    );
+    html! {
+        div.parked data-parked-group="" role="group" aria-label="Parked" {
+            h3.side-h { "Parked" }
+            a.container-link href="#set-aside" data-parked="aside" hx-get="/view/set-aside" hx-target="#list"
+                hx-push-url="false" title="Set aside: pinned across lists (s)" {
+                (icon("pin")) span.label { "Set aside" } (n(p.aside))
+            }
+            a.container-link href="#snoozed" data-parked="snoozed" hx-get="/view/snoozed" hx-target="#list"
+                hx-push-url="false" title=(wake) {
+                (icon("clock")) span.label { "Snoozed" } (n(p.snoozed))
+            }
+            a.container-link href="#scheduled" data-parked="scheduled" hx-get="/outbox/scheduled" hx-target="#pane"
+                title="Scheduled sends" {
+                (icon("send")) span.label { "Scheduled" } (n(p.scheduled))
+            }
+            @if p.failed > 0 {
+                a.container-link.parked-bad href="#scheduled" data-parked="failed" hx-get="/outbox/scheduled" hx-target="#pane"
+                    title="Messages that could not be sent" {
+                    (icon("flag")) span.label { "Send failed" } span.count.count-needs { (p.failed) }
+                }
+            }
+            @if p.sync_problems > 0 {
+                a.container-link.parked-bad href="#sync-problems" data-parked="sync" hx-get="/sync/problems" hx-target="#pane"
+                    title="Changes that did not reach Gmail" {
+                    (icon("flag")) span.label { "Sync problems" } span.count.count-needs { (p.sync_problems) }
+                }
+            }
+        }
+    }
+}
+
+/// `2431` -> `2,431`.
+pub(crate) fn group_digits(n: i64) -> String {
+    let s = n.to_string();
+    let mut out = String::new();
+    for (i, c) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i).is_multiple_of(3) && c != '-' {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
 }
 
 /// Civil date (UTC) for a day count since the epoch (Howard Hinnant).
@@ -844,6 +899,7 @@ fn stack_item(
     devs: &[Option<DevInfo>],
     container: &str,
     now: i64,
+    listbox: bool,
 ) -> Markup {
     let n_needs = members.iter().filter(|&&i| rows[i].1.needs_action).count();
     let n_unread = members
@@ -866,9 +922,11 @@ fn stack_item(
         .join(" · ");
     let ts = rows[newest[0]].0.last_message_at;
     html! {
-        li.stack id={"s-" (g.key)} data-stack=(g.key) data-source=(g.kind) data-container=(container) {
+        li.stack id={"s-" (g.key)} data-stack=(g.key) data-source=(g.kind) data-container=(container) role=[listbox.then_some("none")] {
             div class={"thread-row stack-head" @if n_unread > 0 { " unread" } @if n_needs > 0 { " needs" }}
-                role="button" tabindex="-1" aria-expanded="false" {
+                role=(if listbox { "option" } else { "button" }) tabindex="-1"
+                aria-expanded=[(!listbox).then_some("false")] aria-selected=[listbox.then_some("false")]
+                id=[listbox.then(|| format!("o-{}", g.key))] data-expanded="false" {
                 span.lead {
                     span.src { (icon(src_icon(&g.kind))) }
                     (sender_n(members.iter().map(|&i| rows[i].1.messages).sum()))
@@ -888,9 +946,10 @@ fn stack_item(
                 (time_el(ts, now))
                 (row_actions(container, true, None))
             }
-            ul.stack-items {
+            ul.stack-items role=[listbox.then_some("group")] {
                 @for &i in members {
-                    li id=(row_id(&rows[i].0)) class=[rows[i].1.needs_action.then_some("needs")] { (thread_row(&rows[i].0, &rows[i].1, None, now, true)) }
+                    li id=(row_id(&rows[i].0)) class=[rows[i].1.needs_action.then_some("needs")]
+                        role=[listbox.then_some("option")] aria-selected=[listbox.then_some("false")] { (thread_row(&rows[i].0, &rows[i].1, None, now, true)) }
                 }
             }
         }
@@ -909,11 +968,17 @@ fn list_head(title: &str, sub: &str, n: i64) -> Markup {
 }
 
 /// [`list_head`] with the quick-filter count ("12 of 240") and chip row.
-fn list_head_filtered(title: &str, sub: &str, bar: &FilterBar) -> Markup {
+/// With `loaded`: only that many of the list are on the page so far ("100 of 2,431").
+fn list_head_filtered_of(title: &str, sub: &str, bar: &FilterBar, loaded: Option<i64>) -> Markup {
     html! {
         header.list-head {
             div {
-                h1 { (title) (filter_templates::count(bar)) }
+                h1 {
+                    (title)
+                    @if let Some(n) = loaded {
+                        " " span.list-n title="Loaded of all in this view" { (n.min(bar.shown)) " of " (group_digits(bar.shown)) }
+                    } @else { (filter_templates::count(bar)) }
+                }
                 p.muted { (sub) }
             }
         }
@@ -1028,6 +1093,17 @@ pub(super) fn list_items(
     stacked: bool,
     now: i64,
 ) -> Markup {
+    list_items_in(rows, container, stacked, now, false)
+}
+
+/// [`list_items`]; `listbox`: the rows are options of a `ul#threads[role=listbox]` (v20 A1).
+pub(super) fn list_items_in(
+    rows: &[(ThreadRow, RowMeta)],
+    container: &str,
+    stacked: bool,
+    now: i64,
+    listbox: bool,
+) -> Markup {
     let devs: Vec<Option<DevInfo>> = rows.iter().map(|(t, m)| parse_row(t, m)).collect();
     let cands: Vec<Cand> = rows
         .iter()
@@ -1042,12 +1118,18 @@ pub(super) fn list_items(
         })
         .collect();
     html! {
-        @for slot in group(&cands) {
+        @for (n, slot) in group(&cands).into_iter().enumerate() {
             @match slot {
-                Slot::One(i) => { li id=(row_id(&rows[i].0)) { (thread_row(&rows[i].0, &rows[i].1, None, now, true)) } }
+                Slot::One(i) => {
+                    @if listbox {
+                        li role="option" id=(row_id(&rows[i].0)) aria-selected=(n == 0) { (thread_row(&rows[i].0, &rows[i].1, None, now, true)) }
+                    } @else {
+                        li id=(row_id(&rows[i].0)) { (thread_row(&rows[i].0, &rows[i].1, None, now, true)) }
+                    }
+                }
                 Slot::Stack(_, ms) => {
                     @if let Some(g) = rows[ms[0]].1.group.as_ref() {
-                        (stack_item(g, &ms, rows, &devs, container, now))
+                        (stack_item(g, &ms, rows, &devs, container, now, listbox))
                     }
                 }
             }
@@ -1079,8 +1161,47 @@ pub(super) fn take_items(rows: Vec<(ThreadRow, RowMeta)>, n: usize) -> Vec<(Thre
         .collect()
 }
 
+/// Paging state of a list page (v20 D4): where the page started, how many raw rows it
+/// covered and whether more follow.
+#[derive(Debug, Clone, Copy)]
+pub struct Page {
+    pub offset: i64,
+    pub size: i64,
+    pub more: bool,
+}
+
+/// `li.more`: the tail that loads the next page when it scrolls into view.
+pub fn more_tail(base: &str, f: &str, page: Page) -> Markup {
+    let next = page.offset + page.size;
+    let mut url = format!(
+        "{base}{}offset={next}",
+        if base.contains('?') { '&' } else { '?' }
+    );
+    if !f.is_empty() {
+        url.push_str("&f=");
+        url.push_str(&url_escape(f));
+    }
+    html! {
+        @if page.more {
+            li.more hx-get=(url) hx-trigger="revealed" hx-swap="outerHTML" hx-target="this"
+                data-next=(next) role="presentation" { span.more-text { "Loading more…" } }
+        }
+    }
+}
+
+/// Rows only (plus the next tail) for `?offset=n`.
+pub fn list_page(
+    rows: &[(ThreadRow, RowMeta)],
+    container: &str,
+    stacked: bool,
+    tail: Markup,
+) -> Markup {
+    let now = crate::db::now_unix();
+    html! { (list_items_in(rows, container, stacked, now, true)) (tail) }
+}
+
 pub fn thread_list(c: Container, rows: &[(ThreadRow, RowMeta)], total: i64) -> Markup {
-    thread_list_in(c, rows, total, None, None)
+    thread_list_in(c, rows, total, None, None, None)
 }
 
 /// `GET /containers/{name}` with quick filters.
@@ -1089,7 +1210,7 @@ pub fn thread_list_filtered(
     rows: &[(ThreadRow, RowMeta)],
     bar: &FilterBar,
 ) -> Markup {
-    thread_list_in(c, rows, bar.total, Some(bar), None)
+    thread_list_in(c, rows, bar.total, Some(bar), None, None)
 }
 
 /// [`thread_list_filtered`] with a trailing block (the "To be deleted" section, v16).
@@ -1099,7 +1220,18 @@ pub fn thread_list_with(
     bar: &FilterBar,
     trailing: Option<Markup>,
 ) -> Markup {
-    thread_list_in(c, rows, bar.total, Some(bar), trailing)
+    thread_list_in(c, rows, bar.total, Some(bar), trailing, None)
+}
+
+/// [`thread_list_with`] with paging: the head shows "100 of 2,431" and the list ends in `li.more`.
+pub fn thread_list_paged(
+    c: Container,
+    rows: &[(ThreadRow, RowMeta)],
+    bar: &FilterBar,
+    trailing: Option<Markup>,
+    page: Option<(Page, Markup)>,
+) -> Markup {
+    thread_list_in(c, rows, bar.total, Some(bar), trailing, page)
 }
 
 fn thread_list_in(
@@ -1108,21 +1240,31 @@ fn thread_list_in(
     total: i64,
     bar: Option<&FilterBar>,
     trailing: Option<Markup>,
+    page: Option<(Page, Markup)>,
 ) -> Markup {
     let now = crate::db::now_unix();
+    let loaded = page
+        .as_ref()
+        .filter(|(p, _)| p.more)
+        .map(|(p, _)| p.offset + p.size);
     html! {
         @let h = help::container(c);
-        @if let Some(b) = bar { (list_head_filtered(label(c), &h.subtitle, b)) } @else { (list_head(label(c), &h.subtitle, total)) }
+        @if let Some(b) = bar { (list_head_filtered_of(label(c), &h.subtitle, b, loaded)) } @else { (list_head(label(c), &h.subtitle, total)) }
         @if rows.is_empty() {
             @if let Some(b) = bar.filter(|b| b.active()) { (super::empty::filtered(&b.base)) }
             @else { (super::empty::view(c.as_str(), c.as_str(), &h.empty.0, &h.empty.1)) }
         }
-        ul #threads data-container=(c.as_str()) { (list_items(rows, c.as_str(), true, now)) }
+        ul #threads role="listbox" aria-label=(label(c)) tabindex="0" data-container=(c.as_str())
+            data-loaded=[page.as_ref().map(|(p, _)| p.offset + p.size)] {
+            (list_items_in(rows, c.as_str(), true, now, true))
+            @if let Some((_, t)) = page { (t) }
+        }
         @if let Some(t) = trailing { (t) }
     }
 }
 
 /// Cross-container list (Needs you, a label): not stacked, rows keep their own container.
+#[allow(clippy::too_many_arguments)]
 fn view_list(
     title: &str,
     view: &str,
@@ -1130,15 +1272,17 @@ fn view_list(
     h: &help::Help,
     rows: &[(ThreadRow, RowMeta)],
     bar: Option<&FilterBar>,
+    page: Markup,
+    loaded: Option<i64>,
 ) -> Markup {
     let now = crate::db::now_unix();
     html! {
-        @if let Some(b) = bar { (list_head_filtered(title, &h.subtitle, b)) } @else { (list_head(title, &h.subtitle, rows.len() as i64)) }
+        @if let Some(b) = bar { (list_head_filtered_of(title, &h.subtitle, b, loaded)) } @else { (list_head(title, &h.subtitle, rows.len() as i64)) }
         @if rows.is_empty() {
             @if let Some(b) = bar.filter(|b| b.active()) { (super::empty::filtered(&b.base)) }
             @else { (super::empty::view(view, icon_name, &h.empty.0, &h.empty.1)) }
         }
-        ul #threads data-container="" { (list_items(rows, "", false, now)) }
+        ul #threads role="listbox" aria-label=(title) tabindex="0" data-container="" { (list_items_in(rows, "", false, now, true)) (page) }
     }
 }
 
@@ -1155,13 +1299,22 @@ pub fn state_list(
         subtitle: blurb.to_string(),
         empty: (empty.1.to_string(), empty.2.to_string()),
     };
-    view_list(title, view, empty.0, &h, rows, None)
+    view_list(title, view, empty.0, &h, rows, None, html! {}, None)
 }
 
 /// `GET /view/needs-action`.
 pub fn needs_action_list(rows: &[(ThreadRow, RowMeta)]) -> Markup {
     let h = help::needs_you();
-    view_list("Needs you", "needs-you", "flag", &h, rows, None)
+    view_list(
+        "Needs you",
+        "needs-you",
+        "flag",
+        &h,
+        rows,
+        None,
+        html! {},
+        None,
+    )
 }
 
 /// `GET /view/needs-action` with quick filters.
@@ -1173,6 +1326,27 @@ pub fn needs_action_list_filtered(rows: &[(ThreadRow, RowMeta)], bar: &FilterBar
         &help::needs_you(),
         rows,
         Some(bar),
+        html! {},
+        None,
+    )
+}
+
+/// `GET /view/needs-action` page 1 with paging.
+pub fn needs_action_list_paged(
+    rows: &[(ThreadRow, RowMeta)],
+    bar: &FilterBar,
+    page: (Page, Markup),
+) -> Markup {
+    let loaded = page.0.more.then_some(page.0.offset + page.0.size);
+    view_list(
+        "Needs you",
+        "needs-you",
+        "flag",
+        &help::needs_you(),
+        rows,
+        Some(bar),
+        page.1,
+        loaded,
     )
 }
 
@@ -1191,12 +1365,50 @@ pub fn dev_list(rows: &[(ThreadRow, RowMeta)]) -> Markup {
 
 /// `GET /view/label?label=`.
 pub fn label_list(name: &str, rows: &[(ThreadRow, RowMeta)]) -> Markup {
-    view_list(name, "label", "tag", &help::label(name), rows, None)
+    view_list(
+        name,
+        "label",
+        "tag",
+        &help::label(name),
+        rows,
+        None,
+        html! {},
+        None,
+    )
 }
 
 /// `GET /view/label?label=` with quick filters.
 pub fn label_list_filtered(name: &str, rows: &[(ThreadRow, RowMeta)], bar: &FilterBar) -> Markup {
-    view_list(name, "label", "tag", &help::label(name), rows, Some(bar))
+    view_list(
+        name,
+        "label",
+        "tag",
+        &help::label(name),
+        rows,
+        Some(bar),
+        html! {},
+        None,
+    )
+}
+
+/// `GET /view/label?label=` page 1 with paging.
+pub fn label_list_paged(
+    name: &str,
+    rows: &[(ThreadRow, RowMeta)],
+    bar: &FilterBar,
+    page: (Page, Markup),
+) -> Markup {
+    let loaded = page.0.more.then_some(page.0.offset + page.0.size);
+    view_list(
+        name,
+        "label",
+        "tag",
+        &help::label(name),
+        rows,
+        Some(bar),
+        page.1,
+        loaded,
+    )
 }
 
 /// Sender rules management (list + delete).
@@ -1250,7 +1462,7 @@ pub fn search_prompt() -> Markup {
 }
 
 pub fn search_results(q: &str, hits: &[(SearchHit, RowMeta)], gmail_note: bool) -> Markup {
-    search_results_in(q, hits, gmail_note, None)
+    search_results_in(q, hits, gmail_note, None, html! {})
 }
 
 /// `GET /search?q=` with the sort / filter chip bar (operators live in `q`).
@@ -1264,7 +1476,36 @@ pub fn search_results_bar(
         hits,
         false,
         Some(super::search_templates::bar(q, parsed)),
+        html! {},
     )
+}
+
+/// Search page 1 with the `li.more` tail.
+pub fn search_results_paged(
+    q: &str,
+    parsed: &crate::db::search_query::Query,
+    hits: &[(SearchHit, RowMeta)],
+    more: Markup,
+) -> Markup {
+    search_results_in(
+        q,
+        hits,
+        false,
+        Some(super::search_templates::bar(q, parsed)),
+        more,
+    )
+}
+
+/// Search rows for `?offset=n` (rows and tail only).
+pub fn search_page(hits: &[(SearchHit, RowMeta)], more: Markup) -> Markup {
+    let now = crate::db::now_unix();
+    html! {
+        @for (h, m) in hits {
+            @let ex = (!h.excerpt.is_empty()).then_some(h.excerpt.as_str());
+            li role="option" id=(row_id(&h.thread)) aria-selected="false" { (thread_row(&h.thread, m, ex, now, true)) }
+        }
+        (more)
+    }
 }
 
 fn search_results_in(
@@ -1272,6 +1513,7 @@ fn search_results_in(
     hits: &[(SearchHit, RowMeta)],
     gmail_note: bool,
     bar: Option<Markup>,
+    more: Markup,
 ) -> Markup {
     let now = crate::db::now_unix();
     let filtered = bar.is_some() && super::search_templates::cleared(q).trim() != q.trim();
@@ -1290,11 +1532,12 @@ fn search_results_in(
             @if filtered { (super::empty::filtered(&super::search_templates::url(&super::search_templates::cleared(q)))) }
             @else { (super::empty::view("search", "search", &help::search().empty.0, &help::search().empty.1)) }
         }
-        ul #threads {
-            @for (h, m) in hits {
+        ul #threads role="listbox" aria-label="Search results" tabindex="0" {
+            @for (n, (h, m)) in hits.iter().enumerate() {
                 @let ex = (!h.excerpt.is_empty()).then_some(h.excerpt.as_str());
-                li id=(row_id(&h.thread)) { (thread_row(&h.thread, m, ex, now, true)) }
+                li role="option" id=(row_id(&h.thread)) aria-selected=(n == 0) { (thread_row(&h.thread, m, ex, now, true)) }
             }
+            (more)
         }
         @if !q.is_empty() && !gmail_note {
             div.list-foot {
@@ -1365,6 +1608,11 @@ fn frame_hints(h: &str) -> (usize, usize, bool) {
 /// Sandboxed HTML body plus, when remote images were blocked, a banner above it with the
 /// one-click "load" button (`i`) and a per-sender opt-in.
 fn message_frame(who: &str, from_addr: &str, h: &str, compact: bool) -> Markup {
+    message_frame_in(who, from_addr, h, compact, false)
+}
+
+/// `lazy`: the document waits in `data-srcdoc` until the folded message is opened (`fold.ts`).
+fn message_frame_in(who: &str, from_addr: &str, h: &str, compact: bool, lazy: bool) -> Markup {
     let (chars, blocks, rich) = frame_hints(h);
     let blocked = has_blocked_images(h);
     html! {
@@ -1380,11 +1628,23 @@ fn message_frame(who: &str, from_addr: &str, h: &str, compact: bool) -> Markup {
                     }
                 }
             }
-            iframe sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
-                title={"Message from " (who)}
-                data-chars=(chars) data-blocks=(blocks) data-rich=(u8::from(rich))
-                data-compact=[compact.then_some("1")] data-sender=(from_addr.to_ascii_lowercase())
-                srcdoc=(message_doc(h)) {}
+            @if lazy {
+                // Folded: the frame sits in an inert <template> (no browsing context is created
+                // until the message is opened, `fold.ts`).
+                template.fold-tpl {
+                    iframe sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
+                        title={"Message from " (who)}
+                        data-chars=(chars) data-blocks=(blocks) data-rich=(u8::from(rich))
+                        data-compact=[compact.then_some("1")] data-sender=(from_addr.to_ascii_lowercase())
+                        data-srcdoc=(message_doc(h)) {}
+                }
+            } @else {
+                iframe sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
+                    title={"Message from " (who)}
+                    data-chars=(chars) data-blocks=(blocks) data-rich=(u8::from(rich))
+                    data-compact=[compact.then_some("1")] data-sender=(from_addr.to_ascii_lowercase())
+                    srcdoc=(message_doc(h)) {}
+            }
         }
     }
 }
@@ -1397,6 +1657,32 @@ pub(super) fn back_button() -> Markup {
 
 fn tool(icon_name: &str, text: &str, key: &str) -> Markup {
     html! { (icon(icon_name)) span.label { (text) } kbd aria-hidden="true" { (key) } }
+}
+
+/// Threads of at least this many messages fold their read messages (v20 D4).
+const FOLD_MIN: usize = 4;
+
+/// Which messages of a thread render folded: only in threads of [`FOLD_MIN`]+ messages, never
+/// the last and never an unread one. Mirrored by `web/src/fold-core.ts`.
+pub(crate) fn fold_flags(messages: &[MessageRow]) -> Vec<bool> {
+    let n = messages.len();
+    messages
+        .iter()
+        .enumerate()
+        .map(|(i, m)| n >= FOLD_MIN && i + 1 < n && m.is_read)
+        .collect()
+}
+
+/// One-line preview of a folded message.
+fn fold_line(m: &MessageRow) -> String {
+    let t: String = m.body_text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut it = t.chars();
+    let head: String = it.by_ref().take(140).collect();
+    if it.next().is_some() {
+        format!("{head}…")
+    } else {
+        head
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1414,6 +1700,7 @@ pub fn thread_view(
     let now = crate::db::now_unix();
     let cont = t.container.parse::<Container>().ok();
     let last = messages.len().saturating_sub(1);
+    let folds = fold_flags(messages);
     let dev = messages
         .first()
         .and_then(|m| devmail::parse(&m.from_addr, &m.subject, &t.snippet));
@@ -1487,7 +1774,7 @@ pub fn thread_view(
                     @let mine = own_addr && sent.contains(&m.gm_msgid);
                     @let spoofed = own_addr && !mine;
                     @let who = if spoofed { m.from_addr.as_str() } else { display_name(&m.from_name, &m.from_addr) };
-                    li.message.latest[i == last].mine[mine] {
+                    li.message.latest[i == last].mine[mine].folded[folds[i]] data-i=(i) tabindex=[folds[i].then_some("-1")] {
                         div.meta {
                             @if mine { (avatar_me()) } @else { (avatar(who, &m.from_addr)) }
                             div.who {
@@ -1509,10 +1796,11 @@ pub fn thread_view(
                                 }
                             }
                         }
+                        @if folds[i] { button.fold-line type="button" data-fold-open title="Open message (o)" { (fold_line(m)) } }
                         (link_warning(m))
                         @match m.body_html_clean.as_deref() {
                             Some(h) if !h.trim().is_empty() => {
-                                (message_frame(who, &m.from_addr, h, false))
+                                (message_frame_in(who, &m.from_addr, h, false, folds[i]))
                             }
                             _ => { div.body-text { (m.body_text) } }
                         }
@@ -2149,7 +2437,7 @@ mod tests {
         ];
         let h = thread_list(Container::NeedsAnswer, &rows, 3).into_string();
         assert!(
-            h.contains(r#"<li class="stack" id="s-github:a/b" data-stack="github:a/b" data-source="github" data-container="needs-answer">"#),
+            h.contains(r#"<li class="stack" id="s-github:a/b" data-stack="github:a/b" data-source="github" data-container="needs-answer" role="none">"#),
             "{h}"
         );
         assert!(h.contains("thread-row stack-head unread needs"), "{h}");
@@ -2163,7 +2451,7 @@ mod tests {
             h.contains(r#"<span class="sender"><span class="sender-name">GitHub <span class="sep">·</span> a/b</span><span class="stack-n" title="Conversations in stack">2</span></span>"#),
             "{h}"
         );
-        assert!(h.contains(r#"" class="needs">"#), "{h}");
+        assert!(h.contains(r#"" class="needs""#), "{h}");
         assert!(h.contains(r#"class="thread-row unread needs dev""#), "{h}");
         assert!(h.contains(r#"data-needs="1""#), "{h}");
         assert!(
@@ -2230,7 +2518,7 @@ mod tests {
             "{h}"
         );
         let v = needs_action_list(&rows).into_string();
-        assert!(v.contains(r#"<ul id="threads" data-container="">"#), "{v}");
+        assert!(v.contains(r#"<ul id="threads" role="listbox" aria-label="Needs you" tabindex="0" data-container="">"#), "{v}");
         assert!(!needs_action_list(&[]).into_string().contains("<li"));
     }
 
@@ -2524,7 +2812,7 @@ mod tests {
 
     #[test]
     fn sidebar_links_security_with_its_go_key() {
-        let s = sidebar(&[], None, 0, &[], None, (0, 0)).into_string();
+        let s = sidebar(&[], None, 0, &[], None, (0, 0), &Default::default()).into_string();
         assert!(
             s.contains(r#"<a class="side-link security-link" href="/security""#),
             "{s}"
