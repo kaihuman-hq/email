@@ -198,7 +198,6 @@ function runQuery(text: string): void {
   el.value = text;
   hideRecent();
   el.dispatchEvent(new Event('input', { bubbles: true }));
-  focusFirstRow();
 }
 
 /** Record a query (once per query; never throws). */

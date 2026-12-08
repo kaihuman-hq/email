@@ -1,4 +1,4 @@
-//! Search demo mails (threads 400-405, v21 WP-C): subject vs body hits, `Müller` / `Straße`,
+//! Search demo mails (threads 6100-6105, v21 WP-C): subject vs body hits, `Müller` / `Straße`,
 //! words spread over two messages of one thread (ladder step 2), `Rechnung` for `invo rech`
 //! (step 3), and recent searches.
 
@@ -13,7 +13,7 @@ type M<'a> = (i64, i64, &'a str, &'a str, &'a str, &'a str, i64);
 pub fn seed(db: &Db) -> anyhow::Result<()> {
     let msgs: [M; 7] = [
         (
-            400,
+            6100,
             1,
             "Petra Müller",
             "petra@mueller.example",
@@ -22,7 +22,7 @@ pub fn seed(db: &Db) -> anyhow::Result<()> {
             30,
         ),
         (
-            401,
+            6101,
             1,
             "Finance Team",
             "ap@acme.example",
@@ -31,7 +31,7 @@ pub fn seed(db: &Db) -> anyhow::Result<()> {
             52,
         ),
         (
-            402,
+            6102,
             1,
             "Lena Beispiel",
             "lena@sample.example",
@@ -40,7 +40,7 @@ pub fn seed(db: &Db) -> anyhow::Result<()> {
             20,
         ),
         (
-            403,
+            6103,
             1,
             "Omar Test",
             "omar@sample.example",
@@ -49,16 +49,16 @@ pub fn seed(db: &Db) -> anyhow::Result<()> {
             90,
         ),
         (
-            403,
+            6103,
             2,
             "Lena Beispiel",
             "lena@sample.example",
-            "Re: Launch plan",
+            "Feedback from Lena",
             "Review comments are in the doc, thanks.",
             70,
         ),
         (
-            404,
+            6104,
             1,
             "Stadtwerke",
             "service@stadtwerke.example",
@@ -67,7 +67,7 @@ pub fn seed(db: &Db) -> anyhow::Result<()> {
             100,
         ),
         (
-            405,
+            6105,
             1,
             "Mueller GmbH",
             "info@mueller-gmbh.example",
@@ -78,7 +78,7 @@ pub fn seed(db: &Db) -> anyhow::Result<()> {
     ];
     db.with_conn(|c| {
         for (thr, n, name, addr, subj, body, ago) in msgs {
-            let id = 8000 + thr * 10 + n;
+            let id = 800_000 + thr * 10 + n;
             upsert_message(
                 c,
                 &NewMessage {

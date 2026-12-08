@@ -188,7 +188,7 @@ pub fn notice(step: u8) -> Markup {
         @if step > 1 {
             p.search-notice.muted data-step=(step) {
                 "No exact match. Showing looser matches."
-                " " span.search-step { (step_name(step)) }
+                " Matched: " span.search-step { (step_name(step)) } "."
             }
         }
     }

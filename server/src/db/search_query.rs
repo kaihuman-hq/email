@@ -489,7 +489,20 @@ pub fn fts_text(text: &str, prefix: bool) -> String {
     if vs.len() == 1 {
         return format!("\"{t}\"{star}");
     }
-    let parts: Vec<String> = vs.iter().map(|v| format!("\"{v}\"{star}")).collect();
+    // A folded form (`due` -> `du`) is a whole-word match only: as a prefix it would match
+    // `during`.
+    let fold = t
+        .to_lowercase()
+        .replace("ae", "a")
+        .replace("oe", "o")
+        .replace("ue", "u");
+    let parts: Vec<String> = vs
+        .iter()
+        .map(|v| {
+            let s = if prefix && *v == fold { "" } else { star };
+            format!("\"{v}\"{s}")
+        })
+        .collect();
     format!("({})", parts.join(" OR "))
 }
 
@@ -881,7 +894,10 @@ mod tests {
         assert_eq!(variants("Straße"), vec!["straße", "strasse"]);
         assert_eq!(variants("invoice"), vec!["invoice"]);
         assert_eq!(variants("two words"), vec!["two words"]);
-        assert_eq!(fts_text("Mueller", true), r#"("mueller"* OR "muller"*)"#);
+        // The folded form is whole-word only as a prefix (`due` must not match `during`).
+        assert_eq!(fts_text("Mueller", true), r#"("mueller"* OR "muller")"#);
+        assert_eq!(fts_text("due", true), r#"("due"* OR "du")"#);
+        assert_eq!(fts_text("Mueller", false), r#"("mueller" OR "muller")"#);
         assert_eq!(fts_text("plain", false), r#""plain""#);
         assert_eq!(fts_text("a\"b", false), r#""ab""#);
     }

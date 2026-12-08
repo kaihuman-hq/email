@@ -903,3 +903,14 @@ Send checks (`send-core.ts`, `islands/send-check.ts`, on `htmx:confirm` of `#com
 without `@` or with a space blocks (field marked `.field-bad`); a body (before signature / quote)
 with attach / anbei / Anhang and no file, or an empty subject, opens one dialog (Enter = send anyway,
 Esc = back to the body). `manifest.webmanifest` + `icon-192/512.png` make the app installable.
+
+## Search quality (v21 WP-C)
+
+Changes to "Search" above (`db/search.rs`, `db/search_query.rs`, `web/search_extra.rs`):
+- Order: text query without `sort:` = `best`: `bm25(messages_fts, 4, 4, 6, 1)` (from_name, from_addr, subject, body; per thread the best message) times `1 + 1/(1 + age_days/30)`; ties newest first. Operator-only queries are newest first. `sort:newest` / `sort:oldest` are date order; `relevance` and `rank` are aliases of `best`. Chip bar and `f s` cycle Best, Newest, Oldest.
+- Variants (words, not phrases): `ae/oe/ue` also match `a/o/u`, `ä/ö/ü` also `ae/oe/ue`, `ß` and `ss` match each other (the tokenizer already drops diacritics).
+- `OR` (upper case, unquoted) joins neighbouring clauses (`a OR b`, `from:x OR from:y`; `Cond::Any`). A lone, leading, trailing or negated-neighbour `OR` is text.
+- Ladder (`search::search_ladder`, `Ladder { hits, step }`), on an empty step: 1 all words in one message, last word prefix; 2 all words anywhere in the thread; 3 every word a prefix; 4 any word, ranked by words matched then recency (each word's newest 3000 messages). Steps 2-4 show `p.search-notice[data-step]` "No exact match. Showing looser matches." Not done: typo tolerance (`invocie` still 0).
+- Highlight: `snippet()` markers `\x01 \x02` are replaced by `<mark>` after escaping; hit words in the subject and sender spans are wrapped (`search_templates::mark_row`).
+- `GET /search/recent` (`ul.recent-q`, 8 distinct, newest first; empty body when none), `POST /search/recent` form `q` (trimmed, at most 200 chars, moved to the front) -> 204. Stored in `app_kv['recent_q']`. Same session + origin guard as other routes (no client token).
+- `GET /search?gmail=1&q=`: `ImapCommand::SearchRaw` (`X-GM-RAW`), 10 s timeout; thread ids shown as ordinary rows, ids not stored locally counted in a line; error block with Retry. Chord `f g`.

@@ -988,7 +988,7 @@ async fn main() -> anyhow::Result<()> {
                 }
                 ImapCommand::SearchRaw { ack, .. } => {
                     // Gmail search demo: two stored threads (newest first).
-                    let _ = ack.send(Ok(vec![401, 402]));
+                    let _ = ack.send(Ok(vec![6101, 6102]));
                 }
                 ImapCommand::FetchRaw { gm_msgid, ack } => {
                     let _ = ack.send(
