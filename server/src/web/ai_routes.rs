@@ -11,6 +11,8 @@ use serde::Deserialize;
 
 use super::error::{AppError, AppResult};
 use super::{AppState, ai_templates as t, compose};
+use crate::calendar::model::Event;
+use crate::calendar::{AgendaEvent, store};
 use crate::db::{Container, now_unix, outbox, threads};
 use crate::ics::{self, PartStat};
 use crate::triage::ai::{self, AiError, KIND_EXTRACT, KIND_TRIAGE, TriageSuggestion};
@@ -205,17 +207,89 @@ async fn rsvp(
     ))
 }
 
-/// `GET /agenda`: next-days strip; empty when the calendar is not configured.
-async fn agenda(State(s): State<AppState>) -> Markup {
+#[derive(Deserialize)]
+struct AgendaQuery {
+    /// `Date.getTimezoneOffset()` of the browser: local = UTC - tzo minutes.
+    #[serde(default)]
+    tzo: Option<String>,
+}
+
+/// Offset in minutes, clamped to the real range; missing or garbage means UTC.
+fn clamp_tzo(raw: Option<&str>) -> i64 {
+    raw.and_then(|v| v.trim().parse::<i64>().ok())
+        .unwrap_or(0)
+        .clamp(-840, 840)
+}
+
+/// Local `YYYY-MM-DD` of `ts` for a browser offset `tzo` (minutes).
+fn local_day(ts: i64, tzo: i64) -> String {
+    crate::calendar::rfc3339_utc(ts - tzo * 60)[..10].to_string()
+}
+
+/// Cached events as agenda rows: local day and times, all-day first, ongoing ones under today.
+fn cache_agenda(events: &[Event], tzo: i64, today: &str) -> Vec<AgendaEvent> {
+    let hhmm = |ts: i64| crate::calendar::rfc3339_utc(ts - tzo * 60)[11..16].to_string();
+    let mut out: Vec<AgendaEvent> = events
+        .iter()
+        .filter(|e| e.status != "cancelled" && e.my_status != "declined")
+        .filter_map(|e| {
+            let (day, start, end) = if e.all_day {
+                let d = e.start_date.clone()?;
+                if e.end_date.as_deref().is_some_and(|x| x <= today) {
+                    return None;
+                }
+                (d, None, None)
+            } else {
+                (
+                    local_day(e.start_ts, tzo),
+                    Some(hhmm(e.start_ts)),
+                    (e.end_ts > e.start_ts).then(|| hhmm(e.end_ts)),
+                )
+            };
+            Some(AgendaEvent {
+                id: e.id.clone(),
+                summary: if e.summary.trim().is_empty() {
+                    "(no title)".into()
+                } else {
+                    e.summary.clone()
+                },
+                day: day.max(today.to_string()),
+                start,
+                end,
+                location: e.location.clone(),
+                html_link: e.html_link.clone(),
+            })
+        })
+        .collect();
+    out.sort_by(|a, b| (&a.day, &a.start).cmp(&(&b.day, &b.start)));
+    out
+}
+
+/// `GET /agenda[?tzo=<minutes>]`: next-days strip; empty when the calendar is not configured.
+/// A connected account is read through the event cache; else the feed / legacy token read.
+async fn agenda(State(s): State<AppState>, Query(q): Query<AgendaQuery>) -> Markup {
     let cfg = &s.cfg.calendar;
+    let tzo = clamp_tzo(q.tzo.as_deref());
+    let now = now_unix();
+    let today = local_day(now, tzo);
+    let days = cfg.days.clamp(1, 31);
+    let (src, _) = store::load_source(&s).await;
+    if cfg.enabled && matches!(src, crate::calendar::Source::Connected { .. }) {
+        let local_midnight = (now - tzo * 60).div_euclid(86_400) * 86_400 + tzo * 60;
+        let to = local_midnight + i64::from(days) * 86_400;
+        return match store::events(&s, local_midnight, to, false).await {
+            Ok(l) => t::agenda(&cache_agenda(&l.events, tzo, &today), days, &today),
+            Err(e) => {
+                tracing::warn!(error = ?e, "agenda unavailable");
+                t::agenda_error()
+            }
+        };
+    }
     if !crate::calendar::is_configured(cfg) {
         return t::empty();
     }
     match crate::calendar::agenda(cfg).await {
-        Ok(ev) => {
-            let today = crate::calendar::rfc3339_utc(now_unix());
-            t::agenda(&ev, cfg.days.clamp(1, 31), &today[..10])
-        }
+        Ok(ev) => t::agenda(&ev, days, &today),
         Err(e) => {
             tracing::warn!(error = %e, "agenda unavailable");
             t::agenda_error()

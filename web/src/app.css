@@ -593,6 +593,8 @@ button.fact:hover .icon, button.fact:hover strong { color: inherit; }
 #agenda { margin-top: 10px; padding: 10px 9px 0; border-top: 1px solid var(--line); font-size: 12px; }
 .agenda-title { position: sticky; top: 0; background: var(--side); font-size: var(--fs-11); font-weight: 600; color: var(--mut); letter-spacing: .02em; margin-bottom: 4px; }
 .agenda-day h3 { margin: 8px 0 2px; font-size: var(--fs-11_5); font-weight: 600; color: var(--fg2); }
+.agenda-day h3 a { color: inherit; text-decoration: none; }
+.agenda-day h3 a:hover { text-decoration: underline; }
 .agenda ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; }
 .agenda-event { display: grid; grid-template-columns: minmax(0, 1fr); padding-left: 7px; border-left: 2px solid var(--acc); }
 .agenda-event.all-day { border-left-color: var(--line2); }

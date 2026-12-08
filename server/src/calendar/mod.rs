@@ -15,6 +15,8 @@ pub mod store;
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct AgendaEvent {
+    /// Cache id (`cal_events`) when read from a connected account, else empty.
+    pub id: String,
     pub summary: String,
     pub day: String,
     pub start: Option<String>,
@@ -306,6 +308,7 @@ pub fn parse_events(body: &Value) -> Vec<AgendaEvent> {
         let text = |k: &str| it[k].as_str().unwrap_or("").to_string();
         let summary = text("summary");
         out.push(AgendaEvent {
+            id: String::new(),
             summary: if summary.trim().is_empty() {
                 "(no title)".into()
             } else {

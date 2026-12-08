@@ -270,7 +270,7 @@ mod tests {
     #[test]
     fn sealed_token_is_not_plaintext_in_the_column() {
         let db = Db::open_in_memory().unwrap();
-        let (nonce, token) = seal::seal("key", b"1//refresh-token-value");
+        let (nonce, token) = seal::seal("key", b"fake-refresh-token-value");
         db.with_conn(|c| {
             assert!(account_get(c)?.is_none());
             account_put(
@@ -289,7 +289,7 @@ mod tests {
             let a = account_get(c)?.unwrap();
             assert_eq!(
                 seal::open("key", &a.nonce, &a.token).unwrap(),
-                b"1//refresh-token-value"
+                b"fake-refresh-token-value"
             );
             assert!(!format!("{a:?}").contains("token"));
             account_delete(c)?;
