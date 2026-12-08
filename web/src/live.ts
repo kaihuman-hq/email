@@ -1,5 +1,9 @@
 import htmx from 'htmx.org';
 import { backoff, needsManualReconnect, type LiveState } from './live-core.ts';
+import { own } from './net.ts';
+import { threads } from './thread-cache.ts';
+import { lists } from './list-cache.ts';
+import { dropThread } from './prefetch';
 
 interface Ev { type?: string; gm_thrid?: number | string; id?: string; status?: string }
 
@@ -11,8 +15,21 @@ let state: LiveState = 'connecting';
 let lastEventAt: number | undefined;
 /** Live connection state for the notification diagnostics. */
 export const liveStatus = (): { state: LiveState; lastEventAt?: number } => ({ state, lastEventAt });
+// v20: `#app.offline` (banner) while the stream has been down for more than 5 s.
+let downTimer: ReturnType<typeof setTimeout> | undefined;
+const offline = (s: LiveState): void => {
+  const app = document.getElementById('app');
+  if (s === 'connected') {
+    clearTimeout(downTimer);
+    downTimer = undefined;
+    app?.classList.remove('offline');
+  } else if (!downTimer && !app?.classList.contains('offline')) {
+    downTimer = setTimeout(() => { downTimer = undefined; if (state !== 'connected') document.getElementById('app')?.classList.add('offline'); }, 5000);
+  }
+};
 const setState = (s: LiveState): void => {
   state = s;
+  offline(s);
   window.dispatchEvent(new CustomEvent('live-status'));
 };
 const seen = (): void => {
@@ -23,6 +40,7 @@ const seen = (): void => {
 /** Server events → debounced `list-stale` (main re-fetches the list and keeps its state). */
 export function initLiveUpdates(): void {
   const updated = new Set<string>();
+  let arrived = false; // new mail or a reconnect: never only an own action's echo
   let timer: ReturnType<typeof setTimeout> | undefined;
   let es: EventSource | undefined;
   let attempt = 0;
@@ -33,16 +51,22 @@ export function initLiveUpdates(): void {
     timer = undefined;
     const ids = new Set(updated);
     updated.clear();
+    const mine = !arrived && own.all(ids);
+    arrived = false;
+    ids.forEach(dropThread);
+    // The echo of an own action (last 3 s): the page already shows it, so no refetch.
+    if (mine) return;
     htmx.trigger(document.body, 'mail-changed');
     htmx.trigger(document.body, 'list-stale');
     const open = document.querySelector<HTMLElement>('#pane article[data-thrid]')?.dataset.thrid;
-    if (open && ids.has(open) && !document.querySelector('#pane #compose')) {
+    if (open && ids.has(open) && !own.has(open) && !document.querySelector('#pane #compose')) {
       void htmx.ajax('get', `/threads/${encodeURIComponent(open)}`, '#pane');
     }
   };
   const schedule = (e?: Event) => {
     const d = e ? parse(e) : {};
     if (d.gm_thrid !== undefined) updated.add(String(d.gm_thrid));
+    if (!e || e.type !== 'thread_updated') arrived = true;
     clearTimeout(timer);
     timer = setTimeout(flush, 300);
   };
@@ -79,6 +103,8 @@ export function initLiveUpdates(): void {
     // v18: a calendar write in any tab -> the calendar view refetches (`calendar/view.ts`).
     src.addEventListener('cal-changed', () => window.dispatchEvent(new CustomEvent('cal-remote')));
     src.addEventListener('thread_updated', (e) => { seen(); schedule(e); });
+    // WP-B: the server dropped events (lagged): every copy may be stale.
+    src.addEventListener('resync', () => { seen(); threads.clear(); lists.clear(); schedule(); });
     src.addEventListener('outbox_status', (e) => {
       seen();
       const d = parse(e);

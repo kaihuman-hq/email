@@ -814,3 +814,27 @@ Fixture: `web/src/calendar/fixture.json` = `{"tz","now","events":[Event]}`; WP-B
 - `remove` (cancelled invites): deletes the cached calendar event (`via: "calendar"`); 400 when the event is not in the connected calendar.
 - Response: `{ok, via, answer, label, outbox_id?}`, `label` = Going / Maybe / Not going (Removed). Unknown answer 400, no invite in the thread 404.
 - Row markup: `.chip-invite[data-kind=invite|update|cancelled|reply][data-rsvp]` and `.rsvp-row[data-msgid][data-uid][data-cal-id?]` with `button.rsvp[data-answer]` (`aria-pressed` = current answer) or `button.rsvp[data-act-rsvp=remove]`. Keys Shift Y / T / N act on the cursor row.
+
+## Client speed and recovery (v20 WP-C)
+
+- `GET /threads/{id}?prefetch=1` (HX-Request): the thread fragment without marking it read (no `\Seen`). A
+  normal HX GET still marks read. Opening a prefetched copy sends `POST /threads/{id}/read` (`value=true`)
+  only when the row was unread.
+- The thread fragment inlines the invite, state and unsubscribe slots (`div.invites`, `div.state-slot`,
+  `div.unsub-slot`, filled in the handler from the slot routes in-process). `GET /threads/{id}/invites|state|unsubscribe`
+  stay for refreshes after an action. Only `div.ai-slot` still loads lazily (`hx-trigger="load"`).
+- Browser: thread cache 8 entries / 60 s (`thread-cache.ts`), dropped on an SSE event or an own write for the
+  id; prefetch 120 ms after the cursor rests (cursor, previous and next thread row) and after a 150 ms row
+  hover, off with `saveData`. List cache: last HTML per list URL, 6 entries, never search; a view change
+  paints it, the answer is morphed in.
+- Own writes (`send`, moves, deletes, stack move / delete) retry 3 times (0.5 / 1.5 / 4 s) on no answer or
+  502-504, never on 4xx. Success: `mail-changed` now, `list-stale` after 4 s without another action; SSE
+  `thread_updated` echoes of ids written in the last 3 s do not refetch. Failure: the list is re-fetched at
+  once (rows return) and a sticky toast (`#sticky-root`) offers Retry (re-sends the failed POSTs).
+- A failed list / thread GET renders `.load-error` with a focused Retry; `#app.offline` while `/events` has been
+  down for more than 5 s. SSE `resync` (WP-B) clears both caches and refreshes.
+- Reader auto-advance: `e`, `w`, `#`, `h`, `m` (after the pick), `t` open the next row (`pref:advance` =
+  `next` default / `previous` / `list`); last row -> list. `]` / `[` = Done and next / previous. `pref:keys` =
+  `off` turns single-key shortcuts off.
+- No compression layer: Cloudflare already serves fragments `br` and assets with `ETag` + `no-cache` (checked
+  with `curl -I` on 2026-12-08).

@@ -1480,7 +1480,7 @@ pub fn thread_view(
                 }
             }
             div.thread-body tabindex="-1" {
-            div.invites hx-get={"/threads/" (t.gm_thrid) "/invites"} hx-trigger="load" {}
+            div.invites { (PreEscaped("<!--slot:invites-->")) }
             ol.messages {
                 @for (i, m) in messages.iter().enumerate() {
                     @let own_addr = me.iter().any(|a| a.eq_ignore_ascii_case(&m.from_addr));
@@ -1521,8 +1521,8 @@ pub fn thread_view(
                 }
             }
             div.ai-slot hx-get={"/threads/" (t.gm_thrid) "/ai"} hx-trigger="load" {}
-            div.state-slot hx-get={"/threads/" (t.gm_thrid) "/state"} hx-trigger="load" {}
-            div.unsub-slot hx-get={"/threads/" (t.gm_thrid) "/unsubscribe"} hx-trigger="load" {}
+            div.state-slot { (PreEscaped("<!--slot:state-->")) }
+            div.unsub-slot { (PreEscaped("<!--slot:unsub-->")) }
             }
         }
     }

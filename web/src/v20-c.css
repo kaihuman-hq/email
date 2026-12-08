@@ -1,0 +1,30 @@
+/* v20 WP-C: error states, offline banner, sticky toast, list rendering cost. */
+
+/* A list or conversation that failed to load: message + focused Retry (Enter). */
+.load-error { display: grid; justify-items: start; gap: 8px; margin: 48px auto; max-width: 420px; padding: 20px 22px; border: 1px solid var(--line, color-mix(in oklab, currentColor 15%, transparent)); border-radius: 12px; background: var(--bg); }
+.load-error-title { margin: 0; font-weight: 600; font-size: var(--fs-15, 15px); }
+.load-error-why { margin: 0 0 6px; color: var(--muted, color-mix(in oklab, currentColor 60%, transparent)); }
+.load-error .btn kbd { margin-left: 4px; }
+
+/* The live stream has been down for more than 5 s (`live.ts`). */
+#app.offline::before {
+  content: 'Offline · reconnecting… changes are retried';
+  position: fixed; top: 8px; left: 50%; translate: -50% 0; z-index: 60;
+  padding: 6px 14px; border-radius: 999px;
+  background: var(--fg); color: var(--bg); font: 500 var(--fs-13, 13px) var(--font, inherit);
+  box-shadow: var(--shadow-lg, 0 4px 16px rgb(0 0 0 / .2));
+  pointer-events: none;
+}
+
+/* "Could not be saved" stays until Retry or ×, in its own root above the normal toasts. */
+#sticky-root { position: fixed; left: 50%; bottom: calc(max(44px, env(safe-area-inset-bottom)) + 52px); transform: translateX(-50%); z-index: 31; display: flex; }
+#sticky-root:empty { display: none; }
+.toast.sticky { white-space: normal; }
+.toast.sticky [data-retry] { font-weight: 700; }
+
+/* Long lists: rows off screen skip layout and paint (zen peeks keep their own sizes). */
+#app:not(.zen) #threads > li:not(.stack):not(.leaving),
+#app:not(.zen) #threads .stack-items > li:not(.leaving) {
+  content-visibility: auto;
+  contain-intrinsic-size: auto var(--row2);
+}
