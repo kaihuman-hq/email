@@ -123,9 +123,9 @@ fn container(state: &AppState, thrid: i64) -> String {
         .unwrap()
 }
 
-fn drain(rx: &mut mpsc::Receiver<ImapCommand>) -> Vec<ImapCommand> {
+fn drain(state: &AppState, rx: &mut mpsc::Receiver<ImapCommand>) -> Vec<ImapCommand> {
     let mut v = Vec::new();
-    while let Ok(c) = rx.try_recv() {
+    while let Some(c) = common::take_mutation(state, rx) {
         v.push(c);
     }
     v
@@ -152,14 +152,14 @@ async fn snooze_validates_moves_and_unsnoozes() {
     assert!(send(&c.app, junk, false).await.0.is_client_error());
     let nf = form("/threads/99/snooze", &format!("until={soon}"));
     assert_eq!(send(&c.app, nf, false).await.0, StatusCode::NOT_FOUND);
-    assert!(drain(&mut c.imap_rx).is_empty());
+    assert!(drain(&c.state, &mut c.imap_rx).is_empty());
 
     let ok = form("/threads/10/snooze", &format!("until={soon}"));
     let (st, body) = send(&c.app, ok, true).await;
     assert_eq!(st, StatusCode::OK, "{body}");
     assert_eq!(json(&body)["snoozed_until"], soon);
     assert_eq!(container(&c.state, 10), "done");
-    let cmds = drain(&mut c.imap_rx);
+    let cmds = drain(&c.state, &mut c.imap_rx);
     assert!(
         labels_added(&cmds).contains(&"Snoozed".to_string()),
         "{cmds:?}"
@@ -219,7 +219,7 @@ async fn timer_wakes_due_snoozes() {
         .with_conn(|x| Ok(wf::thread_info(x, 10)?.unwrap().needs_action))
         .unwrap();
     assert!(needs);
-    let cmds = drain(&mut c.imap_rx);
+    let cmds = drain(&c.state, &mut c.imap_rx);
     assert!(
         cmds.iter()
             .any(|m| matches!(m, ImapCommand::SetLabels { remove, .. }
@@ -255,7 +255,7 @@ async fn reminder_route_and_timer() {
         assert_eq!(json(&body)["remind_at"], at);
     }
     // Local only: nothing goes to Gmail.
-    assert!(drain(&mut c.imap_rx).is_empty());
+    assert!(drain(&c.state, &mut c.imap_rx).is_empty());
     let (_, chips) = send(&c.app, get("/threads/10/state"), false).await;
     assert!(
         chips.contains("Reminder") && chips.contains("data-ts"),
@@ -338,7 +338,7 @@ async fn mute_route_archives_and_labels() {
     assert_eq!(st, StatusCode::OK, "{body}");
     assert_eq!(json(&body)["muted"], true);
     assert_eq!(container(&c.state, 10), "done");
-    let cmds = drain(&mut c.imap_rx);
+    let cmds = drain(&c.state, &mut c.imap_rx);
     assert!(
         labels_added(&cmds).contains(&"Muted".to_string()),
         "{cmds:?}"
@@ -352,7 +352,7 @@ async fn mute_route_archives_and_labels() {
     assert!(chips.contains("Muted"), "{chips}");
 
     send(&c.app, form("/threads/10/mute", "value=false"), false).await;
-    let cmds = drain(&mut c.imap_rx);
+    let cmds = drain(&c.state, &mut c.imap_rx);
     assert!(
         cmds.iter()
             .any(|m| matches!(m, ImapCommand::SetLabels { remove, .. }
@@ -385,7 +385,7 @@ async fn set_aside_route_flags_and_lists() {
     }
     // Containers are untouched; the star goes to the newest message.
     assert_eq!(container(&c.state, 10), "feed");
-    let cmds = drain(&mut c.imap_rx);
+    let cmds = drain(&c.state, &mut c.imap_rx);
     for uid in [1u32, 2] {
         assert!(
             cmds.iter()
@@ -403,7 +403,7 @@ async fn set_aside_route_flags_and_lists() {
     assert!(chips.contains("Set aside"), "{chips}");
 
     send(&c.app, form("/threads/10/pin", "value=false"), false).await;
-    let cmds = drain(&mut c.imap_rx);
+    let cmds = drain(&c.state, &mut c.imap_rx);
     assert!(
         cmds.iter()
             .any(|m| matches!(m, ImapCommand::SetFlags { remove, .. }
@@ -430,7 +430,7 @@ async fn todo_mark_view_and_complete() {
     assert_eq!(st, StatusCode::OK, "{body}");
     assert_eq!(json(&body)["todo"], true);
     assert_eq!(container(&c.state, 10), "done");
-    assert!(labels_added(&drain(&mut c.imap_rx)).contains(&"To do".to_string()));
+    assert!(labels_added(&drain(&c.state, &mut c.imap_rx)).contains(&"To do".to_string()));
     let (_, chips) = send(&c.app, get("/threads/10/state"), false).await;
     assert!(chips.contains("To do"), "{chips}");
 

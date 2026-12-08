@@ -28,6 +28,7 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/outbox/scheduled", get(scheduled))
         .route("/outbox/{id}/send-now", post(send_now))
+        .route("/outbox/{id}/failed", delete(discard_failed))
         .route("/snippets", get(snippet_list).post(snippet_save))
         .route("/snippets/{name}", delete(snippet_delete))
         .route("/threads/{id}/unsubscribe", get(unsub_get).post(unsub_post))
@@ -83,13 +84,53 @@ async fn rows(s: &AppState) -> AppResult<Vec<ScheduledRow>> {
     Ok(list.iter().map(ScheduledRow::from_outbox).collect())
 }
 
-/// `GET /outbox/scheduled`: queued messages waiting beyond the Undo window.
+/// A send that gave up, with the provider's last error.
+pub struct FailedRow {
+    pub row: ScheduledRow,
+    pub error: String,
+}
+
+async fn failed_rows(s: &AppState) -> AppResult<Vec<FailedRow>> {
+    let list = s.db.call(|c| outbox::list_failed(c)).await?;
+    Ok(list
+        .iter()
+        .map(|r| FailedRow {
+            row: ScheduledRow::from_outbox(r),
+            error: r.last_error.clone().unwrap_or_default(),
+        })
+        .collect())
+}
+
+/// `GET /outbox/scheduled`: queued messages waiting beyond the Undo window, plus failed sends.
 async fn scheduled(State(s): State<AppState>, h: HeaderMap) -> AppResult<Response> {
     let list = rows(&s).await?;
     if wants_json(&h) {
         return Ok(axum::Json(list).into_response());
     }
-    Ok(tpl::scheduled_page(&list, now_unix()).into_response())
+    let failed = failed_rows(&s).await?;
+    Ok(tpl::scheduled_page(&list, &failed, now_unix()).into_response())
+}
+
+/// `DELETE /outbox/{id}/failed`: drop a failed send; answers with the refreshed page.
+async fn discard_failed(
+    State(s): State<AppState>,
+    Path(id): Path<String>,
+    h: HeaderMap,
+) -> AppResult<Response> {
+    let ok = s.db.call(move |c| outbox::discard_failed(c, &id)).await?;
+    if !ok {
+        return Err(AppError::not_found("failed message not found"));
+    }
+    let mut r = if wants_json(&h) {
+        axum::Json(serde_json::json!({"discarded": true})).into_response()
+    } else {
+        let list = rows(&s).await?;
+        let failed = failed_rows(&s).await?;
+        tpl::scheduled_page(&list, &failed, now_unix()).into_response()
+    };
+    r.headers_mut()
+        .insert("hx-trigger", HeaderValue::from_static("mail-changed"));
+    Ok(r)
 }
 
 /// `POST /outbox/{id}/send-now`: due immediately; answers with the refreshed list.
@@ -108,7 +149,8 @@ async fn send_now(
         axum::Json(serde_json::json!({"sent": true})).into_response()
     } else {
         let list = rows(&s).await?;
-        tpl::scheduled_page(&list, now_unix()).into_response()
+        let failed = failed_rows(&s).await?;
+        tpl::scheduled_page(&list, &failed, now_unix()).into_response()
     };
     r.headers_mut()
         .insert("hx-trigger", HeaderValue::from_static("mail-changed"));

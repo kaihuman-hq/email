@@ -126,6 +126,26 @@ pub fn cancel(conn: &Connection, id: &str, now: i64) -> DbResult<bool> {
     Ok(gone)
 }
 
+/// Sends that gave up (`failed`), newest first.
+pub fn list_failed(conn: &Connection) -> DbResult<Vec<OutboxRow>> {
+    let mut stmt = conn
+        .prepare_cached("SELECT * FROM outbox WHERE status = 'failed' ORDER BY send_at DESC, id")?;
+    let rows = stmt.query_map([], OutboxRow::from_row)?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// Drop a `failed` row; attached files go back to pending uploads. `true` if it existed.
+pub fn discard_failed(conn: &Connection, id: &str) -> DbResult<bool> {
+    let gone = conn.execute(
+        "DELETE FROM outbox WHERE id = ?1 AND status = 'failed'",
+        [id],
+    )? > 0;
+    if gone {
+        outbox_attachments::release(conn, id)?;
+    }
+    Ok(gone)
+}
+
 pub fn get(conn: &Connection, id: &str) -> DbResult<Option<OutboxRow>> {
     Ok(conn
         .query_row(
@@ -314,6 +334,26 @@ mod tests {
 
             assert!(mark_sent(c, &b)?);
             assert_eq!(get(c, &b)?.unwrap().status, OutboxStatus::Sent);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn failed_rows_list_and_discard() {
+        let db = Db::open_in_memory().unwrap();
+        db.with_conn(|c| {
+            let old = enqueue(c, "me@a.com", "{}", 10)?;
+            let new = enqueue(c, "me@a.com", "{}", 20)?;
+            let ok = enqueue(c, "me@a.com", "{}", 30)?;
+            mark_failed(c, &old, "boom")?;
+            mark_failed(c, &new, "bang")?;
+            let ids: Vec<String> = list_failed(c)?.into_iter().map(|r| r.id).collect();
+            assert_eq!(ids, vec![new.clone(), old.clone()]);
+            assert!(!discard_failed(c, &ok)?, "queued rows are not discardable");
+            assert!(discard_failed(c, &old)?);
+            assert!(!discard_failed(c, &old)?);
+            assert!(get(c, &old)?.is_none() && get(c, &ok)?.is_some());
             Ok(())
         })
         .unwrap();

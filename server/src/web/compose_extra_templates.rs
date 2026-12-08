@@ -2,11 +2,11 @@
 
 use maud::{Markup, html};
 
-use super::compose_extra::ScheduledRow;
+use super::compose_extra::{FailedRow, ScheduledRow};
 use super::templates::{back_button, empty_state, time_el};
 use crate::db::snippets::Snippet;
 
-pub fn scheduled_page(rows: &[ScheduledRow], now: i64) -> Markup {
+pub fn scheduled_page(rows: &[ScheduledRow], failed: &[FailedRow], now: i64) -> Markup {
     html! {
         section #scheduled.pane-page data-island="compose-extra" {
             header.pane-head {
@@ -16,9 +16,29 @@ pub fn scheduled_page(rows: &[ScheduledRow], now: i64) -> Markup {
                     p.muted { "Messages waiting to be sent. Cancel one to keep it unsent." }
                 }
             }
+            @if !failed.is_empty() {
+                h2.sched-h { "Send failed" }
+                ul.sched-list {
+                    @for f in failed {
+                        li.sched-row.sched-failed data-id=(f.row.id) {
+                            div.sched-main {
+                                span.sched-to { (f.row.to.join(", ")) }
+                                span.sched-subject { (if f.row.subject.is_empty() { "(no subject)" } else { f.row.subject.as_str() }) }
+                                span.sched-error.muted { (f.error) }
+                            }
+                            span.sched-actions {
+                                button.btn.btn-sm.btn-ghost type="button" data-sched="discard" { "Discard" }
+                            }
+                        }
+                    }
+                }
+            }
             @if rows.is_empty() {
-                (empty_state("send", "Nothing scheduled", "Pick a time in the Send menu while composing."))
+                @if failed.is_empty() {
+                    (empty_state("send", "Nothing scheduled", "Pick a time in the Send menu while composing."))
+                }
             } @else {
+                @if !failed.is_empty() { h2.sched-h { "Scheduled" } }
                 ul.sched-list {
                     @for r in rows {
                         li.sched-row data-id=(r.id) {

@@ -449,3 +449,36 @@ async fn snippets_crud_validation_and_pages() {
         2
     );
 }
+
+#[tokio::test]
+async fn failed_send_is_listed_and_discarded() {
+    let c = ctx();
+    let payload = serde_json::to_string(&email_server::sender::OutgoingEmail {
+        to: vec!["z@x.com".into()],
+        subject: "Broken".into(),
+        ..Default::default()
+    })
+    .unwrap();
+    let id = c
+        .state
+        .db
+        .call(move |conn| {
+            let id = outbox::enqueue(conn, "me@a.com", &payload, 10)?;
+            outbox::mark_failed(conn, &id, "provider said no")?;
+            Ok(id)
+        })
+        .await
+        .unwrap();
+
+    let (st, page) = send(&c.app, get("/outbox/scheduled"), false).await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(page.contains("Send failed") && page.contains("provider said no"));
+    assert!(page.contains("Broken") && page.contains(&id) && page.contains("sched-failed"));
+
+    let uri = format!("/outbox/{id}/failed");
+    let (st, page) = send(&c.app, form("DELETE", &uri, ""), false).await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(!page.contains("provider said no"));
+    let (st, _) = send(&c.app, form("DELETE", &uri, ""), false).await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+}

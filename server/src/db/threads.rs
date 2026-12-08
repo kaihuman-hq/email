@@ -473,7 +473,8 @@ pub fn container_counts_unread(conn: &Connection) -> DbResult<Vec<(Container, i6
 
 /// Threads flagged "needs action" outside Done (sidebar "Needs you"); walks the partial
 /// index `idx_threads_needs_action` instead of scanning `threads`.
-pub const NEEDS_ACTION_COUNT_SQL: &str = "SELECT COUNT(*) FROM threads INDEXED BY idx_threads_needs_action
+pub const NEEDS_ACTION_COUNT_SQL: &str =
+    "SELECT COUNT(*) FROM threads INDEXED BY idx_threads_needs_action
      WHERE needs_action = 1 AND container != 'done' AND trashed_at IS NULL";
 
 pub fn needs_action_count(conn: &Connection) -> DbResult<i64> {

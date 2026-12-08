@@ -160,13 +160,17 @@ function snippets(form: HTMLFormElement): void {
 async function sched(btn: HTMLElement): Promise<void> {
   const id = btn.closest<HTMLElement>('[data-id]')?.dataset.id;
   if (!id) return;
-  const cancel = btn.dataset.sched === 'cancel';
-  const url = cancel ? `/outbox/${encodeURIComponent(id)}` : `/outbox/${encodeURIComponent(id)}/send-now`;
+  const kind = btn.dataset.sched;
+  const cancel = kind === 'cancel';
+  const discard = kind === 'discard';
+  const base = `/outbox/${encodeURIComponent(id)}`;
+  const url = discard ? `${base}/failed` : cancel ? base : `${base}/send-now`;
   let ok = false;
   try {
-    ok = (await fetch(url, { method: cancel ? 'DELETE' : 'POST' })).ok;
+    ok = (await fetch(url, { method: cancel || discard ? 'DELETE' : 'POST' })).ok;
   } catch { /* reported below */ }
-  toast(ok ? (cancel ? 'Scheduled send cancelled' : 'Sending now') : 'Too late: it is already on its way');
+  if (discard) toast(ok ? 'Failed send discarded' : 'Could not discard');
+  else toast(ok ? (cancel ? 'Scheduled send cancelled' : 'Sending now') : 'Too late: it is already on its way');
   void htmx.ajax('get', '/outbox/scheduled', '#pane');
 }
 

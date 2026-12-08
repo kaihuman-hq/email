@@ -567,7 +567,11 @@ mod tests {
         assert!(raw.contains("text/html") && raw.contains("text/plain"));
         assert!(raw.contains("a.txt"));
         assert!(raw.contains("Cc: cc@x.com") || raw.contains("cc@x.com"));
-        assert!(!raw.to_lowercase().contains("bcc"), "{raw}");
+        // Header lines only: a random MIME boundary can contain "bcc".
+        assert!(
+            !raw.lines().any(|l| l.to_lowercase().starts_with("bcc:")),
+            "{raw}"
+        );
         assert!(!raw.contains("secret@x.com"), "{raw}");
     }
 

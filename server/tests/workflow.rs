@@ -171,7 +171,7 @@ async fn stacks_list_threads_and_bulk_archive() {
     let (st, body) = send(&c.app, form("POST", "/groups/action", &body), true).await;
     assert_eq!(st, StatusCode::OK, "{body}");
     assert_eq!(json(&body)["threads"], 2);
-    match c.imap_rx.try_recv().unwrap() {
+    match common::take_mutation(&c.state, &mut c.imap_rx).unwrap() {
         ImapCommand::SetLabels {
             uids,
             add,
@@ -186,7 +186,7 @@ async fn stacks_list_threads_and_bulk_archive() {
         }
         other => panic!("unexpected {other:?}"),
     }
-    assert!(c.imap_rx.try_recv().is_err());
+    assert!(common::take_mutation(&c.state, &mut c.imap_rx).is_none());
     let t = c
         .state
         .db
@@ -199,7 +199,7 @@ async fn stacks_list_threads_and_bulk_archive() {
     let body = format!("key={}&action=read&container=done", enc("github:o/r"));
     send(&c.app, form("POST", "/groups/action", &body), false).await;
     assert!(
-        matches!(c.imap_rx.try_recv().unwrap(), ImapCommand::SetFlags { uids, .. } if uids == vec![1, 2])
+        matches!(common::take_mutation(&c.state, &mut c.imap_rx).unwrap(), ImapCommand::SetFlags { uids, .. } if uids == vec![1, 2])
     );
     let body = format!(
         "key={}&action=label&label=OSS&container=done",
@@ -207,7 +207,7 @@ async fn stacks_list_threads_and_bulk_archive() {
     );
     send(&c.app, form("POST", "/groups/action", &body), false).await;
     assert!(
-        matches!(c.imap_rx.try_recv().unwrap(), ImapCommand::SetLabels { add, .. } if add == vec!["OSS"])
+        matches!(common::take_mutation(&c.state, &mut c.imap_rx).unwrap(), ImapCommand::SetLabels { add, .. } if add == vec!["OSS"])
     );
     let bad = format!("key={}&action=label&label=c%2Ffeed", enc("github:o/r"));
     assert_eq!(
@@ -311,7 +311,7 @@ async fn thread_labels_add_remove_and_list() {
     assert_eq!(st, StatusCode::OK, "{body}");
     let v = json(&body);
     assert_eq!(v["labels"], serde_json::json!(["Gesch\u{e4}ft", "Work"]));
-    match c.imap_rx.try_recv().unwrap() {
+    match common::take_mutation(&c.state, &mut c.imap_rx).unwrap() {
         ImapCommand::SetLabels {
             gm_thrid,
             uids,
@@ -330,7 +330,7 @@ async fn thread_labels_add_remove_and_list() {
     )
     .await;
     assert!(
-        matches!(c.imap_rx.try_recv().unwrap(), ImapCommand::SetLabels { remove, .. } if remove == vec!["Work"])
+        matches!(common::take_mutation(&c.state, &mut c.imap_rx).unwrap(), ImapCommand::SetLabels { remove, .. } if remove == vec!["Work"])
     );
     let v = json(&send(&c.app, get("/threads/10/labels"), true).await.1);
     assert_eq!(v["labels"], serde_json::json!(["Gesch\u{e4}ft"]));
@@ -620,7 +620,7 @@ async fn smart_rules_crud_dry_run_and_apply() {
         (v["matched"].as_i64(), v["changed"].as_i64()),
         (Some(2), Some(0))
     );
-    assert!(c.imap_rx.try_recv().is_err());
+    assert!(common::take_mutation(&c.state, &mut c.imap_rx).is_none());
     // Apply: both threads labeled + archived, merged into one STORE per change.
     let (st, body) = send(
         &c.app,
@@ -631,7 +631,7 @@ async fn smart_rules_crud_dry_run_and_apply() {
     assert_eq!(st, StatusCode::OK, "{body}");
     assert_eq!(json(&body)["changed"], 2);
     let mut cmds = Vec::new();
-    while let Ok(cmd) = c.imap_rx.try_recv() {
+    while let Some(cmd) = common::take_mutation(&c.state, &mut c.imap_rx) {
         cmds.push(cmd);
     }
     assert_eq!(cmds.len(), 2, "{cmds:?}"); // label + archive, each merged over both threads
@@ -783,12 +783,12 @@ async fn dev_view_orders_stacks_and_moves_threads() {
     assert_eq!(st, StatusCode::OK, "{body}");
     assert_eq!(json(&body)["changed"], serde_json::json!([30]));
     assert!(matches!(
-        c.imap_rx.try_recv().unwrap(),
+        common::take_mutation(&c.state, &mut c.imap_rx).unwrap(),
         ImapCommand::SetLabels { gm_thrid: Some(30), add, .. } if add == vec!["Dev".to_string()]
     ));
     send(&c.app, form("POST", "/threads/30/dev", ""), true).await;
     assert!(
-        c.imap_rx.try_recv().is_err(),
+        common::take_mutation(&c.state, &mut c.imap_rx).is_none(),
         "already labelled: no second STORE"
     );
     let v = json(&send(&c.app, get("/dev"), true).await.1);
