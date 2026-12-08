@@ -81,3 +81,9 @@ async fn static_assets_are_not_no_store() {
         assert_eq!(h(&m, "x-content-type-options"), Some("nosniff"), "{uri}");
     }
 }
+
+#[tokio::test]
+async fn app_bundle_is_revalidated() {
+    let m = get("https://mail.test", "/assets/app.js", true).await;
+    assert_eq!(h(&m, "cache-control"), Some("no-cache"));
+}

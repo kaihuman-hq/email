@@ -891,7 +891,7 @@ async fn workflow_lists_sidebar_and_thread_hooks() {
         "{body}"
     );
     assert!(
-        body.contains("chip chip-label") && body.contains(r#"data-act="label""#),
+        body.contains("chip chip-label") && !body.contains("row-actions"),
         "{body}"
     );
 

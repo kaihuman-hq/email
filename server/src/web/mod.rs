@@ -252,6 +252,31 @@ pub async fn serve(
         .await
 }
 
+/// `Cache-Control` of an embedded file: hashed chunks never change, the rest is revalidated.
+pub fn asset_cache_control(path: &str) -> &'static str {
+    if path.trim_start_matches('/').starts_with("assets/c/") {
+        "public, max-age=31536000, immutable"
+    } else {
+        "no-cache"
+    }
+}
+
+#[cfg(test)]
+mod cache_control_tests {
+    use super::asset_cache_control;
+
+    #[test]
+    fn only_hashed_chunks_are_immutable() {
+        assert_eq!(
+            asset_cache_control("assets/c/agenda-1a2b3c.js"),
+            "public, max-age=31536000, immutable"
+        );
+        assert_eq!(asset_cache_control("assets/app.js"), "no-cache");
+        assert_eq!(asset_cache_control("sw.js"), "no-cache");
+        assert_eq!(asset_cache_control("assets/cx.js"), "no-cache");
+    }
+}
+
 #[cfg(test)]
 mod shell_asset_tests {
     use super::version_shell_assets;

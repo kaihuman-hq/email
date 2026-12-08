@@ -74,7 +74,13 @@ pub async fn static_asset(uri: Uri, headers: HeaderMap) -> Response {
     }
     match Assets::get(path) {
         Some(file) => (
-            [(header::CONTENT_TYPE, file.metadata.mimetype().to_string())],
+            [
+                (header::CONTENT_TYPE, file.metadata.mimetype().to_string()),
+                (
+                    header::CACHE_CONTROL,
+                    super::asset_cache_control(path).to_string(),
+                ),
+            ],
             file.data.into_owned(),
         )
             .into_response(),
