@@ -6,6 +6,8 @@
 
 use std::sync::Arc;
 
+#[path = "demo/attachments.rs"]
+mod attachments;
 #[path = "demo/extra.rs"]
 mod extra;
 #[path = "demo/proposals.rs"]
@@ -963,11 +965,23 @@ async fn main() -> anyhow::Result<()> {
     let (imap_tx, mut imap_rx) = mpsc::channel(64);
     // Fake IMAP worker: label/flag changes are logged and dropped; moves out of All Mail (delete)
     // succeed so the demo shows the full trash flow.
+    // `FetchRaw` (attachment downloads) is answered from the demo MIME of threads 380-382.
+    let raws = attachments::raws();
     tokio::spawn(async move {
         while let Some(cmd) = imap_rx.recv().await {
             eprintln!("demo imap: {cmd:?}");
-            if let ImapCommand::MoveOut { ack, .. } = cmd {
-                let _ = ack.send(Ok(()));
+            match cmd {
+                ImapCommand::MoveOut { ack, .. } => {
+                    let _ = ack.send(Ok(()));
+                }
+                ImapCommand::FetchRaw { gm_msgid, ack } => {
+                    let _ = ack.send(
+                        raws.get(&gm_msgid)
+                            .cloned()
+                            .ok_or_else(|| email_server::imap::FETCH_NOT_FOUND.to_string()),
+                    );
+                }
+                _ => {}
             }
         }
     });
@@ -987,6 +1001,7 @@ async fn main() -> anyhow::Result<()> {
     extra::seed(&db, &cfg)?;
     zero::seed(&db)?;
     proposals::seed(&db)?;
+    attachments::seed(&db)?;
     let state = AppState {
         senders: Arc::new(SenderRegistry::new(cfg.identities.clone())),
         cfg,

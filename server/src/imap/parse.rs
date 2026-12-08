@@ -139,6 +139,23 @@ fn attachment_meta(p: &MessagePart<'_>) -> AttachmentMeta {
     }
 }
 
+/// Shown in the thread and downloadable: a named, non-inline part.
+pub fn is_downloadable(a: &AttachmentMeta) -> bool {
+    !a.inline && !a.filename.is_empty()
+}
+
+/// The downloadable attachments of a raw message with their bytes, in order. The position in
+/// this list is the download index (same filter as `message_attachments` at ingest).
+pub fn attachments(raw: &[u8]) -> Vec<(AttachmentMeta, Vec<u8>)> {
+    let Some(msg) = mail_parser::MessageParser::default().parse(raw) else {
+        return Vec::new();
+    };
+    msg.attachments()
+        .map(|p| (attachment_meta(p), p.contents().to_vec()))
+        .filter(|(m, _)| is_downloadable(m))
+        .collect()
+}
+
 /// 1x1 transparent GIF used in place of blocked remote images.
 pub const IMG_PLACEHOLDER: &str =
     "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
@@ -296,6 +313,26 @@ fn rewrite_img(tag: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn attachments_lists_named_non_inline_parts_in_order_with_bytes() {
+        let raw = mail_builder::MessageBuilder::new()
+            .from("a@x.example")
+            .to("b@y.example")
+            .subject("s")
+            .text_body("hi")
+            .attachment("application/pdf", "a.pdf", b"%PDF".to_vec())
+            .inline("image/png", "logo-cid", b"png".to_vec())
+            .attachment("text/plain", "b.txt", b"bee".to_vec())
+            .write_to_vec()
+            .unwrap();
+        let l = attachments(&raw);
+        let names: Vec<&str> = l.iter().map(|(m, _)| m.filename.as_str()).collect();
+        assert_eq!(names, ["a.pdf", "b.txt"]);
+        assert_eq!(l[1].1, b"bee");
+        assert_eq!(l[0].0.content_type, "application/pdf");
+        assert!(attachments(b"").is_empty());
+    }
 
     #[test]
     fn parses_basic() {

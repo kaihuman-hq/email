@@ -1,0 +1,12 @@
+/* Attachment chips under a message (v17 WP-1). Ink & paper: hairline pills on the card tone. */
+.attachments { list-style: none; margin: 10px 0 0; padding: 0 0 0 40px; display: flex; flex-wrap: wrap; gap: 8px; }
+.attachments > li { display: inline-flex; align-items: center; gap: 4px; }
+.attachments a.att { display: inline-flex; align-items: center; gap: 7px; max-width: 320px; min-height: 30px; padding: 0 11px 0 9px; color: var(--fg); text-decoration: none; background: var(--card); border: 1px solid var(--line2); border-radius: 8px; font-size: var(--fs-12_5); }
+.attachments a.att:hover { border-color: color-mix(in oklab, var(--acc) 50%, var(--line2)); background: var(--acc-sub); }
+.attachments a.att:focus-visible, .attachments a.att-preview:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+.attachments a.att .icon { flex: none; width: 15px; height: 15px; color: var(--mut); }
+.attachments .att-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 550; }
+.attachments .att-size { flex: none; color: var(--mut); font-variant-numeric: tabular-nums; }
+.attachments a.att-preview { padding: 0 6px; font-size: var(--fs-12_5); color: var(--acc-text); text-decoration: none; }
+.attachments a.att-preview:hover { text-decoration: underline; }
+@media (max-width: 720px) { .attachments { padding-left: 0; } }

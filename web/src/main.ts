@@ -16,6 +16,7 @@ import './notify.css';
 import './categories.css';
 import './zero.css';
 import './proposals.css';
+import './attachments.css';
 import htmx from 'htmx.org';
 import { install as installCascivoHtmx } from '@cascivo/elements/htmx';
 import { mountIslands } from './islands/mount';

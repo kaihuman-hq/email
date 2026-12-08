@@ -8,16 +8,18 @@ mod snippet;
 mod trackers;
 use devmail::{DevInfo, Kind, Status};
 
+use super::attachment_templates::attachment_list;
 use super::filter_templates::{self, FilterBar};
 use super::help;
 use crate::config::{Identity, ProviderConfig};
 use crate::db::Container;
+use crate::db::attachments::AttachmentRow;
 use crate::db::categories::SenderCategory;
 use crate::db::rules::SenderRule;
 use crate::db::threads::{MessageRow, ScreenerRow, SearchHit, ThreadRow};
 use crate::db::workflow::LabelSummary;
 use crate::workflow::Group;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 fn head(title: &str) -> Markup {
     html! {
@@ -113,6 +115,19 @@ pub fn icon(name: &str) -> Markup {
         "search" => r#"<circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/>"#,
         "clip" => {
             r#"<path d="M20 11l-8.5 8.5a5 5 0 0 1-7-7L13 4a3.5 3.5 0 0 1 5 5l-8.5 8.5a2 2 0 0 1-3-3L14 7"/>"#
+        }
+        "file" => r#"<path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/>"#,
+        "pdf" => {
+            r#"<path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/><path d="M9.5 16.5h5M9.5 13h5"/>"#
+        }
+        "archive" => {
+            r#"<path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/><path d="M11 11h2M11 14h2M11 17h2"/>"#
+        }
+        "sheet" => {
+            r#"<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M4 10h16M4 15h16M10 4v16"/>"#
+        }
+        "doc" => {
+            r#"<path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/><path d="M10 12h6M10 15h6M10 18h4"/>"#
         }
         "out" => r#"<path d="M7 17L17 7M9 7h8v8"/>"#,
         "git" => {
@@ -1357,6 +1372,7 @@ pub fn thread_view(
     needs: bool,
     me: &[String],
     sent: &[i64],
+    atts: &HashMap<i64, Vec<AttachmentRow>>,
 ) -> Markup {
     let now = crate::db::now_unix();
     let cont = t.container.parse::<Container>().ok();
@@ -1462,6 +1478,7 @@ pub fn thread_view(
                             }
                             _ => { div.body-text { (m.body_text) } }
                         }
+                        @if let Some(list) = atts.get(&m.gm_msgid) { (attachment_list(m.gm_msgid, list)) }
                     }
                 }
             }
@@ -1923,13 +1940,25 @@ mod tests {
             false,
             &me,
             &[],
+            &HashMap::new(),
         )
         .into_string();
         assert!(
             forged.contains("Claims to be you") && !forged.contains("sender-me"),
             "{forged}"
         );
-        let real = thread_view(&t, &[m], "me@x.com", "", &[], false, &me, &[7]).into_string();
+        let real = thread_view(
+            &t,
+            &[m],
+            "me@x.com",
+            "",
+            &[],
+            false,
+            &me,
+            &[7],
+            &HashMap::new(),
+        )
+        .into_string();
         assert!(
             real.contains("sender-me") && !real.contains("Claims to be you"),
             "{real}"
@@ -2188,7 +2217,18 @@ mod tests {
         };
         let t = row(1, "S", "", 0);
         let view = |m: MessageRow| {
-            thread_view(&t, &[m], "me@x.com", "", &[], false, &[], &[]).into_string()
+            thread_view(
+                &t,
+                &[m],
+                "me@x.com",
+                "",
+                &[],
+                false,
+                &[],
+                &[],
+                &HashMap::new(),
+            )
+            .into_string()
         };
         let with = view(mk(r#"<p>hi</p><img src="https://t.x/p.gif">"#));
         assert!(
@@ -2280,7 +2320,18 @@ mod tests {
             has_ics: false,
             received_at: 0,
         };
-        let v = thread_view(&t, &[m], "me@x.com", "", &[], false, &[], &[]).into_string();
+        let v = thread_view(
+            &t,
+            &[m],
+            "me@x.com",
+            "",
+            &[],
+            false,
+            &[],
+            &[],
+            &HashMap::new(),
+        )
+        .into_string();
         assert!(
             v.contains("&lt;b&gt;x&lt;/b&gt;") && !v.contains("<iframe"),
             "{v}"
