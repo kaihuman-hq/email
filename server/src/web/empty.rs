@@ -8,9 +8,14 @@ use axum::routing::get;
 use maud::{Markup, html};
 use serde::Deserialize;
 
+use axum::body::Body;
+use axum::http::{Request, Response, header};
+use axum::middleware::Next;
+
 use super::error::AppResult;
 use super::templates::{icon, label, time_el};
 use super::{AppState, help};
+use crate::db::today::SyncState;
 use crate::db::{Container, DbResult, threads, zero};
 
 pub fn router() -> Router<AppState> {
@@ -135,10 +140,14 @@ pub struct Facts {
     pub next_wake: Option<i64>,
     /// Inbox-zero streak in days (None: game off or no streak).
     pub streak: Option<i64>,
+    /// First run: mail is still being stored (no "Inbox zero", no "caught up").
+    pub sync: SyncState,
 }
 
 pub fn load(c: &rusqlite::Connection) -> DbResult<Facts> {
+    let sync = crate::db::today::sync_state(c)?;
     Ok(Facts {
+        sync,
         counts: threads::container_counts(c)?,
         needs: crate::db::threads::needs_action_count(c)?,
         last_sync: c.query_row("SELECT MAX(updated_at) FROM sync_state", [], |r| r.get(0))?,
@@ -148,7 +157,7 @@ pub fn load(c: &rusqlite::Connection) -> DbResult<Facts> {
             [],
             |r| r.get(0),
         )?,
-        streak: if zero::enabled(c)? {
+        streak: if sync.ready() && zero::enabled(c)? {
             let today = zero::day_str(zero::utc_day(crate::db::now_unix()));
             Some(zero::streak(c, &today)?.current).filter(|n| *n > 0)
         } else {
@@ -173,8 +182,16 @@ pub fn facts(view: &str, f: &Facts, now: i64) -> Markup {
             .find(|(k, _)| *k == c)
             .map_or(0, |(_, n)| *n)
     };
-    let zero = n(Container::Screener) == 0 && n(Container::NeedsAnswer) == 0 && f.needs == 0;
+    let zero = f.sync.ready()
+        && n(Container::Screener) == 0
+        && n(Container::NeedsAnswer) == 0
+        && f.needs == 0;
     html! {
+        @if let SyncState::Syncing(n) = f.sync {
+            span.fact.fact-sync.fact-getting { "Getting your mail \u{b7} " (thousands(n)) " messages so far" }
+        } @else if f.sync == SyncState::First {
+            span.fact.fact-sync.fact-getting { "Getting your mail \u{b7} starting" }
+        }
         @if zero && view != "search" {
             @if let Some(n) = f.streak {
                 button.fact.fact-zero.zero-now type="button" hx-get="/zero" hx-target="#list" title="Inbox-zero streak (g y)" {
@@ -197,7 +214,7 @@ pub fn facts(view: &str, f: &Facts, now: i64) -> Markup {
                 (icon("flag")) span { strong { (f.needs) } @if f.needs == 1 { " needs you" } @else { " need you" } }
             }
         }
-        @if let Some(w) = f.next_wake.filter(|_| view != "snoozed") {
+        @if let Some(w) = f.next_wake.filter(|_| view != "snoozed" && f.sync.ready()) {
             button.fact type="button" hx-get="/view/snoozed" hx-target="#list" title="Snoozed conversations" {
                 (icon("clock")) span { "Next snooze wakes " (time_el(w, now)) }
             }
@@ -205,6 +222,102 @@ pub fn facts(view: &str, f: &Facts, now: i64) -> Markup {
         @if let Some(s) = f.last_sync {
             span.fact.fact-sync title="Last sync with Gmail" { "Synced " (time_el(s, now)) }
         }
+    }
+}
+
+/// `1240` -> `1,240`.
+pub fn thousands(n: i64) -> String {
+    let s = n.abs().to_string();
+    let mut out = String::new();
+    for (i, ch) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    if n < 0 { format!("-{out}") } else { out }
+}
+
+/// Copy of the first-run state: title, body and a short guide to the five containers.
+fn first_run_copy(sync: SyncState) -> Markup {
+    let body = match sync {
+        SyncState::Syncing(n) => format!(
+            "{} messages so far. New mail shows up as it arrives.",
+            thousands(n)
+        ),
+        _ => "New mail shows up as it arrives.".to_string(),
+    };
+    html! {
+        p.empty-title { "Getting your mail" }
+        p.muted { (body) }
+        ul.first-guide {
+            @for c in ELSEWHERE {
+                li { (icon(c.as_str())) strong { (label(c)) } " " span.muted { (help::container(c).subtitle) } }
+            }
+        }
+    }
+}
+
+/// Replace the title and body of an empty state by the first-run copy.
+fn rewrite_first_run(html: &str, sync: SyncState) -> Option<String> {
+    const OPEN: &str = r#"<p class="empty-title">"#;
+    let a = html.find(OPEN)?;
+    let mid = html[a..].find(r#"</p><p class="muted">"#)? + a;
+    let end = html[mid + 4..].find("</p>")? + mid + 4 + 4;
+    Some(format!(
+        "{}{}{}",
+        &html[..a],
+        first_run_copy(sync).into_string(),
+        &html[end..]
+    ))
+}
+
+/// Middleware: while the first sync runs, empty list states say "Getting your mail" instead of
+/// "caught up". Only small HTML bodies that carry the empty marker are read (one `app_kv` read).
+pub async fn first_run_layer(
+    axum::extract::State(s): axum::extract::State<AppState>,
+    req: Request<Body>,
+    next: Next,
+) -> Response<Body> {
+    let get = req.method() == axum::http::Method::GET;
+    let res = next.run(req).await;
+    let html = res
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .is_some_and(|v| v.as_bytes().starts_with(b"text/html"));
+    let small = axum::body::HttpBody::size_hint(res.body())
+        .exact()
+        .is_some_and(|n| n <= 16_384);
+    if !(get && html && small) {
+        return res;
+    }
+    let (parts, body) = res.into_parts();
+    let Ok(bytes) = axum::body::to_bytes(body, 16_384).await else {
+        return Response::from_parts(parts, Body::empty());
+    };
+    let marked = std::str::from_utf8(&bytes)
+        .ok()
+        .filter(|t| {
+            t.contains(r#"class="empty empty-rich""#)
+                && ["filter", "search", "today"]
+                    .iter()
+                    .all(|v| !t.contains(&format!(r#"data-view="{v}""#)))
+        })
+        .map(str::to_owned);
+    let rewritten = match marked {
+        Some(t) => match s.db.call(|c| crate::db::today::sync_state(c)).await {
+            Ok(sync) if !sync.ready() => rewrite_first_run(&t, sync),
+            _ => None,
+        },
+        None => None,
+    };
+    match rewritten {
+        Some(t) => {
+            let mut parts = parts;
+            parts.headers.remove(header::CONTENT_LENGTH);
+            Response::from_parts(parts, Body::from(t))
+        }
+        None => Response::from_parts(parts, Body::from(bytes)),
     }
 }
 

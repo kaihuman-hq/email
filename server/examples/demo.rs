@@ -10,6 +10,8 @@ use std::sync::Arc;
 mod attachments;
 #[path = "demo/calendar.rs"]
 mod calendar;
+#[path = "demo/empty.rs"]
+mod empty;
 #[path = "demo/extra.rs"]
 mod extra;
 #[path = "demo/failed.rs"]
@@ -24,6 +26,8 @@ mod search;
 mod security;
 #[path = "demo/sync.rs"]
 mod sync;
+#[path = "demo/today.rs"]
+mod today;
 #[path = "demo/zero.rs"]
 mod zero;
 
@@ -1027,6 +1031,8 @@ async fn main() -> anyhow::Result<()> {
     search::seed(&db)?;
     sync::seed(&db)?;
     failed::seed(&db)?;
+    today::seed(&db)?;
+    empty::seed(&db)?; // last: wipes the threads
     if mock_mode() {
         security::seed(&db)?;
     }

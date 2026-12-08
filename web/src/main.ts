@@ -26,6 +26,8 @@ import './calendar/editor.css';
 import './v20-b.css';
 import './v20-c.css';
 import './v21-e.css';
+
+import './v21-b.css';
 import htmx from 'htmx.org';
 import { install as installCascivoHtmx } from '@cascivo/elements/htmx';
 import { mountIslands } from './islands/mount';
@@ -57,6 +59,7 @@ import { initGithubExport } from './github-export';
 import { initRules } from './rules';
 import { initNotify } from './notify';
 import { initOverview, overviewFirst } from './overview';
+import { initToday } from './today';
 import { initZen, zenFromHash, zenHash } from './zen';
 import { initSearch } from './search';
 import { initCategories } from './categories';
@@ -343,6 +346,7 @@ document.addEventListener('click', (e) => {
 initShellGuard();
 initFilters();
 initOverview();
+initToday();
 initZen();
 initProposals();
 initFold();

@@ -48,6 +48,7 @@ pub mod state_routes;
 pub mod state_templates;
 pub mod sync_routes;
 pub mod templates;
+pub mod today;
 pub mod trash_routes;
 pub mod upload_routes;
 mod view_bulk_routes;
@@ -145,6 +146,10 @@ pub fn router_with_limits(state: AppState, secret: Option<String>, timeout: Dura
     routes_with(timeout)
         .layer(middleware::from_fn_with_state(
             state.clone(),
+            empty::first_run_layer,
+        ))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
             auth::require_auth,
         ))
         .layer(middleware::from_fn_with_state(state.clone(), guard::guard))
@@ -236,6 +241,7 @@ fn limited_routes() -> Router<AppState> {
         .merge(view_bulk_routes::router())
         .merge(empty::router())
         .merge(overview::router())
+        .merge(today::router())
         .merge(category_routes::router())
         .merge(zen::router())
         .merge(zero_routes::router())

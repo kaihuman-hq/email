@@ -17,6 +17,10 @@ pub const BADGE: &str = r#"<div class="mock-badge" role="note" title="Mock mode:
 /// The app router with no auth: `/login` redirects to `/`, pages carry the badge.
 pub fn router(state: AppState) -> Router {
     super::routes()
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            super::empty::first_run_layer,
+        ))
         .layer(middleware::from_fn_with_state(state.clone(), session))
         .layer(middleware::from_fn(badge))
         .layer(tower_http::trace::TraceLayer::new_for_http())

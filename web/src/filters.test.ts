@@ -27,3 +27,8 @@ test('calendar view and date ride in the hash', () => {
   assert.equal(fromHash('#calendar'), '/calendar');
   assert.equal(toHash('/calendar'), '#calendar');
 });
+
+test('#today opens the Today view and back', () => {
+  assert.equal(fromHash('#today'), '/today');
+  assert.equal(toHash('/today'), '#today');
+});

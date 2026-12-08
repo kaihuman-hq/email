@@ -64,6 +64,7 @@ const commands: Cmd[] = [
   { group: 'Actions', label: 'Settings', key: 'g p', run: () => goList('/settings') },
   { group: 'Actions', label: 'Security', key: 'g ,', run: () => location.assign('/security') },
   { group: 'Actions', label: 'Log out', run: () => void fetch('/logout', { method: 'POST' }).finally(() => location.assign('/login')) },
+  { group: 'Go to', label: 'Today (agenda, due, waiting)', key: 'g h', run: () => goList('/today') },
   { group: 'Go to', label: 'Overview (four lists at once)', key: 'g o', run: () => goList('/overview') },
   { group: 'Go to', label: 'Categories (sender categories)', key: 'g c', run: () => goList('/categories') },
   { group: 'Go to', label: 'Calendar', key: 'g k', run: () => goList('/calendar') },
