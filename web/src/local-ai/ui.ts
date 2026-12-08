@@ -102,7 +102,9 @@ async function enhanceThread(art: HTMLElement): Promise<void> {
     bar.append(r, l);
   }
   bar.append(out);
-  tb.after(bar);
+  // v19: the reader scrolls only .thread-body; the AI row belongs at its top (inside the gutter).
+  const body = art.querySelector('.thread-body');
+  if (body) body.prepend(bar); else tb.after(bar);
 }
 
 /** Open the reply form and drop the chosen text in once it is rendered. */
