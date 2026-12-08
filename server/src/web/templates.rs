@@ -1380,7 +1380,7 @@ fn message_frame(who: &str, from_addr: &str, h: &str, compact: bool) -> Markup {
                     }
                 }
             }
-            iframe sandbox="allow-popups allow-popups-to-escape-sandbox"
+            iframe sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
                 title={"Message from " (who)}
                 data-chars=(chars) data-blocks=(blocks) data-rich=(u8::from(rich))
                 data-compact=[compact.then_some("1")] data-sender=(from_addr.to_ascii_lowercase())
@@ -1479,6 +1479,7 @@ pub fn thread_view(
                     (icon("command")) span.label { "More" }
                 }
             }
+            div.thread-body tabindex="-1" {
             div.invites hx-get={"/threads/" (t.gm_thrid) "/invites"} hx-trigger="load" {}
             ol.messages {
                 @for (i, m) in messages.iter().enumerate() {
@@ -1522,6 +1523,7 @@ pub fn thread_view(
             div.ai-slot hx-get={"/threads/" (t.gm_thrid) "/ai"} hx-trigger="load" {}
             div.state-slot hx-get={"/threads/" (t.gm_thrid) "/state"} hx-trigger="load" {}
             div.unsub-slot hx-get={"/threads/" (t.gm_thrid) "/unsubscribe"} hx-trigger="load" {}
+            }
         }
     }
 }
@@ -1549,10 +1551,12 @@ pub fn thread_preview(t: &ThreadRow, messages: &[MessageRow]) -> Markup {
                     (messages.len()) @if messages.len() == 1 { " message" } @else { " messages" }
                 }
             }
-            @if let Some(m) = latest { (link_warning(m)) }
-            @match latest.and_then(|m| m.body_html_clean.as_deref().filter(|h| !h.trim().is_empty()).map(|h| (m, h))) {
-                Some((m, h)) => { div.preview-body.preview-html { (message_frame(display_name(&m.from_name, &m.from_addr), &m.from_addr, h, true)) } }
-                None => { div.preview-body { (body) @if cut { "…" } } }
+            div.preview-scroll {
+                @if let Some(m) = latest { (link_warning(m)) }
+                @match latest.and_then(|m| m.body_html_clean.as_deref().filter(|h| !h.trim().is_empty()).map(|h| (m, h))) {
+                    Some((m, h)) => { div.preview-body.preview-html { (message_frame(display_name(&m.from_name, &m.from_addr), &m.from_addr, h, true)) } }
+                    None => { div.preview-body { (body) @if cut { "…" } } }
+                }
             }
             footer.preview-foot.muted.small {
                 kbd { "↵" } " open · " kbd { "e" } " done · " kbd { "v" } " hide preview"
@@ -2262,6 +2266,75 @@ mod tests {
         assert!(h.contains("…") && h.contains("<kbd>v</kbd>"));
         m.body_text = "short".into();
         assert!(!thread_preview(&t, &[m]).into_string().contains('…'));
+    }
+
+    fn fixture_msg(html: Option<&str>) -> MessageRow {
+        MessageRow {
+            id: 1,
+            gm_msgid: 1,
+            gm_thrid: 1,
+            imap_uid: 1,
+            message_id_header: String::new(),
+            in_reply_to: None,
+            references_header: None,
+            from_addr: "a@x.com".into(),
+            from_name: "Ann".into(),
+            to_addrs: Vec::new(),
+            cc_addrs: Vec::new(),
+            subject: "S".into(),
+            body_text: "plain".into(),
+            body_html_clean: html.map(Into::into),
+            labels: Vec::new(),
+            is_read: true,
+            has_attachments: false,
+            has_ics: false,
+            received_at: 0,
+        }
+    }
+
+    #[test]
+    fn thread_view_keeps_header_and_toolbar_outside_the_scrolling_body() {
+        let m = fixture_msg(Some("<p>hi</p>"));
+        let h = thread_view(
+            &row(1, "S", "", 0),
+            &[m],
+            "me@x.com",
+            "",
+            &[],
+            false,
+            &[],
+            &[],
+            &HashMap::new(),
+        )
+        .into_string();
+        let body = h.find(r#"class="thread-body""#).expect("scroll body");
+        assert!(h.find("pane-head").unwrap() < body, "{h}");
+        assert!(h.find(r#"class="toolbar""#).unwrap() < body, "{h}");
+        for later in ["class=\"messages\"", "ai-slot", "state-slot", "invites"] {
+            assert!(h.find(later).unwrap() > body, "{later}: {h}");
+        }
+    }
+
+    #[test]
+    fn preview_keeps_head_and_foot_outside_the_scrolling_body() {
+        let m = fixture_msg(Some("<p>hi</p>"));
+        let h = thread_preview(&row(1, "S", "", 0), &[m]).into_string();
+        let sc = h.find(r#"class="preview-scroll""#).expect("scroll body");
+        assert!(h.find("preview-head").unwrap() < sc, "{h}");
+        assert!(h.find("<iframe").unwrap() > sc, "{h}");
+        assert!(
+            h.find("preview-foot").unwrap() > h.find("</iframe>").unwrap(),
+            "{h}"
+        );
+    }
+
+    #[test]
+    fn frames_stay_script_free_but_same_origin_for_auto_height() {
+        let h = message_frame("A", "a@x.com", "<p>x</p>", false).into_string();
+        assert!(
+            h.contains("allow-same-origin") && !h.contains("allow-scripts"),
+            "{h}"
+        );
     }
 
     #[test]
