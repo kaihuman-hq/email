@@ -125,3 +125,9 @@ export function createStore(fetcher: Fetcher, emit: () => void = () => {}): Stor
     },
   };
 }
+
+/** The app's store: `cal-changed` is dispatched on `#calendar` after every change. */
+export const store: Store = createStore(
+  (url) => fetch(url, { headers: { Accept: 'application/json' }, credentials: 'same-origin' }),
+  () => { if (typeof document !== 'undefined') document.getElementById('calendar')?.dispatchEvent(new CustomEvent('cal-changed', { bubbles: true })); },
+);
