@@ -297,7 +297,12 @@ pub async fn first_run_layer(
     };
     let marked = std::str::from_utf8(&bytes)
         .ok()
-        .filter(|t| t.contains(r#"class="empty empty-rich""#))
+        .filter(|t| {
+            t.contains(r#"class="empty empty-rich""#)
+                && ["filter", "search", "today"]
+                    .iter()
+                    .all(|v| !t.contains(&format!(r#"data-view="{v}""#)))
+        })
         .map(str::to_owned);
     let rewritten = match marked {
         Some(t) => match s.db.call(|c| crate::db::today::sync_state(c)).await {

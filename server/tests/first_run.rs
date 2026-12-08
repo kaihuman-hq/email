@@ -132,3 +132,14 @@ async fn tick_records_nothing_while_syncing() {
     backfill(&state, None);
     assert!(post_tick(&app).await.contains(r#""on":true"#));
 }
+
+#[tokio::test]
+async fn search_and_filter_empties_keep_their_copy() {
+    let (app, state) = ctx();
+    backfill(&state, Some(r#"{"done":false,"stored":10}"#));
+    let (_, h) = get(&app, "/containers/feed?f=unread").await;
+    assert!(
+        h.contains("Clear filters") && !h.contains("Getting your mail"),
+        "{h}"
+    );
+}

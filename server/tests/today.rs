@@ -235,3 +235,15 @@ async fn today_is_in_the_sidebar() {
     let (_, h) = get(&app, "/sidebar").await;
     assert!(h.contains(r##"href="#today""##) && h.contains(r#"hx-get="/today""#));
 }
+
+#[tokio::test]
+async fn today_totals_do_not_count_a_thread_twice() {
+    let (app, state) = ctx();
+    add(&state, 1, Container::NeedsAnswer);
+    set(&state, 1, "needs_action = 1");
+    set(&state, 1, &format!("remind_at = {}", day_start() + 60));
+    let (_, h) = get(&app, "/today?tzo=0").await;
+    // Shown once (Needs you); Due today has nothing left and is absent; head says 1.
+    assert!(!h.contains(r#"data-quad="due""#), "{h}");
+    assert!(h.contains("1 needs you") && !h.contains("due today"), "{h}");
+}

@@ -132,16 +132,19 @@ fn rows_of(
     me: &[String],
     list: Vec<ThreadRow>,
     seen: &mut HashSet<i64>,
-) -> DbResult<Vec<(ThreadRow, RowMeta)>> {
+) -> DbResult<(Vec<(ThreadRow, RowMeta)>, usize)> {
     let mut rows = Vec::new();
+    let mut dropped = 0;
     for t in list {
         if seen.insert(t.gm_thrid) {
             let m = row_meta(c, me, t.gm_thrid)?;
             rows.push((t, m));
+        } else {
+            dropped += 1;
         }
     }
     fill_sender_counts(c, me, &mut rows)?;
-    Ok(rows)
+    Ok((rows, dropped))
 }
 
 /// Everything except the calendar (that one is async).
@@ -155,7 +158,7 @@ pub fn load(c: &rusqlite::Connection, me: &[String], now: i64, tzo: i64) -> DbRe
         .into_iter()
         .map(|i| i.thread)
         .collect();
-    let mut rows = rows_of(c, me, list, &mut seen)?;
+    let (mut rows, _) = rows_of(c, me, list, &mut seen)?;
     rows.truncate(CAP);
     secs.push(Sec {
         key: "needs",
@@ -172,8 +175,9 @@ pub fn load(c: &rusqlite::Connection, me: &[String], now: i64, tzo: i64) -> DbRe
     for t in &mut list {
         t.container = "todo".into();
     }
-    let mut rows = rows_of(c, me, list, &mut seen)?;
+    let (mut rows, dropped) = rows_of(c, me, list, &mut seen)?;
     rows.truncate(CAP);
+    let todo_total = todo_total - dropped;
     secs.push(Sec {
         key: "todo",
         title: "To do",
@@ -197,8 +201,9 @@ pub fn load(c: &rusqlite::Connection, me: &[String], now: i64, tzo: i64) -> DbRe
         notes.push((d.thread.gm_thrid, n));
         list.push(d.thread);
     }
-    let mut rows = rows_of(c, me, list, &mut seen)?;
+    let (mut rows, dropped) = rows_of(c, me, list, &mut seen)?;
     rows.truncate(CAP);
+    let total = total - dropped;
     secs.push(Sec {
         key: "due",
         title: "Due today",
@@ -211,8 +216,9 @@ pub fn load(c: &rusqlite::Connection, me: &[String], now: i64, tzo: i64) -> DbRe
     // 5. No answer yet.
     let stale = today::stale_waiting(c, me, now, STALE_DAYS)?;
     let total = stale.len();
-    let mut rows = rows_of(c, me, stale, &mut seen)?;
+    let (mut rows, dropped) = rows_of(c, me, stale, &mut seen)?;
     rows.truncate(CAP);
+    let total = total - dropped;
     secs.push(Sec {
         key: "stale",
         title: "No answer yet",
