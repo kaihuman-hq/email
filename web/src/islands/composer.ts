@@ -8,7 +8,7 @@ import { pref } from './actions';
 const AFTER: Record<string, string> = { done: 'then Done', waiting: 'then Waiting', stay: 'thread stays' };
 
 /** After send (v21 D1): hidden `after` field (reply only; the server ignores it for new mail) and a
- * footer note naming it. Ctrl/⌘ Enter follows the setting, Ctrl/⌘ Shift D / W force Done / Waiting. */
+ * footer note naming it. Ctrl/⌘ Enter follows the setting, Ctrl/⌘ Shift D / L force Done / Waiting. */
 function afterField(form: HTMLFormElement): HTMLInputElement | null {
   if (!form.querySelector('input[name=thread]')) return null;
   let f = form.querySelector<HTMLInputElement>('input[name=after]');
@@ -18,11 +18,13 @@ function afterField(form: HTMLFormElement): HTMLInputElement | null {
   }
   return f;
 }
+const forwarding = (form: HTMLFormElement): boolean => form.querySelector<HTMLInputElement>('input[name=mode]:checked')?.value === 'forward';
 function setAfter(form: HTMLFormElement, v?: string): void {
   const f = afterField(form);
   if (!f) return;
   const p = pref('after_send');
-  f.value = v ?? (p && p in AFTER ? p : 'done');
+  // A forward is not an answer: the thread stays where it is.
+  f.value = forwarding(form) ? 'stay' : (v ?? (p && p in AFTER ? p : 'done'));
   const line = form.querySelector<HTMLElement>('[data-send-summary]');
   let note = form.querySelector<HTMLElement>('[data-after-note]');
   if (line && !note) {
@@ -53,8 +55,9 @@ function enhance(form: HTMLFormElement): void {
       e.preventDefault();
       setAfter(form);
       htmx.trigger(form, 'submit');
-    } else if (mod && e.shiftKey && (e.key.toLowerCase() === 'd' || e.key.toLowerCase() === 'w')) {
+    } else if (mod && e.shiftKey && (e.key.toLowerCase() === 'd' || e.key.toLowerCase() === 'l')) {
       e.preventDefault();
+      // L ("later"), not W: Ctrl+Shift+W closes the window in Chrome / Firefox and cannot be caught.
       setAfter(form, e.key.toLowerCase() === 'd' ? 'done' : 'waiting');
       htmx.trigger(form, 'submit');
     } else if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'i') {
@@ -67,9 +70,10 @@ function enhance(form: HTMLFormElement): void {
     }
   });
   setAfter(form);
-  // `c` (new mail): an empty To gets the focus; replies keep it in the body.
+  form.addEventListener('change', (e) => { if ((e.target as HTMLInputElement).name === 'mode') setAfter(form); });
+  // `c` (new mail) and forwards: an empty To gets the focus; replies keep it in the body.
   const to = form.querySelector<HTMLInputElement>('input[name=to]');
-  if (!form.querySelector('input[name=thread]') && to && !to.value.trim()) to.focus();
+  if ((!form.querySelector('input[name=thread]') || forwarding(form)) && to && !to.value.trim()) to.focus();
   else ta?.focus();
 }
 

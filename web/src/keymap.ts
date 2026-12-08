@@ -118,7 +118,7 @@ export const KEYMAP: Key[] = [
 
   cmp('Ctrl/⌘ Enter', 'Send (then what the after-send setting says)'),
   cmp('Ctrl/⌘ Shift D', 'Send and move the thread to Done'),
-  cmp('Ctrl/⌘ Shift W', 'Send and move the thread to Waiting'),
+  cmp('Ctrl/⌘ Shift L', 'Send and move the thread to Waiting'),
   cmp('Ctrl/⌘ Shift Enter', 'Send later: pick a time'),
   cmp('Ctrl/⌘ Shift I', 'Instant intro: reply all, introducer to Bcc'),
   cmp('Esc', 'Close the composer (the draft is kept)'),

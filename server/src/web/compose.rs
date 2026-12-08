@@ -4,7 +4,7 @@ use axum::Form;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use maud::Markup;
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 use serde::Deserialize;
 
 use super::error::{AppError, AppResult};
@@ -474,11 +474,23 @@ pub async fn send(State(s): State<AppState>, Form(f): Form<SendForm>) -> AppResu
             for (i, a) in forwarded.iter().enumerate() {
                 outbox_attachments::add_forwarded(&tx, &id, ids.len() + i, a, now)?;
             }
+            // Keys of sends that are no longer queued (sent, failed, cancelled) are dropped here.
+            tx.execute(
+                "DELETE FROM app_kv WHERE key LIKE 'after_send:%'
+                   AND substr(key, 12) NOT IN (SELECT id FROM outbox WHERE status = 'queued')",
+                [],
+            )?;
             let mut moved = None;
-            if let (Some(t), Some(target)) = (thread, after)
+            // A To do stays a To do when answered: `after` only moves ordinary threads.
+            let todo = match thread {
+                Some(t) => thread_state::get(&tx, t)?.is_some_and(|st| st.todo),
+                None => false,
+            };
+            if let (Some(t), Some(target), false) = (thread, after, todo)
                 && let Some(prev) = move_in_txn(&tx, t, target)?
             {
-                let v = serde_json::json!({"thrid": t, "prev": prev.as_str()});
+                let v =
+                    serde_json::json!({"thrid": t, "prev": prev.as_str(), "to": target.as_str()});
                 kv_set(&tx, &after_key(&id), &v.to_string())?;
                 moved = Some(t);
             }
@@ -521,10 +533,22 @@ pub async fn cancel(State(s): State<AppState>, Path(id): Path<String>) -> AppRes
             if let Some(raw) = kv_get(&tx, &key)? {
                 tx.execute("DELETE FROM app_kv WHERE key = ?1", [&key])?;
                 let v: serde_json::Value = serde_json::from_str(&raw).unwrap_or_default();
-                if let (Some(t), Some(prev)) = (
+                // Only while the thread is still where the send put it (a later move wins).
+                let now_in = |t: i64| -> DbResult<Option<String>> {
+                    Ok(tx
+                        .query_row(
+                            "SELECT container FROM threads WHERE gm_thrid = ?1",
+                            [t],
+                            |r| r.get(0),
+                        )
+                        .optional()?)
+                };
+                if let (Some(t), Some(prev), Some(to)) = (
                     v["thrid"].as_i64(),
                     v["prev"].as_str().and_then(|p| p.parse::<Container>().ok()),
-                ) && move_in_txn(&tx, t, prev)?.is_some()
+                    v["to"].as_str(),
+                ) && now_in(t)?.as_deref() == Some(to)
+                    && move_in_txn(&tx, t, prev)?.is_some()
                 {
                     restored = Some(Some(t));
                 }

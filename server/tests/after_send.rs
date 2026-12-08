@@ -178,3 +178,55 @@ async fn stay_missing_new_mail_and_bad_value() {
     assert_eq!(count(&c.state, "SELECT count(*) FROM outbox"), 3);
     assert_eq!(container(&c.state, 1), "needs-answer");
 }
+
+const KEYS: &str = "SELECT count(*) FROM app_kv WHERE key LIKE 'after_send:%'";
+
+#[tokio::test]
+async fn a_todo_stays_a_todo() {
+    let c = ctx();
+    c.state
+        .db
+        .with_conn(|conn| {
+            email_server::db::thread_state::set_todo(conn, 1, true)?;
+            Ok(())
+        })
+        .unwrap();
+    let q0 = queue_rows(&c.state);
+    let (st, _) = req(&c.app, "POST", "/send", &format!("{BASE}1&after=waiting")).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(container(&c.state, 1), "done");
+    assert_eq!(queue_rows(&c.state), q0);
+    assert_eq!(count(&c.state, KEYS), 0);
+}
+
+#[tokio::test]
+async fn undo_after_a_later_move_keeps_the_later_move() {
+    let c = ctx();
+    req(&c.app, "POST", "/send", &format!("{BASE}1&after=done")).await;
+    let id = outbox_id(&c.state);
+    c.state
+        .db
+        .with_conn(|conn| {
+            email_server::db::threads::set_container(conn, 1, Container::Feed)?;
+            Ok(())
+        })
+        .unwrap();
+    let (st, _) = req(&c.app, "DELETE", &format!("/outbox/{id}"), "").await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(container(&c.state, 1), "feed");
+}
+
+#[tokio::test]
+async fn keys_of_sends_no_longer_queued_are_pruned() {
+    let c = ctx();
+    req(&c.app, "POST", "/send", &format!("{BASE}1&after=done")).await;
+    c.state
+        .db
+        .with_conn(|conn| {
+            conn.execute("UPDATE outbox SET status = 'sent'", [])?;
+            Ok(())
+        })
+        .unwrap();
+    req(&c.app, "POST", "/send", &format!("{BASE}2&after=done")).await;
+    assert_eq!(count(&c.state, KEYS), 1);
+}

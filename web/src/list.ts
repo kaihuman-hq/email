@@ -252,6 +252,8 @@ export function removeRows(rs: HTMLElement[]): void {
     }
   }
   paintPicks();
+  // A surviving cursor stays put (no scroll back to it: the click may have been far below).
+  if (c && next === c && !gone.has(c)) return;
   setCursor(next?.isConnected && !next.closest('.leaving') ? next : (rows()[0] ?? null));
 }
 

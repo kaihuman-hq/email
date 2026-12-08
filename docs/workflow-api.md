@@ -913,7 +913,7 @@ there does not move. The old container is kept in `app_kv` `after_send:<outbox i
 `{"thrid":N,"prev":"needs-answer"}`; `DELETE /outbox/{id}` (undo) moves the thread back (label row
 again) and drops the key. Pref `after_send` (`done` default, `waiting`, `stay`) in `/prefs.json` and
 `/settings`. Client (`islands/composer.ts`): a hidden `after` field on replies set from the pref;
-Ctrl/⌘ Enter follows it, Ctrl/⌘ Shift D / W force Done / Waiting; the footer names it
+Ctrl/⌘ Enter follows it, Ctrl/⌘ Shift D / L force Done / Waiting (not W: Ctrl+Shift+W closes the browser window); a forward sends `stay` and focuses To; the footer names it
 (`[data-after-note]`). On success `sent.ts` drops the row and opens the next one by `pref:advance`
 instead of reopening the thread; undo restores the form and refreshes the list.
 
