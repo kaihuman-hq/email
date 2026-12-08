@@ -88,6 +88,10 @@ If you are locked out:
 Editing Google Calendar from the app (`/calendar`, `g k`). Until these are done the view is read-only
 (iCal URL) or off.
 
+Shortcut: `PROJECT=<gcloud project> bash scripts/calendar-setup.sh https://<origin>` enables the API, prints
+console links for steps 2-3, reads the client id / secret (hidden) and sets the three Fly secrets of step 4
+(`fly secrets import`); steps 5-6 stay manual. Re-running rotates `CAL_TOKEN_KEY` (reconnect once).
+
 1. Google Cloud console -> new project `email-calendar` -> "APIs & Services" -> "Library" -> enable "Google Calendar API".
 2. "Google Auth Platform" (OAuth consent screen): user type External; app name, support and contact mail = the Gmail address.
    "Data access" -> add scope `.../auth/calendar.events.owned`. "Audience" -> "Publish app" (status "In production"; no
