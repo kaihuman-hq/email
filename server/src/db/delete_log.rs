@@ -4,11 +4,10 @@
 
 use std::collections::{HashMap, HashSet};
 
-use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 
 use super::DbResult;
-use super::contacts::parse_addr;
 use super::threads::json_vec;
 use crate::proposals::{self, KeyKind, KeyStats, Proposal, ThreadFacts, Verdict};
 use crate::workflow::{Facts, Headers};
@@ -22,8 +21,26 @@ fn own(me: &[String], addr: &str) -> bool {
     me.iter().any(|m| m.eq_ignore_ascii_case(addr.trim()))
 }
 
-/// Addresses I have written to (To / Cc of my messages), lowercase.
+/// Addresses I have written to (To / Cc of my messages), lowercase: `contacts.sent > 0`
+/// (migration 023, built for `me` through `stats::ensure`).
 pub fn wrote_to(conn: &Connection, me: &[String]) -> DbResult<HashSet<String>> {
+    let mut out = HashSet::new();
+    if me.is_empty() {
+        return Ok(out);
+    }
+    super::stats::ensure(conn, me)?;
+    let mut stmt = conn.prepare_cached("SELECT email FROM contacts WHERE sent > 0")?;
+    for e in stmt.query_map([], |r| r.get::<_, String>(0))? {
+        out.insert(e?);
+    }
+    Ok(out)
+}
+
+/// The pre-v20 reader (scan of my messages), kept to check the new one against.
+#[cfg(test)]
+fn old_wrote_to(conn: &Connection, me: &[String]) -> DbResult<HashSet<String>> {
+    use super::contacts::parse_addr;
+    use rusqlite::params_from_iter;
     let mut out = HashSet::new();
     if me.is_empty() {
         return Ok(out);
@@ -661,5 +678,76 @@ mod tests {
     fn list_key_takes_the_angle_part() {
         assert_eq!(list_key("Deals <Deals.Shop.Example>"), "deals.shop.example");
         assert_eq!(list_key("plain"), "plain");
+    }
+    /// Varied mail for the reader checks: case variants, "Name <a@b>" recipients, Cc, junk
+    /// entries, mail to myself, received mail and a trashed thread.
+    fn seed_rcpt(c: &mut Connection) {
+        let rows: [(i64, &str, &[&str], &[&str]); 6] = [
+            (
+                101,
+                "Me@Gmail.com",
+                &["\"Ann A.\" <ANN@x.com>", "bad entry"],
+                &["bob@y.com"],
+            ),
+            (
+                102,
+                "me@gmail.com",
+                &["Carl <carl@z.com>", "me@gmail.com"],
+                &[],
+            ),
+            (
+                103,
+                "ann@x.com",
+                &["me@gmail.com", "Dora <dora@w.com>"],
+                &[],
+            ),
+            (104, "me@gmail.com", &["Eve <EVE@v.com>"], &["x <y>"]),
+            (105, "other@me2.example", &["fred@u.com"], &[]),
+            (106, "bob@y.com", &["me@gmail.com"], &["gina@t.com"]),
+        ];
+        for (id, from, to, cc) in rows {
+            let m = NewMessage {
+                gm_msgid: id,
+                gm_thrid: id,
+                imap_uid: id as u32,
+                message_id_header: format!("<m{id}@x>"),
+                from_addr: from.into(),
+                to_addrs: to.iter().map(|s| s.to_string()).collect(),
+                cc_addrs: cc.iter().map(|s| s.to_string()).collect(),
+                subject: "s".into(),
+                body_text: "x".into(),
+                received_at: NOW - id,
+                ..Default::default()
+            };
+            upsert_message(c, &m, super::super::Container::Feed).unwrap();
+        }
+        assert!(super::super::trash::trash(c, 104).unwrap());
+    }
+
+    #[test]
+    fn wrote_to_matches_old() {
+        let db = Db::open_in_memory().unwrap();
+        db.with_conn(|c| {
+            seed_rcpt(c);
+            let new = wrote_to(c, &me())?;
+            assert_eq!(new, old_wrote_to(c, &me())?);
+            let mut v: Vec<_> = new.into_iter().collect();
+            v.sort();
+            assert_eq!(
+                v,
+                [
+                    "ann@x.com",
+                    "bob@y.com",
+                    "carl@z.com",
+                    "eve@v.com",
+                    "me@gmail.com"
+                ]
+            );
+            assert!(wrote_to(c, &[])?.is_empty());
+            let both = vec!["me@gmail.com".to_string(), "OTHER@me2.example".to_string()];
+            assert_eq!(wrote_to(c, &both)?, old_wrote_to(c, &both)?);
+            Ok(())
+        })
+        .unwrap();
     }
 }
