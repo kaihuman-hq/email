@@ -7,9 +7,18 @@ use crate::db::outbox::OutboxStatus;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum UiEvent {
-    NewMail { gm_thrid: i64 },
-    ThreadUpdated { gm_thrid: i64 },
-    OutboxStatus { id: String, status: OutboxStatus },
+    NewMail {
+        gm_thrid: i64,
+    },
+    ThreadUpdated {
+        gm_thrid: i64,
+    },
+    OutboxStatus {
+        id: String,
+        status: OutboxStatus,
+    },
+    /// A calendar write: open calendar tabs refetch.
+    CalChanged,
 }
 
 impl UiEvent {
@@ -19,6 +28,7 @@ impl UiEvent {
             UiEvent::NewMail { .. } => "new_mail",
             UiEvent::ThreadUpdated { .. } => "thread_updated",
             UiEvent::OutboxStatus { .. } => "outbox_status",
+            UiEvent::CalChanged => "cal-changed",
         }
     }
 }
@@ -38,5 +48,10 @@ mod tests {
             r#"{"type":"outbox_status","id":"x","status":"sent_unarchived"}"#
         );
         assert_eq!(e.name(), "outbox_status");
+        assert_eq!(
+            serde_json::to_string(&UiEvent::CalChanged).unwrap(),
+            r#"{"type":"cal_changed"}"#
+        );
+        assert_eq!(UiEvent::CalChanged.name(), "cal-changed");
     }
 }
