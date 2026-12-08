@@ -3,7 +3,9 @@
 //! as `sent` only when the provider send AND the IMAP APPEND both succeeded.
 //! Provider ok is persisted as `sent_unarchived` ("append pending") BEFORE the APPEND,
 //! so a crash mid-APPEND never re-sends; APPEND ok -> `sent`, failed -> stays
-//! `sent_unarchived` and only the APPEND is retried (idempotent on the IMAP side).
+//! `sent_unarchived` and only the APPEND is retried (idempotent on the IMAP side), with
+//! backoff ([`outbox::append_backoff_secs`]); after [`outbox::MAX_APPEND_TRIES`] the row is
+//! listed as "Sent, but not filed in Gmail" until the user's Retry ([`outbox::refile`]).
 
 use std::time::Duration;
 
@@ -20,6 +22,8 @@ const POLL: Duration = Duration::from_secs(2);
 /// Re-try pending Sent-Mail APPENDs every N polls (~30s).
 const APPEND_RETRY_EVERY: u32 = 15;
 const CLAIM_BATCH: i64 = 10;
+/// How long a tick waits for the APPEND ack. An APPEND still running after this is skipped
+/// (`is_abandoned`), and the sent-copy search makes the later retry idempotent.
 const APPEND_TIMEOUT: Duration = Duration::from_secs(60);
 
 pub async fn run_outbox_worker(state: AppState) {
@@ -35,7 +39,7 @@ pub async fn run_outbox_worker(state: AppState) {
         }
         n = n.wrapping_add(1);
         if n.is_multiple_of(APPEND_RETRY_EVERY)
-            && let Err(e) = retry_unarchived(&state, APPEND_TIMEOUT).await
+            && let Err(e) = retry_unarchived(&state, db::now_unix(), APPEND_TIMEOUT).await
         {
             tracing::error!(error = %e, "outbox APPEND retry pass failed");
         }
@@ -187,7 +191,7 @@ async fn process(state: &AppState, row: OutboxRow, now: i64, append_timeout: Dur
                     tracing::warn!(%id, error = %e, "outbox: APPEND failed; will retry APPEND only");
                     let id2 = id.clone();
                     set(state, &id, "sent_unarchived", move |c| {
-                        outbox::mark_sent_unarchived(c, &id2, &e)?;
+                        outbox::mark_append_failed(c, &id2, &e, now)?;
                         Ok(OutboxStatus::SentUnarchived)
                     })
                     .await;
@@ -207,9 +211,17 @@ async fn process(state: &AppState, row: OutboxRow, now: i64, append_timeout: Dur
     }
 }
 
-/// Retry the Sent-Mail APPEND (never the provider send) for `sent_unarchived` rows.
-pub async fn retry_unarchived(state: &AppState, append_timeout: Duration) -> DbResult<usize> {
-    let rows = state.db.call(|c| outbox::list_sent_unarchived(c)).await?;
+/// Retry the Sent-Mail APPEND (never the provider send) for due `sent_unarchived` rows with
+/// tries left; a failure backs the row off ([`outbox::mark_append_failed`]).
+pub async fn retry_unarchived(
+    state: &AppState,
+    now: i64,
+    append_timeout: Duration,
+) -> DbResult<usize> {
+    let rows = state
+        .db
+        .call(move |c| outbox::list_append_due(c, now))
+        .await?;
     let mut done = 0;
     for row in rows {
         let mut email: OutgoingEmail = match serde_json::from_str(&row.payload_json) {
@@ -236,7 +248,18 @@ pub async fn retry_unarchived(state: &AppState, append_timeout: Duration) -> DbR
                     done += 1;
                 }
             }
-            Err(e) => tracing::warn!(id = %row.id, error = %e, "outbox: APPEND retry failed"),
+            Err(e) => {
+                tracing::warn!(id = %row.id, error = %e, "outbox: APPEND retry failed");
+                let id = row.id.clone();
+                let tries = state
+                    .db
+                    .call(move |c| outbox::mark_append_failed(c, &id, &e, now))
+                    .await?;
+                if tries >= outbox::MAX_APPEND_TRIES {
+                    tracing::error!(id = %row.id, tries, "outbox: Sent copy not filed; gave up");
+                    emit(state, &row.id, OutboxStatus::SentUnarchived);
+                }
+            }
         }
     }
     Ok(done)
@@ -433,7 +456,7 @@ mod tests {
         assert_eq!(tick(&h.state, 1_000_000, T).await.unwrap(), 0);
         assert_eq!(h.calls.load(Ordering::SeqCst), 1);
         // Failing retry keeps the state; APPEND attempted again, provider untouched.
-        assert_eq!(retry_unarchived(&h.state, T).await.unwrap(), 0);
+        assert_eq!(retry_unarchived(&h.state, i64::MAX, T).await.unwrap(), 0);
         assert_eq!(h.appends.load(Ordering::SeqCst), 2);
         assert_eq!(row(&h).status, OutboxStatus::SentUnarchived);
         assert_eq!(h.calls.load(Ordering::SeqCst), 1);
@@ -449,9 +472,71 @@ mod tests {
                 outbox::mark_sent_unarchived(c, &h.id, "earlier")
             })
             .unwrap();
-        assert_eq!(retry_unarchived(&h.state, T).await.unwrap(), 1);
+        assert_eq!(retry_unarchived(&h.state, i64::MAX, T).await.unwrap(), 1);
         assert_eq!(row(&h).status, OutboxStatus::Sent);
         assert_eq!(h.calls.load(Ordering::SeqCst), 0);
+    }
+
+    /// Fake IMAP task that acks every APPEND with `Ok`; returns its APPEND counter.
+    fn imap_ok(h: &mut Harness) -> Arc<AtomicUsize> {
+        let (tx, mut rx) = mpsc::channel(8);
+        h.state.imap_tx = tx;
+        let n = Arc::new(AtomicUsize::new(0));
+        let n2 = n.clone();
+        tokio::spawn(async move {
+            while let Some(cmd) = rx.recv().await {
+                if let ImapCommand::AppendSent { ack: Some(ack), .. } = cmd {
+                    n2.fetch_add(1, Ordering::SeqCst);
+                    let _ = ack.send(Ok(()));
+                }
+            }
+        });
+        n
+    }
+
+    #[tokio::test]
+    async fn append_backs_off_gives_up_and_refile_files_it_without_resending() {
+        let mut h = harness(ok, Some(Err("NO [TRYCREATE]".into())));
+        let mut now = 10;
+        tick(&h.state, now, T).await.unwrap();
+        let r = row(&h);
+        assert_eq!(r.status, OutboxStatus::SentUnarchived);
+        let tries = |h: &Harness| {
+            h.state
+                .db
+                .with_conn(|c| {
+                    Ok(c.query_row(
+                        "SELECT append_tries, append_next_at FROM outbox WHERE id = ?1",
+                        [&h.id],
+                        |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)),
+                    )?)
+                })
+                .unwrap()
+        };
+        assert_eq!(tries(&h), (1, now + 30), "first APPEND failure counts");
+        // Not due before the backoff ends.
+        retry_unarchived(&h.state, now + 29, T).await.unwrap();
+        assert_eq!(h.appends.load(Ordering::SeqCst), 1);
+        for n in 2..=outbox::MAX_APPEND_TRIES {
+            now = tries(&h).1;
+            assert_eq!(retry_unarchived(&h.state, now, T).await.unwrap(), 0);
+            assert_eq!(tries(&h), (n, now + outbox::append_backoff_secs(n)));
+        }
+        let appends = h.appends.load(Ordering::SeqCst);
+        assert_eq!(appends as i64, outbox::MAX_APPEND_TRIES);
+        retry_unarchived(&h.state, i64::MAX, T).await.unwrap();
+        assert_eq!(h.appends.load(Ordering::SeqCst), appends, "gave up");
+        let listed = h.state.db.with_conn(|c| outbox::list_not_filed(c)).unwrap();
+        assert_eq!(listed.len(), 1);
+
+        // Retry (refile): the next pass files it; the provider is never called again.
+        let ok_appends = imap_ok(&mut h);
+        assert!(h.state.db.with_conn(|c| outbox::refile(c, &h.id)).unwrap());
+        assert_eq!(retry_unarchived(&h.state, now, T).await.unwrap(), 1);
+        assert_eq!(ok_appends.load(Ordering::SeqCst), 1);
+        assert_eq!(row(&h).status, OutboxStatus::Sent);
+        assert_eq!(tick(&h.state, i64::MAX, T).await.unwrap(), 0);
+        assert_eq!(h.calls.load(Ordering::SeqCst), 1, "sent once");
     }
 
     #[tokio::test]

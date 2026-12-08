@@ -242,15 +242,20 @@ async fn mark_todo(s: &AppState, h: &HeaderMap, id: i64) -> AppResult<Response> 
             let tx = c.transaction()?;
             let prev = crate::db::threads::get_thread(&tx, id)?
                 .and_then(|t| t.container.parse::<Container>().ok());
-            let ops = crate::db::thread_state::set_todo(&tx, id, true)?;
+            let ops = crate::db::thread_state::set_todo(&tx, id, true)?
+                .map(crate::db::workflow::merge_ops);
+            if let Some(o) = &ops {
+                super::workflow_routes::push_ops(&tx, o.clone())?;
+            }
             tx.commit()?;
             Ok((prev, ops))
         })
-        .await?;
-    let (Some(previous), Some(ops)) = (previous, ops) else {
+        .await
+        .map_err(super::workflow_routes::queue_failed)?;
+    let (Some(previous), Some(_)) = (previous, ops) else {
         return Err(AppError::not_found("thread not found"));
     };
-    super::workflow_routes::queue_ops(s, crate::db::workflow::merge_ops(ops)).await;
+    let _ = s.imap_tx.try_send(crate::imap::ImapCommand::Wake);
     super::workflow_routes::notify(s, &[id]);
     let wants_json = h
         .get(header::ACCEPT)

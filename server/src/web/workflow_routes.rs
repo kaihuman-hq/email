@@ -117,30 +117,22 @@ fn check_label(label: &str) -> AppResult<String> {
     Ok(l.to_string())
 }
 
-/// Queue Gmail ops, waiting for channel capacity (the IMAP worker drains it
-/// between fetch chunks), so no change is dropped while it is busy.
-/// Store Gmail label / flag ops as `imap_queue` rows (in order, one transaction) and wake the
-/// worker, like `routes::queue_imap`: a full channel only drops the wake-up.
-pub(crate) async fn queue_ops(s: &AppState, ops: Vec<GmailOp>) {
-    if ops.is_empty() {
-        return;
+/// The error every failed `imap_queue` insert answers with (503, nothing was changed).
+pub(crate) fn queue_failed(e: impl std::fmt::Display) -> AppError {
+    tracing::warn!(error = %e, "imap_queue insert failed");
+    AppError(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "Could not queue the Gmail change; nothing was changed. Retry.".into(),
+    )
+}
+
+/// Store Gmail ops as `imap_queue` rows, in order, inside the caller's transaction.
+pub(crate) fn push_ops(c: &rusqlite::Connection, ops: Vec<GmailOp>) -> DbResult<()> {
+    let now = crate::db::now_unix();
+    for op in ops {
+        crate::db::imap_queue::push_gmail_op(c, op, now)?;
     }
-    let stored =
-        s.db.call(move |c| {
-            let tx = c.transaction()?;
-            let now = crate::db::now_unix();
-            for op in ops {
-                crate::db::imap_queue::push_gmail_op(&tx, op, now)?;
-            }
-            tx.commit()?;
-            Ok(())
-        })
-        .await;
-    if let Err(e) = stored {
-        tracing::warn!(error = %e, "imap_queue insert failed; change not synced to Gmail");
-        return;
-    }
-    let _ = s.imap_tx.try_send(ImapCommand::Wake);
+    Ok(())
 }
 
 pub(crate) fn notify(s: &AppState, ids: &[i64]) {
@@ -175,7 +167,7 @@ async fn imap_call<T>(
 
 /// Apply the same effects to many threads in one transaction; queue merged ops.
 pub(super) async fn apply_bulk(s: &AppState, ids: Vec<i64>, eff: Effects) -> AppResult<BulkResult> {
-    let (changed, ops) =
+    let changed =
         s.db.call(move |c| {
             let tx = c.transaction()?;
             let mut changed = Vec::new();
@@ -186,11 +178,13 @@ pub(super) async fn apply_bulk(s: &AppState, ids: Vec<i64>, eff: Effects) -> App
                     ops.extend(a.ops);
                 }
             }
+            push_ops(&tx, wf::merge_ops(ops))?;
             tx.commit()?;
-            Ok((changed, wf::merge_ops(ops)))
+            Ok(changed)
         })
-        .await?;
-    queue_ops(s, ops).await;
+        .await
+        .map_err(queue_failed)?;
+    let _ = s.imap_tx.try_send(ImapCommand::Wake);
     notify(s, &changed);
     Ok(BulkResult {
         threads: changed.len(),
@@ -656,9 +650,19 @@ async fn run_rule(
             sample.sort_by_key(|t| std::cmp::Reverse(t.thread.last_message_at));
             DbResult::Ok((report, sample))
         })
-        .await?;
+        .await
+        .map_err(|e| {
+            if dry_run {
+                AppError::from(e)
+            } else {
+                queue_failed(e)
+            }
+        })?;
     if !dry_run {
-        queue_ops(s, report.ops).await;
+        // `apply_to_existing` stored the Gmail rows in its transaction.
+        if !report.ops.is_empty() {
+            let _ = s.imap_tx.try_send(ImapCommand::Wake);
+        }
         notify(s, &report.changed);
     }
     Ok(ApplyResult {

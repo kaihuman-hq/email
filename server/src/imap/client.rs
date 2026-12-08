@@ -460,18 +460,35 @@ pub async fn uid_fetch_capped(
     uids: &[u32],
     items: &str,
 ) -> anyhow::Result<Vec<FetchedMessage>> {
+    uid_fetch_capped_each(session, uids, items, None).await
+}
+
+/// [`uid_fetch_capped`] with every round trip (size query, each batch of at most 32 MB, the
+/// header fetch) bounded by `step`: a slow but progressing chunk never trips one bound for the
+/// whole chunk. Expiry is an `io::ErrorKind::TimedOut` error (a connection-level failure).
+pub async fn uid_fetch_capped_each(
+    session: &mut ImapSession,
+    uids: &[u32],
+    items: &str,
+    step: Option<Duration>,
+) -> anyhow::Result<Vec<FetchedMessage>> {
     if uids.is_empty() {
         return Ok(Vec::new());
     }
-    let sizes = uid_fetch_sizes(session, &uid_set(uids)).await?;
+    let sizes = within(step, uid_fetch_sizes(session, &uid_set(uids))).await?;
     let plan = plan_fetch(uids, &sizes);
     let mut out = Vec::new();
     for batch in &plan.full {
-        out.extend(uid_fetch(session, &uid_set(batch), items).await?);
+        out.extend(within(step, uid_fetch(session, &uid_set(batch), items)).await?);
     }
     if !plan.oversized.is_empty() {
         let header_items = items.replace("BODY.PEEK[]", "BODY.PEEK[HEADER]<0.65536>");
-        for mut m in uid_fetch(session, &uid_set(&plan.oversized), &header_items).await? {
+        let heads = within(
+            step,
+            uid_fetch(session, &uid_set(&plan.oversized), &header_items),
+        )
+        .await?;
+        for mut m in heads {
             let header = m.raw.as_deref().unwrap_or_default();
             if header.is_empty() {
                 // No header came back: skip so a later sync retries, never ingest a headerless stub.
@@ -484,6 +501,22 @@ pub async fn uid_fetch_capped(
     }
     out.sort_by_key(|m| m.uid);
     Ok(out)
+}
+
+/// Run `fut` under `step` (none: unbounded); expiry is an `io::ErrorKind::TimedOut` error.
+async fn within<T>(
+    step: Option<Duration>,
+    fut: impl std::future::Future<Output = anyhow::Result<T>>,
+) -> anyhow::Result<T> {
+    let Some(limit) = step else {
+        return fut.await;
+    };
+    tokio::time::timeout(limit, fut).await.unwrap_or_else(|_| {
+        Err(anyhow::Error::new(std::io::Error::new(
+            std::io::ErrorKind::TimedOut,
+            format!("IMAP fetch step timed out after {limit:?}"),
+        )))
+    })
 }
 
 /// `UID FETCH <set> <items>`, decoding each untagged FETCH with imap-proto.

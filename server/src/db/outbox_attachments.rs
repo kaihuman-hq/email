@@ -1,7 +1,7 @@
 //! Files attached to outgoing mail (`outbox_attachments`, migration 021; v17 WP-2).
 //!
 //! Lifecycle: upload -> pending (`outbox_id IS NULL`) -> [`attach`] to an outbox row ->
-//! loaded by the worker -> deleted when the row is `sent` / `failed`. Undo releases uploaded
+//! loaded by the worker -> deleted when the row is `sent` or a `failed` row is discarded. Undo releases uploaded
 //! files back to pending (a restored compose can send them again) and drops forward copies.
 
 use rusqlite::{Connection, OptionalExtension, params};
@@ -154,7 +154,46 @@ pub fn release(conn: &Connection, outbox_id: &str) -> DbResult<()> {
     Ok(())
 }
 
-/// Delete every file of an outbox row (sent, failed).
+/// File names of an outbox row, in order (no data read).
+pub fn names(conn: &Connection, outbox_id: &str) -> DbResult<Vec<String>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT filename FROM outbox_attachments WHERE outbox_id = ?1 ORDER BY pos, rowid",
+    )?;
+    let rows = stmt.query_map([outbox_id], |r| r.get(0))?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// Metadata of an outbox row's files (uploads and forwarded), in send order.
+pub fn list(conn: &Connection, outbox_id: &str) -> DbResult<Vec<Meta>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT id, filename, content_type, size FROM outbox_attachments
+         WHERE outbox_id = ?1 ORDER BY pos, rowid",
+    )?;
+    let rows = stmt.query_map([outbox_id], |r| {
+        Ok(Meta {
+            id: r.get(0)?,
+            filename: r.get(1)?,
+            content_type: r.get(2)?,
+            size: r.get::<_, i64>(3)? as u64,
+        })
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// Move every file of outbox row `from` onto row `to`, positions from `start` on ("Edit and
+/// resend": the failed row is deleted in the same transaction). Returns the number moved.
+pub fn move_files(conn: &Connection, from: &str, to: &str, start: usize) -> DbResult<usize> {
+    let ids: Vec<String> = list(conn, from)?.into_iter().map(|m| m.id).collect();
+    for (i, id) in ids.iter().enumerate() {
+        conn.execute(
+            "UPDATE outbox_attachments SET outbox_id = ?2, pos = ?3 WHERE id = ?1",
+            params![id, to, (start + i) as i64],
+        )?;
+    }
+    Ok(ids.len())
+}
+
+/// Delete every file of an outbox row (sent, discarded after failing).
 pub fn delete_for_outbox(conn: &Connection, outbox_id: &str) -> DbResult<usize> {
     Ok(conn.execute(
         "DELETE FROM outbox_attachments WHERE outbox_id = ?1",
@@ -214,6 +253,27 @@ mod tests {
             assert!(pending_meta(c, std::slice::from_ref(&a.id))?.is_some());
             assert!(delete_pending(c, &a.id)?);
             assert!(!delete_pending(c, &a.id)?);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn move_files_moves_every_file_in_order() {
+        let db = Db::open_in_memory().unwrap();
+        db.with_conn(|c| {
+            let a = insert_pending(c, "a.bin", "x/y", b"AAA", 100)?;
+            let o = outbox::enqueue(c, "me@a.com", "{}", 0)?;
+            attach(c, &o, std::slice::from_ref(&a.id))?;
+            add_forwarded(c, &o, 1, &att("f.txt", b"F"), 100)?;
+            let got: Vec<_> = list(c, &o)?.into_iter().map(|m| m.filename).collect();
+            assert_eq!(got, ["a.bin", "f.txt"]);
+            let n = outbox::enqueue(c, "me@a.com", "{}", 0)?;
+            let b = insert_pending(c, "b.bin", "x/y", b"B", 100)?;
+            attach(c, &n, std::slice::from_ref(&b.id))?;
+            assert_eq!(move_files(c, &o, &n, 1)?, 2);
+            assert!(list(c, &o)?.is_empty());
+            assert_eq!(names(c, &n)?, ["b.bin", "a.bin", "f.txt"]);
             Ok(())
         })
         .unwrap();

@@ -15,6 +15,7 @@ use super::compose_extra_templates as tpl;
 use super::error::{AppError, AppResult};
 use crate::db::now_unix;
 use crate::db::outbox::{self, OutboxRow, UNDO_DELAY_SECS};
+use crate::db::outbox_attachments;
 use crate::db::snippets;
 use crate::db::{Container, threads};
 use crate::sender::OutgoingEmail;
@@ -84,21 +85,41 @@ async fn rows(s: &AppState) -> AppResult<Vec<ScheduledRow>> {
     Ok(list.iter().map(ScheduledRow::from_outbox).collect())
 }
 
-/// A send that gave up, with the provider's last error.
+/// A send that gave up, with the provider's last error; or (`not_filed`) a delivered mail
+/// whose copy in Gmail's Sent gave up (v21 WP-E).
 pub struct FailedRow {
     pub row: ScheduledRow,
     pub error: String,
+    pub not_filed: bool,
+    /// Names of the files the row still holds.
+    pub files: Vec<String>,
 }
 
 async fn failed_rows(s: &AppState) -> AppResult<Vec<FailedRow>> {
-    let list = s.db.call(|c| outbox::list_failed(c)).await?;
-    Ok(list
-        .iter()
-        .map(|r| FailedRow {
-            row: ScheduledRow::from_outbox(r),
-            error: r.last_error.clone().unwrap_or_default(),
-        })
-        .collect())
+    s.db.call(|c| {
+        let failed = outbox::list_failed(c)?.into_iter().map(|r| (r, false));
+        let not_filed = outbox::list_not_filed(c)?.into_iter().map(|r| (r, true));
+        failed
+            .chain(not_filed)
+            .map(|(r, not_filed)| {
+                Ok(FailedRow {
+                    row: ScheduledRow::from_outbox(&r),
+                    error: r.last_error.clone().unwrap_or_default(),
+                    not_filed,
+                    files: outbox_attachments::names(c, &r.id)?,
+                })
+            })
+            .collect()
+    })
+    .await
+    .map_err(Into::into)
+}
+
+/// The Scheduled page (scheduled + failed rows), as `GET /outbox/scheduled` renders it.
+pub async fn scheduled_markup(s: &AppState) -> AppResult<maud::Markup> {
+    let list = rows(s).await?;
+    let failed = failed_rows(s).await?;
+    Ok(tpl::scheduled_page(&list, &failed, now_unix()))
 }
 
 /// `GET /outbox/scheduled`: queued messages waiting beyond the Undo window, plus failed sends.

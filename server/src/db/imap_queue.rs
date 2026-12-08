@@ -7,6 +7,7 @@
 //! add / remove sets into one UID-set STORE ([`merge_queue`]).
 
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicI64, Ordering};
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -301,6 +302,39 @@ pub fn count_parked(conn: &Connection) -> DbResult<i64> {
         [MAX_TRIES],
         |r| r.get(0),
     )?)
+}
+
+/// Label / flag changes the worker could not store in this table (insert failed in `absorb`)
+/// and runs from memory only: lost on restart, so they count as sync problems.
+static MEMORY_ONLY: AtomicI64 = AtomicI64::new(0);
+
+/// `n` changes are held in memory only (their `imap_queue` insert failed).
+pub fn note_memory_only(n: i64) {
+    MEMORY_ONLY.fetch_add(n.max(0), Ordering::Relaxed);
+}
+
+/// `n` memory-only changes are settled: accepted by Gmail, refused (NO / BAD) or dropped
+/// while offline. Never below zero.
+pub fn memory_only_done(n: i64) {
+    let _ = MEMORY_ONLY.try_update(Ordering::Relaxed, Ordering::Relaxed, |v| {
+        Some(settled(v, n))
+    });
+}
+
+/// `v` memory-only changes minus `n` settled ones, floored at zero.
+fn settled(v: i64, n: i64) -> i64 {
+    v.saturating_sub(n.max(0)).max(0)
+}
+
+/// Changes held in memory only (insert into this table failed) and not yet settled (accepted,
+/// refused or dropped offline).
+pub fn absorb_failures() -> i64 {
+    MEMORY_ONLY.load(Ordering::Relaxed)
+}
+
+/// "Sync problems" count: parked rows plus memory-only changes ([`absorb_failures`]).
+pub fn count_problems(conn: &Connection) -> DbResult<i64> {
+    Ok(count_parked(conn)? + absorb_failures())
 }
 
 /// Rows not yet sent (parked included).
@@ -716,5 +750,14 @@ mod tests {
             Ok(())
         })
         .unwrap();
+    }
+
+    #[test]
+    fn settled_memory_only_changes_never_go_below_zero() {
+        assert_eq!(settled(3, 1), 2);
+        assert_eq!(settled(1, 1), 0);
+        assert_eq!(settled(0, 1), 0, "a settle without a note stays at zero");
+        assert_eq!(settled(2, 5), 0);
+        assert_eq!(settled(2, -1), 2, "negative counts are ignored");
     }
 }

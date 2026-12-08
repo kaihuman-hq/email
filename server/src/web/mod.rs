@@ -32,6 +32,7 @@ pub mod overview;
 pub mod proposal_routes;
 pub mod proposal_templates;
 pub mod reply_templates;
+pub mod resend_routes;
 pub mod routes;
 pub mod rules_routes;
 pub mod rules_templates;
@@ -238,6 +239,7 @@ fn limited_routes() -> Router<AppState> {
         .merge(calendar_routes::router())
         .merge(ai_routes::routes())
         .merge(sync_routes::router())
+        .merge(resend_routes::router())
         .fallback(routes::static_asset)
 }
 

@@ -258,6 +258,7 @@ fn fast() -> Timing {
         idle: Duration::from_millis(500),
         done: Duration::from_millis(500),
         backoff_min: Duration::from_millis(100),
+        ..Timing::default()
     }
 }
 
@@ -394,4 +395,40 @@ async fn workflow_ops_land_in_the_table_in_request_order() {
         .collect();
     assert_eq!(ops.len(), 2, "{ops:?}");
     assert!(ops[0].contains("Work"), "label row first: {ops:?}");
+}
+
+#[test]
+fn accepted_seen_row_drops_parked_seen_rows_on_a_subset_only() {
+    let db = Db::open_in_memory().unwrap();
+    db.with_conn(|c| {
+        let flags = |uids: &[u32], flag: &str| imap_queue::Op::Flags {
+            uids: uids.to_vec(),
+            add: vec![flag.into()],
+            remove: vec![],
+        };
+        let park = |c: &rusqlite::Connection, id| {
+            for _ in 0..MAX_TRIES {
+                imap_queue::failed(c, &[id], "NO", 0)?;
+            }
+            Ok::<_, email_server::db::DbError>(())
+        };
+        let seen = imap_queue::push(c, None, &flags(&[3, 4], "\\Seen"), 0)?;
+        let flagged = imap_queue::push(c, None, &flags(&[3], "\\Flagged"), 0)?;
+        let wide = imap_queue::push(c, None, &flags(&[3, 4, 5, 6], "\\Seen"), 0)?;
+        for id in [seen, flagged, wide] {
+            park(c, id)?;
+        }
+        assert_eq!(imap_queue::count_parked(c)?, 3);
+        // Newer accepted +\Seen over a superset of the first row's UIDs.
+        let acc = imap_queue::push(c, None, &flags(&[2, 3, 4, 5], "\\Seen"), 0)?;
+        imap_queue::done(c, &[acc])?;
+        let left: Vec<i64> = imap_queue::parked(c)?.into_iter().map(|r| r.id).collect();
+        assert_eq!(
+            left,
+            vec![flagged, wide],
+            "other flag and wider UID set kept"
+        );
+        Ok(())
+    })
+    .unwrap();
 }

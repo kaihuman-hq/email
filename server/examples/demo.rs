@@ -12,6 +12,8 @@ mod attachments;
 mod calendar;
 #[path = "demo/extra.rs"]
 mod extra;
+#[path = "demo/failed.rs"]
+mod failed;
 #[path = "demo/invites.rs"]
 mod invites;
 #[path = "demo/proposals.rs"]
@@ -1017,6 +1019,7 @@ async fn main() -> anyhow::Result<()> {
     invites::seed(&db)?;
     attachments::seed(&db)?;
     sync::seed(&db)?;
+    failed::seed(&db)?;
     if mock_mode() {
         security::seed(&db)?;
     }
