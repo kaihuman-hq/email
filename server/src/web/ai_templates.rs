@@ -246,9 +246,9 @@ pub fn agenda(events: &[AgendaEvent], days: u32, today: &str) -> Markup {
                                     }
                                 }
                                 @if e.html_link.is_empty() {
-                                    span.agenda-summary { (e.summary) }
+                                    span.agenda-summary title=(e.summary) { (e.summary) }
                                 } @else {
-                                    a.agenda-summary href=(e.html_link) target="_blank" rel="noopener noreferrer" { (e.summary) }
+                                    a.agenda-summary title=(e.summary) href=(e.html_link) target="_blank" rel="noopener noreferrer" { (e.summary) }
                                 }
                                 @if !e.location.is_empty() { span.agenda-where { (e.location) } }
                             }
