@@ -43,6 +43,7 @@ pub mod state_routes;
 pub mod state_templates;
 pub mod templates;
 pub mod trash_routes;
+pub mod upload_routes;
 mod view_bulk_routes;
 pub mod workflow_routes;
 pub mod workflow_templates;
@@ -162,7 +163,9 @@ fn routes_with(timeout: Duration) -> Router<AppState> {
             StatusCode::REQUEST_TIMEOUT,
             timeout,
         ));
-    limited.route("/events", get(routes::events))
+    limited
+        .route("/events", get(routes::events))
+        .merge(upload_routes::router())
 }
 
 fn limited_routes() -> Router<AppState> {

@@ -1552,6 +1552,9 @@ pub struct ComposeInit<'a> {
     pub thread: Option<i64>,
     /// Reply view extras (mode, quote, context); `None` for a new message.
     pub reply: Option<&'a super::reply_templates::ReplyCtx<'a>>,
+    /// Attachments of the message a forward would carry (download order); chips the user can
+    /// remove, shown by the attachments island in forward mode only.
+    pub fwd_files: &'a [crate::db::attachments::AttachmentRow],
 }
 
 /// "Sends via Gmail SMTP as x; lands in Gmail Sent" for one identity.
@@ -1566,6 +1569,44 @@ fn from_hint(i: &Identity, providers: &BTreeMap<String, ProviderConfig>) -> Stri
             i.email
         ),
         None => format!("Sends as {}", i.email),
+    }
+}
+
+/// Attachments area of the compose form (`islands/attachments.ts`): hidden `atts` / `fwd_drop`,
+/// Attach button, file input, list, the forwarded original's chips and an icon template.
+fn attach_block(fwd: &[crate::db::attachments::AttachmentRow]) -> Markup {
+    use super::attachment_templates::{human_size, icon_kind};
+    html! {
+        div.attach data-island="attachments" {
+            input type="hidden" name="atts" value="";
+            input type="hidden" name="fwd_drop" value="";
+            div.attach-bar {
+                button.btn.btn-ghost.attach-btn type="button" data-attach-pick title="Attach files (Ctrl/⌘ Shift A)" {
+                    (icon("clip")) "Attach"
+                }
+                input.attach-input type="file" multiple hidden data-attach-input aria-label="Attach files";
+                span.muted.small data-attach-msg role="status" aria-live="polite" {}
+            }
+            ul.att-list data-att-list aria-label="Attachments" {}
+            @if !fwd.is_empty() {
+                ul.att-list.att-fwd data-att-fwd hidden aria-label="Attachments of the original" {
+                    @for a in fwd {
+                        li.att-item data-fwd=(a.idx) data-size=(a.size.unwrap_or(0)) {
+                            (icon(icon_kind(&a.filename, a.content_type.as_deref())))
+                            span.att-name { (a.filename) }
+                            @if let Some(n) = a.size { span.att-size { (human_size(n)) } }
+                            button.att-x type="button" data-att-drop aria-label={"Remove " (a.filename)} title="Remove" { (icon("x")) }
+                        }
+                    }
+                }
+            }
+            template data-att-icons {
+                @for k in ["image", "pdf", "archive", "sheet", "doc", "file"] {
+                    span data-kind=(k) { (icon(k)) }
+                }
+                span data-kind="x" { (icon("x")) }
+            }
+        }
     }
 }
 
@@ -1610,7 +1651,10 @@ pub fn compose(
                 label.row { span { "From" }
                     select name="from" {
                         @for i in identities {
-                            option value=(i.email) selected[i.email.eq_ignore_ascii_case(init.from)] data-hint=(from_hint(i, providers)) {
+                            @let prov = providers.get(&i.provider);
+                            option value=(i.email) selected[i.email.eq_ignore_ascii_case(init.from)] data-hint=(from_hint(i, providers))
+                                data-att-limit=(prov.map_or(25 * 1024 * 1024, ProviderConfig::max_attachment_bytes))
+                                data-att-provider=(prov.map_or("Gmail", ProviderConfig::label)) {
                                 @if !i.name.is_empty() { (i.name) " " }
                                 "<" (i.email) ">"
                                 @if let Some(p) = providers.get(&i.provider) { " · via " (p.label()) }
@@ -1631,6 +1675,7 @@ pub fn compose(
                 label.row { span { "Subject" } input name="subject" type="text" value=(init.subject); }
                 @if init.thread.is_some() { (super::state_templates::remind_row()) }
                 textarea name="body" rows="14" placeholder="Write your message. Markdown works." aria-label="Message" data-island="composer" {}
+                (attach_block(init.fwd_files))
                 // Signature slot (UI): a signature block goes here, between the body and the quote.
                 @if let Some(r) = init.reply { (rt::quote_box(r)) }
                 footer.sheet-foot {
@@ -1706,6 +1751,7 @@ mod tests {
             subject: "",
             thread: None,
             reply: None,
+            fwd_files: &[],
         };
         let h = compose(&cfg.identities, &cfg.providers, &init).into_string();
         assert!(h.contains("me@gmail.com&gt; · via Gmail"), "{h}");

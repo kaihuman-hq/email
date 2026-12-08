@@ -11,6 +11,7 @@ pub mod contacts;
 pub mod delete_log;
 pub mod filters;
 pub mod outbox;
+pub mod outbox_attachments;
 pub mod push;
 pub mod read_state;
 pub mod rules;
@@ -64,6 +65,10 @@ const MIGRATIONS: &[(i64, &str)] = &[
         include_str!("../../migrations/019_delete_proposals.sql"),
     ),
     (20, include_str!("../../migrations/020_attachment_meta.sql")),
+    (
+        21,
+        include_str!("../../migrations/021_outbox_attachments.sql"),
+    ),
 ];
 
 #[derive(Debug, thiserror::Error)]

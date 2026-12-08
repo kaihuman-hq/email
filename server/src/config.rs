@@ -314,6 +314,16 @@ impl ProviderConfig {
             Self::SesSmtp { .. } => "SES",
         }
     }
+
+    /// Largest total of attached files (raw bytes) the service takes: Gmail 25 MB,
+    /// Cloudflare 25 MB, Resend 28 MB, SES 28 MB (both 40 MB after base64); MB = 2^20.
+    pub fn max_attachment_bytes(&self) -> u64 {
+        const MB: u64 = 1024 * 1024;
+        match self {
+            Self::Cloudflare { .. } | Self::GmailSmtp { .. } => 25 * MB,
+            Self::Resend { .. } | Self::SesSmtp { .. } => 28 * MB,
+        }
+    }
 }
 
 fn default_gmail_smtp_host() -> String {
