@@ -83,7 +83,7 @@ pub fn shell() -> Markup {
                 }
                 div #toast-root {}
                 div #palette-root {}
-                script type="module" src=(super::asset_url("assets/app.js")) {}
+                script type="module" src="/assets/app.js" {}
             }
         }
     }
@@ -696,10 +696,10 @@ fn activity_title(n: i64) -> Option<String> {
     })
 }
 
-/// Hover actions of a row: the same six buttons in the same places on every row (v14-c).
-/// Ones that do not apply are disabled with a reason; the rest (read, expand, ...) sit behind More.
-fn row_actions(container: &str, stack: bool, invite: Option<&RowInvite>) -> Markup {
-    let of = if stack { " stack" } else { "" };
+/// Server-rendered hover overlay, only for invite rows with an overlay set. All other rows get
+/// their six buttons from the browser (`<template id="row-actions">`, cloned from `data-container`).
+fn row_actions(container: &str, invite: &RowInvite) -> Option<Markup> {
+    let of = "";
     let done_off = container == "done";
     let wait_off = container == "waiting";
     let tip = |on: bool, text: String, why: &str| {
@@ -710,10 +710,11 @@ fn row_actions(container: &str, stack: bool, invite: Option<&RowInvite>) -> Mark
         }
     };
     // Invite rows: two sets in one overlay (calendar buttons / the six mail ones), a toggle each.
-    let set = invite.and_then(|i| invite_chip::overlay_set(i).map(|s| (i, s)));
-    html! {
-        span.row-actions data-set=[set.map(|(_, s)| s)] {
-            @if let Some((i, _)) = set { (invite_chip::rsvp_buttons(i)) }
+    let set = invite_chip::overlay_set(invite)?;
+    let i = invite;
+    Some(html! {
+        span.row-actions data-set=(set) {
+            (invite_chip::rsvp_buttons(i))
             span.set-mail {
             button.act type="button" data-act="done" disabled[done_off] title=(tip(done_off, format!("Done{of} (e)"), "already done")) aria-label={"Mark" (of) " done"} { (icon("done")) }
             button.act type="button" data-act="waiting" disabled[wait_off] title=(tip(wait_off, format!("Waiting{of} (w)"), "already waiting")) aria-label={"Move" (of) " to Waiting"} { (icon("waiting")) }
@@ -721,10 +722,10 @@ fn row_actions(container: &str, stack: bool, invite: Option<&RowInvite>) -> Mark
             button.act type="button" data-act="label" title={"Label" (of) " (l)"} aria-label={"Label" (of)} { (icon("tag")) }
             button.act type="button" data-act="trash" title={"Delete" (of) " (#)"} aria-label={"Delete" (of)} { (icon("trash")) }
             button.act type="button" data-act="more" title="More actions (Ctrl/Cmd+K)" aria-label="More actions" { (icon("command")) }
-            @if let Some((i, _)) = set { (invite_chip::calendar_toggle(i)) }
+            (invite_chip::calendar_toggle(i))
             }
         }
-    }
+    })
 }
 
 /// Warning chip for mail that uses one of my addresses but was not sent by me (X7).
@@ -779,7 +780,7 @@ fn thread_row(
                     (avatar(who, &m.from_addr))
                 }
                 @if dev.is_none() { (sender_n(m.messages)) }
-                @if actions { span.pick-box aria-hidden="true" { (icon("check")) } }
+                @if actions { span.pick-box aria-hidden="true" {} }
             }
             span.sender { @if let Some(d) = &dev { (dev_sender(d)) } @else if m.mine { span.sender-me { "You" } } @else { (who) } }
             a.line href={"/threads/" (t.gm_thrid)} tabindex="-1" {
@@ -807,8 +808,8 @@ fn thread_row(
                 @if m.attachments { span.clip title="Has attachments" { (icon("clip")) } }
             }
             (time_el(t.last_message_at, now))
-            @if actions {
-                (row_actions(&t.container, false, m.invite.as_ref()))
+            @if let (true, Some(i)) = (actions, m.invite.as_ref()) {
+                @if let Some(o) = row_actions(&t.container, i) { (o) }
             }
         }
     }
@@ -942,7 +943,7 @@ fn stack_item(
                 span.lead {
                     span.src { (icon(src_icon(&g.kind))) }
                     (sender_n(members.iter().map(|&i| rows[i].1.messages).sum()))
-                    span.pick-box aria-hidden="true" { (icon("check")) }
+                    span.pick-box aria-hidden="true" {}
                 }
                 span.sender {
                     span.sender-name { (stack_label(g)) }
@@ -956,7 +957,6 @@ fn stack_item(
                     @if n_unread > 0 { span.chip.chip-new { (n_unread) " new" } }
                 }
                 (time_el(ts, now))
-                (row_actions(container, true, None))
             }
             ul.stack-items role=[listbox.then_some("group")] {
                 @for &i in members {
@@ -2225,43 +2225,76 @@ mod tests {
     }
 
     #[test]
-    fn row_actions_are_the_same_on_every_row() {
-        let t = |id, c: &str| ThreadRow {
-            container: c.into(),
-            ..row(id, "S", "x", 0)
-        };
-        let a = thread_row(
-            &t(1, "needs-answer"),
-            &meta("Dana", "d@x.com"),
-            None,
-            0,
-            true,
-        )
-        .into_string();
-        let b = thread_row(
-            &t(2, "needs-answer"),
-            &meta("Eve", "e@y.com"),
-            None,
-            0,
-            true,
-        )
-        .into_string();
-        let order = |h: &str| {
-            let acts: Vec<&str> = h
-                .match_indices(r#"data-act=""#)
-                .map(|(i, _)| h[i + 10..].split('"').next().unwrap())
-                .collect();
-            acts.join(",")
-        };
-        assert_eq!(order(&a), "done,waiting,move,label,trash,more");
-        assert_eq!(order(&a), order(&b));
-        let w = thread_row(&t(3, "waiting"), &meta("Fay", "f@z.com"), None, 0, true).into_string();
-        assert_eq!(order(&w), order(&a));
+    fn rows_carry_no_row_actions_except_invites() {
+        let t = row(1, "S", "x", 0);
+        let a = thread_row(&t, &meta("Dana", "d@x.com"), None, 0, true).into_string();
         assert!(
-            w.contains("disabled") && w.contains("unavailable: already waiting"),
-            "{w}"
+            !a.contains("row-actions") && !a.contains("data-act="),
+            "{a}"
         );
-        assert!(!a.contains("disabled"), "{a}");
+        assert!(a.contains(r#"data-container="needs-answer""#), "{a}");
+        assert!(
+            a.contains(r#"<span class="pick-box" aria-hidden="true"></span>"#),
+            "{a}"
+        );
+        // Stack head and members.
+        let g = Group {
+            kind: "github".into(),
+            key: "github:a/b".into(),
+            title: "a/b".into(),
+        };
+        let rows = vec![
+            (row(1, "A", "x", 0), meta("G", "n@github.com")),
+            (row(2, "B", "x", 0), meta("G", "n@github.com")),
+        ];
+        let devs = vec![None, None];
+        let s = stack_item(&g, &[0, 1], &rows, &devs, "needs-answer", 0, true).into_string();
+        assert!(
+            !s.contains("row-actions") && !s.contains("data-act="),
+            "{s}"
+        );
+        // Unanswered invite row keeps the overlay.
+        let mut m = meta("Org", "o@x.example");
+        m.invite = Some(RowInvite {
+            gm_msgid: 5,
+            kind: InviteKind::Invite,
+            uid: "u".into(),
+            when_text: String::new(),
+            when_iso: String::new(),
+            rsvp: None,
+            reply: None,
+            answerable: true,
+            cal_event_id: None,
+        });
+        let h = thread_row(&t, &m, None, 0, true).into_string();
+        assert!(h.contains(r#"class="row-actions" data-set="cal""#), "{h}");
+    }
+
+    #[test]
+    fn list_rows_stay_small() {
+        let rows: Vec<(ThreadRow, RowMeta)> = (0..100)
+            .map(|i| {
+                let t = row(
+                    1000 + i,
+                    "Your weekly summary of activity in the project workspace for review",
+                    "Hi Sam, here is what happened this week in the workspace: three new comments, two merged changes and one release candidate waiting for you to look at it today.",
+                    i % 2,
+                );
+                let mut m = meta("Dana Example", "dana@example.com");
+                m.labels = vec!["Project".into(), "Receipts".into()];
+                m.category = Some(SenderCategory {
+                    category: crate::db::categories::Category::Dev,
+                    source: crate::db::categories::Source::Auto,
+                });
+                m.sender_count = 12;
+                m.messages = 3;
+                (t, m)
+            })
+            .collect();
+        let h = thread_list(Container::NeedsAnswer, &rows, 100).into_string();
+        let per = h.len() / 100;
+        eprintln!("list bytes: {} total, ~{per} per row", h.len());
+        assert!(h.len() < 150_000, "{} bytes", h.len());
     }
 
     #[test]
@@ -2457,11 +2490,7 @@ mod tests {
             "{h}"
         );
         assert!(h.contains("thread-row stack-head unread needs"), "{h}");
-        assert!(
-            h.contains(r#"data-act="move" title="Move stack (m)""#)
-                && h.contains(r#"data-act="trash" title="Delete stack (#)""#),
-            "{h}"
-        );
+        assert!(!h.contains("row-actions"), "{h}");
         assert!(h.contains("1 need you") && h.contains("1 new"), "{h}");
         assert!(
             h.contains(r#"<span class="sender"><span class="sender-name">GitHub <span class="sep">·</span> a/b</span><span class="stack-n" title="Conversations in stack">2</span></span>"#),
@@ -2490,11 +2519,9 @@ mod tests {
             "{h}"
         );
         assert!(
-            h.contains(r#"class="avatar""#) && h.contains(r#"data-act="done""#),
+            h.contains(r#"class="avatar""#) && !h.contains(r#"data-act="done""#),
             "{h}"
         );
-        assert!(h.contains(r#"data-act="label""#), "{h}");
-        assert!(h.contains(r#"data-act="more""#), "{h}");
         assert!(
             h.contains(r#"<a class="line" href="/threads/3" tabindex="-1">"#),
             "{h}"

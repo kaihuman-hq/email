@@ -12,6 +12,12 @@
 /assets/*
   Cache-Control: no-cache
 
+# v21: lazy chunks (calendar, on-device AI) carry a content hash in the name: cache for good.
+# `!` drops the no-cache of the rule above (Pages joins repeated headers with a comma).
+/assets/c/*
+  ! Cache-Control
+  Cache-Control: public, max-age=31536000, immutable
+
 # Not hashed: always revalidate.
 /sw.js
   Cache-Control: no-cache

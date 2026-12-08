@@ -104,16 +104,14 @@ pub fn asset_url(path: &str) -> String {
 }
 
 /// Embedded `index.html` links the fixed-name bundles (`/assets/app.js`, `app.css`) without a version.
-/// A copy cached at the edge or in a browser then outlives a deploy (production kept a pre-calendar
-/// `app.js`, so `g k` did nothing). Add the content-hash query via `ver` (`asset_url` in production).
+/// A copy cached at the edge or in a browser then outlived a deploy (production kept a pre-calendar
+/// `app.js`, so `g k` did nothing). `app.css` gets the content-hash query via `ver` (`asset_url`).
+/// `app.js` does not (v21): lazy chunks import `../app.js`, and a module URL with another query is a
+/// second copy of the whole app. It is served `no-cache` instead ([`asset_cache_control`]).
 pub fn version_shell_assets(html: &str, ver: impl Fn(&str) -> String) -> String {
-    let mut out = html.to_string();
-    for p in ["assets/app.js", "assets/app.css"] {
-        out = out
-            .replace(&format!("\"/{p}\""), &format!("\"{}\"", ver(p)))
-            .replace(&format!("'/{p}'"), &format!("'{}'", ver(p)));
-    }
-    out
+    let p = "assets/app.css";
+    html.replace(&format!("\"/{p}\""), &format!("\"{}\"", ver(p)))
+        .replace(&format!("'/{p}'"), &format!("'{}'", ver(p)))
 }
 
 /// Full application router (spec §8 + `/login`, `/healthz`), behind the token auth.
@@ -265,6 +263,31 @@ pub async fn serve(
         .await
 }
 
+/// `Cache-Control` of an embedded file: hashed chunks never change, the rest is revalidated.
+pub fn asset_cache_control(path: &str) -> &'static str {
+    if path.trim_start_matches('/').starts_with("assets/c/") {
+        "public, max-age=31536000, immutable"
+    } else {
+        "no-cache"
+    }
+}
+
+#[cfg(test)]
+mod cache_control_tests {
+    use super::asset_cache_control;
+
+    #[test]
+    fn only_hashed_chunks_are_immutable() {
+        assert_eq!(
+            asset_cache_control("assets/c/agenda-1a2b3c.js"),
+            "public, max-age=31536000, immutable"
+        );
+        assert_eq!(asset_cache_control("assets/app.js"), "no-cache");
+        assert_eq!(asset_cache_control("sw.js"), "no-cache");
+        assert_eq!(asset_cache_control("assets/cx.js"), "no-cache");
+    }
+}
+
 #[cfg(test)]
 mod shell_asset_tests {
     use super::version_shell_assets;
@@ -273,7 +296,7 @@ mod shell_asset_tests {
     fn shell_bundles_get_a_version_query() {
         let html = r#"<script type="module" src="/assets/app.js"></script><link rel="stylesheet" href="/assets/app.css"><link href="/assets/other.css">"#;
         let out = version_shell_assets(html, |p| format!("/{p}?v=abc"));
-        assert!(out.contains(r#"src="/assets/app.js?v=abc""#), "{out}");
+        assert!(out.contains(r#"src="/assets/app.js""#), "{out}");
         assert!(out.contains(r#"href="/assets/app.css?v=abc""#), "{out}");
         assert!(out.contains(r#"href="/assets/other.css""#), "{out}");
     }

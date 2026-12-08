@@ -947,3 +947,30 @@ Changes to "Search" above (`db/search.rs`, `db/search_query.rs`, `web/search_ext
 - `GET /today?tzo=<getTimezoneOffset>` → list fragment. Local day = `[start, start+86400)` from `tzo` (clamped ±840). Sections in order: Agenda (events of the day from `calendar::store::events`, links `#calendar?v=day&d=`; absent without events), Needs you, To do, Due today (reminders `remind_at` and snoozes `snoozed_until` inside the day, row note `wakes HH:MM` / `reminder HH:MM`), No answer yet (Waiting, newest message from one of my addresses, older than 3 days, oldest first), Problems (failed sends, parked sync rows; links). Empty sections are not rendered; all empty → ordinary empty state "Nothing needs you today". Each thread appears once (first matching section). Thread sections are `section.quad[data-quad=needs|todo|due|stale]`, rows are ordinary unstacked rows; cap 20, "All N" opens the full view.
 - First run: `app_kv['backfill'] = {"done":false,"stored":n}` (absent or `done:true` = ready). While not ready: empty list states (any HTML response with `div.empty.empty-rich`) get title "Getting your mail", "n messages so far…" and a five-line container guide; `/empty/facts` shows "Getting your mail · n messages so far" and never "Inbox zero"; `POST /zero/tick` returns `on:false` and records nothing.
 - Pref `start` accepts `today`.
+
+## Phone and load (v21 WP-D)
+
+First list: `public/theme-init.js` (render-blocking, in `<head>`) computes the start list URL
+(`__bootUrl`: hash, else `pref:start`, else `/overview` with `overview-first` at 1600px+, else
+`/containers/needs-answer`; plus this tab's remembered `f`, sessionStorage `list-filters`) and starts
+`GET <list>` and `GET /sidebar` with `HX-Request: true` (only on `/`; `#zen-*` hashes drop the prefix).
+The promises sit on `window.__boot = { url, list, sidebar }`. `main.ts` uses them when the boot URL
+names the same list (ignoring `f`, `boot-core.ts::sameList`): it removes `hx-trigger="load"` from
+`#list` and the `load` part of `#sidebar`, and swaps the answers in with `htmx.swap` (same events as
+a normal swap). A boot request that fails, redirects or is not a 200 is made again the normal way
+(`htmx.ajax`), so a 401 still goes to `/login`. `boot-core.ts::startUrl` is the TypeScript twin of
+`__bootUrl`; `boot-core.test.ts` runs the shipped function and compares both.
+
+Chunks: dynamic imports are built to `assets/c/[name]-[hash].js|css`: `calendar` (grid, editor,
+keys + CSS; `calendar/view.ts` is the small loader: first `#calendar` in the DOM, `#calendar` hash,
+or a palette command) and `local-ai` (on idle after the first paint, only when `Summarizer`,
+`LanguageModel` or `Rewriter` exists). `Cache-Control`: `/assets/c/*` =
+`public, max-age=31536000, immutable` (`_headers` and `routes::static_asset` via
+`web::asset_cache_control`); every other embedded asset = `no-cache` (entry names stay fixed).
+
+Row actions: list rows (list, stack heads and members, quads, zen) carry no `.row-actions`; invite rows
+with an overlay set keep the server overlay. The shell has `<template id="row-actions">` (six buttons,
+`span.set-mail`); `row-actions.ts::ensureActions(row)` clones it into a row on `pointerover` (mouse
+only), when `motion.ts` hands `.hover` to a row, and after a settle for the hovered row. Disabled
+states and titles come from `data-container` (Done in Done, Waiting in Waiting; " stack" on heads).
+The pick-box check is a CSS mask (`span.pick-box` is empty).

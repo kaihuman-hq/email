@@ -21,13 +21,11 @@ import './invite-rows.css';
 import './security.css';
 import './v20-d.css';
 import './v20-e.css';
-import './calendar/calendar.css';
-import './calendar/editor.css';
 import './v20-b.css';
 import './v20-c.css';
 import './v21-e.css';
-
 import './v21-b.css';
+import './v21-d.css';
 import htmx from 'htmx.org';
 import { install as installCascivoHtmx } from '@cascivo/elements/htmx';
 import { mountIslands } from './islands/mount';
@@ -46,6 +44,7 @@ import { clearPicks, isHead, pickAll, restore, setCursor, stackOf, toggleStack, 
 import { initView } from './view';
 import { initShellGuard } from './guard';
 import { fromHash, initFilters, remember, toHash, withoutF } from './filters';
+import { bootText, sameList, type Boot } from './boot-core';
 
 // No hx-on / hx-vars JS is used; CSP has no 'unsafe-eval', so keep htmx from trying.
 htmx.config.allowEval = false;
@@ -53,7 +52,6 @@ import { initScreener } from './screener';
 import { initSettings } from './settings';
 import { initSent } from './sent';
 import { initMotion, refresh, wasMorph } from './motion';
-import { initLocalAI } from './local-ai';
 import { initExport } from './export';
 import { initGithubExport } from './github-export';
 import { initRules } from './rules';
@@ -66,9 +64,10 @@ import { initCategories } from './categories';
 import { initZero } from './zero';
 import { initProposals } from './proposals';
 import { initFold } from './fold';
+import { initRowActions } from './row-actions';
+import { initTouch } from './touch';
 import { initMore } from './more';
 import { initCalendar } from './calendar/view';
-import { initCalendarEdit } from './calendar/actions';
 
 (window as unknown as { htmx: typeof htmx }).htmx = htmx;
 // cascivo moves focus into any settled swap when focus is on <body>; a background fragment
@@ -83,6 +82,8 @@ document.addEventListener('htmx:afterSettle', (e) => {
 }, true);
 installCascivoHtmx();
 initMotion();
+initRowActions();
+initTouch();
 initExport();
 initGithubExport();
 initRules();
@@ -109,6 +110,37 @@ else if (overviewFirst()) document.getElementById('list')?.setAttribute('hx-get'
 const initialList = document.getElementById('list')?.getAttribute('hx-get') ?? '/containers/needs-answer';
 // Last list URL (with query) so stale lists can be re-fetched; last container for leaving search.
 const state = { listUrl: initialList, containerUrl: initialList.startsWith('/search') ? '/containers/needs-answer' : initialList };
+
+// v21: theme-init.js already asked for this list and the sidebar (`window.__boot`): paint those answers
+// instead of the two `hx-trigger="load"` requests. A failed or different boot request: normal request.
+const boot = (window as unknown as { __boot?: Boot }).__boot;
+if (boot && !sameList(boot, initialList)) {
+  boot.taken = true;
+  if (boot.filled) document.getElementById('list')?.replaceChildren(); // rows of another view, painted before main.ts ran
+} else if (boot) {
+  const listEl = document.getElementById('list');
+  const side = document.getElementById('sidebar');
+  // Not removed: without `hx-trigger` htmx would fetch the list on every click into it (default `click`).
+  listEl?.setAttribute('hx-trigger', 'boot-painted');
+  boot.taken = true;
+  side?.setAttribute('hx-trigger', 'mail-changed from:body');
+  state.listUrl = boot.url;
+  if (!boot.url.startsWith('/search')) state.containerUrl = boot.url;
+  const paint = (el: HTMLElement, html: string) =>
+    htmx.swap(el, html, { swapStyle: 'innerHTML' } as never, { eventInfo: { target: el, elt: el } } as never);
+  void bootText(boot.list).then((html) => {
+    // Another list was asked for meanwhile (tab bar, sidebar, `g` chord, hash): it wins.
+    if (!listEl || state.listUrl !== boot.url) return;
+    if (html === null) { void htmx.ajax('get', boot.url, '#list'); return; }
+    if (cacheable(boot.url)) lists.put(boot.url, html);
+    paint(listEl, html);
+  });
+  void bootText(boot.sidebar).then((html) => {
+    if (!side || side.childElementCount) return; // a `mail-changed` refresh came first
+    if (html === null) void htmx.ajax('get', '/sidebar', { target: '#sidebar', swap: 'innerHTML' });
+    else paint(side, html);
+  });
+}
 
 const app = document.getElementById('app');
 const list = document.getElementById('list');
@@ -352,7 +384,6 @@ initProposals();
 initFold();
 initMore();
 initCalendar();
-initCalendarEdit();
 initScreener();
 initSent();
 initTheme();
@@ -360,7 +391,12 @@ initView();
 initLiveUpdates();
 initPrefetch();
 initImages();
-initLocalAI();
+// v21: on-device AI is its own chunk, loaded when idle after the first paint and only where the API exists.
+if (['Summarizer', 'LanguageModel', 'Rewriter'].some((k) => k in globalThis)) {
+  const later = (f: () => void) => ('requestIdleCallback' in window ? requestIdleCallback(f, { timeout: 3000 }) : setTimeout(f, 1500));
+  // A tab open across a deploy asks for a chunk that is gone: no AI buttons, nothing else breaks.
+  later(() => void import('./local-ai').then((m) => m.initLocalAI(), () => undefined));
+}
 initRsvpRows();
 mountIslands();
 localizeTimes(document);

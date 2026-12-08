@@ -81,3 +81,50 @@ async fn static_assets_are_not_no_store() {
         assert_eq!(h(&m, "x-content-type-options"), Some("nosniff"), "{uri}");
     }
 }
+
+#[tokio::test]
+async fn app_bundle_is_revalidated() {
+    let m = get("https://mail.test", "/assets/app.js", true).await;
+    assert_eq!(h(&m, "cache-control"), Some("no-cache"));
+}
+
+/// v21: lazy chunks (`assets/c/<name>-<hash>.js|css`) are cached for good (skipped without a web build).
+#[tokio::test]
+async fn hashed_chunks_are_immutable() {
+    let Some(chunk) = email_server::web::Assets::iter().find(|p| p.starts_with("assets/c/")) else {
+        return;
+    };
+    let m = get("https://mail.test", &format!("/{chunk}"), true).await;
+    assert_eq!(
+        h(&m, "cache-control"),
+        Some("public, max-age=31536000, immutable"),
+        "{chunk}"
+    );
+}
+
+/// `no-cache` assets carry an ETag and answer a matching `If-None-Match` with 304 (no body again).
+#[tokio::test]
+async fn app_bundle_revalidates_with_etag() {
+    let m = get("https://mail.test", "/assets/app.js", true).await;
+    let Some(tag) = h(&m, "etag").map(str::to_string) else {
+        assert!(
+            email_server::web::Assets::get("assets/app.js").is_none(),
+            "app.js without ETag"
+        );
+        return;
+    };
+    let st = state("https://mail.test");
+    let res = router(st.clone())
+        .oneshot(
+            Request::builder()
+                .uri("/assets/app.js")
+                .header(header::COOKIE, common::session_cookie(&st))
+                .header(header::IF_NONE_MATCH, &tag)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), axum::http::StatusCode::NOT_MODIFIED);
+    assert_eq!(h(res.headers(), "etag"), Some(tag.as_str()));
+}

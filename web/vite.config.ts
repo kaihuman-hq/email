@@ -28,14 +28,20 @@ export default defineConfig({
   plugins: [solid(), authEntry()],
   build: {
     outDir: 'dist',
-    cssCodeSplit: false,
+    // v21: dynamic imports (calendar, on-device AI) are chunks under `assets/c/` with hashed names,
+    // served `immutable` (`_headers`, `routes::static_asset`); entry files keep fixed names (no-cache).
+    cssCodeSplit: true,
+    modulePreload: false,
     rollupOptions: {
       input: 'index.html',
       output: {
         entryFileNames: 'assets/app.js',
-        chunkFileNames: 'assets/[name].js',
-        assetFileNames: (a) => (a.names?.some((n) => n.endsWith('.css')) ? 'assets/app.css' : 'assets/[name][extname]'),
-        codeSplitting: false,
+        chunkFileNames: 'assets/c/[name]-[hash].js',
+        assetFileNames: (a) => {
+          const css = a.names?.some((n) => n.endsWith('.css'));
+          if (css && a.names?.some((n) => /^(index|main|app)\.css$/.test(n))) return 'assets/app.css';
+          return css ? 'assets/c/[name]-[hash][extname]' : 'assets/[name][extname]';
+        },
       },
     },
   },
