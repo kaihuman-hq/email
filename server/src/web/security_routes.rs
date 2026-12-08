@@ -13,6 +13,7 @@ use super::AppState;
 use super::auth_templates::auth_script;
 use super::error::AppResult;
 use super::session::Current;
+use super::templates::icon;
 use crate::db::auth::{DeletePasskey, PasskeyRow, SessionRow};
 use crate::db::{self, auth as db_auth};
 
@@ -111,6 +112,7 @@ async fn page(
         cur: &cur,
         now,
         flash: message(&flash),
+        flash_stepup: flash.err.as_deref() == Some("stepup"),
     }))
 }
 
@@ -131,7 +133,7 @@ pub(super) fn message(f: &Flash) -> Option<(bool, &'static str)> {
     Some((
         true,
         match c {
-            "stepup" => "Confirm with a passkey first (or log in again), then retry.",
+            "stepup" => "That change needs a recent confirmation. Confirm below, then try again.",
             "mismatch" => "The two passwords differ.",
             "short" => "The password is too short (at least 14 characters).",
             "long" => "The password is too long (at most 256 characters).",
@@ -151,6 +153,8 @@ struct Model<'a> {
     cur: &'a Current,
     now: i64,
     flash: Option<(bool, &'static str)>,
+    /// The last change was refused for want of a step-up: highlight the confirm box.
+    flash_stepup: bool,
 }
 
 /// `YYYY-MM-DD HH:MM` (UTC) of a unix time.
@@ -174,8 +178,212 @@ fn utc(ts: i64) -> String {
     )
 }
 
+/// Readable sign-in method of a session (`label` as written by the login routes).
+fn method(label: &str) -> &str {
+    match label {
+        "passkey+password" => "Passkey + password",
+        "passkey" => "Passkey",
+        "token" => "Access token",
+        "enrol" => "Enrolment",
+        "" => "Session",
+        other => other,
+    }
+}
+
+/// Step-up state of this session: changes allowed, need a passkey, or need a fresh login.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Stepup {
+    Open,
+    Locked,
+    Fresh,
+}
+
+impl Stepup {
+    fn of(m: &Model) -> Self {
+        if m.cur.stepup_until > m.now {
+            Self::Open
+        } else if m.keys.is_empty() {
+            Self::Fresh
+        } else {
+            Self::Locked
+        }
+    }
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Open => "open",
+            Self::Locked => "locked",
+            Self::Fresh => "fresh",
+        }
+    }
+}
+
+fn card_head(title: &str, count: Option<usize>, sub: &str) -> Markup {
+    html! {
+        div.sec-head {
+            h2 { (title) @if let Some(n) = count { span.sec-count { (n) } } }
+            p.muted { (sub) }
+        }
+    }
+}
+
+fn status(m: &Model, st: Stepup) -> Markup {
+    html! {
+        section.sec-card data-section="status" {
+            (card_head("Sign-in", None, "What can sign you in, and whether changes are unlocked."))
+            ul.sec-facts {
+                li data-fact="passkeys" {
+                    span.sec-ico { (icon("key")) }
+                    span.sec-lbl { "Passkeys" }
+                    span.sec-val {
+                        @match m.keys.len() { 0 => "None yet", 1 => "1 registered", n => (format!("{n} registered")) }
+                    }
+                }
+                li data-fact="password" {
+                    span.sec-ico { (icon("lock")) }
+                    span.sec-lbl { "Password" }
+                    span.sec-val { @if m.has_pw { "Set" } @else { "Not set" } }
+                }
+                li data-token-state=(if m.token_on { "on" } else { "off" }) {
+                    span.sec-ico { (icon("shield")) }
+                    span.sec-lbl { "Token login" }
+                    span.sec-val {
+                        @if m.token_on { span.sec-dot.on {} "On" } @else { span.sec-dot {} "Off" }
+                    }
+                }
+            }
+            div.sec-stepup data-stepup=(st.as_str()) data-attn[m.flash_stepup] {
+                @match st {
+                    Stepup::Open => {
+                        span.sec-ico { (icon("unlock")) }
+                        div.sec-main {
+                            strong { "Changes unlocked" }
+                            span.muted { "Changes are confirmed until " (utc(m.cur.stepup_until)) " UTC." }
+                        }
+                    }
+                    Stepup::Locked => {
+                        span.sec-ico { (icon("lock")) }
+                        div.sec-main {
+                            strong { "Changes are locked" }
+                            span.muted { "Removing a passkey or changing the password needs a passkey confirmation (valid 10 minutes)." }
+                        }
+                        button.btn.btn-primary type="button" data-auth="stepup" { (icon("key")) "Confirm with passkey" }
+                    }
+                    Stepup::Fresh => {
+                        span.sec-ico { (icon("lock")) }
+                        div.sec-main {
+                            strong { "Changes need a fresh login" }
+                            span.muted { "With no passkey yet, the 10 minutes after a login allow changes. Log out and sign in again." }
+                        }
+                        form method="post" action="/logout" { button.btn type="submit" { (icon("out")) "Log out" } }
+                    }
+                }
+            }
+            p.error.sec-msg data-auth-msg hidden {}
+        }
+    }
+}
+
+fn passkeys(m: &Model) -> Markup {
+    let last = m.keys.len() < 2;
+    html! {
+        section.sec-card data-section="passkeys" {
+            (card_head("Passkeys", Some(m.keys.len()), "Touch ID, Face ID, Windows Hello or a security key; nothing to type."))
+            @if m.keys.is_empty() {
+                div.sec-empty { span.sec-ico { (icon("key")) } p { "No passkey yet. Add one to sign in without the access token." } }
+            } @else {
+                ul.sec-list {
+                    @for k in m.keys {
+                        li.sec-row data-passkey=(k.cred_id) {
+                            span.sec-ico { (icon("key")) }
+                            div.sec-main {
+                                strong.sec-name { (k.name) }
+                                span.muted {
+                                    "Added " (utc(k.created)) " UTC · "
+                                    @if let Some(l) = k.last_used { "last used " (utc(l)) " UTC" } @else { "never used" }
+                                }
+                            }
+                            div.sec-acts {
+                                details.sec-rename {
+                                    summary.btn.btn-ghost.btn-sm { "Rename" }
+                                    form.sec-pop method="post" action={"/security/passkeys/" (k.cred_id) "/rename"} {
+                                        input.sec-input type="text" name="name" value=(k.name) maxlength="64" required aria-label="Passkey name";
+                                        button.btn.btn-sm.btn-primary type="submit" { "Save" }
+                                    }
+                                }
+                                form method="post" action={"/security/passkeys/" (k.cred_id) "/remove"} {
+                                    button.btn.btn-sm.btn-danger type="submit" disabled[last]
+                                        title=(if last { "The last passkey cannot be removed" } else { "Remove this passkey" }) { "Remove" }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            div.sec-add {
+                label.sec-field {
+                    span { "New passkey name" }
+                    input.sec-input type="text" data-auth-name placeholder="e.g. Work laptop (optional)" maxlength="64" aria-label="New passkey name";
+                }
+                button.btn.btn-primary type="button" data-auth="register" { (icon("key")) "Add a passkey" }
+            }
+            p.error.sec-msg data-auth-msg hidden {}
+        }
+    }
+}
+
+fn password(m: &Model) -> Markup {
+    html! {
+        section.sec-card data-section="password" {
+            (card_head("Password", None, if m.has_pw {
+                "A password is set; it is asked after your passkey."
+            } else {
+                "No password set; a passkey alone logs in."
+            }))
+            form.sec-form method="post" action="/auth/password" {
+                div.sec-fields {
+                    label.sec-field { span { "New password" }
+                        input.sec-input type="password" name="password" autocomplete="new-password" required;
+                        small.muted { "14 characters or more" } }
+                    label.sec-field { span { "Repeat" }
+                        input.sec-input type="password" name="confirm" autocomplete="new-password" required; }
+                }
+                button.btn type="submit" { (if m.has_pw { "Change password" } else { "Set password" }) }
+            }
+        }
+    }
+}
+
+fn sessions(m: &Model) -> Markup {
+    html! {
+        section.sec-card data-section="sessions" {
+            (card_head("Sessions", Some(m.sessions.len()), "Browsers signed in to this mail, by how they signed in."))
+            ul.sec-list {
+                @for se in m.sessions {
+                    @let this = se.id_hash == m.cur.id_hash;
+                    li.sec-row.current[this] data-session=(if this { "current" } else { "other" }) {
+                        span.sec-ico { (icon("device")) }
+                        div.sec-main {
+                            strong { (method(&se.label)) @if this { " " span.chip { "This session" } } }
+                            span.muted { "Signed in " (utc(se.created)) " · last seen " (utc(se.last_seen)) " UTC" }
+                        }
+                    }
+                }
+            }
+            div.sec-danger {
+                div.sec-main {
+                    strong { "Sign out everywhere" }
+                    span.muted { "Ends every session, this one included. Sign in again afterwards." }
+                }
+                form method="post" action="/sessions/revoke-all" {
+                    button.btn.btn-danger type="submit" { "Revoke all sessions" }
+                }
+            }
+        }
+    }
+}
+
 fn view(m: &Model) -> Markup {
-    let stepped = m.cur.stepup_until > m.now;
+    let st = Stepup::of(m);
     html! {
         (DOCTYPE)
         html lang="en" {
@@ -185,88 +393,28 @@ fn view(m: &Model) -> Markup {
                 meta name="color-scheme" content="light dark";
                 title { "Security" }
                 link rel="icon" href="/favicon.svg" type="image/svg+xml";
+                script src="/theme-init.js" {}
                 link rel="stylesheet" href=(super::asset_url("assets/app.css"));
             }
-            body {
-                section #security.pane-page {
+            body.sec-body {
+                main #security.pane-page.sec {
                     header.pane-head {
-                        a.btn href="/" { "Back" }
+                        a.btn.btn-ghost.btn-icon.back href="/" aria-label="Back to mail" title="Back to mail" { (icon("back")) }
                         div.pane-title {
                             h1 { "Security" }
-                            p.muted { "How you sign in: passkeys, a password, and your sessions." }
+                            p.muted { "How you sign in: passkeys, a password and your sessions." }
                         }
                     }
                     @if let Some((is_err, text)) = m.flash {
-                        p.error[is_err] role="status" data-flash { (text) }
-                    }
-                    p data-token-state { "Token login: " strong { (if m.token_on { "on" } else { "off" }) } }
-                    p data-stepup {
-                        @if stepped {
-                            "Changes are confirmed until " strong { (utc(m.cur.stepup_until)) } " UTC."
-                        } @else if m.keys.is_empty() {
-                            "Changes need a fresh login (a fresh login gives 10 minutes); log out and in again."
-                        } @else {
-                            "Changes need confirmation. "
-                            button.btn type="button" data-auth="stepup" { "Confirm with passkey" }
+                        div.sec-flash.err[is_err] role="status" data-flash {
+                            (icon(if is_err { "x-circle" } else { "check-circle" }))
+                            span { (text) }
                         }
                     }
-                    p.error data-auth-msg hidden {}
-
-                    h2.idh { "Passkeys" }
-                    ul.idlist {
-                        @for k in m.keys {
-                            li.idrow data-passkey=(k.cred_id) {
-                                form method="post" action={"/security/passkeys/" (k.cred_id) "/rename"} {
-                                    input type="text" name="name" value=(k.name) maxlength="64" aria-label="Passkey name";
-                                    " "
-                                    button.btn type="submit" { "Rename" }
-                                }
-                                span.muted {
-                                    "added " (utc(k.created))
-                                    @if let Some(l) = k.last_used { ", used " (utc(l)) }
-                                }
-                                form method="post" action={"/security/passkeys/" (k.cred_id) "/remove"} {
-                                    button.btn.btn-danger type="submit" disabled[m.keys.len() < 2]
-                                        title=(if m.keys.len() < 2 { "The last passkey cannot be removed" } else { "Remove" }) { "Remove" }
-                                }
-                            }
-                        }
-                    }
-                    @if m.keys.is_empty() { p.muted { "No passkey yet." } }
-                    div {
-                        input type="text" data-auth-name placeholder="Name (optional)" maxlength="64" aria-label="New passkey name";
-                        " "
-                        button.btn.btn-primary type="button" data-auth="register" { "Add a passkey" }
-                    }
-
-                    h2.idh { "Password" }
-                    p.muted {
-                        @if m.has_pw { "A password is set; it is asked after your passkey." } @else { "No password set; a passkey alone logs in." }
-                    }
-                    form method="post" action="/auth/password" {
-                        label.field { span { "New password (14 characters or more)" }
-                            input type="password" name="password" autocomplete="new-password" required; }
-                        label.field { span { "Repeat" }
-                            input type="password" name="confirm" autocomplete="new-password" required; }
-                        button.btn type="submit" { (if m.has_pw { "Change password" } else { "Set password" }) }
-                    }
-
-                    h2.idh { "Sessions" }
-                    ul.idlist {
-                        @for se in m.sessions {
-                            @let this = se.id_hash == m.cur.id_hash;
-                            li.idrow data-session=(if this { "current" } else { "other" }) {
-                                span {
-                                    (if se.label.is_empty() { "session" } else { se.label.as_str() })
-                                    @if this { " " strong { "(this session)" } }
-                                }
-                                span.muted { "signed in " (utc(se.created)) ", last seen " (utc(se.last_seen)) " UTC" }
-                            }
-                        }
-                    }
-                    form method="post" action="/sessions/revoke-all" {
-                        button.btn.btn-danger type="submit" { "Revoke all sessions (including this one)" }
-                    }
+                    (status(m, st))
+                    (passkeys(m))
+                    (password(m))
+                    (sessions(m))
                 }
                 (auth_script())
             }
@@ -276,11 +424,101 @@ fn view(m: &Model) -> Markup {
 
 #[cfg(test)]
 mod tests {
-    use super::utc;
+    use super::*;
+
+    fn cur(stepup_until: i64) -> Current {
+        Current {
+            id_hash: "me".into(),
+            scope: "full".into(),
+            stepup_until,
+            created: 0,
+        }
+    }
+
+    fn key(id: &str) -> PasskeyRow {
+        PasskeyRow {
+            cred_id: id.into(),
+            public_key: vec![],
+            alg: -7,
+            sign_count: 0,
+            name: format!("key {id}"),
+            created: 0,
+            last_used: None,
+        }
+    }
+
+    fn session(id: &str, label: &str) -> SessionRow {
+        SessionRow {
+            id_hash: id.into(),
+            created: 0,
+            last_seen: 0,
+            expires: 1,
+            label: label.into(),
+            stepup_until: 0,
+            scope: "full".into(),
+        }
+    }
+
+    fn render(keys: &[PasskeyRow], stepup_until: i64, flash_stepup: bool) -> String {
+        let c = cur(stepup_until);
+        let sessions = [session("me", "passkey"), session("x", "token")];
+        view(&Model {
+            keys,
+            sessions: &sessions,
+            has_pw: false,
+            token_on: true,
+            cur: &c,
+            now: 100,
+            flash: None,
+            flash_stepup,
+        })
+        .into_string()
+    }
 
     #[test]
     fn utc_formats() {
         assert_eq!(utc(0), "1970-01-01 00:00");
         assert_eq!(utc(1_709_210_096), "2024-02-29 12:34");
+    }
+
+    #[test]
+    fn page_has_four_cards_and_a_back_link() {
+        let b = render(&[key("a"), key("b")], 0, false);
+        for s in ["status", "passkeys", "password", "sessions"] {
+            assert!(b.contains(&format!(r#"data-section="{s}""#)), "{s}: {b}");
+        }
+        assert!(b.contains(r#"href="/" aria-label="Back to mail""#), "{b}");
+        assert!(b.contains("/theme-init.js"), "{b}");
+        assert!(
+            b.contains(r#"<span class="chip">This session</span>"#),
+            "{b}"
+        );
+        assert!(b.contains("Access token"), "{b}");
+        assert!(b.contains(r#"data-token-state="on""#), "{b}");
+    }
+
+    #[test]
+    fn stepup_states() {
+        let locked = render(&[key("a")], 0, true);
+        assert!(
+            locked.contains(r#"data-stepup="locked" data-attn"#),
+            "{locked}"
+        );
+        assert!(locked.contains(r#"data-auth="stepup""#));
+        let open = render(&[key("a")], 500, false);
+        assert!(open.contains(r#"data-stepup="open""#), "{open}");
+        assert!(!open.contains(r#"data-auth="stepup""#));
+        let fresh = render(&[], 0, false);
+        assert!(fresh.contains(r#"data-stepup="fresh""#), "{fresh}");
+        assert!(fresh.contains("No passkey yet"), "{fresh}");
+    }
+
+    #[test]
+    fn rename_sits_in_a_disclosure_and_last_key_cannot_go() {
+        let b = render(&[key("a")], 500, false);
+        assert!(b.contains(r#"<details class="sec-rename">"#), "{b}");
+        assert!(b.contains("disabled"), "{b}");
+        assert_eq!(method("passkey+password"), "Passkey + password");
+        assert_eq!(method("odd"), "odd");
     }
 }

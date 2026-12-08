@@ -67,6 +67,8 @@ DEMO_MOCK=1 cargo run -p email-server --example demo   # or: ... --example demo 
 # open http://127.0.0.1:8099 (DEMO_ADDR to change)
 ```
 
+`/security` in mock mode shows seeded passkeys and sessions; `DEMO_STEPUP=1` starts with changes unlocked.
+
 Without `DEMO_MOCK` the demo asks for a token: `DEMO_TOKEN=demo cargo run -p email-server --example demo`.
 
 Calendar config (`[calendar]`; owner steps: `docs/security/owner-steps.md`, "v18 calendar"): `enabled = true`;

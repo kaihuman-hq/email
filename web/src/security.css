@@ -1,0 +1,85 @@
+/* v19: /security (full page, `security_routes.rs`). Cards on the pane colour, tokens only. */
+html:has(> .sec-body) { background: var(--pane); }
+.sec-body { height: auto; min-height: 100vh; overflow: visible; background: var(--pane); color: var(--fg); }
+.sec.pane-page { max-width: 760px; padding-bottom: 64px; }
+.sec .pane-head { align-items: center; gap: 12px; padding: 20px 0 16px; background: color-mix(in oklab, var(--pane) 92%, transparent); }
+.sec .pane-head .back { margin-left: -6px; }
+.sec .pane-title h1 { font-size: var(--fs-20); }
+.sec .pane-title p { margin-top: 2px; }
+
+.sec-flash { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; padding: 10px 14px; border-radius: var(--r); font-size: var(--fs-13); color: var(--ok); background: color-mix(in oklab, var(--ok) 10%, var(--card)); border: 1px solid color-mix(in oklab, var(--ok) 30%, transparent); }
+.sec-flash.err { color: var(--danger); background: color-mix(in oklab, var(--danger) 8%, var(--card)); border-color: color-mix(in oklab, var(--danger) 30%, transparent); }
+.sec-flash span { color: var(--fg); }
+
+.sec-card { margin: 0 0 16px; padding: 18px 20px; background: var(--card); border: 1px solid var(--line); border-radius: calc(var(--r) * 1.6); box-shadow: var(--shadow); }
+.sec-head { margin-bottom: 12px; }
+.sec-head h2 { display: flex; align-items: center; gap: 8px; font-size: var(--fs-15); font-weight: 650; letter-spacing: -0.01em; }
+.sec-head p { margin-top: 2px; font-size: var(--fs-12_5); }
+.sec-count { min-width: 20px; padding: 0 6px; border-radius: 999px; background: var(--hover); color: var(--fg2); font-size: var(--fs-11_5); font-weight: 600; line-height: 20px; text-align: center; }
+
+.sec-ico { display: inline-grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: var(--r); background: var(--hover); color: var(--fg2); }
+.sec-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.sec-main .muted { font-size: var(--fs-12_5); }
+.sec-main strong { display: flex; align-items: center; gap: 8px; font-weight: 600; overflow-wrap: anywhere; }
+
+.sec-facts { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.sec-facts li { display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto auto; column-gap: 10px; align-items: center; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r); }
+.sec-facts .sec-ico { grid-row: 1 / 3; }
+.sec-lbl { font-size: var(--fs-11_5); color: var(--mut); font-weight: 550; }
+.sec-val { display: flex; align-items: center; gap: 8px; font-size: var(--fs-13); font-weight: 550; }
+.sec-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--mut); }
+.sec-dot.on { background: var(--ok); }
+
+.sec-stepup { display: flex; align-items: center; gap: 12px; margin-top: 12px; padding: 12px 14px; border-radius: var(--r); border: 1px solid var(--line); background: color-mix(in oklab, var(--hover) 60%, transparent); }
+.sec-stepup[data-stepup=open] .sec-ico { color: var(--ok); background: color-mix(in oklab, var(--ok) 14%, transparent); }
+.sec-stepup[data-stepup=locked] .sec-ico, .sec-stepup[data-stepup=fresh] .sec-ico { color: var(--acc-text); background: var(--acc-sub); }
+.sec-stepup[data-attn] { border-color: var(--acc); box-shadow: 0 0 0 3px var(--acc-sub); }
+.sec-stepup .btn, .sec-add .btn, .sec-danger .btn { flex: none; height: 34px; padding: 0 14px; }
+.sec-msg { margin-top: 8px; font-size: var(--fs-12_5); }
+
+.sec-list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
+.sec-row { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.sec-row.current .sec-ico { color: var(--acc-text); background: var(--acc-sub); }
+.sec-acts { display: flex; align-items: center; gap: 8px; flex: none; }
+.sec-acts form { margin: 0; }
+.sec .btn-danger { border-color: color-mix(in oklab, var(--danger) 35%, var(--line2)); }
+.sec .btn-danger:hover:not(:disabled) { color: var(--on-acc); background: var(--danger); border-color: var(--danger); }
+.sec .btn:disabled { opacity: .45; cursor: not-allowed; }
+
+.sec-rename { position: relative; }
+.sec-rename > summary { list-style: none; }
+.sec-rename > summary::-webkit-details-marker { display: none; }
+.sec-rename[open] > summary { background: var(--hover); }
+.sec-pop { position: absolute; right: 0; top: calc(100% + 6px); z-index: 3; display: flex; gap: 8px; padding: 8px; width: 300px; background: var(--card); border: 1px solid var(--line2); border-radius: var(--r); box-shadow: var(--shadow-lg); }
+.sec-pop .sec-input { flex: 1; height: 26px; }
+
+.sec-input { height: 34px; width: 100%; padding: 0 10px; border: 1px solid var(--line2); border-radius: var(--r); background: var(--bg); color: var(--fg); font: 400 var(--fs-13) var(--font); }
+.sec-input:focus { outline: 2px solid var(--acc); outline-offset: -1px; border-color: transparent; }
+.sec-field { display: flex; flex-direction: column; gap: 4px; font-size: var(--fs-12_5); font-weight: 550; color: var(--fg2); }
+.sec-field small { font-weight: 400; font-size: var(--fs-11_5); }
+
+.sec-add { display: flex; align-items: flex-end; gap: 10px; margin-top: 14px; }
+.sec-add .sec-field { width: 280px; }
+.sec-empty { display: flex; align-items: center; gap: 12px; padding: 14px; border: 1px dashed var(--line2); border-radius: var(--r); color: var(--mut); font-size: var(--fs-13); }
+
+.sec-form { display: flex; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+.sec-fields { display: grid; grid-template-columns: repeat(2, 240px); gap: 12px; }
+.sec-form > .btn { height: 34px; margin-top: 24px; }
+
+.sec-danger { display: flex; align-items: center; gap: 12px; margin-top: 16px; padding: 12px 14px; border-radius: var(--r); border: 1px solid color-mix(in oklab, var(--danger) 25%, var(--line)); background: color-mix(in oklab, var(--danger) 4%, transparent); }
+.sec-danger form { margin: 0; }
+
+@media (max-width: 720px) {
+  .sec-facts { grid-template-columns: 1fr; }
+  .sec-card { padding: 14px; }
+  .sec-stepup, .sec-danger, .sec-add { flex-wrap: wrap; }
+  .sec-add .sec-field, .sec-fields { width: 100%; grid-template-columns: 1fr; }
+  .sec-form > .btn { margin-top: 0; }
+  .sec-row { flex-wrap: wrap; }
+  .sec-pop { width: min(300px, 80vw); }
+  .sec .btn { min-height: 44px; }
+}
+@media (pointer: coarse) {
+  .sec .btn, .sec .pane-head .back { min-block-size: 44px; min-inline-size: 44px; }
+  .sec .sec-input { min-block-size: 44px; }
+}

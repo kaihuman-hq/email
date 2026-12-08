@@ -16,6 +16,8 @@ mod extra;
 mod invites;
 #[path = "demo/proposals.rs"]
 mod proposals;
+#[path = "demo/security.rs"]
+mod security;
 #[path = "demo/zero.rs"]
 mod zero;
 
@@ -1012,6 +1014,9 @@ async fn main() -> anyhow::Result<()> {
     proposals::seed(&db)?;
     invites::seed(&db)?;
     attachments::seed(&db)?;
+    if mock_mode() {
+        security::seed(&db)?;
+    }
     let state = AppState {
         senders: Arc::new(SenderRegistry::new(cfg.identities.clone())),
         cfg,

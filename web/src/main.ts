@@ -18,6 +18,7 @@ import './zero.css';
 import './proposals.css';
 import './attachments.css';
 import './invite-rows.css';
+import './security.css';
 import './calendar/calendar.css';
 import './calendar/editor.css';
 import htmx from 'htmx.org';

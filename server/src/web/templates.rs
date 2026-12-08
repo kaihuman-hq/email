@@ -162,6 +162,16 @@ pub fn icon(name: &str) -> Markup {
         "shield" => {
             r#"<path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z"/><path d="M12 8v4M12 15v.5"/>"#
         }
+        "lock" => {
+            r#"<rect x="4.5" y="10.5" width="15" height="10" rx="2"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/><path d="M12 14.5v2"/>"#
+        }
+        "unlock" => {
+            r#"<rect x="4.5" y="10.5" width="15" height="10" rx="2"/><path d="M8 10.5V7.5a4 4 0 0 1 7.7-1.5"/><path d="M12 14.5v2"/>"#
+        }
+        "key" => r#"<circle cx="8" cy="15" r="4"/><path d="M10.8 12.2L20 3M16 7l3 3M14 9l2 2"/>"#,
+        "device" => {
+            r#"<rect x="3" y="4.5" width="18" height="12" rx="1.5"/><path d="M8.5 20h7M12 16.5V20"/>"#
+        }
         "package" => r#"<path d="M12 3l8 4v10l-8 4-8-4V7z"/><path d="M4 7l8 4 8-4M12 11v10"/>"#,
         "crate" => {
             r#"<rect x="3" y="6" width="18" height="14" rx="1.5"/><path d="M3 11h18M9 6v5M15 6v5"/>"#
@@ -311,6 +321,9 @@ pub fn sidebar(
             }
             a.side-link.rules-link href="#rules" hx-get="/smart-rules" hx-target="#pane" title=(help::rules().tooltip) {
                 (icon("rules")) span.label { "Rules" }
+            }
+            a.side-link.security-link href="/security" title={"Security: passkeys, password, sessions (" (super::empty::SECURITY_GO_KEY) ")"} {
+                (icon("lock")) span.label { "Security" }
             }
             button.side-link type="button" data-theme-toggle title="Toggle light/dark" {
                 (icon("moon")) span.label { "Theme" }
@@ -2434,5 +2447,15 @@ mod tests {
             v.contains("&lt;b&gt;x&lt;/b&gt;") && !v.contains("<iframe"),
             "{v}"
         );
+    }
+
+    #[test]
+    fn sidebar_links_security_with_its_go_key() {
+        let s = sidebar(&[], None, 0, &[], None, (0, 0)).into_string();
+        assert!(
+            s.contains(r#"<a class="side-link security-link" href="/security""#),
+            "{s}"
+        );
+        assert!(s.contains("(g ,)") && s.contains(">Security</span>"), "{s}");
     }
 }
