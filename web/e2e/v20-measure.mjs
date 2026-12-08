@@ -110,7 +110,7 @@ console.log(JSON.stringify(out));
   await p.keyboard.press('Shift+G');
   await p.waitForFunction((n) => document.querySelectorAll('#list .thread-row').length > n, n, { timeout: 8000 });
   console.log('Shift G loaded', await p.locator('#list .thread-row').count(), 'rows (was', n, ')');
-  const ids = await p.$$eval('#list .thread-row', (r) => r.map((x) => x.id));
+  const ids = await p.$$eval('#list [role=option]', (r) => r.map((x) => x.id));
   assert.equal(new Set(ids).size, ids.length, 'unique row ids');
   assert.equal(await p.locator('#list [aria-selected=true]').count(), 1, 'one aria-selected');
   const folded = await p.evaluate(async () => {
