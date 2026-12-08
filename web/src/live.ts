@@ -76,6 +76,8 @@ export function initLiveUpdates(): void {
       if (id !== undefined) window.dispatchEvent(new CustomEvent('mail-arrived', { detail: String(id) }));
       schedule(e);
     });
+    // v18: a calendar write in any tab -> the calendar view refetches (`calendar/view.ts`).
+    src.addEventListener('cal-changed', () => window.dispatchEvent(new CustomEvent('cal-remote')));
     src.addEventListener('thread_updated', (e) => { seen(); schedule(e); });
     src.addEventListener('outbox_status', (e) => {
       seen();

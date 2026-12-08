@@ -15,3 +15,10 @@ test('containers and unknown hashes', () => {
   assert.equal(fromHash('#feed?f=unread'), '/containers/feed?f=unread');
   assert.equal(fromHash('#nope'), null);
 });
+
+test('calendar view and date ride in the hash', () => {
+  assert.equal(fromHash('#calendar?v=week&d=2026-12-15'), '/calendar?v=week&d=2026-12-15');
+  assert.equal(toHash('/calendar?v=week&d=2026-12-15'), '#calendar?v=week&d=2026-12-15');
+  assert.equal(fromHash('#calendar'), '/calendar');
+  assert.equal(toHash('/calendar'), '#calendar');
+});
