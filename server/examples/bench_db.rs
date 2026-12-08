@@ -4,8 +4,8 @@
 
 use std::time::Instant;
 
-use email_server::db::search_query;
 use email_server::db::filters::{Filters, ListFilter};
+use email_server::db::search_query;
 use email_server::db::threads::{self, Container};
 use email_server::db::{Db, DbResult, categories, contacts, delete_log, sender_counts, stats};
 use rusqlite::{Connection, params};
@@ -35,13 +35,26 @@ impl Rng {
 /// Skewed sender pick: a few heavy senders, a long tail (3000 addresses).
 fn sender(r: &mut Rng) -> String {
     let x = r.below(1000);
-    let i = if x < 300 { r.below(10) } else if x < 700 { 10 + r.below(200) } else { 210 + r.below(2790) };
+    let i = if x < 300 {
+        r.below(10)
+    } else if x < 700 {
+        10 + r.below(200)
+    } else {
+        210 + r.below(2790)
+    };
     format!("sender{i}@domain{}.example", i % 400)
 }
 
 fn build(c: &mut Connection, n_threads: i64) -> DbResult<()> {
     let mut r = Rng(0x9e37_79b9_7f4a_7c15);
-    let containers = ["screener", "needs-answer", "waiting", "feed", "paper-trail", "done"];
+    let containers = [
+        "screener",
+        "needs-answer",
+        "waiting",
+        "feed",
+        "paper-trail",
+        "done",
+    ];
     let tx = c.transaction()?;
     {
         let mut t = tx.prepare(
@@ -57,13 +70,18 @@ fn build(c: &mut Connection, n_threads: i64) -> DbResult<()> {
         let mut u = tx.prepare(
             "UPDATE threads SET last_message_at = ?2, unread_count = ?3 WHERE gm_thrid = ?1",
         )?;
-        let mut l = tx.prepare("INSERT OR IGNORE INTO thread_labels (gm_thrid, label) VALUES (?1, ?2)")?;
+        let mut l =
+            tx.prepare("INSERT OR IGNORE INTO thread_labels (gm_thrid, label) VALUES (?1, ?2)")?;
         let mut msgid = 1i64;
         let base = 1_700_000_000i64;
         for thr in 1..=n_threads {
             // 2.5 messages per thread on average.
             let n = 1 + (r.below(4) as i64);
-            let subject = format!("{} {} {thr}", WORDS[r.below(28) as usize], WORDS[r.below(28) as usize]);
+            let subject = format!(
+                "{} {} {thr}",
+                WORDS[r.below(28) as usize],
+                WORDS[r.below(28) as usize]
+            );
             let container = containers[(r.below(100) as usize * 6 / 100).min(5)];
             let container = if r.below(10) < 6 { "done" } else { container };
             let at0 = base + thr * 600;
@@ -74,7 +92,10 @@ fn build(c: &mut Connection, n_threads: i64) -> DbResult<()> {
             for k in 0..n {
                 let mine = r.below(5) == 0;
                 let (f, to) = if mine {
-                    (ME.to_string(), format!("[\"Peer {k} <{}>\"]", sender(&mut r)))
+                    (
+                        ME.to_string(),
+                        format!("[\"Peer {k} <{}>\"]", sender(&mut r)),
+                    )
                 } else {
                     (from.clone(), format!("[\"{ME}\"]"))
                 };
@@ -90,10 +111,25 @@ fn build(c: &mut Connection, n_threads: i64) -> DbResult<()> {
                 if !read {
                     unread += 1;
                 }
-                let headers = if r.below(3) == 0 { r#"{"list-unsubscribe":"<https://u.example>"}"# } else { "{}" };
+                let headers = if r.below(3) == 0 {
+                    r#"{"list-unsubscribe":"<https://u.example>"}"#
+                } else {
+                    "{}"
+                };
                 m.execute(params![
-                    msgid, thr, msgid, format!("<{msgid}@bench>"), f, "Name", to, subject, body,
-                    read, r.below(20) == 0, at0 + k * 60, headers
+                    msgid,
+                    thr,
+                    msgid,
+                    format!("<{msgid}@bench>"),
+                    f,
+                    "Name",
+                    to,
+                    subject,
+                    body,
+                    read,
+                    r.below(20) == 0,
+                    at0 + k * 60,
+                    headers
                 ])?;
                 msgid += 1;
             }
@@ -119,18 +155,28 @@ fn time<T>(label: &str, runs: u32, mut f: impl FnMut() -> DbResult<T>) -> DbResu
 }
 
 fn main() -> anyhow::Result<()> {
-    let n: i64 = std::env::args().nth(1).and_then(|a| a.parse().ok()).unwrap_or(60_000);
+    let n: i64 = std::env::args()
+        .nth(1)
+        .and_then(|a| a.parse().ok())
+        .unwrap_or(60_000);
     let dir = std::env::temp_dir().join(format!("bench_db_{}", std::process::id()));
     std::fs::create_dir_all(&dir)?;
     let db = Db::open(&dir.join("bench.sqlite3"))?;
     let me = vec![ME.to_string()];
     let t = Instant::now();
     db.with_conn(|c| build(c, n))?;
-    let msgs: i64 = db.with_conn(|c| Ok(c.query_row("SELECT COUNT(*) FROM messages", [], |r| r.get(0))?))?;
-    println!("built {n} threads, {msgs} messages in {:.1} s", t.elapsed().as_secs_f64());
+    let msgs: i64 =
+        db.with_conn(|c| Ok(c.query_row("SELECT COUNT(*) FROM messages", [], |r| r.get(0))?))?;
+    println!(
+        "built {n} threads, {msgs} messages in {:.1} s",
+        t.elapsed().as_secs_f64()
+    );
     let t = Instant::now();
     db.with_conn(|c| stats::rebuild_now(c, &me))?;
-    println!("stats::rebuild {:.0} ms\n", t.elapsed().as_secs_f64() * 1000.0);
+    println!(
+        "stats::rebuild {:.0} ms\n",
+        t.elapsed().as_secs_f64() * 1000.0
+    );
 
     println!("| query | ms |\n|---|---|");
     db.with_conn(|c| {
@@ -161,15 +207,9 @@ fn main() -> anyhow::Result<()> {
         page += time("delete_log::propose (page)", 20, || delete_log::propose(c, &me, &ids, 1_800_000_000))?;
         time("container list unread filter", 20, || threads::list_container_filtered(c, Container::Done, &unread, 100, 0))?;
         let side = time("sidebar (counts, unread, needs, labels, todo, zero)", 20, || {
-            for (container, _) in threads::container_counts(c)? {
-                let _: i64 = c.query_row(
-                    "SELECT COUNT(*) FROM threads WHERE container = ?1 AND unread_count > 0 AND trashed_at IS NULL",
-                    [container.as_str()],
-                    |r| r.get(0),
-                )?;
-            }
+            threads::container_counts_unread(c)?;
             let _: i64 = c.query_row(
-                "SELECT COUNT(*) FROM threads WHERE needs_action = 1 AND container != 'done' AND trashed_at IS NULL",
+                "SELECT COUNT(*) FROM threads INDEXED BY idx_threads_needs_action WHERE needs_action = 1 AND container != 'done' AND trashed_at IS NULL",
                 [],
                 |r| r.get(0),
             )?;
