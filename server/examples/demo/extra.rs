@@ -407,5 +407,45 @@ pub fn demo_ics() -> String {
             at(2, 12)
         ),
     );
+    // Long titles and a crowded day, to check the sidebar layout and scrolling.
+    let long = [
+        (
+            1,
+            8,
+            "Erna: Val an baumtagung mit dem gesamten Teilnehmerkreis",
+            "02-C-02",
+        ),
+        (
+            1,
+            10,
+            "Quarterly planning with finance, legal and the platform team",
+            "Conference room Heidelberg, 3rd floor",
+        ),
+        (2, 9, "Kinderarzt", ""),
+        (
+            2,
+            14,
+            "Workshop: migrating the mail pipeline to the new queue",
+            "Room 12",
+        ),
+        (
+            4,
+            11,
+            "Lunch with Johann-Sebastian Bachmann-Schulze",
+            "Cafe",
+        ),
+        (5, 16, "Retro", ""),
+        (6, 9, "Board prep and investor update call", "Zoom"),
+    ];
+    for (i, (d, h, t, loc)) in long.iter().enumerate() {
+        s += &ev(
+            &format!("l{i}"),
+            &format!(
+                "SUMMARY:{t}\r\nLOCATION:{loc}\r\nDTSTART:{}\r\nDTEND:{}\r\n",
+                at(*d, *h),
+                at(*d, *h + 1)
+            ),
+        );
+    }
     s + "END:VCALENDAR\r\n"
 }
