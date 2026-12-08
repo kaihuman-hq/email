@@ -672,6 +672,17 @@ Learns from deletes and proposes mail to delete; never deletes on its own (v16 W
 - Keys: `Shift D` delete all proposed (confirm with count), `y` keep the cursor row, `g x` the view; palette "Delete all proposed…", "Keep this mail", "To be deleted".
 - Gaps: learning starts at deploy (Gmail Trash is not read); deletes made in Gmail are not learned; no section in overview / zen / search; no in-memory cache yet (no history = no work; keys under 4 unopened deletes skip the kept count).
 
+## Attachment download (v17 WP-1)
+
+`GET /messages/{gm_msgid}/attachments/{n}[?inline=1]`: the n-th downloadable attachment (non-inline,
+named; same order as the thread view chips). Bytes come from IMAP on demand (whole message,
+25 MB cap), nothing is stored. Headers: `Content-Disposition: attachment; filename="<ascii>";
+filename*=UTF-8''<name>` (sanitized), `X-Content-Type-Options: nosniff`, `Cache-Control: private,
+no-store`, `Content-Security-Policy: sandbox; default-src 'none'`. Types outside a safe list
+(HTML, SVG, XML, JS, ...) are sent as `application/octet-stream`; `inline=1` applies to raster
+images and PDF only. Errors: 404 unknown message / index, 413 message over 25 MB, 503 IMAP
+offline, 502 / 504 other IMAP failure / timeout.
+
 ## Compose attachments (v17 WP-2)
 
 - `POST /uploads?name=<filename>`: raw body, `Content-Type` = file type, hard cap 40 MB, 180 s timeout

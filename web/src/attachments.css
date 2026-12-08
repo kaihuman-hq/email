@@ -16,7 +16,7 @@
 .attach-bar { display: flex; align-items: center; gap: 10px; }
 .attach-btn .icon { width: 15px; height: 15px; margin-right: 6px; }
 [data-attach-msg].bad { color: var(--danger, #b3261e); }
-.att-list { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.att-list { list-style: none; margin: 6px 0 0; padding: 0 18px; display: flex; flex-wrap: wrap; gap: 8px; }
 .att-list[hidden], .att-item[hidden] { display: none; }
 .att-item { display: inline-flex; align-items: center; gap: 7px; max-width: 320px; min-height: 30px; padding: 0 4px 0 9px; background: var(--card); border: 1px solid var(--line2); border-radius: 8px; font-size: var(--fs-12_5); }
 .att-item .icon { flex: none; width: 15px; height: 15px; color: var(--mut); }
