@@ -814,3 +814,31 @@ Fixture: `web/src/calendar/fixture.json` = `{"tz","now","events":[Event]}`; WP-B
 - `remove` (cancelled invites): deletes the cached calendar event (`via: "calendar"`); 400 when the event is not in the connected calendar.
 - Response: `{ok, via, answer, label, outbox_id?}`, `label` = Going / Maybe / Not going (Removed). Unknown answer 400, no invite in the thread 404.
 - Row markup: `.chip-invite[data-kind=invite|update|cancelled|reply][data-rsvp]` and `.rsvp-row[data-msgid][data-uid][data-cal-id?]` with `button.rsvp[data-answer]` (`aria-pressed` = current answer) or `button.rsvp[data-act-rsvp=remove]`. Keys Shift Y / T / N act on the cursor row.
+
+## Settings (v20 WP-E)
+
+Preferences live in `app_kv['prefs']` (JSON object, `db/prefs.rs`); defaults fill gaps, unknown stored
+keys are ignored. All routes need a session; `POST` goes through the usual request guard.
+
+- `GET /prefs.json` -> `{advance, zoom, start, keys, preview, theme}` (strings).
+- `POST /settings` (JSON, partial, e.g. `{"zoom":"1.15"}`) -> the merged prefs. Unknown names are
+  ignored; a known name with a value outside its list -> `400`, nothing written.
+- `GET /settings` -> HTML page (list view, `#settings`, `g p`, palette, sidebar) with one `select[data-pref]` per pref.
+
+| pref | values (first = default) |
+|---|---|
+| `advance` | `next`, `previous`, `list` (after Done / Delete in the reader; read by WP-C) |
+| `zoom` | `auto`, `1`, `1.15`, `1.34`, `1.66` (`html[data-zoom]` overrides `--ui-zoom`) |
+| `start` | `needs-answer`, `overview`, `zen` (sets the hash when the URL has none) |
+| `keys` | `on`, `off` (off: single-letter keys stop; Ctrl/⌘ keys and Esc stay) |
+| `preview` | `off`, `on` |
+| `theme` | `auto`, `light`, `dark` |
+
+Browser: `web/src/settings.ts` fetches `/prefs.json` at boot and mirrors each value to localStorage
+`pref:<name>` (`theme-init.js` reads `pref:zoom` / `pref:keys` before first paint; `<html data-keys>`).
+Old keys `theme`, `preview`, `overview-first` move to the server once (`pref:migrated`).
+
+Send checks (`send-core.ts`, `islands/send-check.ts`, on `htmx:confirm` of `#compose`): an address
+without `@` or with a space blocks (field marked `.field-bad`); a body (before signature / quote)
+with attach / anbei / Anhang and no file, or an empty subject, opens one dialog (Enter = send anyway,
+Esc = back to the body). `manifest.webmanifest` + `icon-192/512.png` make the app installable.

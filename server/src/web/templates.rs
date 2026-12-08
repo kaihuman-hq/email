@@ -31,6 +31,7 @@ fn head(title: &str) -> Markup {
         title { (title) }
         link rel="icon" href="/favicon.svg" type="image/svg+xml";
         link rel="apple-touch-icon" href="/apple-touch-icon.png";
+        link rel="manifest" href="/manifest.webmanifest";
         link rel="stylesheet" href=(super::asset_url("assets/app.css"));
     }
 }
@@ -161,6 +162,9 @@ pub fn icon(name: &str) -> Markup {
         "tag" => r#"<path d="M3 4h8l10 10-8 8L3 12z"/><circle cx="7.5" cy="8.5" r="1.2"/>"#,
         "shield" => {
             r#"<path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z"/><path d="M12 8v4M12 15v.5"/>"#
+        }
+        "settings" => {
+            r#"<path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/>"#
         }
         "lock" => {
             r#"<rect x="4.5" y="10.5" width="15" height="10" rx="2"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/><path d="M12 14.5v2"/>"#
@@ -321,6 +325,9 @@ pub fn sidebar(
             }
             a.side-link.rules-link href="#rules" hx-get="/smart-rules" hx-target="#pane" title=(help::rules().tooltip) {
                 (icon("rules")) span.label { "Rules" }
+            }
+            a.side-link.settings-link href="#settings" hx-get="/settings" hx-target="#list" title="Settings: advance, zoom, start view, shortcuts (g p)" {
+                (icon("settings")) span.label { "Settings" }
             }
             a.side-link.security-link href="/security" title={"Security: passkeys, password, sessions (" (super::empty::SECURITY_GO_KEY) ")"} {
                 (icon("lock")) span.label { "Security" }

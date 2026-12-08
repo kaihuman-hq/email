@@ -2,6 +2,7 @@ import htmx from 'htmx.org';
 import { enhanceRecipients } from './recipients';
 import { drafts } from './drafts';
 import { instantIntro } from './intro';
+import { sendCheck } from './send-check';
 
 function enhance(form: HTMLFormElement): void {
   if (form.dataset.enhanced) return;
@@ -14,6 +15,7 @@ function enhance(form: HTMLFormElement): void {
   };
   enhanceRecipients(form);
   drafts(form);
+  sendCheck(form);
   ta?.addEventListener('input', grow);
   grow();
   form.addEventListener('keydown', (e) => {

@@ -22,6 +22,7 @@ fn head(title: &str) -> Markup {
         title { (title) }
         link rel="icon" href="/favicon.svg" type="image/svg+xml";
         link rel="apple-touch-icon" href="/apple-touch-icon.png";
+        link rel="manifest" href="/manifest.webmanifest";
         link rel="stylesheet" href=(super::asset_url("assets/app.css"));
     }
 }

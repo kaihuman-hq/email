@@ -61,6 +61,7 @@ const commands: Cmd[] = [
   { group: 'Actions', label: 'Snippets', run: openSnippets },
   { group: 'Actions', label: 'Signatures', run: openSignatures },
   { group: 'Actions', label: 'Sending addresses', run: openIdentities },
+  { group: 'Actions', label: 'Settings', key: 'g p', run: () => goList('/settings') },
   { group: 'Actions', label: 'Security', key: 'g ,', run: () => location.assign('/security') },
   { group: 'Actions', label: 'Log out', run: () => void fetch('/logout', { method: 'POST' }).finally(() => location.assign('/login')) },
   { group: 'Go to', label: 'Overview (four lists at once)', key: 'g o', run: () => goList('/overview') },

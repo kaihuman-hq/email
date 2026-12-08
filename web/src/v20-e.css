@@ -1,0 +1,18 @@
+/* v20 WP-E: interface size pref, Settings page, send-check dialog. Tokens only. */
+html[data-zoom='1'] { --ui-zoom: 1; }
+html[data-zoom='1.15'] { --ui-zoom: 1.15; }
+html[data-zoom='1.34'] { --ui-zoom: 1.34; }
+html[data-zoom='1.66'] { --ui-zoom: 1.66; }
+
+#settings { max-width: 640px; margin: 0 auto; padding: 8px 20px 40px; }
+#settings .settings-form { display: flex; flex-direction: column; margin-top: 8px; }
+#settings .set-row { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 14px 0; border-bottom: 1px solid var(--line2); }
+#settings .set-label { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+#settings .set-input { flex: none; min-width: 160px; padding: 6px 10px; border: 1px solid var(--line2); border-radius: var(--r); background: var(--card); color: var(--fg); font: inherit; }
+#settings .set-input:focus-visible { outline: 2px solid var(--acc); outline-offset: 1px; }
+#settings .set-row.failed .set-input { border-color: var(--danger-fill); }
+@media (max-width: 560px) { #settings .set-row { flex-direction: column; align-items: stretch; gap: 8px; } }
+
+dialog.send-check p + p { margin-top: -6px; }
+dialog.send-check .confirm-foot { display: flex; justify-content: flex-end; gap: 8px; }
+#compose input.field-bad { outline: 2px solid var(--danger-fill); outline-offset: 1px; }

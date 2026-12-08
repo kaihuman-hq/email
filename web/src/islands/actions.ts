@@ -389,7 +389,7 @@ export const devEnabled = (): boolean => !!document.querySelector('#sidebar a[hr
 export const GOTO: Record<string, string> = {
   s: '/containers/screener', a: '/containers/needs-answer', w: '/containers/waiting', f: '/containers/feed',
   r: '/containers/paper-trail', e: '/containers/done', n: '/view/needs-action', o: '/overview', c: '/categories',
-  t: '/view/todos', y: '/zero', k: '/calendar',
+  t: '/view/todos', y: '/zero', k: '/calendar', p: '/settings',
 };
 
 /** Show a list view (container, cross-container view, overview). */
