@@ -38,6 +38,7 @@ pub mod rules_templates;
 pub mod search_templates;
 pub mod security_routes;
 pub mod session;
+pub mod settings_routes;
 pub mod signature_routes;
 pub mod sse;
 pub mod stack_routes;
@@ -212,6 +213,7 @@ fn limited_routes() -> Router<AppState> {
         .route("/outbox/{id}", delete(compose::cancel))
         .merge(auth_routes::router())
         .merge(security_routes::router())
+        .merge(settings_routes::router())
         .merge(workflow_routes::router())
         .merge(export_routes::router())
         .merge(github_routes::router())

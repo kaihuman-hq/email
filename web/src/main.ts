@@ -20,6 +20,7 @@ import './attachments.css';
 import './invite-rows.css';
 import './security.css';
 import './v20-d.css';
+import './v20-e.css';
 import './calendar/calendar.css';
 import './calendar/editor.css';
 import './v20-b.css';
@@ -46,6 +47,7 @@ import { fromHash, initFilters, remember, toHash, withoutF } from './filters';
 // No hx-on / hx-vars JS is used; CSP has no 'unsafe-eval', so keep htmx from trying.
 htmx.config.allowEval = false;
 import { initScreener } from './screener';
+import { initSettings } from './settings';
 import { initSent } from './sent';
 import { initMotion, refresh, wasMorph } from './motion';
 import { initLocalAI } from './local-ai';
@@ -81,6 +83,7 @@ document.body.addEventListener('htmx:responseError', (e) => {
 });
 
 // The address bar names the list view and its filters (`#feed?f=unread`): restore it on load.
+initSettings(); // before the hash is read: the start view may set it
 const hashList = fromHash(zenFromHash(location.hash));
 if (hashList) {
   document.getElementById('list')?.setAttribute('hx-get', hashList);

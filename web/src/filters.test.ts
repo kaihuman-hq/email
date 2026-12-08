@@ -11,6 +11,11 @@ test('set-aside, snoozed and dev views round-trip through the hash', () => {
   }
 });
 
+test('settings opens from #settings', () => {
+  assert.equal(fromHash('#settings'), '/settings');
+  assert.equal(toHash('/settings'), '#settings');
+});
+
 test('containers and unknown hashes', () => {
   assert.equal(fromHash('#feed?f=unread'), '/containers/feed?f=unread');
   assert.equal(fromHash('#nope'), null);
