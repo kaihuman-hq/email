@@ -944,7 +944,8 @@ async fn workflow_lists_sidebar_and_thread_hooks() {
         "data-labels=\"[&quot;Work&quot;]\"",
         "chip chip-label",
         r#"data-act="label""#,
-        r#"hx-get="/threads/300/invites""#,
+        // v20: the invite slot is inlined (no lazy request); AI stays lazy.
+        r#"class="invites""#,
         r#"hx-get="/threads/300/ai""#,
     ] {
         assert!(body.contains(want), "missing {want}: {body}");

@@ -23,6 +23,7 @@ import './v20-d.css';
 import './calendar/calendar.css';
 import './calendar/editor.css';
 import './v20-b.css';
+import './v20-c.css';
 import htmx from 'htmx.org';
 import { install as installCascivoHtmx } from '@cascivo/elements/htmx';
 import { mountIslands } from './islands/mount';
@@ -32,7 +33,10 @@ import { initImages, loadVisibleImages } from './images';
 import { initTheme } from './theme';
 import { localizeTimes } from './time';
 import { autoLoadImages, sizeFrames } from './images';
-import { archive, closeReader, markStackRead, moveTo, openThread, trash, waiting } from './islands/actions';
+import { archive, closeReader, disarmAdvance, wantedThread, markStackRead, moveTo, openRow, trash, waiting } from './islands/actions';
+import { cacheable, lists, shown } from './list-cache.ts';
+import { threadIdOf, threads } from './thread-cache.ts';
+import { initPrefetch } from './prefetch';
 import { bulkAll, exportSelected, exportSelectedToGithub, markRead, reportSpam } from './islands/bulk';
 import { clearPicks, isHead, pickAll, restore, setCursor, stackOf, toggleStack, togglePick } from './list';
 import { initView } from './view';
@@ -95,6 +99,7 @@ const q = document.getElementById('q') as HTMLInputElement | null;
 const backToContainer = () => void htmx.ajax('get', state.containerUrl, '#list');
 let fresh = true; // next list swap shows another view (not a refresh of the same one)
 let top = 0;
+let painted = ''; // list URL painted from the list cache; its response is morphed in
 
 document.body.addEventListener('htmx:beforeRequest', (e) => {
   const d = (e as CustomEvent).detail as {
@@ -110,11 +115,76 @@ document.body.addEventListener('htmx:beforeRequest', (e) => {
   }
   if (d.target?.id === 'list' && d.pathInfo) {
     const url = d.pathInfo.finalRequestPath ?? d.pathInfo.requestPath;
-    if (url !== state.listUrl) fresh = true;
+    const change = url !== state.listUrl;
+    if (change) fresh = true;
     state.listUrl = url;
     if (!url.startsWith('/search')) state.containerUrl = url;
+    // v20: another view seen before paints its last copy now; the answer morphs into it.
+    const copy = change && cacheable(url) ? lists.get(url) : undefined;
+    painted = '';
+    if (copy && list) {
+      // Emptied first: htmx's per-node cleanup of the old rows costs more than the paint.
+      list.replaceChildren();
+      htmx.swap(list, copy, { swapStyle: 'innerHTML' } as never, { eventInfo: { target: list, elt: list } } as never);
+      painted = url;
+    }
   }
 });
+
+// v20: keep the answers for the caches; a list painted from its copy gets the answer morphed in.
+document.body.addEventListener('htmx:beforeSwap', (e) => {
+  const d = (e as CustomEvent).detail as {
+    target?: Element; xhr?: XMLHttpRequest; serverResponse?: string; swapOverride?: string;
+    pathInfo?: { requestPath: string; finalRequestPath?: string };
+  };
+  const url = d.pathInfo?.finalRequestPath ?? d.pathInfo?.requestPath ?? '';
+  if (d.xhr?.status !== 200 || typeof d.serverResponse !== 'string') return;
+  if (d.target?.id === 'list' && cacheable(url)) {
+    lists.put(url, d.serverResponse);
+    if (painted === url) { d.swapOverride = 'morph'; painted = ''; }
+  }
+  const id = threadIdOf(url);
+  if (d.target?.id === 'pane' && id && /^\/threads\/\d+$/.test(url)) {
+    threads.put(id, d.serverResponse);
+    // A late answer for a thread the reader has left (closed, or another one opened from the cache).
+    const w = wantedThread();
+    if (w !== undefined && w !== id) (d as { shouldSwap?: boolean }).shouldSwap = false;
+  }
+  // A reply / forward changes its thread: drop the copies.
+  if (url.startsWith('/send')) threads.clear();
+});
+
+// v20: a list or thread that failed to load shows an error block with a focused Retry (Enter);
+// a background refresh of a list on screen fails quietly (the offline banner tells).
+function loadFailed(e: Event): void {
+  const d = (e as CustomEvent).detail as {
+    target?: Element; xhr?: XMLHttpRequest; requestConfig?: { verb?: string };
+    pathInfo?: { requestPath: string; finalRequestPath?: string };
+  };
+  const t = d.target;
+  if (!t || !/^(list|pane)$/.test(t.id) || d.xhr?.status === 401) return;
+  if ((d.requestConfig?.verb ?? 'get') !== 'get') return;
+  const url = d.pathInfo?.finalRequestPath ?? d.pathInfo?.requestPath ?? '';
+  if (!url) return;
+  if (t.id === 'list' && (painted === url || url === shown.url)) { painted = ''; return; }
+  const status = d.xhr?.status ? `The server answered ${d.xhr.status}.` : 'No answer from the server.';
+  const box = document.createElement('div');
+  box.className = 'load-error';
+  box.setAttribute('role', 'alert');
+  box.innerHTML = '<p class="load-error-title"></p><p class="load-error-why"></p><button type="button" class="btn btn-primary" data-retry-load>Retry <kbd>↵</kbd></button>';
+  box.querySelector('.load-error-title')!.textContent = t.id === 'list' ? 'This list could not be loaded.' : 'This conversation could not be loaded.';
+  box.querySelector('.load-error-why')!.textContent = status;
+  const btn = box.querySelector<HTMLButtonElement>('[data-retry-load]')!;
+  btn.addEventListener('click', () => {
+    btn.disabled = true;
+    void htmx.ajax('get', url, `#${t.id}`);
+  });
+  t.replaceChildren(box);
+  if (t.id === 'pane') { app?.classList.add('has-pane'); list?.setAttribute('inert', ''); }
+  btn.focus();
+}
+document.body.addEventListener('htmx:responseError', loadFailed);
+document.body.addEventListener('htmx:sendError', loadFailed);
 
 // A list URL typed or pasted into the address bar (hash only: no reload) opens that view.
 addEventListener('hashchange', () => {
@@ -165,6 +235,7 @@ document.body.addEventListener('htmx:afterSwap', (e) => {
     else a.removeAttribute('aria-current');
   });
   if (target?.id === 'list') {
+    shown.url = state.listUrl;
     remember(state.listUrl);
     const hash = zenHash(toHash(state.listUrl));
     if (hash && hash !== location.hash) history.replaceState(history.state, '', location.pathname + location.search + hash);
@@ -185,6 +256,11 @@ document.body.addEventListener('htmx:afterSwap', (e) => {
   autoLoadImages(target ?? document);
   sizeFrames(target ?? document);
 });
+
+// A click outside a picker cancels a pending auto-advance (`]`, `e` … in the reader).
+document.addEventListener('pointerdown', (e) => {
+  if (!(e.target as Element).closest?.('.palette, dialog')) disarmAdvance();
+}, { capture: true });
 
 const palette = (mode?: string) => window.dispatchEvent(new CustomEvent('open-palette', { detail: { mode } }));
 
@@ -229,10 +305,7 @@ document.addEventListener('click', (e) => {
     } else {
       setCursor(row, false);
       if (isHead(row)) toggleStack(stackOf(row));
-      else if (row.dataset.thrid) {
-        row.classList.remove('unread');
-        openThread(row.dataset.thrid);
-      }
+      else if (row.dataset.thrid) openRow(row);
     }
     return;
   }
@@ -260,6 +333,7 @@ initSent();
 initTheme();
 initView();
 initLiveUpdates();
+initPrefetch();
 initImages();
 initLocalAI();
 initRsvpRows();

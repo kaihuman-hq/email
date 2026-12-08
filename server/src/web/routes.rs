@@ -514,6 +514,9 @@ pub async fn label_view(
 pub struct ThreadQuery {
     #[serde(default)]
     preview: String,
+    /// `1`: render only (hover prefetch), do not mark read.
+    #[serde(default)]
+    prefetch: String,
 }
 
 pub async fn thread(
@@ -549,12 +552,13 @@ pub async fn thread(
         ));
     }
     let me = my_addrs(&s);
+    let prefetch = !q.prefetch.is_empty() && q.prefetch != "0";
     let (t, msgs, read_uids, info, sent, atts) =
         s.db.call(move |c| {
             let t = threads::get_thread(c, id)?;
             // Read before marking read: the fold (v20) keeps unread messages open.
             let msgs = threads::thread_messages(c, id)?;
-            let read_uids = if t.is_some() {
+            let read_uids = if t.is_some() && !prefetch {
                 threads::mark_thread_read(c, id)?
             } else {
                 Vec::new()
@@ -583,20 +587,59 @@ pub async fn thread(
         );
     }
     let from = super::compose::reply_identity(&s, &msgs);
-    Ok(vary_hx(
-        templates::thread_view(
-            &t,
-            &msgs,
-            &from,
-            &s.cfg.kaihuman.entity_url,
-            info.as_ref().map_or(&[], |i| i.labels.as_slice()),
-            info.as_ref().is_some_and(|i| i.needs_action),
-            &my_addrs(&s),
-            &sent,
-            &atts,
-        )
-        .into_response(),
-    ))
+    let page = templates::thread_view(
+        &t,
+        &msgs,
+        &from,
+        &s.cfg.kaihuman.entity_url,
+        info.as_ref().map_or(&[], |i| i.labels.as_slice()),
+        info.as_ref().is_some_and(|i| i.needs_action),
+        &my_addrs(&s),
+        &sent,
+        &atts,
+    )
+    .into_string();
+    let (inv, st, un) = tokio::join!(
+        slot_body(
+            super::ai_routes::routes(),
+            &s,
+            format!("/threads/{id}/invites")
+        ),
+        slot_body(
+            super::state_routes::router(),
+            &s,
+            format!("/threads/{id}/state")
+        ),
+        slot_body(
+            super::compose_extra::router(),
+            &s,
+            format!("/threads/{id}/unsubscribe")
+        ),
+    );
+    let page = page
+        .replacen("<!--slot:invites-->", &inv, 1)
+        .replacen("<!--slot:state-->", &st, 1)
+        .replacen("<!--slot:unsub-->", &un, 1);
+    Ok(vary_hx(html_response(page)))
+}
+
+/// Body of a lazy slot route, called in-process; empty on any failure.
+async fn slot_body(r: axum::Router<AppState>, s: &AppState, uri: String) -> String {
+    use tower::ServiceExt;
+    let Ok(req) = axum::http::Request::get(uri)
+        .header("hx-request", "true")
+        .body(axum::body::Body::empty())
+    else {
+        return String::new();
+    };
+    let Ok(res) = r.with_state(s.clone()).oneshot(req).await;
+    if !res.status().is_success() {
+        return String::new();
+    }
+    match axum::body::to_bytes(res.into_body(), 1 << 20).await {
+        Ok(b) => String::from_utf8_lossy(&b).into_owned(),
+        Err(_) => String::new(),
+    }
 }
 
 #[derive(Deserialize)]

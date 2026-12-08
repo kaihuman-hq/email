@@ -1,4 +1,4 @@
-import { GOTO, archive, closeReader, compose, goDev, goList, kaihuman, markStackRead, openCursor, reply, toggleNeeds, trash, undo, waiting } from './actions';
+import { GOTO, archive, armAdvance, closeReader, compose, disarmAdvance, goDev, goList, kaihuman, markStackRead, openCursor, pref, reply, toggleNeeds, trash, undo, waiting } from './actions';
 import { clearPicks, cursor, extendPick, isHead, move, moveQuad, pickAll, pickRead, quads, rows, setCursor, stackOf, stepQuad, toggleStack, togglePick } from '../list';
 import { remindPicker, snoozePicker, toggleMute, togglePin, toggleTodo } from './state';
 import { unsubscribe } from './compose-extra';
@@ -17,6 +17,9 @@ const typing = (t: EventTarget | null): boolean => {
 const control = (t: EventTarget | null): boolean => !!(t as Element | null)?.closest?.('a[href], button, summary, [role=menuitem]');
 const reading = () => !!document.getElementById('app')?.classList.contains('has-pane');
 const palette = (mode?: string) => window.dispatchEvent(new CustomEvent('open-palette', { detail: { mode } }));
+
+/** Reader keys whose action takes the open thread away: the next row opens instead (v20 auto-advance). */
+const ADVANCE = new Set(['e', 'w', '#', 'Delete', 'h', 'm', 't']);
 
 let bound = false;
 let goto = 0; // `g` pressed: the next key picks a view
@@ -55,6 +58,7 @@ export function keys(): void {
     }
     if (document.querySelector('dialog[open], .palette')) return;
     if (e.key === 'Escape') {
+      disarmAdvance();
       if (typing(e.target)) (e.target as HTMLElement).blur();
       else if (clearPicks()) { /* picks cleared */ }
       else if (reading()) closeReader();
@@ -63,6 +67,13 @@ export function keys(): void {
       return;
     }
     if (typing(e.target) || e.altKey) return;
+    // A picker (h, m) closes the reader only when an item is chosen, so the arm waits for that;
+    // any other key (or a click, `main.ts`) cancels it.
+    const chord = (goto && Date.now() - goto < 1500) || (star && Date.now() - star < 1500);
+    if (reading() && !mod && !chord && ADVANCE.has(e.key)) armAdvance();
+    else if (e.key !== 'Shift') disarmAdvance();
+    // Settings (WP-E) `pref:keys` = off: single-key shortcuts are off, Ctrl/⌘ ones stay.
+    if (!mod && e.key.length === 1 && pref('keys') === 'off') return;
     if (mod) {
       if (e.key.toLowerCase() === 'a' && !reading()) { e.preventDefault(); pickAll(); }
       // Overview grid: Ctrl/⌘ + arrows move between the quadrants.
@@ -99,7 +110,17 @@ export function keys(): void {
     }
     switch (e.key) {
       case 'g': goto = Date.now(); break;
-      case '[': case ']': if (!reading() && stepQuad(e.key === ']' ? 1 : -1)) e.preventDefault(); break;
+      case '[': case ']':
+        // Reader: Done and open the next (]) / previous ([) row. Overview list: switch quadrant.
+        if (reading()) {
+          if (!document.querySelector('#pane article[data-thrid]')) return;
+          e.preventDefault();
+          armAdvance(e.key === ']' ? 'next' : 'previous');
+          // Already in Done: nothing moves, just step on.
+          if (document.querySelector<HTMLElement>('#pane article[data-thrid]')?.dataset.container === 'done') closeReader();
+          else archive();
+        } else if (stepQuad(e.key === ']' ? 1 : -1)) e.preventDefault();
+        break;
       // Overview: Tab / Shift+Tab also switch lists (fields keep their native Tab: `typing` returned above).
       case 'Tab': if (!reading() && quads().length && stepQuad(e.shiftKey ? -1 : 1)) e.preventDefault(); break;
       // Arrow keys scroll an open thread; j/k still step to the next one.
@@ -125,7 +146,7 @@ export function keys(): void {
       }
       case 'ArrowRight': if (!reading()) expand(true); break;
       case 'ArrowLeft': if (!reading()) expand(false); break;
-      case 'u': closeReader(); break;
+      case 'u': disarmAdvance(); closeReader(); break;
       case 'e': archive(); break;
       case 'w': waiting(); break;
       case '#': case 'Delete': e.preventDefault(); trash(); break;
