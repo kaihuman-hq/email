@@ -119,18 +119,21 @@ console.log(JSON.stringify(out));
   await p.waitForSelector('#pane article.thread[data-thrid="6000"]');
   const folded = await p.locator('#pane li.message.folded').count();
   console.log('fold', folded);
-  assert.equal(folded, 10, 'the 12-message demo thread folds 10');
+  // 10 while two messages are unread, 11 once read (an earlier run of this script opened it).
+  assert.ok(folded === 10 || folded === 11, 'the 12-message demo thread folds all read but the last');
   assert.ok(await p.locator('[data-parked-group]').count() === 1, 'parked group');
   await ctx.close();
 }
 
 // v21 first load, cold (new context = empty cache), 4x CPU: first row painted; the list request
 // (boot fetch in theme-init.js) starts before app.js has arrived; no calendar chunk.
-{
+for (const net of [false, true]) {
   const first = [], inPage = [];
   let order = null, chunks = null;
   for (let i = 0; i < 5; i++) {
     const { ctx, p } = await page(4);
+    // A real link (Fly behind Cloudflare): without latency every request is done before app.js runs.
+    if (net) await (await ctx.newCDPSession(p)).send('Network.emulateNetworkConditions', { offline: false, latency: 40, downloadThroughput: 2.5e6, uploadThroughput: 1e6 });
     const t = {};
     const seen = [];
     p.on('requestfinished', (r) => {
@@ -142,23 +145,24 @@ console.log(JSON.stringify(out));
     });
     await p.addInitScript(() => {
       new MutationObserver((_, o) => {
-        if (document.querySelector('#list .thread-row')) { window.__firstRow = performance.now(); o.disconnect(); }
+        if (document.querySelector('#list .thread-row')) { o.disconnect(); requestAnimationFrame(() => { window.__firstRow = performance.now(); }); }
       }).observe(document, { childList: true, subtree: true });
     });
     const t0 = Date.now();
     await p.goto(base + '/');
     await p.waitForSelector('#list .thread-row');
     first.push(Date.now() - t0);
-    inPage.push(await p.evaluate(() => window.__firstRow));
+    inPage.push(await p.waitForFunction(() => window.__firstRow).then((h) => h.jsonValue()));
     await p.waitForTimeout(800);
     order = t;
     chunks = seen.filter((u) => u.startsWith('/assets/c/'));
     await ctx.close();
   }
-  out['cold-first@4x'] = Math.round(med(first));
-  out['cold-first-inpage@4x'] = Math.round(med(inPage));
-  console.log(JSON.stringify({ 'cold-first@4x': out['cold-first@4x'], 'cold-first-inpage@4x': out['cold-first-inpage@4x'], listStartBeforeAppEnd: order.listStart < order.appEnd, chunks }));
-  assert.ok(order.listStart < order.appEnd, 'list request starts before app.js ends');
+  const k = net ? 'cold-first-net' : 'cold-first';
+  out[`${k}@4x`] = Math.round(med(first));
+  out[`${k}-inpage@4x`] = Math.round(med(inPage));
+  console.log(JSON.stringify({ [`${k}@4x`]: out[`${k}@4x`], [`${k}-inpage@4x`]: out[`${k}-inpage@4x`], listStartBeforeAppEnd: order.listStart < order.appEnd, chunks }));
+  if (net) assert.ok(order.listStart < order.appEnd, 'list request starts before app.js ends (40 ms link)');
   assert.ok(!chunks.some((u) => /calendar/.test(u)), 'first load fetches no calendar chunk');
 }
 

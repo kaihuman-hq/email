@@ -52,8 +52,23 @@ function __bootUrl(hash, ls, ss, width) {
     var get = function (p, t) {
       return fetch(p, { credentials: 'same-origin', headers: { 'HX-Request': 'true', 'HX-Target': t, 'HX-Current-URL': location.href } });
     };
-    var list = get(url, 'list'), side = get('/sidebar', 'sidebar');
-    list.catch(function () {}); side.catch(function () {});
-    window.__boot = { url: url, list: list, sidebar: side };
+    // The body is read here too: by the time main.ts runs, the text is usually there (no extra task).
+    var text = function (p) {
+      return p.then(function (r) { return r.status === 200 && !r.redirected ? r.text() : null; }).catch(function () { return null; });
+    };
+    var boot = { url: url, list: text(get(url, 'list')), sidebar: text(get('/sidebar', 'sidebar')) };
+    window.__boot = boot;
+    // Paint the rows as soon as the page is parsed, before app.js has run (it runs after
+    // `interactive`); main.ts then swaps the same text in properly (htmx, cursor, times).
+    var html = null;
+    var fill = function () {
+      if (html === null || document.readyState === 'loading' || boot.taken || boot.filled) return;
+      var el = document.getElementById('list');
+      if (!el || el.firstChild) return;
+      el.innerHTML = html;
+      boot.filled = true;
+    };
+    boot.list.then(function (t) { html = t; fill(); });
+    document.addEventListener('readystatechange', fill);
   } catch (e) {}
 })();

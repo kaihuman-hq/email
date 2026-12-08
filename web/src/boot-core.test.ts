@@ -70,17 +70,27 @@ test('theme-init.js computes the same start url', () => {
 });
 
 test('sameList ignores f, compares path and other params', () => {
-  const b = (url: string) => ({ url, list: Promise.resolve(new Response('')), sidebar: Promise.resolve(new Response('')) });
+  const b = (url: string) => ({ url, list: Promise.resolve(''), sidebar: Promise.resolve('') });
   assert.equal(sameList(b('/containers/feed?f=unread'), '/containers/feed'), true);
   assert.equal(sameList(b('/containers/feed'), '/containers/done'), false);
   assert.equal(sameList(b('/view/label?label=A'), '/view/label?label=B'), false);
   assert.equal(sameList(undefined, '/containers/feed'), false);
 });
 
-test('bootText: 200 gives the body; a failure or another status falls back (null)', async () => {
-  assert.equal(await bootText(Promise.resolve(new Response('<ul></ul>'))), '<ul></ul>');
-  assert.equal(await bootText(Promise.resolve(new Response('x', { status: 401 }))), null);
-  assert.equal(await bootText(Promise.resolve(new Response('x', { status: 502 }))), null);
-  assert.equal(await bootText(Promise.reject(new TypeError('offline'))), null);
+// theme-init.js reads the body itself: text for a 200, null for another status, a redirect or no answer.
+const fnText = /var text = function[\s\S]*?\n    };\n/.exec(src)?.[0];
+const tctx = vm.createContext({});
+vm.runInContext(`${fnText}; this.text = text;`, tctx);
+const jsText = (tctx as { text: (p: Promise<unknown>) => Promise<string | null> }).text;
+
+test('boot text: 200 gives the body; a failure, redirect or another status falls back (null)', async () => {
+  assert.equal(await bootText(jsText(Promise.resolve(new Response('<ul></ul>')))), '<ul></ul>');
+  assert.equal(await bootText(jsText(Promise.resolve(new Response('x', { status: 401 })))), null);
+  assert.equal(await bootText(jsText(Promise.resolve(new Response('x', { status: 502 })))), null);
+  const redirected = new Response('login');
+  Object.defineProperty(redirected, 'redirected', { value: true });
+  assert.equal(await bootText(jsText(Promise.resolve(redirected))), null);
+  assert.equal(await bootText(jsText(Promise.reject(new TypeError('offline')))), null);
+  assert.equal(await bootText(Promise.reject(new Error('x'))), null);
   assert.equal(await bootText(undefined), null);
 });

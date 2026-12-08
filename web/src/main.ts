@@ -111,10 +111,14 @@ const state = { listUrl: initialList, containerUrl: initialList.startsWith('/sea
 // v21: theme-init.js already asked for this list and the sidebar (`window.__boot`): paint those answers
 // instead of the two `hx-trigger="load"` requests. A failed or different boot request: normal request.
 const boot = (window as unknown as { __boot?: Boot }).__boot;
-if (boot && sameList(boot, initialList)) {
+if (boot && !sameList(boot, initialList)) {
+  boot.taken = true;
+  if (boot.filled) document.getElementById('list')?.replaceChildren(); // rows of another view, painted before main.ts ran
+} else if (boot) {
   const listEl = document.getElementById('list');
   const side = document.getElementById('sidebar');
   listEl?.removeAttribute('hx-trigger');
+  boot.taken = true;
   side?.setAttribute('hx-trigger', 'mail-changed from:body');
   state.listUrl = boot.url;
   if (!boot.url.startsWith('/search')) state.containerUrl = boot.url;

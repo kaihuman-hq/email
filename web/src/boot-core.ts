@@ -49,7 +49,12 @@ export function startUrl(hash: string, local: Store, session: Store, width: numb
   return `${url}${u.search ? '&' : '?'}f=${encodeURIComponent(f)}`;
 }
 
-export type Boot = { url: string; list: Promise<Response>; sidebar: Promise<Response> };
+/** `window.__boot`: list / sidebar body text, null when the request failed or was not a 200. */
+export type Boot = {
+  url: string; list: Promise<string | null>; sidebar: Promise<string | null>;
+  /** theme-init.js already put the rows in (before app.js ran); `taken`: main.ts owns `#list` now. */
+  filled?: boolean; taken?: boolean;
+};
 
 /** Path + query without `f` (htmx adds the remembered `f` itself, so it is compared apart). */
 const bare = (url: string): string => {
@@ -62,12 +67,11 @@ const bare = (url: string): string => {
 export const sameList = (boot: Boot | undefined, wanted: string): boolean => !!boot && bare(boot.url) === bare(wanted);
 
 /** Body of a boot answer: null when it failed or was not a 200 (the caller requests again). */
-export async function bootText(p: Promise<Response> | undefined): Promise<string | null> {
+export async function bootText(p: Promise<string | null> | undefined): Promise<string | null> {
   if (!p) return null;
   try {
-    const r = await p;
-    if (!r.ok || r.status !== 200 || r.redirected) return null;
-    return await r.text();
+    const t = await p;
+    return typeof t === 'string' ? t : null;
   } catch {
     return null;
   }

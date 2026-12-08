@@ -83,7 +83,7 @@ pub fn shell() -> Markup {
                 }
                 div #toast-root {}
                 div #palette-root {}
-                script type="module" src=(super::asset_url("assets/app.js")) {}
+                script type="module" src="/assets/app.js" {}
             }
         }
     }

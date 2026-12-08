@@ -6,3 +6,92 @@
   -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12l5 5 9-10'/%3E%3C/svg%3E") center / contain no-repeat;
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12l5 5 9-10'/%3E%3C/svg%3E") center / contain no-repeat;
 }
+
+/* ── Phone (at most 720px): tab bar, More sheet, compose button, safe areas ──────────────────────
+   The sidebar is no longer the bottom bar: `#tabbar` (index.html) is, and `#sidebar.sheet` (touch.ts)
+   opens the whole sidebar as a bottom sheet. Desktop and tablets keep the sidebar column. */
+#tabbar, #fab, #sheet-backdrop { display: none; }
+@media (max-width: 720px) {
+  #app { height: 100dvh; grid-template-rows: calc(48px + env(safe-area-inset-top)) minmax(0, 1fr) auto; grid-template-areas: 'bar' 'main' 'tabs'; }
+  #bar { padding: env(safe-area-inset-top) max(12px, env(safe-area-inset-right)) 0 max(12px, env(safe-area-inset-left)); }
+  #sidebar:not(.sheet) { display: none; }
+
+  #tabbar { grid-area: tabs; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); border-top: 1px solid var(--line); background: color-mix(in oklab, var(--bg) 92%, transparent); backdrop-filter: blur(10px); }
+  .tab-link { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-width: 0; min-height: 54px; padding: 6px 2px 4px; border: 0; background: none; color: var(--mut); font: 500 var(--fs-11)/1.2 var(--font); cursor: pointer; -webkit-tap-highlight-color: transparent; }
+  .tab-link .icon { width: 22px; height: 22px; }
+  .tab-label { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tab-link:is([aria-current], [data-active], [aria-expanded='true']) { color: var(--acc-text); font-weight: 650; }
+  .tab-link:is([aria-current], [data-active]) .icon { stroke-width: 2.1; }
+  .tab-n { position: absolute; top: 3px; left: calc(50% + 6px); min-width: 16px; height: 16px; padding: 0 4px; border-radius: 999px; background: var(--acc); color: var(--on-acc); font-size: var(--fs-10); font-weight: 650; line-height: 16px; text-align: center; font-variant-numeric: tabular-nums; }
+  .tab-n[hidden] { display: none; }
+
+  /* Compose button: its own layer above the list, clear of the tab bar and the home indicator. */
+  #fab { position: fixed; z-index: 6; isolation: isolate; right: max(16px, env(safe-area-inset-right)); bottom: calc(54px + 16px + env(safe-area-inset-bottom)); display: grid; place-items: center; width: 56px; height: 56px; padding: 0; border-radius: 16px; box-shadow: var(--shadow-lg); }
+  #fab .icon { width: 22px; height: 22px; }
+  #app:is(.has-pane, .sheet-open) #fab, #app:has(#selbar:not([hidden])) #fab { display: none; }
+  /* The last row clears the compose button (the tab bar is its own grid row). */
+  #list { padding-bottom: calc(56px + 32px); }
+  #selbar { bottom: 12px; }
+
+  /* More: the server sidebar as a bottom sheet. */
+  #sheet-backdrop:not([hidden]) { display: block; position: fixed; inset: 0; z-index: 40; background: color-mix(in oklab, var(--fg) 32%, transparent); animation: sheet-fade .16s ease-out; }
+  #sidebar.sheet { position: fixed; inset: auto 0 0 0; z-index: 41; display: flex; flex-direction: column; gap: 2px; max-height: calc(100dvh - 64px - env(safe-area-inset-top)); overflow: auto; overscroll-behavior: contain; padding: 8px max(12px, env(safe-area-inset-right)) calc(12px + env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left)); background: var(--card); border: 0; border-top: 1px solid var(--line2); border-radius: 16px 16px 0 0; box-shadow: var(--shadow-lg); backdrop-filter: none; animation: sheet-up .2s ease-out; }
+  #sidebar.sheet::before { content: ''; flex: none; align-self: center; width: 36px; height: 4px; margin: 0 0 8px; border-radius: 2px; background: var(--line2); }
+  #sidebar.sheet > *, #sidebar.sheet .labels > * { flex: none; }
+  #sidebar.sheet :is(.containers, .side-section, .parked, .sidebar-foot) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px 8px; flex: none; margin: 0; }
+  #sidebar.sheet :is(.side-section, .sidebar-foot) { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+  #sidebar.sheet :is(.side-h, .parked) { grid-column: 1 / -1; }
+  #sidebar.sheet .side-h { display: block; padding: 4px 8px 2px; }
+  #sidebar.sheet .labels { overflow: visible; min-height: 0; }
+  #sidebar.sheet :is(.container-link, .side-link) { display: flex; justify-content: flex-start; height: auto; min-height: 44px; padding: 0 10px; font-size: var(--fs-15); }
+  #sidebar.sheet .container-link .icon, #sidebar.sheet .side-link .icon { width: 19px; height: 19px; }
+  #sidebar.sheet :is(.label, .count) { display: inline; }
+  #sidebar.sheet .count.count-unread { position: static; min-width: 0; height: auto; padding: 0; border-radius: 0; background: none; color: var(--acc-text); font-size: var(--fs-12_5); line-height: inherit; }
+  #sidebar.sheet .sidebar-foot { position: static; background: none; }
+  #sidebar.sheet .sidebar-foot form { display: contents; }
+  #sidebar.sheet .sidebar-foot .compose-link, #sidebar.sheet #agenda { display: none; }
+  #sidebar.sheet .container-link[aria-current=true]::before { display: none; }
+}
+@keyframes sheet-up { from { transform: translateY(24px); opacity: 0; } }
+@keyframes sheet-fade { from { opacity: 0; } }
+
+/* No zoom on focus in iOS: form text at least 16px on phones. */
+@media (max-width: 720px) {
+  /* A floor, not a style: it must beat every component rule (settings selects, compose fields). */
+  input, select, textarea { font-size: max(16px, 1em) !important; }
+}
+
+/* ── Touch: no key hints, 44px targets ───────────────────────────────────────────────────────── */
+@media (pointer: coarse) {
+  #hints { display: none; }
+  :is(.btn, button, a, .fchip, .palette-btn) kbd, .sheet-foot .muted.small:has(kbd) { display: none; }
+  /* Small inline links keep their line but get a 44px hit area. */
+  .message a.addr { display: inline-block; padding-block: 13px; margin-block: -13px; }
+  /* Categories: filter tabs, the ten category buttons (they wrap on phones), domain, Mail, pick box. */
+  .cat-tab { min-height: 44px; }
+  .cat-btn { width: 44px; height: 44px; }
+  .cat-domain { height: 44px; }
+  .cat-mail { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; }
+  .cat-row > .pick-hit { display: grid; place-items: center; min-width: 44px; min-height: 44px; }
+  /* Calendar controls (toolbar, view switch, month-grid day numbers); events keep their time-sized boxes. */
+  #calendar :is(.cal-btn, .cal-segb) { min-height: 44px; min-width: 44px; }
+  #calendar button.num { min-width: 44px; min-height: 44px; }
+}
+
+/* ── Swipe (touch.ts): the row content follows the finger over a tinted strip with the action icon. ── */
+#list .thread-row { touch-action: pan-y; }
+.thread-row.swiping { --sw: var(--ok); overflow: clip; background: linear-gradient(to right, color-mix(in oklab, var(--sw) 24%, var(--bg)) var(--sx, 0px), var(--bg) var(--sx, 0px)); box-shadow: none; }
+.thread-row.swiping[data-swipe-dir='snooze'] { --sw: var(--acc); background: linear-gradient(to left, color-mix(in oklab, var(--sw) 24%, var(--bg)) var(--sx, 0px), var(--bg) var(--sx, 0px)); }
+.thread-row.swiping > * { transform: translateX(var(--dx, 0px)); }
+.thread-row:is(.swipe-back, .swipe-out) > * { transition: transform .2s ease-out; }
+.thread-row.swiping::before { display: none; }
+.thread-row.swiping::after { content: ''; position: absolute; top: 0; bottom: 0; left: 0; width: 64px; border: 0; background: var(--sw); opacity: 0; transition: opacity .1s;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Cpath d='M8 12l3 3 5-6'/%3E%3C/svg%3E") center / 24px no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Cpath d='M8 12l3 3 5-6'/%3E%3C/svg%3E") center / 24px no-repeat; }
+.thread-row.swiping[data-swipe-dir='snooze']::after { left: auto; right: 0;
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Cpath d='M12 7v5l3 2'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Cpath d='M12 7v5l3 2'/%3E%3C/svg%3E"); }
+.thread-row.swiping[data-swipe]::after { opacity: 1; }
+@media (prefers-reduced-motion: reduce) {
+  .thread-row:is(.swipe-back, .swipe-out) > *, #sidebar.sheet, #sheet-backdrop { transition: none; animation: none; }
+}
