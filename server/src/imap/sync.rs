@@ -46,6 +46,12 @@ pub struct Timing {
     pub done: Duration,
     /// First reconnect delay (doubles up to 5 min).
     pub backoff_min: Duration,
+    /// Connect + TLS + greeting + LOGIN.
+    pub login: Duration,
+    /// Any other command (LIST, SELECT, SEARCH, STORE, MOVE, CREATE, flag FETCH, IDLE start).
+    pub command: Duration,
+    /// One body FETCH chunk, an APPEND, a whole request / reply command that fetches bodies.
+    pub fetch: Duration,
 }
 
 impl Default for Timing {
@@ -54,8 +60,90 @@ impl Default for Timing {
             idle: Duration::from_secs(9 * 60),
             done: Duration::from_secs(30),
             backoff_min: Duration::from_secs(1),
+            login: Duration::from_secs(30),
+            command: Duration::from_secs(60),
+            fetch: Duration::from_secs(300),
         }
     }
+}
+
+/// Which [`Timing`] bound an IMAP step runs under.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Bound {
+    Login,
+    Command,
+    Fetch,
+}
+
+impl Timing {
+    fn limit(&self, kind: Bound) -> Duration {
+        match kind {
+            Bound::Login => self.login,
+            Bound::Command => self.command,
+            Bound::Fetch => self.fetch,
+        }
+    }
+}
+
+/// Run one IMAP step under its bound. Expiry is an `io::ErrorKind::TimedOut` error, which
+/// [`is_connection_error`] treats as connection-level: the session is dropped and rebuilt.
+pub async fn bounded<T>(
+    timing: Timing,
+    kind: Bound,
+    fut: impl std::future::Future<Output = anyhow::Result<T>>,
+) -> anyhow::Result<T> {
+    let limit = timing.limit(kind);
+    match tokio::time::timeout(limit, fut).await {
+        Ok(r) => r,
+        Err(_) => Err(anyhow::Error::new(std::io::Error::new(
+            std::io::ErrorKind::TimedOut,
+            format!("IMAP {kind:?} step timed out after {limit:?}"),
+        ))),
+    }
+}
+
+/// True when `e` is an expired [`bounded`] step.
+pub fn is_timeout(e: &anyhow::Error) -> bool {
+    e.chain().any(|c| {
+        c.downcast_ref::<std::io::Error>()
+            .is_some_and(|io| io.kind() == std::io::ErrorKind::TimedOut)
+    })
+}
+
+/// `app_kv` key of the backfill marker (`{"done":bool,"stored":n}`; absent = ready).
+pub const BACKFILL_KEY: &str = "backfill";
+
+/// Backfill progress, read by the first-run empty states.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Backfill {
+    /// The backfill finished (or none ran).
+    pub done: bool,
+    /// Messages ingested by the backfill so far.
+    pub stored: i64,
+}
+
+/// The stored backfill marker; `None` = never written (treat as ready). An unreadable value
+/// reads as `None`.
+pub fn read_backfill(conn: &Connection) -> DbResult<Option<Backfill>> {
+    use rusqlite::OptionalExtension;
+    let v: Option<String> = conn
+        .query_row(
+            "SELECT value FROM app_kv WHERE key = ?1",
+            [BACKFILL_KEY],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(v.and_then(|v| serde_json::from_str(&v).ok()))
+}
+
+/// Write the backfill marker.
+pub fn write_backfill(conn: &Connection, b: Backfill) -> DbResult<()> {
+    conn.execute(
+        "INSERT INTO app_kv (key, value) VALUES (?1, ?2)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        rusqlite::params![BACKFILL_KEY, serde_json::to_string(&b)?],
+    )?;
+    Ok(())
 }
 
 /// Production entry: Gmail over TLS with the default [`Timing`].
@@ -192,7 +280,8 @@ async fn absorb(
         })
         .await;
     if let Err(e) = stored {
-        tracing::error!(error = %e, "imap_queue insert failed; running in memory");
+        tracing::error!(error = %e, n = ops.len(), "imap_queue insert failed; running in memory");
+        imap_queue::note_memory_only(ops.len() as i64);
         pending.extend(ops.into_iter().map(|(_, cmd)| cmd));
     }
     Ok(())
@@ -282,8 +371,8 @@ async fn session_loop(
     backoff: &mut Duration,
     timing: Timing,
 ) -> anyhow::Result<()> {
-    let mut s = client.connect(password).await?;
-    let boxes = match client::list_mailboxes(&mut s).await {
+    let mut s = bounded(timing, Bound::Login, client.connect(password)).await?;
+    let boxes = match bounded(timing, Bound::Command, client::list_mailboxes(&mut s)).await {
         Ok(list) => {
             let labels = super::labels::user_labels(&list);
             if let Err(e) = state
@@ -295,6 +384,7 @@ async fn session_loop(
             }
             super::resolve_mailboxes(&list)
         }
+        Err(e) if is_timeout(&e) => return Err(e),
         Err(e) => {
             tracing::warn!(error = %format!("{e:#}"), "LIST failed; using default mailbox names");
             Mailboxes::default()
@@ -302,16 +392,20 @@ async fn session_loop(
     };
     tracing::info!(all = %boxes.all, sent = %boxes.sent, "resolved Gmail mailboxes");
     let all = boxes.all.clone();
-    let (condstore, mailbox_modseq, uid_validity) = match s.select_condstore(&all).await {
-        Ok(mb) => (true, mb.highest_modseq, mb.uid_validity.unwrap_or(0)),
-        Err(e) => {
-            tracing::debug!(error = %e, "SELECT (CONDSTORE) failed; plain SELECT");
-            let mb = s.select(&all).await.inspect_err(
-                |e| tracing::error!(mailbox = %all, error = %e, "SELECT mailbox failed"),
-            )?;
-            (false, None, mb.uid_validity.unwrap_or(0))
-        }
-    };
+    let select = async { Ok(s.select_condstore(&all).await?) };
+    let (condstore, mailbox_modseq, uid_validity) =
+        match bounded(timing, Bound::Command, select).await {
+            Ok(mb) => (true, mb.highest_modseq, mb.uid_validity.unwrap_or(0)),
+            Err(e) if is_timeout(&e) => return Err(e),
+            Err(e) => {
+                tracing::debug!(error = %e, "SELECT (CONDSTORE) failed; plain SELECT");
+                let select = async { Ok(s.select(&all).await?) };
+                let mb = bounded(timing, Bound::Command, select).await.inspect_err(
+                    |e| tracing::error!(mailbox = %all, error = %e, "SELECT mailbox failed"),
+                )?;
+                (false, None, mb.uid_validity.unwrap_or(0))
+            }
+        };
     *backoff = timing.backoff_min;
     tracing::info!(uid_validity, condstore, "IMAP connected");
     let mut sync = Syncer {
@@ -323,6 +417,7 @@ async fn session_loop(
         pending,
         junk_validity: 0,
         refresh_pending: false,
+        timing,
     };
     sync.initial(&mut s, mailbox_modseq).await?;
 
@@ -339,7 +434,7 @@ async fn session_loop(
         let next_due = sync.state.db.call(|c| imap_queue::next_due_at(c)).await?;
         let wait = idle_wait(timing.idle, next_due, now_unix());
         let mut idle = s.idle();
-        idle.init().await?;
+        bounded(timing, Bound::Command, async { Ok(idle.init().await?) }).await?;
         let (response, cmd) = {
             let (fut, stop) = idle.wait_with_timeout(wait);
             tokio::pin!(fut);
@@ -369,7 +464,7 @@ async fn session_loop(
             Err(_) => anyhow::bail!("no answer to IDLE DONE within {:?}", timing.done),
         };
         if closed {
-            let _ = s.logout().await;
+            let _ = bounded(timing, Bound::Command, async { Ok(s.logout().await?) }).await;
             return Ok(());
         }
         if !matches!(
@@ -456,6 +551,18 @@ struct Syncer<'a> {
     junk_validity: u32,
     /// Pull server changes before the next IDLE (set after visiting the spam mailbox).
     refresh_pending: bool,
+    /// Bounds of each IMAP step ([`bounded`]).
+    timing: Timing,
+}
+
+/// What a request / reply command's ack gets for a failure: [`super::IMAP_OFFLINE`] when the
+/// step timed out (the session is being rebuilt), else the error text.
+fn ack_text(e: &anyhow::Error) -> String {
+    if is_timeout(e) {
+        super::IMAP_OFFLINE.into()
+    } else {
+        format!("{e:#}")
+    }
 }
 
 impl Syncer<'_> {
@@ -563,7 +670,7 @@ impl Syncer<'_> {
         op: GmailOp,
         ids: &[i64],
     ) -> anyhow::Result<Option<String>> {
-        match self.run_op(s, op).await {
+        match bounded(self.timing, Bound::Command, self.run_op(s, op)).await {
             Ok(()) => {
                 let ids = ids.to_vec();
                 self.state
@@ -631,12 +738,9 @@ impl Syncer<'_> {
                 }
                 let months = self.state.cfg.gmail.sync_months_back;
                 let since = client::since_date(now_unix(), months);
-                let mut uids: Vec<u32> = s
-                    .uid_search(format!("SINCE {since}"))
-                    .await?
-                    .into_iter()
-                    .collect();
-                uids.sort_unstable();
+                let query = format!("SINCE {since}");
+                let uids =
+                    bounded(self.timing, Bound::Command, client::uid_search(s, &query)).await?;
                 tracing::info!(count = uids.len(), %since, "IMAP backfill");
                 let mut st = SyncState {
                     uid_validity: self.uid_validity,
@@ -644,7 +748,8 @@ impl Syncer<'_> {
                     highest_modseq: mailbox_modseq.unwrap_or(0),
                 };
                 self.save_state(st).await?;
-                self.ingest_uids(s, &uids, true, &mut st).await
+                self.set_backfill(false, 0).await?;
+                self.ingest_uids(s, &uids, true, &mut st, Some(0)).await
             }
         }
     }
@@ -659,14 +764,16 @@ impl Syncer<'_> {
             return Ok(());
         };
         if self.condstore && st.highest_modseq > 0 && st.last_uid > 0 {
-            let changed = client::uid_fetch(
-                s,
-                &format!("1:{}", st.last_uid),
-                &format!(
-                    "{} (CHANGEDSINCE {})",
-                    self.items(FETCH_FLAGS),
-                    st.highest_modseq
-                ),
+            let set = format!("1:{}", st.last_uid);
+            let items = format!(
+                "{} (CHANGEDSINCE {})",
+                self.items(FETCH_FLAGS),
+                st.highest_modseq
+            );
+            let changed = bounded(
+                self.timing,
+                Bound::Fetch,
+                client::uid_fetch(s, &set, &items),
             )
             .await?;
             if !changed.is_empty() {
@@ -694,15 +801,30 @@ impl Syncer<'_> {
         if let Some(m) = mailbox_modseq {
             st.highest_modseq = st.highest_modseq.max(m);
         }
-        let mut uids: Vec<u32> = s
-            .uid_search(format!("UID {}:*", st.last_uid.saturating_add(1)))
+        let query = format!("UID {}:*", st.last_uid.saturating_add(1));
+        let uids: Vec<u32> = bounded(self.timing, Bound::Command, client::uid_search(s, &query))
             .await?
             .into_iter()
             .filter(|u| *u > st.last_uid)
             .collect();
-        uids.sort_unstable();
         self.save_state(st).await?;
-        self.ingest_uids(s, &uids, false, &mut st).await
+        // A backfill cut short by a reconnect finishes here: keep counting.
+        let track = self
+            .state
+            .db
+            .call(|c| read_backfill(c))
+            .await?
+            .filter(|b| !b.done)
+            .map(|b| b.stored);
+        self.ingest_uids(s, &uids, false, &mut st, track).await
+    }
+
+    async fn set_backfill(&self, done: bool, stored: i64) -> anyhow::Result<()> {
+        self.state
+            .db
+            .call(move |c| write_backfill(c, Backfill { done, stored }))
+            .await?;
+        Ok(())
     }
 
     /// Fetch and ingest `uids` in chunks, advancing and saving the cursor per chunk.
@@ -712,9 +834,17 @@ impl Syncer<'_> {
         uids: &[u32],
         backfill: bool,
         st: &mut SyncState,
+        mut track: Option<i64>,
     ) -> anyhow::Result<()> {
+        let items = self.items(FETCH_FULL);
         for chunk in uids.chunks(FETCH_CHUNK) {
-            let fetched = client::uid_fetch_capped(s, chunk, &self.items(FETCH_FULL)).await?;
+            let fetched = bounded(
+                self.timing,
+                Bound::Fetch,
+                client::uid_fetch_capped(s, chunk, &items),
+            )
+            .await?;
+            let n = fetched.len() as i64;
             // Smart rules: read once per chunk (live mail only).
             let rules = if backfill {
                 None
@@ -732,9 +862,19 @@ impl Syncer<'_> {
                 st.last_uid = st.last_uid.max(*max);
             }
             self.save_state(*st).await?;
+            if let Some(stored) = &mut track {
+                *stored += n;
+                self.set_backfill(false, *stored).await?;
+            } else if n > 0 {
+                tracing::info!(count = n, "new mail ingested");
+            }
             // Service APPENDs / label moves between chunks (long backfills); the chunk's
             // label STOREs are queued rows by now and merge into a few STOREs.
             self.run_commands(s).await?;
+        }
+        if let Some(stored) = track {
+            tracing::info!(stored, "IMAP backfill done");
+            self.set_backfill(true, stored).await?;
         }
         Ok(())
     }
@@ -810,8 +950,11 @@ impl Syncer<'_> {
                     add,
                     remove,
                 };
-                match self.run_op(s, op.clone()).await {
-                    Ok(()) => Ok(()),
+                match bounded(self.timing, Bound::Command, self.run_op(s, op.clone())).await {
+                    Ok(()) => {
+                        imap_queue::memory_only_done(1);
+                        Ok(())
+                    }
                     Err(e) => {
                         tracing::warn!(?gm_thrid, error = %format!("{e:#}"), "label STORE failed");
                         fatal(e, Some(op.into()))
@@ -819,19 +962,20 @@ impl Syncer<'_> {
                 }
             }
             ImapCommand::ListLabels { ack } => {
-                let res = self.list_labels(s).await;
-                let _ = ack.send(res.as_ref().map(Vec::clone).map_err(|e| format!("{e:#}")));
+                let res = bounded(self.timing, Bound::Command, self.list_labels(s)).await;
+                let _ = ack.send(res.as_ref().map(Vec::clone).map_err(ack_text));
                 match res {
                     Ok(_) => Ok(()),
                     Err(e) => fatal(e, None),
                 }
             }
             ImapCommand::FetchSpam { limit, ack } => {
-                let res = match self.select_junk(s, true).await {
-                    Ok(()) => self.fetch_spam(s, limit).await,
-                    Err(e) => Err(e),
-                };
-                let _ = ack.send(res.as_ref().map(|n| *n).map_err(|e| format!("{e:#}")));
+                let res = bounded(self.timing, Bound::Fetch, async {
+                    self.select_junk(s, true).await?;
+                    self.fetch_spam(s, limit).await
+                })
+                .await;
+                let _ = ack.send(res.as_ref().map(|n| *n).map_err(ack_text));
                 self.after_junk(s, res.err()).await
             }
             ImapCommand::Spam {
@@ -839,11 +983,12 @@ impl Syncer<'_> {
                 action,
                 ack,
             } => {
-                let res = match self.select_junk(s, false).await {
-                    Ok(()) => self.spam_action(s, gm_msgid, action).await,
-                    Err(e) => Err(e),
-                };
-                let _ = ack.send(res.as_ref().map(|_| ()).map_err(|e| format!("{e:#}")));
+                let res = bounded(self.timing, Bound::Command, async {
+                    self.select_junk(s, false).await?;
+                    self.spam_action(s, gm_msgid, action).await
+                })
+                .await;
+                let _ = ack.send(res.as_ref().map(|_| ()).map_err(ack_text));
                 self.after_junk(s, res.err()).await
             }
             ImapCommand::MoveOut {
@@ -852,7 +997,12 @@ impl Syncer<'_> {
                 dest,
                 ack,
             } => {
-                let res = self.move_out(s, gm_thrid, &uids, dest).await;
+                let res = bounded(
+                    self.timing,
+                    Bound::Command,
+                    self.move_out(s, gm_thrid, &uids, dest),
+                )
+                .await;
                 match &res {
                     Ok(n) => {
                         tracing::info!(gm_thrid, moved = n, ?dest, "moved thread out of All Mail")
@@ -861,28 +1011,32 @@ impl Syncer<'_> {
                         tracing::warn!(gm_thrid, ?dest, error = %format!("{e:#}"), "UID MOVE failed")
                     }
                 }
-                let _ = ack.send(res.as_ref().map(|_| ()).map_err(|e| format!("{e:#}")));
+                let _ = ack.send(res.as_ref().map(|_| ()).map_err(ack_text));
                 match res {
                     Ok(_) => Ok(()),
                     Err(e) => fatal(e, None),
                 }
             }
             ImapCommand::FetchRaw { gm_msgid, ack } => {
-                let res = self.fetch_raw(s, gm_msgid).await;
+                let res = bounded(self.timing, Bound::Fetch, self.fetch_raw(s, gm_msgid)).await;
                 match res {
                     Ok(r) => {
                         let _ = ack.send(r);
                         Ok(())
                     }
                     Err(e) => {
-                        let _ = ack.send(Err(format!("{e:#}")));
+                        let _ = ack.send(Err(ack_text(&e)));
                         fatal(e, None)
                     }
                 }
             }
             ImapCommand::SetFlags { uids, add, remove } => {
-                match client::store_flags(s, &uids, &add, &remove).await {
-                    Ok(()) => Ok(()),
+                let store = client::store_flags(s, &uids, &add, &remove);
+                match bounded(self.timing, Bound::Command, store).await {
+                    Ok(()) => {
+                        imap_queue::memory_only_done(1);
+                        Ok(())
+                    }
                     Err(e) => {
                         tracing::warn!(error = %format!("{e:#}"), "flag STORE failed");
                         fatal(e, Some(ImapCommand::SetFlags { uids, add, remove }))
@@ -895,7 +1049,12 @@ impl Syncer<'_> {
                 message_id,
                 ack,
             } => {
-                let res = self.append_once(s, &raw, &message_id).await;
+                let res = bounded(
+                    self.timing,
+                    Bound::Fetch,
+                    self.append_once(s, &raw, &message_id),
+                )
+                .await;
                 match &res {
                     Ok(true) => tracing::info!(%outbox_id, "APPENDed sent copy"),
                     Ok(false) => {
@@ -906,7 +1065,7 @@ impl Syncer<'_> {
                     }
                 }
                 if let Some(ack) = ack {
-                    let _ = ack.send(res.as_ref().map(|_| ()).map_err(|e| format!("{e:#}")));
+                    let _ = ack.send(res.as_ref().map(|_| ()).map_err(ack_text));
                 }
                 match res {
                     Ok(_) => Ok(()),
@@ -915,8 +1074,8 @@ impl Syncer<'_> {
             }
             ImapCommand::Wake => Ok(()),
             ImapCommand::SearchRaw { query, ack } => {
-                let res = self.search(s, &query).await;
-                let reply = res.as_ref().map(Vec::clone).map_err(|e| format!("{e:#}"));
+                let res = bounded(self.timing, Bound::Fetch, self.search(s, &query)).await;
+                let reply = res.as_ref().map(Vec::clone).map_err(ack_text);
                 let _ = ack.send(reply);
                 match res {
                     Ok(_) => Ok(()),
@@ -1034,12 +1193,13 @@ impl Syncer<'_> {
         s: &mut ImapSession,
         cmd_err: Option<anyhow::Error>,
     ) -> Result<(), CmdError> {
-        if let Err(e) = self.reselect_all(s).await {
-            return Err((e, None));
-        }
+        // A dead session is not re-selected (that would wait out another bound).
         if let Some(e) = cmd_err
             && is_connection_error(&e)
         {
+            return Err((e, None));
+        }
+        if let Err(e) = bounded(self.timing, Bound::Command, self.reselect_all(s)).await {
             return Err((e, None));
         }
         self.refresh_pending = true;
@@ -2654,5 +2814,52 @@ mod tests {
             100,
         );
         assert_eq!(got, vec![1, 2]);
+    }
+
+    #[tokio::test]
+    async fn absorb_failure_keeps_the_change_in_memory_and_counts_it() {
+        let db = Db::open_in_memory().unwrap();
+        let cfg = Arc::new(cfg());
+        let (ui_tx, _) = tokio::sync::broadcast::channel(4);
+        let (imap_tx, _rx) = mpsc::channel(4);
+        let state = AppState {
+            senders: Arc::new(crate::sender::SenderRegistry::new(cfg.identities.clone())),
+            cfg,
+            db,
+            ui_tx,
+            imap_tx,
+        };
+        // The insert fails (table gone); the parked count still reads from a stand-in.
+        state
+            .db
+            .with_conn(|c| {
+                c.execute_batch(
+                    "ALTER TABLE imap_queue RENAME TO imap_queue_gone;
+                     CREATE VIEW imap_queue AS SELECT * FROM imap_queue_gone;",
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        let before = imap_queue::absorb_failures();
+        let cmds = vec![
+            ImapCommand::SetFlags {
+                uids: vec![1],
+                add: vec!["\\Seen".into()],
+                remove: vec![],
+            },
+            ImapCommand::Wake,
+        ];
+        let mut pending = VecDeque::new();
+        absorb(&state, cmds, &mut pending).await.unwrap();
+        assert_eq!(pending.len(), 1, "runs from memory");
+        assert!(matches!(pending[0], ImapCommand::SetFlags { .. }));
+        assert!(imap_queue::absorb_failures() > before);
+        let problems = state
+            .db
+            .with_conn(|c| imap_queue::count_problems(c))
+            .unwrap();
+        assert!(problems >= 1, "counts in Sync problems");
+        imap_queue::memory_only_done(1);
+        assert_eq!(imap_queue::absorb_failures(), before);
     }
 }

@@ -7,7 +7,10 @@
 //! `\Spam`, `[Gmail]/Trash` = `\Trash`. `SEARCH SINCE` / `X-GM-RAW` match everything.
 //!
 //! Faults: [`Fake::reject_store_matching`], [`Fake::go_silent`] (no FIN, no answers),
-//! [`Fake::drop_all`] (close sockets). New connections after either behave normally.
+//! [`Fake::silent_on`] (go silent at the next command containing a text: LOGIN, STORE,
+//! FETCH ...), [`Fake::drop_all`] (close sockets), [`Fake::freeze`] (silent and no longer
+//! accepting, so a fresh fake can bind the same port: a frozen process).
+//! New connections after a fault behave normally.
 #![allow(dead_code)]
 
 use std::net::SocketAddr;
@@ -49,6 +52,9 @@ struct State {
     /// Connections with an id below this stop answering.
     silent_below: usize,
     reject_store: Option<String>,
+    /// Upper-case text: the next command containing it gets no answer, and every current
+    /// connection goes silent (one-shot).
+    silent_on: Option<String>,
 }
 
 /// Handle to a running fake server (cheap to clone).
@@ -60,20 +66,28 @@ pub struct Fake {
     drop_below: Arc<watch::Sender<usize>>,
     /// Bumped by [`Fake::push_exists`].
     exists: Arc<watch::Sender<u64>>,
+    /// The accept loop ([`Fake::freeze`] aborts it, closing the listener).
+    accept: Arc<Mutex<Option<tokio::task::JoinHandle<()>>>>,
 }
 
 impl Fake {
     /// Bind 127.0.0.1:0 and serve until the runtime ends.
     pub async fn start() -> Fake {
-        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        Fake::start_on(0).await
+    }
+
+    /// Bind 127.0.0.1:`port` (0 = any) and serve until the runtime ends or [`Fake::freeze`].
+    pub async fn start_on(port: u16) -> Fake {
+        let listener = TcpListener::bind(("127.0.0.1", port)).await.expect("bind");
         let fake = Fake {
             addr: listener.local_addr().expect("addr"),
             state: Arc::default(),
             drop_below: Arc::new(watch::channel(0).0),
             exists: Arc::new(watch::channel(0).0),
+            accept: Arc::default(),
         };
         let f = fake.clone();
-        tokio::spawn(async move {
+        let task = tokio::spawn(async move {
             while let Ok((sock, _)) = listener.accept().await {
                 let id = {
                     let mut st = f.lock();
@@ -84,6 +98,7 @@ impl Fake {
                 tokio::spawn(async move { f.serve(sock, id).await });
             }
         });
+        *fake.accept.lock().unwrap_or_else(|e| e.into_inner()) = Some(task);
         fake
     }
 
@@ -156,6 +171,24 @@ impl Fake {
     pub fn go_silent(&self) {
         let mut st = self.lock();
         st.silent_below = st.connections;
+    }
+
+    /// The next command whose line contains `text` (case-insensitive; LOGIN lines read
+    /// `LOGIN "user" ***`) gets no answer: that connection and every other current one go
+    /// silent (no FIN). One-shot: later connections answer normally.
+    pub fn silent_on(&self, text: &str) {
+        self.lock().silent_on = Some(text.to_ascii_uppercase());
+    }
+
+    /// Like a `kill -STOP` of the server process: current connections stop answering (no FIN)
+    /// and the listener is closed, so a new fake can bind the same port.
+    pub async fn freeze(&self) {
+        self.go_silent();
+        let task = self.accept.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some(t) = task {
+            t.abort();
+            let _ = t.await;
+        }
     }
 
     /// Close every current connection.
@@ -268,6 +301,14 @@ impl Conn {
                 } else {
                     rest.lines().next().unwrap_or("").to_string()
                 };
+                if st
+                    .silent_on
+                    .as_ref()
+                    .is_some_and(|t| logged.to_ascii_uppercase().contains(t.as_str()))
+                {
+                    st.silent_on = None;
+                    st.silent_below = st.connections;
+                }
                 st.commands.push(logged);
                 if upper.starts_with("UID STORE ") {
                     st.stores.push(rest.clone());

@@ -7,6 +7,7 @@
 //! add / remove sets into one UID-set STORE ([`merge_queue`]).
 
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicI64, Ordering};
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -301,6 +302,33 @@ pub fn count_parked(conn: &Connection) -> DbResult<i64> {
         [MAX_TRIES],
         |r| r.get(0),
     )?)
+}
+
+/// Label / flag changes the worker could not store in this table (insert failed in `absorb`)
+/// and runs from memory only: lost on restart, so they count as sync problems.
+static MEMORY_ONLY: AtomicI64 = AtomicI64::new(0);
+
+/// `n` changes are held in memory only (their `imap_queue` insert failed).
+pub fn note_memory_only(n: i64) {
+    MEMORY_ONLY.fetch_add(n.max(0), Ordering::Relaxed);
+}
+
+/// `n` memory-only changes were accepted by Gmail (never below zero).
+pub fn memory_only_done(n: i64) {
+    let _ = MEMORY_ONLY.try_update(Ordering::Relaxed, Ordering::Relaxed, |v| {
+        Some(v.saturating_sub(n.max(0)).max(0))
+    });
+}
+
+/// Changes held in memory only since start (insert into this table failed) and not yet
+/// accepted by Gmail; a change lost while offline stays counted until restart.
+pub fn absorb_failures() -> i64 {
+    MEMORY_ONLY.load(Ordering::Relaxed)
+}
+
+/// "Sync problems" count: parked rows plus memory-only changes ([`absorb_failures`]).
+pub fn count_problems(conn: &Connection) -> DbResult<i64> {
+    Ok(count_parked(conn)? + absorb_failures())
 }
 
 /// Rows not yet sent (parked included).
