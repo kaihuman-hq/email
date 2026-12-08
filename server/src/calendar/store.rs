@@ -126,7 +126,7 @@ pub fn windows(from: i64, to: i64) -> Vec<(i64, i64)> {
 // ---- read ----
 
 pub async fn events(state: &AppState, from: i64, to: i64, fresh: bool) -> Result<Listing, CalErr> {
-    if to <= from || to - from > MAX_RANGE {
+    if to.checked_sub(from).is_none_or(|d| d <= 0 || d > MAX_RANGE) {
         return Err(CalErr::Invalid("range".into()));
     }
     let (src, tz) = load_source(state).await;
@@ -482,8 +482,12 @@ async fn run(
             Err(e) => {
                 if i > 0
                     && let Some(rb) = &plan.rollback
+                    && exec(w, rb, inst_id, None, false).await.is_err()
                 {
-                    let _ = exec(w, rb, inst_id, None, false).await;
+                    return Err(GoogleError {
+                        status: e.status,
+                        reason: "rollback_failed".into(),
+                    });
                 }
                 return Err(e);
             }
@@ -514,9 +518,15 @@ async fn exec(
     }
 }
 
-/// After a 412 the month is stale: drop its windows so the next read refetches.
+/// After a 412 the month is stale: drop its windows so the next read refetches (a series:
+/// every window, its other instances may have changed too).
 async fn changed(state: &AppState, inst: &Event) -> CalErr {
-    let _ = invalidate(state, inst.start_ts - 86_400).await;
+    let from = if inst.recurring_id.is_some() {
+        0
+    } else {
+        inst.start_ts - 86_400
+    };
+    let _ = invalidate(state, from).await;
     emit(state);
     CalErr::Changed
 }
@@ -550,7 +560,13 @@ pub async fn update(
     let res = match run(&w, &plan, id, etag.as_deref(), notify).await {
         Ok(r) => r.ok_or(CalErr::Internal)?,
         Err(e) if e.status == 412 => return Err(changed(state, &inst).await),
-        Err(e) => return Err(gerr(cfg, &w.src, e)),
+        Err(e) => {
+            if e.reason == "rollback_failed" {
+                // The series may be cut short at Google: drop the whole cache.
+                let _ = invalidate(state, 0).await;
+            }
+            return Err(gerr(cfg, &w.src, e));
+        }
     };
     let reshape = input.rrule.as_ref().is_some_and(|r| !r.is_empty());
     let ev = if single(&inst, scope) && !reshape {
@@ -604,7 +620,13 @@ pub async fn delete(
     match run(&w, &plan, id, etag.as_deref(), notify).await {
         Ok(_) => {}
         Err(e) if e.status == 412 => return Err(changed(state, &inst).await),
-        Err(e) => return Err(gerr(cfg, &w.src, e)),
+        Err(e) => {
+            if e.reason == "rollback_failed" {
+                // The series may be cut short at Google: drop the whole cache.
+                let _ = invalidate(state, 0).await;
+            }
+            return Err(gerr(cfg, &w.src, e));
+        }
     }
     let i = id.to_string();
     state.db.call(move |c| dbc::event_delete(c, &i)).await?;

@@ -3,7 +3,10 @@
 
 use std::fmt;
 
-use ring::digest;
+use std::sync::OnceLock;
+
+use ring::rand::SystemRandom;
+use ring::{digest, hmac};
 
 use super::urlencode;
 use crate::auth::challenge;
@@ -45,11 +48,26 @@ pub fn challenge_s256(verifier: &str) -> String {
     b64url_encode(digest::digest(&digest::SHA256, verifier.as_bytes()).as_ref())
 }
 
-/// PKCE verifier derived from the `state` token (no server state; 43 chars of b64url).
+/// Per-process HMAC key for PKCE verifiers (memory only; a restart voids open flows, as it
+/// voids their `state`).
+fn pkce_key() -> &'static hmac::Key {
+    static KEY: OnceLock<hmac::Key> = OnceLock::new();
+    KEY.get_or_init(|| {
+        hmac::Key::generate(hmac::HMAC_SHA256, &SystemRandom::new())
+            .expect("system randomness unavailable")
+    })
+}
+
+/// PKCE verifier derived from the `state` token under a secret process key: no server state,
+/// and seeing `state` (consent URL, redirect, history) does not reveal it. 43 chars of b64url.
 pub fn verifier_for(state: &str) -> String {
+    verifier_with(pkce_key(), state)
+}
+
+fn verifier_with(key: &hmac::Key, state: &str) -> String {
     let mut m = b"pkce".to_vec();
     m.extend_from_slice(state.as_bytes());
-    b64url_encode(digest::digest(&digest::SHA256, &m).as_ref())
+    b64url_encode(hmac::sign(key, &m).as_ref())
 }
 
 /// New `state` bound to the session hash, valid 10 minutes from `now`.
@@ -113,6 +131,15 @@ mod tests {
         assert!(v.len() >= 43);
         assert_eq!(v, verifier_for("abc"));
         assert_ne!(v, verifier_for("abd"));
+        // Not computable from `state` alone (the old unkeyed derivation).
+        let mut m = b"pkce".to_vec();
+        m.extend_from_slice(b"abc");
+        assert_ne!(
+            v,
+            b64url_encode(digest::digest(&digest::SHA256, &m).as_ref())
+        );
+        let other = hmac::Key::new(hmac::HMAC_SHA256, b"other");
+        assert_ne!(v, verifier_with(&other, "abc"));
     }
 
     #[test]
