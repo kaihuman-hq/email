@@ -165,19 +165,34 @@ fn rows(conn: &Connection, sql: &str, p: impl rusqlite::Params) -> DbResult<Vec<
                 row.op = op;
                 out.push(row);
             }
-            // Unreadable (written by a newer version): leave it for `/sync/problems`.
-            Err(e) => tracing::warn!(id = row.id, error = %e, "imap_queue row unreadable"),
+            // Unreadable (written by a newer version): parked, listed as an empty change so
+            // `/sync/problems` can drop it; never due.
+            Err(e) => {
+                tracing::warn!(id = row.id, error = %e, "imap_queue row unreadable; parked");
+                conn.execute(
+                    "UPDATE imap_queue SET tries = ?2, last_error = ?3 WHERE id = ?1",
+                    params![row.id, MAX_TRIES, format!("unreadable: {e}")],
+                )?;
+                if row.tries < MAX_TRIES {
+                    continue;
+                }
+                out.push(row);
+            }
         }
     }
     Ok(out)
 }
 
-/// Rows due at `now` (not parked), oldest first, at most `limit`.
+/// Rows due at `now` (not parked), oldest first, at most `limit`. A row waits while an older
+/// row of its thread is backing off (per-thread order survives a NO).
 pub fn due(conn: &Connection, now: i64, limit: usize) -> DbResult<Vec<Row>> {
     rows(
         conn,
         &format!(
-            "SELECT {COLS} FROM imap_queue WHERE tries < ?1 AND next_at <= ?2 ORDER BY id LIMIT ?3"
+            "SELECT {COLS} FROM imap_queue q WHERE tries < ?1 AND next_at <= ?2
+             AND NOT EXISTS (SELECT 1 FROM imap_queue b WHERE b.gm_thrid = q.gm_thrid
+               AND b.id < q.id AND b.tries > 0 AND b.tries < ?1 AND b.next_at > ?2)
+             ORDER BY id LIMIT ?3"
         ),
         params![MAX_TRIES, now, limit as i64],
     )
@@ -196,9 +211,19 @@ pub fn next_due_at(conn: &Connection) -> DbResult<Option<i64>> {
 }
 
 /// Delete rows Gmail accepted.
+/// Delete rows Gmail accepted. A parked label row of the same thread that is older than an
+/// accepted label row is dropped too (a later change superseded it; retrying it would undo
+/// the newer one).
 pub fn done(conn: &Connection, ids: &[i64]) -> DbResult<()> {
+    let mut sup = conn.prepare_cached(
+        "DELETE FROM imap_queue WHERE tries >= ?2 AND id < ?1
+           AND json_extract(cmd, '$.type') = 'labels'
+           AND gm_thrid = (SELECT gm_thrid FROM imap_queue WHERE id = ?1
+                           AND json_extract(cmd, '$.type') = 'labels')",
+    )?;
     let mut st = conn.prepare_cached("DELETE FROM imap_queue WHERE id = ?1")?;
     for id in ids {
+        sup.execute(params![id, MAX_TRIES])?;
         st.execute([id])?;
     }
     Ok(())
@@ -257,14 +282,16 @@ pub fn drop_row(conn: &Connection, id: i64) -> DbResult<bool> {
 }
 
 /// Threads with a label change still queued (their local container is newer than the labels
-/// Gmail reports; `refresh` must not move them back).
+/// Gmail reports; `refresh` must not move them back). Parked rows do not count: Gmail-side
+/// moves of such a thread apply again.
 pub fn queued_label_threads(conn: &Connection) -> DbResult<HashSet<i64>> {
     Ok(conn
         .prepare(
             "SELECT DISTINCT gm_thrid FROM imap_queue
-             WHERE gm_thrid IS NOT NULL AND json_extract(cmd, '$.type') = 'labels'",
+             WHERE gm_thrid IS NOT NULL AND json_extract(cmd, '$.type') = 'labels'
+               AND tries < ?1",
         )?
-        .query_map([], |r| r.get(0))?
+        .query_map([MAX_TRIES], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?)
 }
 
@@ -478,6 +505,55 @@ mod tests {
             assert!(!drop_row(c, a)?);
             assert_eq!(count(c)?, 0);
             assert_eq!(next_due_at(c)?, None);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn a_backed_off_row_holds_back_later_rows_of_its_thread() {
+        let db = Db::open_in_memory().unwrap();
+        db.with_conn(|c| {
+            let op = |l: &str| Op::Labels {
+                uids: vec![1],
+                add: vec![l.into()],
+                remove: vec![],
+            };
+            let a = push(c, Some(7), &op("A"), 0)?;
+            let b = push(c, Some(7), &op("B"), 0)?;
+            let other = push(c, Some(8), &op("A"), 0)?;
+            failed(c, &[a], "NO", 100)?;
+            let ids = |v: Vec<Row>| v.into_iter().map(|r| r.id).collect::<Vec<_>>();
+            assert_eq!(ids(due(c, 100, 10)?), vec![other]);
+            assert_eq!(ids(due(c, 100 + backoff_secs(1), 10)?), vec![a, b, other]);
+            // Parked: no longer holds the thread, no longer in the skip set.
+            for _ in 1..MAX_TRIES {
+                failed(c, &[a], "NO", 100)?;
+            }
+            assert_eq!(ids(due(c, 100, 10)?), vec![b, other]);
+            assert_eq!(queued_label_threads(c)?, HashSet::from([7, 8]));
+            // A newer label change of thread 7 reaching Gmail drops the parked one.
+            done(c, &[b])?;
+            assert_eq!(count_parked(c)?, 0);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn unreadable_rows_are_parked_not_due() {
+        let db = Db::open_in_memory().unwrap();
+        db.with_conn(|c| {
+            c.execute(
+                "INSERT INTO imap_queue (gm_thrid, cmd, created_at) VALUES (1, '{\"type\":\"zap\"}', 0)",
+                [],
+            )?;
+            assert!(due(c, 0, 10)?.is_empty());
+            assert_eq!(next_due_at(c)?, None);
+            let p = parked(c)?;
+            assert_eq!(p.len(), 1);
+            assert!(p[0].last_error.as_deref().unwrap().starts_with("unreadable"));
+            assert!(drop_row(c, p[0].id)?);
             Ok(())
         })
         .unwrap();

@@ -502,21 +502,48 @@ impl Syncer<'_> {
             }
             let by_id: HashMap<i64, imap_queue::Row> =
                 rows.iter().map(|r| (r.id, r.clone())).collect();
+            // Threads / UIDs with a refused row in this pass: their later rows wait (the
+            // next `due` holds them back while the refused row backs off).
+            let mut blocked_threads: Vec<i64> = Vec::new();
+            let mut blocked_uids: Vec<u32> = Vec::new();
             for b in imap_queue::merge_queue(&rows) {
-                let op = imap_queue::to_gmail_op(b.gm_thrid, b.op.clone());
-                match self.run_queued(s, op, &b.ids).await? {
-                    None => {}
-                    Some(_) if b.ids.len() > 1 => {
-                        for id in &b.ids {
-                            let r = &by_id[id];
-                            let op = imap_queue::to_gmail_op(r.gm_thrid, r.op.clone());
-                            if let Some(err) = self.run_queued(s, op, &[*id]).await? {
-                                self.queue_failed(vec![*id], err).await?;
-                            }
-                        }
-                    }
-                    Some(err) => self.queue_failed(b.ids.clone(), err).await?,
+                let held = b.ids.iter().any(|id| {
+                    let r = &by_id[id];
+                    r.gm_thrid.is_some_and(|t| blocked_threads.contains(&t))
+                        || r.op.uids().iter().any(|u| blocked_uids.contains(u))
+                });
+                if held {
+                    continue;
                 }
+                // A refused batch is halved until the refused rows are alone.
+                let mut work: VecDeque<Vec<i64>> = VecDeque::from([b.ids.clone()]);
+                while let Some(ids) = work.pop_front() {
+                    let part: Vec<imap_queue::Row> =
+                        ids.iter().map(|id| by_id[id].clone()).collect();
+                    let merged = imap_queue::merge_queue(&part);
+                    let op = match merged.as_slice() {
+                        [one] => imap_queue::to_gmail_op(one.gm_thrid, one.op.clone()),
+                        _ => imap_queue::to_gmail_op(b.gm_thrid, b.op.clone()),
+                    };
+                    let Some(err) = self.run_queued(s, op, &ids).await? else {
+                        continue;
+                    };
+                    if ids.len() > 1 {
+                        let (l, r) = ids.split_at(ids.len() / 2);
+                        work.push_front(r.to_vec());
+                        work.push_front(l.to_vec());
+                        continue;
+                    }
+                    for r in &part {
+                        blocked_threads.extend(r.gm_thrid);
+                        blocked_uids.extend_from_slice(r.op.uids());
+                    }
+                    self.queue_failed(ids, err).await?;
+                }
+            }
+            if !blocked_threads.is_empty() || !blocked_uids.is_empty() {
+                // Held rows run on the next pass, after their refused row is due again.
+                return Ok(());
             }
         }
     }
