@@ -95,3 +95,9 @@
 @media (prefers-reduced-motion: reduce) {
   .thread-row:is(.swipe-back, .swipe-out) > *, #sidebar.sheet, #sheet-backdrop { transition: none; animation: none; }
 }
+
+/* viewport-fit=cover applies at every width: a phone in landscape (wider than 720px) keeps the app
+   clear of the notch and the rounded corners. env() is 0 on desktops, so nothing changes there. */
+@media (min-width: 721px) {
+  #app { padding-left: env(safe-area-inset-left); padding-right: env(safe-area-inset-right); padding-bottom: env(safe-area-inset-bottom); box-sizing: border-box; }
+}

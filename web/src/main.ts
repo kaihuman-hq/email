@@ -126,13 +126,14 @@ if (boot && !sameList(boot, initialList)) {
   const paint = (el: HTMLElement, html: string) =>
     htmx.swap(el, html, { swapStyle: 'innerHTML' } as never, { eventInfo: { target: el, elt: el } } as never);
   void bootText(boot.list).then((html) => {
-    if (!listEl) return;
+    // Another list was asked for meanwhile (tab bar, sidebar, `g` chord, hash): it wins.
+    if (!listEl || state.listUrl !== boot.url) return;
     if (html === null) { void htmx.ajax('get', boot.url, '#list'); return; }
     if (cacheable(boot.url)) lists.put(boot.url, html);
     paint(listEl, html);
   });
   void bootText(boot.sidebar).then((html) => {
-    if (!side) return;
+    if (!side || side.childElementCount) return; // a `mail-changed` refresh came first
     if (html === null) void htmx.ajax('get', '/sidebar', { target: '#sidebar', swap: 'innerHTML' });
     else paint(side, html);
   });
@@ -389,7 +390,8 @@ initImages();
 // v21: on-device AI is its own chunk, loaded when idle after the first paint and only where the API exists.
 if (['Summarizer', 'LanguageModel', 'Rewriter'].some((k) => k in globalThis)) {
   const later = (f: () => void) => ('requestIdleCallback' in window ? requestIdleCallback(f, { timeout: 3000 }) : setTimeout(f, 1500));
-  later(() => void import('./local-ai').then((m) => m.initLocalAI()));
+  // A tab open across a deploy asks for a chunk that is gone: no AI buttons, nothing else breaks.
+  later(() => void import('./local-ai').then((m) => m.initLocalAI(), () => undefined));
 }
 initRsvpRows();
 mountIslands();

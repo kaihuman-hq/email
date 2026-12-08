@@ -755,9 +755,15 @@ async fn rules_view_lists_and_deletes() {
 #[tokio::test]
 async fn default_view_counts_and_row_meta() {
     let c = ctx("");
-    // The shell is the same with Screener mail (no oracle for mailbox state).
-    let (_, body, _) = call(&c.app, get("/"), true).await;
-    assert!(!body.contains("/containers/screener\""), "{body}");
+    // The shell is the same with Screener mail (no oracle for mailbox state): the first list is
+    // always Needs answer (the phone tab bar links every container statically).
+    let (_, shell, _) = call(&c.app, get("/"), true).await;
+    assert!(
+        shell.contains(
+            r#"<section id="list" aria-label="Conversations" hx-get="/containers/needs-answer""#
+        ),
+        "{shell}"
+    );
     // Thread 200: Bob writes (with attachment), then I reply; the row shows Bob.
     c.state
         .db
@@ -803,8 +809,8 @@ async fn default_view_counts_and_row_meta() {
         .db
         .with_conn(|conn| email_server::db::threads::set_container(conn, 100, Container::Done))
         .unwrap();
-    let (_, body, _) = call(&c.app, get("/"), true).await;
-    assert!(!body.contains("/containers/screener\""), "{body}");
+    let (_, body2, _) = call(&c.app, get("/"), true).await;
+    assert_eq!(shell, body2, "shell must not depend on mailbox state");
 }
 
 #[tokio::test]

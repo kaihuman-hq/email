@@ -38,7 +38,7 @@ export function ensureActions(row: Element | null): void {
 let touch = false;
 export function initRowActions(): void {
   document.addEventListener('pointerover', (e) => {
-    if (e.pointerType === 'touch' || e.pointerType === 'pen') { touch = true; return; }
+    if (e.pointerType === 'touch') { touch = true; return; }
     touch = false;
     ensureActions((e.target as Element).closest?.('.thread-row') ?? null);
   }, { passive: true });

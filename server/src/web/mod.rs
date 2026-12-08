@@ -106,13 +106,9 @@ pub fn asset_url(path: &str) -> String {
 /// `app.js` does not (v21): lazy chunks import `../app.js`, and a module URL with another query is a
 /// second copy of the whole app. It is served `no-cache` instead ([`asset_cache_control`]).
 pub fn version_shell_assets(html: &str, ver: impl Fn(&str) -> String) -> String {
-    let mut out = html.to_string();
-    for p in ["assets/app.css"] {
-        out = out
-            .replace(&format!("\"/{p}\""), &format!("\"{}\"", ver(p)))
-            .replace(&format!("'/{p}'"), &format!("'{}'", ver(p)));
-    }
-    out
+    let p = "assets/app.css";
+    html.replace(&format!("\"/{p}\""), &format!("\"{}\"", ver(p)))
+        .replace(&format!("'/{p}'"), &format!("'{}'", ver(p)))
 }
 
 /// Full application router (spec §8 + `/login`, `/healthz`), behind the token auth.

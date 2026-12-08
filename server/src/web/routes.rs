@@ -73,17 +73,34 @@ pub async fn static_asset(uri: Uri, headers: HeaderMap) -> Response {
         return vary_hx(StatusCode::NOT_FOUND.into_response());
     }
     match Assets::get(path) {
-        Some(file) => (
-            [
-                (header::CONTENT_TYPE, file.metadata.mimetype().to_string()),
+        Some(file) => {
+            // Content-hash ETag: a `no-cache` revalidation of an unchanged file is a 304, not the body.
+            let tag: String = file.metadata.sha256_hash()[..12]
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect();
+            let tag = format!("\"{tag}\"");
+            let common = [
+                (header::ETAG, tag.clone()),
                 (
                     header::CACHE_CONTROL,
                     super::asset_cache_control(path).to_string(),
                 ),
-            ],
-            file.data.into_owned(),
-        )
-            .into_response(),
+            ];
+            let matched = headers
+                .get(header::IF_NONE_MATCH)
+                .and_then(|v| v.to_str().ok())
+                .is_some_and(|v| v.split(',').any(|t| t.trim() == tag || t.trim() == "*"));
+            if matched {
+                return (StatusCode::NOT_MODIFIED, common).into_response();
+            }
+            (
+                common,
+                [(header::CONTENT_TYPE, file.metadata.mimetype().to_string())],
+                file.data.into_owned(),
+            )
+                .into_response()
+        }
         None if path.contains('.') => StatusCode::NOT_FOUND.into_response(),
         None => vary_hx(html_response(shell_html())),
     }
