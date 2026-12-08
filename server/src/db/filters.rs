@@ -11,8 +11,6 @@ use rusqlite::Connection;
 use rusqlite::types::Value;
 
 use super::DbResult;
-use super::contacts::parse_addr;
-use super::threads::json_vec;
 
 /// One quick filter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -199,9 +197,32 @@ impl ListFilter {
     }
 }
 
-/// Senders I know: every address I have sent mail to (To / Cc of my messages) plus the
-/// patterns of allow sender rules (`a@b.c` or `@domain`). My own addresses are left out.
+/// Senders I know: every address I have sent mail to (To / Cc of my messages, i.e.
+/// `contacts.sent > 0`, migration 023) plus the patterns of allow sender rules (`a@b.c` or
+/// `@domain`). My own addresses are left out.
 pub fn known_senders(conn: &Connection, me: &[String]) -> DbResult<Vec<String>> {
+    let me: Vec<String> = me.iter().map(|m| m.trim().to_ascii_lowercase()).collect();
+    let mut out: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    if me.iter().any(|m| !m.is_empty()) {
+        super::stats::ensure(conn, &me)?;
+        let mut stmt = conn.prepare_cached("SELECT email FROM contacts WHERE sent > 0")?;
+        for e in stmt.query_map([], |r| r.get::<_, String>(0))? {
+            out.insert(e?);
+        }
+    }
+    let mut stmt =
+        conn.prepare_cached("SELECT pattern FROM sender_rules WHERE action = 'allow'")?;
+    for p in stmt.query_map([], |r| r.get::<_, String>(0))? {
+        out.insert(p?.to_ascii_lowercase());
+    }
+    Ok(out.into_iter().filter(|a| !me.contains(a)).collect())
+}
+
+/// The pre-v20 reader (scan of my messages), kept to check the new one against.
+#[cfg(test)]
+fn old_known_senders(conn: &Connection, me: &[String]) -> DbResult<Vec<String>> {
+    use super::contacts::parse_addr;
+    use super::threads::json_vec;
     let me: Vec<String> = me.iter().map(|m| m.trim().to_ascii_lowercase()).collect();
     let mut out: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     let mine = serde_json::to_string(&me).unwrap_or_else(|_| "[]".into());
@@ -380,6 +401,57 @@ mod tests {
                 known_senders(c, &me)?,
                 vec!["@allowed.org".to_string(), "friend@x.com".to_string()]
             );
+            Ok(())
+        })
+        .unwrap();
+    }
+    #[test]
+    fn known_senders_match_old() {
+        let db = Db::open_in_memory().unwrap();
+        db.with_conn(|c| {
+            let rows: [(i64, &str, &[&str], &[&str]); 5] = [
+                (1, "Me@Gmail.com", &["\"Ann A.\" <ANN@x.com>", "junk"], &["bob@y.com"]),
+                (2, "me@gmail.com", &["Carl <carl@z.com>", "ME@gmail.com"], &["x <y>"]),
+                (3, "ann@x.com", &["me@gmail.com", "Dora <dora@w.com>"], &[]),
+                (4, "me@gmail.com", &["Eve <eve@v.com>"], &[]),
+                (5, "bob@y.com", &["me@gmail.com"], &["gina@t.com"]),
+            ];
+            for (id, from, to, cc) in rows {
+                let m = NewMessage {
+                    gm_msgid: id,
+                    gm_thrid: id,
+                    imap_uid: id as u32,
+                    message_id_header: format!("<{id}@t>"),
+                    from_addr: from.into(),
+                    to_addrs: to.iter().map(|s| s.to_string()).collect(),
+                    cc_addrs: cc.iter().map(|s| s.to_string()).collect(),
+                    subject: "s".into(),
+                    body_text: "b".into(),
+                    received_at: 100 + id,
+                    ..Default::default()
+                };
+                upsert_message(c, &m, Container::Feed)?;
+            }
+            assert!(crate::db::trash::trash(c, 4)?);
+            c.execute(
+                "INSERT INTO sender_rules (pattern, action, target_container, created_at)
+                 VALUES ('@Allowed.org', 'allow', 'feed', 0), ('x@blocked.org', 'block', 'feed', 0)",
+                [],
+            )?;
+            let me = vec![" ME@gmail.com ".to_string()];
+            let new = known_senders(c, &me)?;
+            assert_eq!(new, old_known_senders(c, &me)?);
+            assert_eq!(
+                new,
+                [
+                    "@allowed.org",
+                    "ann@x.com",
+                    "bob@y.com",
+                    "carl@z.com",
+                    "eve@v.com"
+                ]
+            );
+            assert_eq!(known_senders(c, &[])?, old_known_senders(c, &[])?);
             Ok(())
         })
         .unwrap();
