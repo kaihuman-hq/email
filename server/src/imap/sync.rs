@@ -157,6 +157,9 @@ fn queue_offline(cmd: ImapCommand, pending: &mut VecDeque<ImapCommand>) {
         ImapCommand::Spam { ack, .. } | ImapCommand::MoveOut { ack, .. } => {
             let _ = ack.send(Err(super::IMAP_OFFLINE.into()));
         }
+        ImapCommand::FetchRaw { ack, .. } => {
+            let _ = ack.send(Err(super::IMAP_OFFLINE.into()));
+        }
         cmd @ (ImapCommand::SetLabels { .. } | ImapCommand::SetFlags { .. }) => {
             if pending.len() >= MAX_PENDING {
                 pending.pop_front();
@@ -314,6 +317,7 @@ pub fn is_abandoned(cmd: &ImapCommand) -> bool {
     match cmd {
         ImapCommand::AppendSent { ack: Some(ack), .. } => ack.is_closed(),
         ImapCommand::MoveOut { ack, .. } => ack.is_closed(),
+        ImapCommand::FetchRaw { ack, .. } => ack.is_closed(),
         _ => false,
     }
 }
@@ -616,6 +620,19 @@ impl Syncer<'_> {
                     Err(e) => fatal(e, None),
                 }
             }
+            ImapCommand::FetchRaw { gm_msgid, ack } => {
+                let res = self.fetch_raw(s, gm_msgid).await;
+                match res {
+                    Ok(r) => {
+                        let _ = ack.send(r);
+                        Ok(())
+                    }
+                    Err(e) => {
+                        let _ = ack.send(Err(format!("{e:#}")));
+                        fatal(e, None)
+                    }
+                }
+            }
             ImapCommand::SetFlags { uids, add, remove } => {
                 match client::store_flags(s, &uids, &add, &remove).await {
                     Ok(()) => Ok(()),
@@ -872,6 +889,43 @@ impl Syncer<'_> {
         Ok(moved)
     }
 
+    /// Raw bytes of one stored message. The outer `Err` is a connection / protocol failure;
+    /// the inner one is the reason to hand to the caller (not found, too large).
+    async fn fetch_raw(
+        &mut self,
+        s: &mut ImapSession,
+        gm_msgid: i64,
+    ) -> anyhow::Result<Result<Vec<u8>, String>> {
+        let uid = self
+            .state
+            .db
+            .call(move |c| {
+                use rusqlite::OptionalExtension;
+                Ok(c.query_row(
+                    "SELECT imap_uid FROM messages WHERE gm_msgid = ?1",
+                    [gm_msgid],
+                    |r| r.get::<_, u32>(0),
+                )
+                .optional()?)
+            })
+            .await?;
+        let Some(uid) = uid else {
+            return Ok(Err(super::FETCH_NOT_FOUND.into()));
+        };
+        let got = client::uid_fetch_capped(s, &[uid], FETCH_FULL).await?;
+        let Some(m) = got
+            .into_iter()
+            .find(|m| m.uid == uid && m.gm_msgid == gm_msgid as u64)
+        else {
+            return Ok(Err(super::FETCH_NOT_FOUND.into()));
+        };
+        let raw = m.raw.unwrap_or_default();
+        if client::is_stub(&raw) {
+            return Ok(Err(super::FETCH_TOO_LARGE.into()));
+        }
+        Ok(Ok(raw))
+    }
+
     /// APPEND unless a sent copy with `message_id` already exists (a previous
     /// APPEND whose ack was lost). `Ok(true)` = appended, `Ok(false)` = skipped.
     async fn append_once(
@@ -1079,11 +1133,11 @@ pub fn ingest(
         d.container
     };
 
-    let attachment_names: Vec<String> = parsed
+    let downloadable: Vec<parse::AttachmentMeta> = parsed
         .attachments
         .iter()
-        .filter(|a| !a.inline && !a.filename.is_empty())
-        .map(|a| a.filename.clone())
+        .filter(|a| parse::is_downloadable(a))
+        .cloned()
         .collect();
     let nm = NewMessage {
         gm_msgid,
@@ -1115,8 +1169,8 @@ pub fn ingest(
     if let Some(ics) = parsed.ics.as_deref() {
         crate::ics::store(conn, gm_msgid, ics)?;
     }
-    if !attachment_names.is_empty() {
-        crate::db::search::set_attachment_names(conn, gm_msgid, &attachment_names)?;
+    if !downloadable.is_empty() {
+        crate::db::attachments::set(conn, gm_msgid, &downloadable)?;
     }
     if suggest_feed {
         threads::set_suggest_feed(conn, gm_thrid, true)?;

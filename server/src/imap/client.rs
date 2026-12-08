@@ -301,6 +301,15 @@ pub fn stub_message(header: &[u8], size: Option<u64>) -> Vec<u8> {
     out
 }
 
+/// True when `raw` is a [`stub_message`] (the message was over the size cap).
+pub fn is_stub(raw: &[u8]) -> bool {
+    let tail = &raw[raw.len().saturating_sub(160)..];
+    tail.ends_with(b"open it in Gmail.]\r\n")
+        && tail.windows(STUB_MARK.len()).any(|w| w == STUB_MARK)
+}
+
+const STUB_MARK: &[u8] = b"[Message too large to download (";
+
 /// `UID FETCH <set> (RFC822.SIZE)` as `(uid, size)`.
 async fn uid_fetch_sizes(session: &mut ImapSession, set: &str) -> anyhow::Result<Vec<(u32, u64)>> {
     let cmd = format!("UID FETCH {set} (UID RFC822.SIZE)");
@@ -552,6 +561,14 @@ pub async fn search_raw(session: &mut ImapSession, query: &str) -> anyhow::Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stub_is_recognised_and_real_mail_is_not() {
+        let stub = stub_message(b"Subject: big\r\n\r\n", Some(30 * 1024 * 1024));
+        assert!(is_stub(&stub));
+        assert!(!is_stub(b"Subject: x\r\n\r\nhello\r\n"));
+        assert!(!is_stub(b""));
+    }
 
     fn parse_one(bytes: &[u8]) -> Option<FetchedMessage> {
         let (_, resp) = Response::parse(bytes).expect("parses");

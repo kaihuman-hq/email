@@ -9,7 +9,7 @@ export const QUOTE_KEY = 'reply-quote';
 export function summary(mode: Mode, quote: Quote, whose: string, attachments: boolean): string {
   const what =
     mode === 'forward'
-      ? `forwards ${whose} message${attachments ? ' · attachments not included' : ''}`
+      ? `forwards ${whose} message${attachments ? ' · attachments included' : ''}`
       : quote === 'below' ? `quotes ${whose} message` : quote === 'selection' ? 'quotes your selection' : 'no quote';
   return `Plain text + HTML · ${what} · threaded in Gmail`;
 }

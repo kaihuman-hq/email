@@ -9,10 +9,11 @@ use serde::Deserialize;
 use super::error::{AppError, AppResult};
 use super::{AppState, templates};
 use crate::db::threads::{self, MessageRow};
-use crate::db::{contacts, thread_state};
-use crate::db::{now_unix, outbox};
+use crate::db::{attachments, contacts, thread_state};
+use crate::db::{now_unix, outbox, outbox_attachments};
+use crate::imap::parse;
 use crate::sender::quote::{self, Mode, Original, Quote};
-use crate::sender::{OutgoingEmail, generate_message_id, render_markdown};
+use crate::sender::{Attachment, OutgoingEmail, generate_message_id, render_markdown};
 
 /// Identity (as `From`) matching the address the thread's latest message was
 /// sent to; falls back to the default identity.
@@ -128,6 +129,7 @@ pub async fn compose_form(
             subject: "",
             thread: None,
             reply: None,
+            fwd_files: &[],
         };
         return Ok(templates::compose(
             &s.cfg.identities,
@@ -164,6 +166,15 @@ pub async fn compose_form(
         Mode::ReplyAll => (all_to.as_str(), all_cc.as_str(), ctx.re_subject.as_str()),
         Mode::Forward => ("", "", ctx.fwd_subject.as_str()),
     };
+    let gm = last.gm_msgid;
+    let fwd_files = if last.has_attachments {
+        s.db.call(move |c| attachments::for_messages(c, &[gm]))
+            .await?
+            .remove(&gm)
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
     let init = templates::ComposeInit {
         from: &from,
         to,
@@ -171,6 +182,7 @@ pub async fn compose_form(
         subject,
         thread: Some(id),
         reply: Some(&ctx),
+        fwd_files: &fwd_files,
     };
     Ok(templates::compose(
         &s.cfg.identities,
@@ -229,6 +241,61 @@ pub struct SendForm {
     /// Browser offset east of UTC in minutes, for the attribution date.
     #[serde(default, deserialize_with = "super::compose_extra::empty_as_none")]
     tz: Option<i64>,
+    /// Comma-separated ids of uploads (`POST /uploads`) to attach.
+    #[serde(default)]
+    atts: String,
+    /// Comma-separated indices of the forwarded original's attachments the user removed.
+    #[serde(default)]
+    fwd_drop: String,
+}
+
+const MB: u64 = 1024 * 1024;
+
+/// "26 MB", "25.1 MB": rounded up to a tenth so a value over the limit never reads as equal.
+fn mb(n: u64) -> String {
+    let tenths = (n * 10).div_ceil(MB);
+    if tenths.is_multiple_of(10) {
+        format!("{} MB", tenths / 10)
+    } else {
+        format!("{}.{} MB", tenths / 10, tenths % 10)
+    }
+}
+
+fn split_ids(s: &str) -> Vec<String> {
+    s.split(',')
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .map(String::from)
+        .collect()
+}
+
+/// The forwarded original's attachments (re-fetched from Gmail) minus the dropped indices.
+async fn forwarded_files(
+    s: &AppState,
+    m: &MessageRow,
+    drop: &[usize],
+) -> AppResult<Vec<Attachment>> {
+    if !m.has_attachments {
+        return Ok(Vec::new());
+    }
+    let raw = super::attachments::fetch_raw(s, m.gm_msgid)
+        .await
+        .map_err(|AppError(st, msg)| {
+            AppError(
+                st,
+                format!("Could not copy the original's attachments: {msg} Nothing was sent."),
+            )
+        })?;
+    Ok(parse::attachments(&raw)
+        .into_iter()
+        .enumerate()
+        .filter(|(i, _)| !drop.contains(i))
+        .map(|(_, (meta, data))| Attachment {
+            filename: super::attachments::safe_filename(&meta.filename),
+            content_type: meta.content_type,
+            data,
+        })
+        .collect())
 }
 
 /// The user's text plus the quote / forward block chosen in the form.
@@ -283,6 +350,47 @@ pub async fn send(State(s): State<AppState>, Form(f): Form<SendForm>) -> AppResu
                 crate::sender::reply_headers(&m.message_id_header, m.references_header.as_deref());
         }
     }
+    let ids = split_ids(&f.atts);
+    let uploads = if ids.is_empty() {
+        Vec::new()
+    } else {
+        let ids2 = ids.clone();
+        s.db.call(move |c| outbox_attachments::pending_meta(c, &ids2))
+            .await?
+            .ok_or_else(|| {
+                AppError::bad(
+                    "An attached file is no longer available. Remove it and attach it again.",
+                )
+            })?
+    };
+    let drop: Vec<usize> = f
+        .fwd_drop
+        .split(',')
+        .filter_map(|p| p.trim().parse().ok())
+        .collect();
+    let forwarded = match &last {
+        Some(m) if Mode::parse(&f.mode) == Mode::Forward => forwarded_files(&s, m, &drop).await?,
+        _ => Vec::new(),
+    };
+    let total: u64 = uploads.iter().map(|m| m.size).sum::<u64>()
+        + forwarded.iter().map(|a| a.data.len() as u64).sum::<u64>();
+    let (label, limit) = s
+        .cfg
+        .providers
+        .get(&ident.provider)
+        .map_or(("Gmail", 25 * MB), |p| {
+            (p.label(), p.max_attachment_bytes())
+        });
+    if total > limit {
+        return Err(AppError(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            format!(
+                "Attachments are {}; {label} accepts up to {}. Remove some files or send a link.",
+                mb(total),
+                mb(limit)
+            ),
+        ));
+    }
     let (text, html) = reply_body(&f, last.as_ref());
     let email = OutgoingEmail {
         from: ident.email.clone(),
@@ -303,8 +411,22 @@ pub async fn send(State(s): State<AppState>, Form(f): Form<SendForm>) -> AppResu
     let (send_at, later) = super::compose_extra::plan_send_at(f.send_at, now)?;
     let from = ident.email;
     let id =
-        s.db.call(move |c| outbox::enqueue(c, &from, &payload, send_at))
-            .await?;
+        s.db.call(move |c| {
+            // Checked again under the same connection: a file can only join one mail.
+            if !ids.is_empty() && outbox_attachments::pending_meta(c, &ids)?.is_none() {
+                return Ok(None);
+            }
+            let id = outbox::enqueue(c, &from, &payload, send_at)?;
+            outbox_attachments::attach(c, &id, &ids)?;
+            for (i, a) in forwarded.iter().enumerate() {
+                outbox_attachments::add_forwarded(c, &id, ids.len() + i, a, now)?;
+            }
+            Ok(Some(id))
+        })
+        .await?
+        .ok_or_else(|| {
+            AppError::bad("An attached file is no longer available. Remove it and attach it again.")
+        })?;
     if let (Some(t), Ok(days @ 1..=365)) = (f.thread, f.remind_days.trim().parse::<i64>()) {
         // Counted from the scheduled send time when the mail goes out later.
         let base = if later { send_at } else { now };

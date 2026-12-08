@@ -12,7 +12,7 @@ use std::str::FromStr;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 
-use super::DbResult;
+use super::{DbResult, outbox_attachments};
 
 /// Provider attempts before a row becomes `failed`.
 pub const MAX_ATTEMPTS: i64 = 5;
@@ -113,12 +113,17 @@ pub fn enqueue(
 }
 
 /// Undo Send: delete if still `queued` and not yet due. Returns `true` if cancelled.
+/// Attached files go back to pending uploads so a restored compose can send them again.
 pub fn cancel(conn: &Connection, id: &str, now: i64) -> DbResult<bool> {
-    Ok(conn.execute(
+    let gone = conn.execute(
         "DELETE FROM outbox WHERE id = ?1 AND status = 'queued' AND attempts = 0
          AND send_at > ?2",
         params![id, now],
-    )? > 0)
+    )? > 0;
+    if gone {
+        outbox_attachments::release(conn, id)?;
+    }
+    Ok(gone)
 }
 
 pub fn get(conn: &Connection, id: &str) -> DbResult<Option<OutboxRow>> {
@@ -161,8 +166,13 @@ fn set_status(
 }
 
 /// Provider send and IMAP APPEND both succeeded.
+/// The attached files are no longer needed (they fed the APPEND) and are deleted.
 pub fn mark_sent(conn: &Connection, id: &str) -> DbResult<bool> {
-    set_status(conn, id, OutboxStatus::Sent, None)
+    let ok = set_status(conn, id, OutboxStatus::Sent, None)?;
+    if ok {
+        outbox_attachments::delete_for_outbox(conn, id)?;
+    }
+    Ok(ok)
 }
 
 /// Provider accepted the mail; APPEND to Sent Mail pending or failed. Never re-send.
@@ -176,6 +186,7 @@ pub fn mark_failed(conn: &Connection, id: &str, err: &str) -> DbResult<bool> {
         "UPDATE outbox SET attempts = attempts + 1 WHERE id = ?1",
         [id],
     )?;
+    outbox_attachments::delete_for_outbox(conn, id)?;
     set_status(conn, id, OutboxStatus::Failed, Some(err))
 }
 
@@ -199,6 +210,7 @@ pub fn mark_retry(
         return Ok(None);
     };
     if attempts >= MAX_ATTEMPTS {
+        outbox_attachments::delete_for_outbox(conn, id)?;
         set_status(conn, id, OutboxStatus::Failed, Some(err))?;
         return Ok(Some(OutboxStatus::Failed));
     }
@@ -282,6 +294,36 @@ mod tests {
 
             assert!(mark_sent(c, &b)?);
             assert_eq!(get(c, &b)?.unwrap().status, OutboxStatus::Sent);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn files_follow_the_row_lifecycle() {
+        use crate::sender::Attachment;
+        let db = Db::open_in_memory().unwrap();
+        db.with_conn(|c| {
+            let up = outbox_attachments::insert_pending(c, "a.bin", "x/y", b"A", 1)?;
+            let a = enqueue(c, "me@a.com", "{}", 100)?;
+            outbox_attachments::attach(c, &a, std::slice::from_ref(&up.id))?;
+            // Undo: released back to pending.
+            assert!(cancel(c, &a, 0)?);
+            assert!(outbox_attachments::pending_meta(c, std::slice::from_ref(&up.id))?.is_some());
+            // Send: files stay through the provider send and APPEND, gone once `sent`.
+            let b = enqueue(c, "me@a.com", "{}", 0)?;
+            outbox_attachments::attach(c, &b, std::slice::from_ref(&up.id))?;
+            let fwd = Attachment {
+                filename: "f".into(),
+                content_type: "x/y".into(),
+                data: vec![1],
+            };
+            outbox_attachments::add_forwarded(c, &b, 1, &fwd, 1)?;
+            claim_due(c, 10, 10)?;
+            mark_sent_unarchived(c, &b, "append pending")?;
+            assert_eq!(outbox_attachments::load(c, &b)?.len(), 2);
+            mark_sent(c, &b)?;
+            assert!(outbox_attachments::load(c, &b)?.is_empty());
             Ok(())
         })
         .unwrap();

@@ -2,6 +2,8 @@
 
 pub mod ai_routes;
 pub mod ai_templates;
+pub mod attachment_templates;
+pub mod attachments;
 pub mod auth;
 pub mod auth_routes;
 pub mod auth_templates;
@@ -41,6 +43,7 @@ pub mod state_routes;
 pub mod state_templates;
 pub mod templates;
 pub mod trash_routes;
+pub mod upload_routes;
 mod view_bulk_routes;
 pub mod workflow_routes;
 pub mod workflow_templates;
@@ -160,7 +163,9 @@ fn routes_with(timeout: Duration) -> Router<AppState> {
             StatusCode::REQUEST_TIMEOUT,
             timeout,
         ));
-    limited.route("/events", get(routes::events))
+    limited
+        .route("/events", get(routes::events))
+        .merge(upload_routes::router())
 }
 
 fn limited_routes() -> Router<AppState> {
@@ -211,6 +216,7 @@ fn limited_routes() -> Router<AppState> {
         .merge(zen::router())
         .merge(zero_routes::router())
         .merge(proposal_routes::router())
+        .merge(attachments::router())
         .merge(ai_routes::routes())
         .fallback(routes::static_asset)
 }
