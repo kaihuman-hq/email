@@ -355,7 +355,9 @@ fn fail_offline(cmd: ImapCommand) {
             let _ = ack.send(Err(super::IMAP_OFFLINE.into()));
         }
         ImapCommand::SetLabels { .. } | ImapCommand::SetFlags { .. } => {
-            tracing::warn!("IMAP offline and imap_queue failing; label change lost")
+            tracing::warn!("IMAP offline and imap_queue failing; label change lost");
+            // Settled (lost): "Sync problems" must not count it forever.
+            imap_queue::memory_only_done(1);
         }
         ImapCommand::Wake => {}
     }
@@ -838,10 +840,13 @@ impl Syncer<'_> {
     ) -> anyhow::Result<()> {
         let items = self.items(FETCH_FULL);
         for chunk in uids.chunks(FETCH_CHUNK) {
-            let fetched = bounded(
-                self.timing,
-                Bound::Fetch,
-                client::uid_fetch_capped(s, chunk, &items),
+            // One bound per round trip (size query, each <= 32 MB batch), not per chunk: a
+            // slow but progressing chunk must not time out and refetch forever.
+            let fetched = client::uid_fetch_capped_each(
+                s,
+                chunk,
+                &items,
+                Some(self.timing.limit(Bound::Fetch)),
             )
             .await?;
             let n = fetched.len() as i64;
@@ -957,6 +962,10 @@ impl Syncer<'_> {
                     }
                     Err(e) => {
                         tracing::warn!(?gm_thrid, error = %format!("{e:#}"), "label STORE failed");
+                        if !is_connection_error(&e) {
+                            // Refused (NO / BAD): dropped, so no longer pending.
+                            imap_queue::memory_only_done(1);
+                        }
                         fatal(e, Some(op.into()))
                     }
                 }
@@ -1039,6 +1048,9 @@ impl Syncer<'_> {
                     }
                     Err(e) => {
                         tracing::warn!(error = %format!("{e:#}"), "flag STORE failed");
+                        if !is_connection_error(&e) {
+                            imap_queue::memory_only_done(1);
+                        }
                         fatal(e, Some(ImapCommand::SetFlags { uids, add, remove }))
                     }
                 }
@@ -2859,7 +2871,8 @@ mod tests {
             .with_conn(|c| imap_queue::count_problems(c))
             .unwrap();
         assert!(problems >= 1, "counts in Sync problems");
-        imap_queue::memory_only_done(1);
+        // Dropped while offline: settled, so the count goes back.
+        fail_offline(pending.pop_front().unwrap());
         assert_eq!(imap_queue::absorb_failures(), before);
     }
 }

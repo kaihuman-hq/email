@@ -11,8 +11,9 @@ use axum::{Form, Router};
 use serde::Serialize;
 
 use super::error::{AppError, AppResult};
-use super::routes::queue_imap;
+use super::workflow_routes::{push_ops, queue_failed};
 use super::{AppState, UiEvent, templates};
+use crate::db::workflow::GmailOp;
 use crate::db::{read_state, threads, trash};
 use crate::imap::{ImapCommand, MoveDest};
 
@@ -65,34 +66,47 @@ pub async fn set_read(
         "false" | "0" => false,
         x => return Err(AppError::bad(format!("bad value `{x}`"))),
     };
+    // The `\\Seen` row is stored in the same transaction: a failed insert changes nothing.
     let uids =
         s.db.call(move |c| {
             if threads::get_thread(c, id)?.is_none() {
                 return Ok(None);
             }
-            if read {
-                threads::mark_thread_read(c, id).map(Some)
+            let tx = c.transaction()?;
+            let uids = if read {
+                threads::mark_thread_read(&tx, id)?
             } else if !only.is_empty() {
-                read_state::mark_uids_unread(c, id, &only).map(Some)
+                read_state::mark_uids_unread(&tx, id, &only)?
             } else {
-                read_state::mark_thread_unread(c, id)
+                match read_state::mark_thread_unread(&tx, id)? {
+                    Some(u) => u,
+                    None => return Ok(None),
+                }
+            };
+            if !uids.is_empty() {
+                let seen = vec!["\\Seen".to_string()];
+                let (add, remove) = if read {
+                    (seen, Vec::new())
+                } else {
+                    (Vec::new(), seen)
+                };
+                push_ops(
+                    &tx,
+                    vec![GmailOp::Flags {
+                        uids: uids.clone(),
+                        add,
+                        remove,
+                    }],
+                )?;
             }
+            tx.commit()?;
+            Ok(Some(uids))
         })
-        .await?
+        .await
+        .map_err(queue_failed)?
         .ok_or_else(|| AppError::not_found("thread not found"))?;
     if !uids.is_empty() {
-        let seen = vec!["\\Seen".to_string()];
-        let (add, remove) = if read {
-            (seen, Vec::new())
-        } else {
-            (Vec::new(), seen)
-        };
-        let cmd = ImapCommand::SetFlags {
-            uids: uids.clone(),
-            add,
-            remove,
-        };
-        queue_imap(&s, cmd, id)?;
+        let _ = s.imap_tx.try_send(ImapCommand::Wake);
     }
     let _ = s.ui_tx.send(UiEvent::ThreadUpdated { gm_thrid: id });
     let r = if wants_json(&h) {

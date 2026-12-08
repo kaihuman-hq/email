@@ -163,36 +163,34 @@ pub fn names(conn: &Connection, outbox_id: &str) -> DbResult<Vec<String>> {
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
-/// Copy every file of an outbox row (uploads and forwarded copies, in order) into new
-/// pending uploads, for "Edit and resend" of a failed send. Returns their metadata.
-pub fn copy_to_pending(conn: &Connection, outbox_id: &str, now: i64) -> DbResult<Vec<Meta>> {
-    let src: Vec<(String, String, i64, String)> = {
-        let mut stmt = conn.prepare_cached(
-            "SELECT id, filename, content_type, size FROM outbox_attachments
-             WHERE outbox_id = ?1 ORDER BY pos, rowid",
-        )?;
-        let rows = stmt.query_map([outbox_id], |r| {
-            Ok((r.get(1)?, r.get(2)?, r.get(3)?, r.get(0)?))
-        })?;
-        rows.collect::<Result<_, _>>()?
-    };
-    let mut out = Vec::with_capacity(src.len());
-    for (filename, content_type, size, old) in src {
-        let id = uuid::Uuid::new_v4().to_string();
+/// Metadata of an outbox row's files (uploads and forwarded), in send order.
+pub fn list(conn: &Connection, outbox_id: &str) -> DbResult<Vec<Meta>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT id, filename, content_type, size FROM outbox_attachments
+         WHERE outbox_id = ?1 ORDER BY pos, rowid",
+    )?;
+    let rows = stmt.query_map([outbox_id], |r| {
+        Ok(Meta {
+            id: r.get(0)?,
+            filename: r.get(1)?,
+            content_type: r.get(2)?,
+            size: r.get::<_, i64>(3)? as u64,
+        })
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// Move every file of outbox row `from` onto row `to`, positions from `start` on ("Edit and
+/// resend": the failed row is deleted in the same transaction). Returns the number moved.
+pub fn move_files(conn: &Connection, from: &str, to: &str, start: usize) -> DbResult<usize> {
+    let ids: Vec<String> = list(conn, from)?.into_iter().map(|m| m.id).collect();
+    for (i, id) in ids.iter().enumerate() {
         conn.execute(
-            "INSERT INTO outbox_attachments (id, filename, content_type, size, data, created_at)
-             SELECT ?1, filename, content_type, size, data, ?2 FROM outbox_attachments
-             WHERE id = ?3",
-            params![id, now, old],
+            "UPDATE outbox_attachments SET outbox_id = ?2, pos = ?3 WHERE id = ?1",
+            params![id, to, (start + i) as i64],
         )?;
-        out.push(Meta {
-            id,
-            filename,
-            content_type,
-            size: size as u64,
-        });
     }
-    Ok(out)
+    Ok(ids.len())
 }
 
 /// Delete every file of an outbox row (sent, discarded after failing).
@@ -261,25 +259,21 @@ mod tests {
     }
 
     #[test]
-    fn copy_to_pending_keeps_the_original() {
+    fn move_files_moves_every_file_in_order() {
         let db = Db::open_in_memory().unwrap();
         db.with_conn(|c| {
             let a = insert_pending(c, "a.bin", "x/y", b"AAA", 100)?;
             let o = outbox::enqueue(c, "me@a.com", "{}", 0)?;
             attach(c, &o, std::slice::from_ref(&a.id))?;
             add_forwarded(c, &o, 1, &att("f.txt", b"F"), 100)?;
-            let copies = copy_to_pending(c, &o, 200)?;
-            let got: Vec<_> = copies.iter().map(|m| m.filename.as_str()).collect();
+            let got: Vec<_> = list(c, &o)?.into_iter().map(|m| m.filename).collect();
             assert_eq!(got, ["a.bin", "f.txt"]);
-            assert_eq!(copies[0].size, 3);
-            assert!(copies.iter().all(|m| m.id != a.id));
-            let ids: Vec<String> = copies.iter().map(|m| m.id.clone()).collect();
-            assert!(
-                pending_meta(c, &ids)?.is_some(),
-                "copies are pending uploads"
-            );
-            assert_eq!(load(c, &o)?.len(), 2, "the row keeps its files");
-            assert_eq!(names(c, &o)?, ["a.bin", "f.txt"]);
+            let n = outbox::enqueue(c, "me@a.com", "{}", 0)?;
+            let b = insert_pending(c, "b.bin", "x/y", b"B", 100)?;
+            attach(c, &n, std::slice::from_ref(&b.id))?;
+            assert_eq!(move_files(c, &o, &n, 1)?, 2);
+            assert!(list(c, &o)?.is_empty());
+            assert_eq!(names(c, &n)?, ["b.bin", "a.bin", "f.txt"]);
             Ok(())
         })
         .unwrap();

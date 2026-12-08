@@ -135,24 +135,6 @@ pub(crate) fn push_ops(c: &rusqlite::Connection, ops: Vec<GmailOp>) -> DbResult<
     Ok(())
 }
 
-/// Store Gmail label / flag ops as `imap_queue` rows (one transaction) and wake the worker.
-/// An insert failure is a 503 (no channel fallback); a full channel only drops the wake-up.
-pub(crate) async fn queue_ops(s: &AppState, ops: Vec<GmailOp>) -> AppResult<()> {
-    if ops.is_empty() {
-        return Ok(());
-    }
-    s.db.call(move |c| {
-        let tx = c.transaction()?;
-        push_ops(&tx, ops)?;
-        tx.commit()?;
-        Ok(())
-    })
-    .await
-    .map_err(queue_failed)?;
-    let _ = s.imap_tx.try_send(ImapCommand::Wake);
-    Ok(())
-}
-
 pub(crate) fn notify(s: &AppState, ids: &[i64]) {
     for &gm_thrid in ids {
         let _ = s.ui_tx.send(UiEvent::ThreadUpdated { gm_thrid });
@@ -668,9 +650,19 @@ async fn run_rule(
             sample.sort_by_key(|t| std::cmp::Reverse(t.thread.last_message_at));
             DbResult::Ok((report, sample))
         })
-        .await?;
+        .await
+        .map_err(|e| {
+            if dry_run {
+                AppError::from(e)
+            } else {
+                queue_failed(e)
+            }
+        })?;
     if !dry_run {
-        queue_ops(s, report.ops).await?;
+        // `apply_to_existing` stored the Gmail rows in its transaction.
+        if !report.ops.is_empty() {
+            let _ = s.imap_tx.try_send(ImapCommand::Wake);
+        }
         notify(s, &report.changed);
     }
     Ok(ApplyResult {

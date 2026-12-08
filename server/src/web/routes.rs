@@ -565,7 +565,9 @@ pub async fn thread(
         .await?;
     let t = t.ok_or_else(|| AppError::not_found("thread not found"))?;
     if !read_uids.is_empty() {
-        queue_imap(
+        // The open must not fail: the read mark is already committed, so a failed queue insert
+        // only leaves Gmail unread (logged by `queue_failed`).
+        if let Err(e) = queue_imap(
             &s,
             ImapCommand::SetFlags {
                 uids: read_uids,
@@ -573,7 +575,9 @@ pub async fn thread(
                 remove: Vec::new(),
             },
             id,
-        )?;
+        ) {
+            tracing::warn!(gm_thrid = id, error = %e.1, "read flag not queued on open");
+        }
     }
     let from = super::compose::reply_identity(&s, &msgs);
     let page = templates::thread_view(

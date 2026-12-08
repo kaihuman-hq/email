@@ -313,15 +313,21 @@ pub fn note_memory_only(n: i64) {
     MEMORY_ONLY.fetch_add(n.max(0), Ordering::Relaxed);
 }
 
-/// `n` memory-only changes were accepted by Gmail (never below zero).
+/// `n` memory-only changes are settled: accepted by Gmail, refused (NO / BAD) or dropped
+/// while offline. Never below zero.
 pub fn memory_only_done(n: i64) {
     let _ = MEMORY_ONLY.try_update(Ordering::Relaxed, Ordering::Relaxed, |v| {
-        Some(v.saturating_sub(n.max(0)).max(0))
+        Some(settled(v, n))
     });
 }
 
-/// Changes held in memory only since start (insert into this table failed) and not yet
-/// accepted by Gmail; a change lost while offline stays counted until restart.
+/// `v` memory-only changes minus `n` settled ones, floored at zero.
+fn settled(v: i64, n: i64) -> i64 {
+    v.saturating_sub(n.max(0)).max(0)
+}
+
+/// Changes held in memory only (insert into this table failed) and not yet settled (accepted,
+/// refused or dropped offline).
 pub fn absorb_failures() -> i64 {
     MEMORY_ONLY.load(Ordering::Relaxed)
 }
@@ -744,5 +750,14 @@ mod tests {
             Ok(())
         })
         .unwrap();
+    }
+
+    #[test]
+    fn settled_memory_only_changes_never_go_below_zero() {
+        assert_eq!(settled(3, 1), 2);
+        assert_eq!(settled(1, 1), 0);
+        assert_eq!(settled(0, 1), 0, "a settle without a note stays at zero");
+        assert_eq!(settled(2, 5), 0);
+        assert_eq!(settled(2, -1), 2, "negative counts are ignored");
     }
 }

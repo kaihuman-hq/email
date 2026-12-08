@@ -22,8 +22,9 @@ const POLL: Duration = Duration::from_secs(2);
 /// Re-try pending Sent-Mail APPENDs every N polls (~30s).
 const APPEND_RETRY_EVERY: u32 = 15;
 const CLAIM_BATCH: i64 = 10;
-/// Longer than the IMAP side's own 300 s APPEND bound, so its answer is the one we see.
-const APPEND_TIMEOUT: Duration = Duration::from_secs(330);
+/// How long a tick waits for the APPEND ack. An APPEND still running after this is skipped
+/// (`is_abandoned`), and the sent-copy search makes the later retry idempotent.
+const APPEND_TIMEOUT: Duration = Duration::from_secs(60);
 
 pub async fn run_outbox_worker(state: AppState) {
     match state.db.call(|c| outbox::recover_stale_sending(c)).await {
@@ -536,11 +537,6 @@ mod tests {
         assert_eq!(row(&h).status, OutboxStatus::Sent);
         assert_eq!(tick(&h.state, i64::MAX, T).await.unwrap(), 0);
         assert_eq!(h.calls.load(Ordering::SeqCst), 1, "sent once");
-    }
-
-    #[test]
-    fn append_timeout_covers_the_imap_bound() {
-        assert!(APPEND_TIMEOUT >= Duration::from_secs(330));
     }
 
     #[tokio::test]

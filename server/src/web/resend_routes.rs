@@ -2,9 +2,9 @@
 //! would not file in Sent (`/outbox/scheduled`, "Send failed").
 //!
 //! - `GET /outbox/{id}/resend`: compose with the failed row's From / To / Cc / Bcc / Subject /
-//!   body and copies of its files (new pending uploads in the hidden `resend_atts`, chips not
-//!   removable). `resend=<id>` makes `POST /send` drop the failed row and its files once the
-//!   new mail is queued. A failed reply keeps its thread (`quote=none`: the body already
+//!   body and chips of its files (not removable; nothing is copied on open). `resend=<id>`
+//!   makes `POST /send` move the failed row's files onto the new mail and drop the failed row
+//!   in the same transaction. A failed reply keeps its thread (`quote=none`: the body already
 //!   holds the quote).
 //! - `POST /outbox/{id}/refile`: reset the APPEND tries; the worker's next pass files it. The
 //!   mail is never sent again.
@@ -19,7 +19,6 @@ use rusqlite::OptionalExtension;
 
 use super::error::{AppError, AppResult};
 use super::{AppState, templates};
-use crate::db::now_unix;
 use crate::db::outbox::{self, OutboxStatus};
 use crate::db::outbox_attachments::{self, Meta};
 use crate::sender::OutgoingEmail;
@@ -50,7 +49,7 @@ async fn resend(State(s): State<AppState>, Path(id): Path<String>) -> AppResult<
                     .optional()?,
                 None => None,
             };
-            let files = outbox_attachments::copy_to_pending(c, &id2, now_unix())?;
+            let files = outbox_attachments::list(c, &id2)?;
             Ok(Some((mail, thread, files)))
         })
         .await?;
@@ -79,14 +78,12 @@ async fn resend(State(s): State<AppState>, Path(id): Path<String>) -> AppResult<
         .ok_or_else(|| AppError::bad("compose form changed; cannot fill it"))
 }
 
-/// Hidden fields plus the (not removable) chips of the copied files.
+/// Hidden fields plus the (not removable) chips of the failed row's files.
 fn resend_block(id: &str, files: &[Meta], thread: bool) -> Markup {
     use super::attachment_templates::{human_size, icon_kind};
-    let ids: Vec<&str> = files.iter().map(|f| f.id.as_str()).collect();
     html! {
         div.resend-files data-resend {
             input type="hidden" name="resend" value=(id);
-            input type="hidden" name="resend_atts" value=(ids.join(","));
             @if thread { input type="hidden" name="quote" value="none"; }
             @if !files.is_empty() {
                 p.muted.small { "Files of the failed message (sent again):" }

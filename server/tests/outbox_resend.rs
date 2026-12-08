@@ -205,19 +205,12 @@ async fn resend_page_has_the_same_fields_and_files() {
     );
     assert!(!html.contains("<b>."), "never raw: {html}");
     assert_eq!(input_value(&html, "resend"), id);
-    let copies = input_value(&html, "resend_atts");
-    assert!(!copies.is_empty() && !copies.contains(','), "{copies}");
+    assert!(!html.contains("resend_atts"), "no copies: {html}");
     assert!(html.contains("plan.pdf"), "file chip: {html}");
-    // The copy is a pending upload; the failed row keeps its own file.
-    let ids = vec![copies.clone()];
-    let meta = c
-        .state
-        .db
-        .with_conn(move |x| outbox_attachments::pending_meta(x, &ids))
-        .unwrap()
-        .unwrap();
-    assert_eq!(meta[0].filename, "plan.pdf");
+    // Opening it (twice) copies nothing: the failed row keeps its one file.
+    call(&c.app, get(&format!("/outbox/{id}/resend"))).await;
     assert_eq!(file_count(&c, &id), 1);
+    assert_eq!(files_total(&c), 1, "no pending copies");
 
     let (st, _) = call(&c.app, get("/outbox/nope/resend")).await;
     assert_eq!(st, StatusCode::NOT_FOUND);
@@ -227,11 +220,8 @@ async fn resend_page_has_the_same_fields_and_files() {
 async fn queueing_the_resend_removes_the_failed_row_and_its_files() {
     let c = ctx();
     let id = failed_send(&c).await;
-    let (_, html) = call(&c.app, get(&format!("/outbox/{id}/resend"))).await;
-    let copies = input_value(&html, "resend_atts");
-    let body = format!(
-        "from=me%40b.com&to=ann%40y.example&subject=Plan&body=fixed&atts=&resend={id}&resend_atts={copies}"
-    );
+    let body =
+        format!("from=me%40b.com&to=ann%40y.example&subject=Plan&body=fixed&atts=&resend={id}");
     let (st, toast) = call(&c.app, form("POST", "/send", &body)).await;
     assert_eq!(st, StatusCode::OK, "{toast}");
     let at = toast.find("data-outbox-id=\"").unwrap() + 16;
@@ -349,4 +339,21 @@ async fn not_filed_row_is_listed_and_retry_refiles_it() {
     assert_eq!(c.calls.load(Ordering::SeqCst), 0, "never re-sent");
     let (st, _) = call(&c.app, form("POST", "/outbox/nope/refile", "")).await;
     assert_eq!(st, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn resend_of_a_discarded_row_is_refused_and_queues_nothing() {
+    let c = ctx();
+    let id = failed_send(&c).await;
+    call(&c.app, form("DELETE", &format!("/outbox/{id}/failed"), "")).await;
+    let body =
+        format!("from=me%40b.com&to=ann%40y.example&subject=Plan&body=fixed&atts=&resend={id}");
+    let (st, msg) = call(&c.app, form("POST", "/send", &body)).await;
+    assert_eq!(st, StatusCode::CONFLICT, "{msg}");
+    let rows: i64 = c
+        .state
+        .db
+        .with_conn(|x| Ok(x.query_row("SELECT COUNT(*) FROM outbox", [], |r| r.get(0))?))
+        .unwrap();
+    assert_eq!(rows, 0, "nothing queued");
 }

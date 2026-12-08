@@ -143,3 +143,103 @@ async fn workflow_label_rolls_back_when_the_queue_insert_fails() {
         "nothing sent over the channel"
     );
 }
+
+fn unread_count(state: &AppState, id: i64) -> i64 {
+    state
+        .db
+        .with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT COUNT(*) FROM messages WHERE gm_thrid = ?1 AND is_read = 0",
+                [id],
+                |r| r.get(0),
+            )?)
+        })
+        .unwrap()
+}
+
+#[tokio::test]
+async fn thread_open_still_renders_when_the_queue_insert_fails() {
+    let c = ctx();
+    add(&c.state, 1, 10, "a@x.com", Container::NeedsAnswer);
+    fail_inserts(&c.state);
+    let res = c
+        .app
+        .clone()
+        .oneshot(
+            Request::get("/threads/10")
+                .header(header::COOKIE, cookie())
+                .header("hx-request", "true")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn mark_read_rolls_back_when_the_queue_insert_fails() {
+    let c = ctx();
+    add(&c.state, 1, 10, "a@x.com", Container::NeedsAnswer);
+    fail_inserts(&c.state);
+    let (st, body) = post(&c.app, "/threads/10/read", "value=true", true).await;
+    assert_eq!(st, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert!(body.contains("nothing was changed"), "{body}");
+    assert_eq!(unread_count(&c.state, 10), 1);
+}
+
+#[tokio::test]
+async fn set_aside_rolls_back_when_the_queue_insert_fails() {
+    let c = ctx();
+    add(&c.state, 1, 10, "a@x.com", Container::NeedsAnswer);
+    fail_inserts(&c.state);
+    let (st, body) = post(&c.app, "/threads/10/pin", "value=true", false).await;
+    assert_eq!(st, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert!(body.contains("nothing was changed"), "{body}");
+    let pinned = c
+        .state
+        .db
+        .with_conn(|conn| email_server::db::thread_state::get(conn, 10))
+        .unwrap()
+        .unwrap()
+        .pinned;
+    assert!(!pinned);
+}
+
+#[tokio::test]
+async fn rule_apply_rolls_back_when_the_queue_insert_fails() {
+    use email_server::db::smart_rules::{self, RuleInput};
+    let c = ctx();
+    add(&c.state, 1, 10, "a@x.com", Container::NeedsAnswer);
+    let rule = c
+        .state
+        .db
+        .with_conn(|conn| {
+            Ok(smart_rules::create(
+                conn,
+                &RuleInput {
+                    name: "r".into(),
+                    enabled: true,
+                    conditions: serde_json::from_str(
+                        r#"{"conditions":[{"field":"from","value":"a@x.com"}]}"#,
+                    )
+                    .unwrap(),
+                    actions: vec![email_server::workflow::smart::Action::Move {
+                        container: Container::Feed,
+                    }],
+                },
+            )
+            .unwrap())
+        })
+        .unwrap();
+    fail_inserts(&c.state);
+    let (st, body) = post(
+        &c.app,
+        &format!("/smart-rules/{}/apply", rule.id),
+        "dry_run=0",
+        false,
+    )
+    .await;
+    assert_eq!(st, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert_eq!(container_of(&c.state, 10), "needs-answer");
+}

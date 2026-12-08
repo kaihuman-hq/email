@@ -247,11 +247,10 @@ pub struct SendForm {
     /// Comma-separated indices of the forwarded original's attachments the user removed.
     #[serde(default)]
     fwd_drop: String,
-    /// "Edit and resend" (`resend_routes`): failed row to drop once queued + its file copies.
+    /// "Edit and resend" (`resend_routes`): failed row whose files move onto the new mail and
+    /// which is dropped once that is queued.
     #[serde(default)]
     resend: String,
-    #[serde(default)]
-    resend_atts: String,
 }
 
 const MB: u64 = 1024 * 1024;
@@ -355,18 +354,14 @@ pub async fn send(State(s): State<AppState>, Form(f): Form<SendForm>) -> AppResu
                 crate::sender::reply_headers(&m.message_id_header, m.references_header.as_deref());
         }
     }
-    let ids = [split_ids(&f.atts), split_ids(&f.resend_atts)].concat();
+    let ids = split_ids(&f.atts);
     let uploads = if ids.is_empty() {
         Vec::new()
     } else {
         let ids2 = ids.clone();
         s.db.call(move |c| outbox_attachments::pending_meta(c, &ids2))
             .await?
-            .ok_or_else(|| {
-                AppError::bad(
-                    "An attached file is no longer available. Remove it and attach it again.",
-                )
-            })?
+            .ok_or_else(gone_file)?
     };
     let drop: Vec<usize> = f
         .fwd_drop
@@ -377,8 +372,24 @@ pub async fn send(State(s): State<AppState>, Form(f): Form<SendForm>) -> AppResu
         Some(m) if Mode::parse(&f.mode) == Mode::Forward => forwarded_files(&s, m, &drop).await?,
         _ => Vec::new(),
     };
+    let resent = if f.resend.is_empty() {
+        Vec::new()
+    } else {
+        let r = f.resend.clone();
+        s.db.call(move |c| {
+            Ok(match outbox::get(c, &r)? {
+                Some(row) if row.status == outbox::OutboxStatus::Failed => {
+                    Some(outbox_attachments::list(c, &r)?)
+                }
+                _ => None,
+            })
+        })
+        .await?
+        .ok_or_else(resend_gone)?
+    };
     let total: u64 = uploads.iter().map(|m| m.size).sum::<u64>()
-        + forwarded.iter().map(|a| a.data.len() as u64).sum::<u64>();
+        + forwarded.iter().map(|a| a.data.len() as u64).sum::<u64>()
+        + resent.iter().map(|m| m.size).sum::<u64>();
     let (label, limit) = s
         .cfg
         .providers
@@ -419,20 +430,30 @@ pub async fn send(State(s): State<AppState>, Form(f): Form<SendForm>) -> AppResu
         s.db.call(move |c| {
             // Checked again under the same connection: a file can only join one mail.
             if !ids.is_empty() && outbox_attachments::pending_meta(c, &ids)?.is_none() {
-                return Ok(None);
+                return Ok(Err(gone_file()));
             }
-            let id = outbox::enqueue(c, &from, &payload, send_at)?;
-            outbox_attachments::attach(c, &id, &ids)?;
+            // One transaction: the new row, its files and the failed row's removal land together.
+            let tx = c.transaction()?;
+            let id = outbox::enqueue(&tx, &from, &payload, send_at)?;
+            outbox_attachments::attach(&tx, &id, &ids)?;
             for (i, a) in forwarded.iter().enumerate() {
-                outbox_attachments::add_forwarded(c, &id, ids.len() + i, a, now)?;
+                outbox_attachments::add_forwarded(&tx, &id, ids.len() + i, a, now)?;
             }
-            outbox::discard_failed(c, &resend)?;
-            Ok(Some(id))
+            if !resend.is_empty() {
+                // Still failed (not resent or discarded meanwhile): its files move onto the
+                // new row, then the row goes.
+                let failed = outbox::get(&tx, &resend)?
+                    .is_some_and(|r| r.status == outbox::OutboxStatus::Failed);
+                if !failed {
+                    return Ok(Err(resend_gone()));
+                }
+                outbox_attachments::move_files(&tx, &resend, &id, ids.len() + forwarded.len())?;
+                outbox::discard_failed(&tx, &resend)?;
+            }
+            tx.commit()?;
+            Ok(Ok(id))
         })
-        .await?
-        .ok_or_else(|| {
-            AppError::bad("An attached file is no longer available. Remove it and attach it again.")
-        })?;
+        .await??;
     if let (Some(t), Ok(days @ 1..=365)) = (f.thread, f.remind_days.trim().parse::<i64>()) {
         // Counted from the scheduled send time when the mail goes out later.
         let base = if later { send_at } else { now };
@@ -446,6 +467,17 @@ pub async fn send(State(s): State<AppState>, Form(f): Form<SendForm>) -> AppResu
         ));
     }
     Ok(templates::toast(&id, outbox::UNDO_DELAY_SECS))
+}
+
+fn gone_file() -> AppError {
+    AppError::bad("An attached file is no longer available. Remove it and attach it again.")
+}
+
+fn resend_gone() -> AppError {
+    AppError(
+        StatusCode::CONFLICT,
+        "The failed message was already resent or discarded.".into(),
+    )
 }
 
 pub async fn cancel(State(s): State<AppState>, Path(id): Path<String>) -> AppResult<Markup> {
