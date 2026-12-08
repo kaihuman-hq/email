@@ -7,6 +7,8 @@ import { loadVisibleImages } from '../images';
 import { toggleHelp, togglePreview } from '../view';
 import { enterZen, exitZen, peeking, toggleZen, togglePeek, zenOn } from '../zen';
 import { deleteAllProposed, keepCursor } from '../proposals';
+import { answerCursor } from './rsvp-rows';
+import { keyAnswer } from '../rsvp-core';
 
 const typing = (t: EventTarget | null): boolean => {
   const el = t as HTMLElement | null;
@@ -152,6 +154,8 @@ export function keys(): void {
       case 'O': if (!e.shiftKey) return; void unsubscribe(); break;
       case 'D': if (!e.shiftKey || reading()) return; e.preventDefault(); void deleteAllProposed(); break;
       case 'y': if (reading()) return; keepCursor(); break;
+      // v18: answer the calendar invite of the cursor row.
+      case 'Y': case 'T': case 'N': { const a = keyAnswer(e.key, e.shiftKey); if (!a || !answerCursor(a)) return; e.preventDefault(); break; }
       case '?': toggleHelp(); break;
       case '.': e.preventDefault(); palette(); break; // Gmail: more actions
       case '/': e.preventDefault(); (document.getElementById('rules-q') ?? document.getElementById('q'))?.focus(); break;

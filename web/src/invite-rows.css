@@ -1,0 +1,30 @@
+/* Invite rows (v18): calendar chip in .meta and answer buttons on the row ("Ink & paper": hue dot + plain text). */
+.chip-invite { color: var(--fg2); background: none; box-shadow: none; padding: 0 2px; font-weight: 500; }
+.chip-invite::before { content: ''; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--acc); order: -1; }
+.chip-invite[data-kind=update] { color: var(--acc-text); }
+.chip-invite[data-kind=cancelled], .chip-invite[data-kind=reply] { color: var(--mut); }
+.chip-invite[data-kind=cancelled]::before, .chip-invite[data-kind=reply]::before { background: var(--mut); }
+.chip-invite[data-kind=cancelled] time, .chip-invite[data-removed] time { text-decoration: line-through; }
+.chip-invite time { color: inherit; font-weight: inherit; font-size: inherit; }
+.chip-invite .rsvp-state { font-weight: 600; color: var(--fg2); }
+.chip-invite[data-rsvp=accepted] .rsvp-state { color: var(--ok); }
+.chip-invite[data-rsvp=tentative] .rsvp-state { color: var(--warn); }
+.chip-invite[data-rsvp=declined] .rsvp-state { color: var(--bad); }
+.chip-invite[data-removed] { color: var(--mut); }
+.chip-invite[data-removed]::before { background: var(--mut); }
+
+.rsvp-row { display: none; }
+@media (min-width: 721px) {
+  /* Out of the grid: right end of line 2, under the time. */
+  .thread-row > .rsvp-row { display: flex; gap: 3px; position: absolute; right: 20px; bottom: 6px; z-index: 2; padding-left: 14px; background: linear-gradient(to right, transparent, var(--row-bg, var(--bg)) 12px); }
+  /* The hover overlay (.row-actions: six square buttons + 28px fade) covers the right edge: stay left of it. */
+  .thread-row:is(:hover, .hover) > .rsvp-row, .thread-row:focus-within > .rsvp-row { right: calc(6 * var(--row2) + 28px); padding-left: 0; background: none; }
+  .thread-row.selected > .rsvp-row { --row-bg: var(--bg); }
+  .quad .thread-row > .rsvp-row { right: 12px; }
+  .quad .thread-row:is(:hover, .hover) > .rsvp-row { right: calc(6 * var(--row2) + 28px); }
+}
+.rsvp { display: grid; place-items: center; width: 22px; height: 19px; padding: 0; border: 1px solid var(--line2); border-radius: 5px; background: var(--bg); color: var(--fg2); cursor: pointer; }
+.rsvp .icon { width: 12px; height: 12px; }
+.rsvp:hover { background: color-mix(in oklab, var(--fg) 10%, var(--bg)); color: var(--fg); }
+.rsvp[aria-pressed=true] { background: var(--acc); border-color: var(--acc); color: var(--on-acc); }
+.rsvp[data-act-rsvp=remove]:hover { color: var(--danger); }

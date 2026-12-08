@@ -804,3 +804,13 @@ Fixture: `web/src/calendar/fixture.json` = `{"tz","now","events":[Event]}`; WP-B
 - `store` (`web/src/calendar/store.ts`): `get(from, to)`, `refresh(fresh?)`, `apply(op)` = optimistic change of the in-memory
   events (`op = {kind:'create'|'update'|'delete', id, event?, patch?}`), `revert(op)` = restore the previous state (also used for
   undo). Rolling back on a failed call uses `revert`; on `changed` the store refetches the month.
+
+## Invite rows
+
+`POST /threads/{thrid}/rsvp`, form `answer=accepted|tentative|declined|remove`. Answers the invite in the thread's newest message
+(the one the list row shows).
+
+- Path: when Google Calendar is connected and the invite's UID is cached (`cal_events`), the event's RSVP is set in Google (`via: "calendar"`, stored locally too); otherwise (or when Google fails) a REPLY is queued in the outbox (`via: "outbox"`, `outbox_id`).
+- `remove` (cancelled invites): deletes the cached calendar event (`via: "calendar"`); 400 when the event is not in the connected calendar.
+- Response: `{ok, via, answer, label, outbox_id?}`, `label` = Going / Maybe / Not going (Removed). Unknown answer 400, no invite in the thread 404.
+- Row markup: `.chip-invite[data-kind=invite|update|cancelled|reply][data-rsvp]` and `.rsvp-row[data-msgid][data-uid][data-cal-id?]` with `button.rsvp[data-answer]` (`aria-pressed` = current answer) or `button.rsvp[data-act-rsvp=remove]`. Keys Shift Y / T / N act on the cursor row.
