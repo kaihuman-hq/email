@@ -903,3 +903,30 @@ Send checks (`send-core.ts`, `islands/send-check.ts`, on `htmx:confirm` of `#com
 without `@` or with a space blocks (field marked `.field-bad`); a body (before signature / quote)
 with attach / anbei / Anhang and no file, or an empty subject, opens one dialog (Enter = send anyway,
 Esc = back to the body). `manifest.webmanifest` + `icon-192/512.png` make the app installable.
+
+## Phone and load (v21 WP-D)
+
+First list: `public/theme-init.js` (render-blocking, in `<head>`) computes the start list URL
+(`__bootUrl`: hash, else `pref:start`, else `/overview` with `overview-first` at 1600px+, else
+`/containers/needs-answer`; plus this tab's remembered `f`, sessionStorage `list-filters`) and starts
+`GET <list>` and `GET /sidebar` with `HX-Request: true` (only on `/`; `#zen-*` hashes drop the prefix).
+The promises sit on `window.__boot = { url, list, sidebar }`. `main.ts` uses them when the boot URL
+names the same list (ignoring `f`, `boot-core.ts::sameList`): it removes `hx-trigger="load"` from
+`#list` and the `load` part of `#sidebar`, and swaps the answers in with `htmx.swap` (same events as
+a normal swap). A boot request that fails, redirects or is not a 200 is made again the normal way
+(`htmx.ajax`), so a 401 still goes to `/login`. `boot-core.ts::startUrl` is the TypeScript twin of
+`__bootUrl`; `boot-core.test.ts` runs the shipped function and compares both.
+
+Chunks: dynamic imports are built to `assets/c/[name]-[hash].js|css`: `calendar` (grid, editor,
+keys + CSS; `calendar/view.ts` is the small loader: first `#calendar` in the DOM, `#calendar` hash,
+or a palette command) and `local-ai` (on idle after the first paint, only when `Summarizer`,
+`LanguageModel` or `Rewriter` exists). `Cache-Control`: `/assets/c/*` =
+`public, max-age=31536000, immutable` (`_headers` and `routes::static_asset` via
+`web::asset_cache_control`); every other embedded asset = `no-cache` (entry names stay fixed).
+
+Row actions: list rows (list, stack heads and members, quads, zen) carry no `.row-actions`; invite rows
+with an overlay set keep the server overlay. The shell has `<template id="row-actions">` (six buttons,
+`span.set-mail`); `row-actions.ts::ensureActions(row)` clones it into a row on `pointerover` (mouse
+only), when `motion.ts` hands `.hover` to a row, and after a settle for the hovered row. Disabled
+states and titles come from `data-container` (Done in Done, Waiting in Waiting; " stack" on heads).
+The pick-box check is a CSS mask (`span.pick-box` is empty).

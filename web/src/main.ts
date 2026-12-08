@@ -21,10 +21,9 @@ import './invite-rows.css';
 import './security.css';
 import './v20-d.css';
 import './v20-e.css';
-import './calendar/calendar.css';
-import './calendar/editor.css';
 import './v20-b.css';
 import './v20-c.css';
+import './v21-d.css';
 import htmx from 'htmx.org';
 import { install as installCascivoHtmx } from '@cascivo/elements/htmx';
 import { mountIslands } from './islands/mount';
@@ -43,6 +42,7 @@ import { clearPicks, isHead, pickAll, restore, setCursor, stackOf, toggleStack, 
 import { initView } from './view';
 import { initShellGuard } from './guard';
 import { fromHash, initFilters, remember, toHash, withoutF } from './filters';
+import { bootText, sameList, type Boot } from './boot-core';
 
 // No hx-on / hx-vars JS is used; CSP has no 'unsafe-eval', so keep htmx from trying.
 htmx.config.allowEval = false;
@@ -50,7 +50,6 @@ import { initScreener } from './screener';
 import { initSettings } from './settings';
 import { initSent } from './sent';
 import { initMotion, refresh, wasMorph } from './motion';
-import { initLocalAI } from './local-ai';
 import { initExport } from './export';
 import { initGithubExport } from './github-export';
 import { initRules } from './rules';
@@ -62,9 +61,9 @@ import { initCategories } from './categories';
 import { initZero } from './zero';
 import { initProposals } from './proposals';
 import { initFold } from './fold';
+import { initRowActions } from './row-actions';
 import { initMore } from './more';
 import { initCalendar } from './calendar/view';
-import { initCalendarEdit } from './calendar/actions';
 
 (window as unknown as { htmx: typeof htmx }).htmx = htmx;
 // cascivo moves focus into any settled swap when focus is on <body>; a background fragment
@@ -79,6 +78,7 @@ document.addEventListener('htmx:afterSettle', (e) => {
 }, true);
 installCascivoHtmx();
 initMotion();
+initRowActions();
 initExport();
 initGithubExport();
 initRules();
@@ -105,6 +105,31 @@ else if (overviewFirst()) document.getElementById('list')?.setAttribute('hx-get'
 const initialList = document.getElementById('list')?.getAttribute('hx-get') ?? '/containers/needs-answer';
 // Last list URL (with query) so stale lists can be re-fetched; last container for leaving search.
 const state = { listUrl: initialList, containerUrl: initialList.startsWith('/search') ? '/containers/needs-answer' : initialList };
+
+// v21: theme-init.js already asked for this list and the sidebar (`window.__boot`): paint those answers
+// instead of the two `hx-trigger="load"` requests. A failed or different boot request: normal request.
+const boot = (window as unknown as { __boot?: Boot }).__boot;
+if (boot && sameList(boot, initialList)) {
+  const listEl = document.getElementById('list');
+  const side = document.getElementById('sidebar');
+  listEl?.removeAttribute('hx-trigger');
+  side?.setAttribute('hx-trigger', 'mail-changed from:body');
+  state.listUrl = boot.url;
+  if (!boot.url.startsWith('/search')) state.containerUrl = boot.url;
+  const paint = (el: HTMLElement, html: string) =>
+    htmx.swap(el, html, { swapStyle: 'innerHTML' } as never, { eventInfo: { target: el, elt: el } } as never);
+  void bootText(boot.list).then((html) => {
+    if (!listEl) return;
+    if (html === null) { void htmx.ajax('get', boot.url, '#list'); return; }
+    if (cacheable(boot.url)) lists.put(boot.url, html);
+    paint(listEl, html);
+  });
+  void bootText(boot.sidebar).then((html) => {
+    if (!side) return;
+    if (html === null) void htmx.ajax('get', '/sidebar', { target: '#sidebar', swap: 'innerHTML' });
+    else paint(side, html);
+  });
+}
 
 const app = document.getElementById('app');
 const list = document.getElementById('list');
@@ -347,7 +372,6 @@ initProposals();
 initFold();
 initMore();
 initCalendar();
-initCalendarEdit();
 initScreener();
 initSent();
 initTheme();
@@ -355,7 +379,11 @@ initView();
 initLiveUpdates();
 initPrefetch();
 initImages();
-initLocalAI();
+// v21: on-device AI is its own chunk, loaded when idle after the first paint and only where the API exists.
+if (['Summarizer', 'LanguageModel', 'Rewriter'].some((k) => k in globalThis)) {
+  const later = (f: () => void) => ('requestIdleCallback' in window ? requestIdleCallback(f, { timeout: 3000 }) : setTimeout(f, 1500));
+  later(() => void import('./local-ai').then((m) => m.initLocalAI()));
+}
 initRsvpRows();
 mountIslands();
 localizeTimes(document);
