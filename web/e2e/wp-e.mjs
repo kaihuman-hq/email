@@ -38,7 +38,7 @@ for (const scheme of ['light', 'dark']) {
     await p.goto(base + '/#needs-answer');
     await p.waitForSelector('#list .thread-row');
     const n = await p.locator('#list .thread-row').count();
-    await p.locator('#list .thread-row .line').first().hover();
+    await p.locator('#list .thread-row .line').first().hover({ force: true });
     await p.keyboard.press('j'); await p.keyboard.press('e');
     await p.waitForTimeout(500);
     assert.equal(await p.locator('#list .thread-row').count(), n, 'e did nothing');
