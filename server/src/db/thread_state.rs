@@ -566,7 +566,7 @@ pub fn parked_counts(conn: &Connection, now: i64) -> DbResult<Parked> {
     )?;
     let scheduled = super::outbox::count_scheduled(conn, now)?;
     let failed = super::outbox::count_failed(conn)?;
-    let sync_problems = super::imap_queue::count_parked(conn)?;
+    let sync_problems = super::imap_queue::count_problems(conn)?;
     Ok(Parked {
         aside,
         snoozed,
