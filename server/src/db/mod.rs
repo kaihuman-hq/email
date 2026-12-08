@@ -22,6 +22,7 @@ pub mod sender_counts;
 pub mod signatures;
 pub mod smart_rules;
 pub mod snippets;
+pub mod stats;
 pub mod thread_state;
 pub mod threads;
 pub mod trash;
@@ -71,6 +72,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
         include_str!("../../migrations/021_outbox_attachments.sql"),
     ),
     (22, include_str!("../../migrations/022_calendar.sql")),
+    (23, include_str!("../../migrations/023_scale.sql")),
 ];
 
 #[derive(Debug, thiserror::Error)]
