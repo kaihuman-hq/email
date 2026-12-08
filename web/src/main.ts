@@ -67,6 +67,16 @@ import { initCalendar } from './calendar/view';
 import { initCalendarEdit } from './calendar/actions';
 
 (window as unknown as { htmx: typeof htmx }).htmx = htmx;
+// cascivo moves focus into any settled swap when focus is on <body>; a background fragment
+// (agenda, sidebar, slots) must not take it, or Enter follows its first link (v20 merge fix).
+// Capture runs before cascivo's listener: the list gets the focus back instead.
+document.addEventListener('htmx:afterSettle', (e) => {
+  const a = document.activeElement;
+  if (a && a !== document.body) return;
+  const t = (e as CustomEvent).detail?.target as Element | undefined;
+  if (!t || t.closest('#list, #pane, dialog, .palette, #compose, main.pane-page')) return;
+  document.getElementById('threads')?.focus({ preventScroll: true });
+}, true);
 installCascivoHtmx();
 initMotion();
 initExport();
