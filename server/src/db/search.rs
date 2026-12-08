@@ -287,7 +287,7 @@ fn phase1(mut s: Sql, q: &Query, me: &[String], now: i64, limit: i64) -> (String
                 SELECT rowid AS id, bm25(messages_fts) AS r FROM messages_fts
                 WHERE messages_fts MATCH {w}
             ), h AS (
-                SELECT m.gm_thrid AS thr, MIN(f.r) AS r FROM f JOIN messages m ON m.id = f.id
+                SELECT m.gm_thrid AS thr, MIN(f.r) AS r FROM f CROSS JOIN messages m INDEXED BY idx_messages_fts_cover ON m.id = f.id
                 WHERE {mw} GROUP BY m.gm_thrid
             )
             SELECT t.gm_thrid FROM h JOIN threads t ON t.gm_thrid = h.thr
@@ -300,7 +300,7 @@ fn phase1(mut s: Sql, q: &Query, me: &[String], now: i64, limit: i64) -> (String
         format!(
             "SELECT t.gm_thrid FROM threads t
              WHERE {tw} AND t.gm_thrid IN (
-                SELECT m.gm_thrid FROM messages_fts JOIN messages m ON m.id = messages_fts.rowid
+                SELECT m.gm_thrid FROM messages_fts CROSS JOIN messages m INDEXED BY idx_messages_fts_cover ON m.id = messages_fts.rowid
                 WHERE messages_fts MATCH {w} AND {mw}
              )
              ORDER BY {order} LIMIT {lim}",
@@ -337,9 +337,9 @@ fn best_messages(
         let w = s.p(words);
         format!(
             "SELECT m.gm_thrid, m.gm_msgid, m.id, bm25(messages_fts), m.received_at
-             FROM messages_fts JOIN messages m ON m.id = messages_fts.rowid
+             FROM messages_fts CROSS JOIN messages m INDEXED BY idx_messages_fts_cover ON m.id = messages_fts.rowid
              WHERE messages_fts MATCH {w}
-               AND m.gm_thrid IN (SELECT value FROM json_each({idl})) AND {mw}"
+               AND +m.gm_thrid IN (SELECT value FROM json_each({idl})) AND {mw}"
         )
     };
     let mut best: HashMap<i64, Best> = HashMap::new();
@@ -359,10 +359,11 @@ fn best_messages(
 }
 
 /// Phase 2b: `snippet()` for the given message rowids only.
+/// `+rowid`: one pass over the hit list; a pushed-down `rowid IN` re-runs the MATCH per id.
 fn excerpts(conn: &Connection, words: &str, rowids: &[i64]) -> DbResult<HashMap<i64, String>> {
     let mut stmt = conn.prepare_cached(
         "SELECT rowid, snippet(messages_fts, 3, '', '', '…', 16) FROM messages_fts
-         WHERE messages_fts MATCH ?1 AND rowid IN (SELECT value FROM json_each(?2))",
+         WHERE messages_fts MATCH ?1 AND +rowid IN (SELECT value FROM json_each(?2))",
     )?;
     let rows = stmt.query_map(rusqlite::params![words, json_ids(rowids)], |r| {
         Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))

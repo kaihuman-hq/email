@@ -221,6 +221,7 @@ fn main() -> anyhow::Result<()> {
         let me2 = me.clone();
         for (label, q) in [
             ("search text (8%)", NEEDLE.to_string()),
+            ("search text (8%) sort:relevance", format!("{NEEDLE} sort:relevance")),
             ("search operators (from: is:unread)", "from:sender3@domain3.example is:unread".to_string()),
             ("search has:attachment", "has:attachment".to_string()),
         ] {
@@ -236,6 +237,10 @@ fn main() -> anyhow::Result<()> {
         Ok(())
     })?;
     drop(db);
-    let _ = std::fs::remove_dir_all(&dir);
+    if std::env::var_os("BENCH_KEEP").is_some() {
+        println!("\nkept {}", dir.display());
+    } else {
+        let _ = std::fs::remove_dir_all(&dir);
+    }
     Ok(())
 }

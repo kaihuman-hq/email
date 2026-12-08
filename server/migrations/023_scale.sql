@@ -10,6 +10,8 @@ CREATE INDEX idx_threads_unread_date ON threads(container, last_message_at DESC)
 CREATE INDEX idx_threads_date_live ON threads(last_message_at DESC) WHERE trashed_at IS NULL;
 CREATE INDEX idx_threads_pinned ON threads(last_message_at DESC) WHERE pinned = 1;
 CREATE INDEX idx_messages_from_cover ON messages(from_addr COLLATE NOCASE, gm_thrid);
+-- FTS hit -> thread without touching the wide message rows (search phases 1 and 2).
+CREATE INDEX idx_messages_fts_cover ON messages(id, gm_thrid, received_at, gm_msgid);
 CREATE INDEX idx_messages_att ON messages(gm_thrid) WHERE has_attachments = 1;
 CREATE INDEX idx_thread_labels_cover ON thread_labels(label, gm_thrid);
 

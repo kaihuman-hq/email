@@ -58,7 +58,7 @@ pub(crate) fn trashed(
     addrs: Option<&[String]>,
 ) -> DbResult<HashMap<String, i64>> {
     let base = "SELECT lower(m.from_addr), COUNT(*)
-         FROM threads t CROSS JOIN messages m ON m.gm_thrid = t.gm_thrid
+         FROM threads t CROSS JOIN messages m INDEXED BY idx_messages_thread ON m.gm_thrid = t.gm_thrid
          WHERE t.trashed_at IS NOT NULL AND m.from_addr != ''";
     let mut out = HashMap::new();
     let mut push = |r: &rusqlite::Row| -> rusqlite::Result<()> {
@@ -225,7 +225,7 @@ mod tests {
             let p = plan(
                 c,
                 "SELECT lower(m.from_addr), COUNT(*)
-                 FROM threads t CROSS JOIN messages m ON m.gm_thrid = t.gm_thrid
+                 FROM threads t CROSS JOIN messages m INDEXED BY idx_messages_thread ON m.gm_thrid = t.gm_thrid
                  WHERE t.trashed_at IS NOT NULL AND m.from_addr != ''
                    AND m.from_addr COLLATE NOCASE IN (?, ?) GROUP BY lower(m.from_addr)",
                 &["a", "b"],
