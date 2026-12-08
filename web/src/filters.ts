@@ -3,8 +3,8 @@
 // filters (a view opened without `f` gets them back) and the address bar (`#feed?f=unread`), so
 // reload and bookmarks restore view + filters.
 
-// Search results add m (from me), 7 / 3 (last 7 / 30 days), s (cycle sort), i (where: picker).
-const CHORD: Record<string, string> = { u: 'unread', r: 'read', a: 'attach', k: 'known', o: 'old', t: 'day', n: 'needs', x: 'clear', '0': 'clear', m: 'me', '7': '7d', '3': '30d', s: 'sort', i: 'in' };
+// Search results add m (from me), 7 / 3 (last 7 / 30 days), s (cycle sort: Best / Newest / Oldest), i (where: picker), g (search Gmail instead).
+const CHORD: Record<string, string> = { u: 'unread', r: 'read', a: 'attach', k: 'known', o: 'old', t: 'day', n: 'needs', x: 'clear', '0': 'clear', m: 'me', '7': '7d', '3': '30d', s: 'sort', i: 'in', g: 'gmail' };
 const ARMED_MS = 1500;
 const STORE = 'list-filters';
 
@@ -96,7 +96,7 @@ export function initFilters(): void {
       e.stopImmediatePropagation();
       const token = CHORD[e.key.toLowerCase()];
       disarm();
-      const el = token ? chips()?.querySelector<HTMLElement>(`[data-f="${token}"]`) : null;
+      const el = token ? (token === 'gmail' ? document.querySelector<HTMLElement>('#list button.gmail-search') : chips()?.querySelector<HTMLElement>(`[data-f="${token}"]`)) : null;
       if (el instanceof HTMLSelectElement) {
         el.focus();
         try { el.showPicker(); } catch { /* focus is enough: arrows change it */ }
