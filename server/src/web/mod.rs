@@ -98,6 +98,19 @@ pub fn asset_url(path: &str) -> String {
     }
 }
 
+/// Embedded `index.html` links the fixed-name bundles (`/assets/app.js`, `app.css`) without a version.
+/// A copy cached at the edge or in a browser then outlives a deploy (production kept a pre-calendar
+/// `app.js`, so `g k` did nothing). Add the content-hash query via `ver` (`asset_url` in production).
+pub fn version_shell_assets(html: &str, ver: impl Fn(&str) -> String) -> String {
+    let mut out = html.to_string();
+    for p in ["assets/app.js", "assets/app.css"] {
+        out = out
+            .replace(&format!("\"/{p}\""), &format!("\"{}\"", ver(p)))
+            .replace(&format!("'/{p}'"), &format!("'{}'", ver(p)));
+    }
+    out
+}
+
 /// Full application router (spec §8 + `/login`, `/healthz`), behind the token auth.
 pub fn router(state: AppState) -> Router {
     let secret = match crate::config::resolve_secret(&state.cfg.server.proxy_secret_env) {
@@ -233,4 +246,18 @@ pub async fn serve(
     axum::serve(listener, router(state))
         .with_graceful_shutdown(shutdown)
         .await
+}
+
+#[cfg(test)]
+mod shell_asset_tests {
+    use super::version_shell_assets;
+
+    #[test]
+    fn shell_bundles_get_a_version_query() {
+        let html = r#"<script type="module" src="/assets/app.js"></script><link rel="stylesheet" href="/assets/app.css"><link href="/assets/other.css">"#;
+        let out = version_shell_assets(html, |p| format!("/{p}?v=abc"));
+        assert!(out.contains(r#"src="/assets/app.js?v=abc""#), "{out}");
+        assert!(out.contains(r#"href="/assets/app.css?v=abc""#), "{out}");
+        assert!(out.contains(r#"href="/assets/other.css""#), "{out}");
+    }
 }

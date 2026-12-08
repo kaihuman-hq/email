@@ -40,7 +40,10 @@ pub async fn healthz(State(state): State<AppState>) -> Response {
 /// App shell HTML: embedded `index.html` (web build) or the maud fallback.
 fn shell_html() -> String {
     match Assets::get("index.html") {
-        Some(f) => super::help::inject_calendar_keys(&String::from_utf8_lossy(&f.data)),
+        Some(f) => super::version_shell_assets(
+            &super::help::inject_calendar_keys(&String::from_utf8_lossy(&f.data)),
+            super::asset_url,
+        ),
         None => templates::shell().into_string(),
     }
 }

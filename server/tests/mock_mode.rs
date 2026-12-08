@@ -115,3 +115,15 @@ async fn calendar_serves_in_mock_mode_and_never_points_at_a_mock_google() {
     );
     assert!(state("[calendar]\nmock = true\n").is_err());
 }
+
+/// Regression (`g k` did nothing in production): the shell must link the bundles with a content
+/// hash, or an edge / browser copy of the fixed-name `app.js` outlives a deploy.
+#[tokio::test]
+async fn shell_links_versioned_bundles() {
+    let app = mock::router(state("").unwrap());
+    let (_, body, _) = get(&app, "/").await;
+    if email_server::web::Assets::get("index.html").is_some() {
+        assert!(body.contains("/assets/app.js?v="), "{body}");
+        assert!(body.contains("/assets/app.css?v="), "{body}");
+    }
+}
