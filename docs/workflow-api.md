@@ -814,3 +814,12 @@ Fixture: `web/src/calendar/fixture.json` = `{"tz","now","events":[Event]}`; WP-B
 - `remove` (cancelled invites): deletes the cached calendar event (`via: "calendar"`); 400 when the event is not in the connected calendar.
 - Response: `{ok, via, answer, label, outbox_id?}`, `label` = Going / Maybe / Not going (Removed). Unknown answer 400, no invite in the thread 404.
 - Row markup: `.chip-invite[data-kind=invite|update|cancelled|reply][data-rsvp]` and `.rsvp-row[data-msgid][data-uid][data-cal-id?]` with `button.rsvp[data-answer]` (`aria-pressed` = current answer) or `button.rsvp[data-act-rsvp=remove]`. Keys Shift Y / T / N act on the cursor row.
+
+## Scale tables (v20 WP-A)
+
+No new routes; storage behind existing ones (migration 023, `db/stats.rs`).
+
+- `sender_stats(addr, n, bulk, name, last_at)`: `n` = stored messages from the address (trashed included; readers subtract trashed threads), `bulk` = any with `List-Unsubscribe`, `name` = `MAX(from_name)`. Feeds row sender counts / activity rings, row category chips, `/categories`.
+- `contacts(email, name, name_at, sent, recv, last_at)`: `sent` = To / Cc appearances in my mail, `recv` = everything else (sender, To / Cc of other mail). `GET /contacts/suggest` ranks prefix matches (address or name word) first, then `sent * 5 + recv`, then `last_at`; own addresses excluded. `sent > 0` = "known" (quick filter `known`, delete proposals' "wrote to").
+- Upkeep: triggers on `messages`; `stats::rebuild` runs at start when `app_kv` `stats_v` != `stats::VERSION` or the own addresses changed (`stats_me`), in batches of 5000 messages. Bump `VERSION` to force a rebuild.
+- `GET /search`: same results and order as before; phase 1 picks the page's thread ids (date order, or `bm25` for `sort:relevance`; operator-only queries start from `threads` with `EXISTS`), phase 2 the best message and `snippet()` per thread.

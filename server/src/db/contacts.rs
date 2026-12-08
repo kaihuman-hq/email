@@ -1,12 +1,15 @@
-//! Recipient suggestions mined from the local message cache.
+//! Recipient suggestions from the `contacts` aggregate (migration 023) of the message cache.
 
+#[cfg(test)]
 use std::collections::HashMap;
+
+use std::cmp::Reverse;
 
 use rusqlite::Connection;
 use serde::Serialize;
 
 use super::DbResult;
-use super::threads::json_vec;
+use super::stats;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Contact {
@@ -34,6 +37,7 @@ fn clean_name(n: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+#[cfg(test)]
 #[derive(Default)]
 struct Acc {
     name: String,
@@ -41,29 +45,95 @@ struct Acc {
     last: i64,
 }
 
+/// `%…%` LIKE pattern for `s` with `\` as the escape character.
+fn like_pattern(s: &str) -> String {
+    let e = s
+        .replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_");
+    format!("%{e}%")
+}
+
 /// Contacts matching `q` (substring of name or address), best first. Addresses you sent to
 /// weigh 5×, other appearances (sender, to, cc) 1×; recency breaks ties. `own` are excluded.
+/// Reads the `contacts` table (migration 023; built for `own` through [`stats::ensure`]).
 pub fn suggest(conn: &Connection, q: &str, own: &[String], limit: usize) -> DbResult<Vec<Contact>> {
     let q = q.trim().to_ascii_lowercase();
     if q.is_empty() {
         return Ok(Vec::new());
     }
-    let like = format!(
-        "%{}%",
-        q.replace('\\', "\\\\")
-            .replace('%', "\\%")
-            .replace('_', "\\_")
-    );
+    stats::ensure(conn, own)?;
+    // Names are matched after cleaning (whitespace collapsed), so the raw name only has to
+    // hold the words of `q` in order.
+    let words: Vec<&str> = q.split_whitespace().collect();
+    let name_like = like_pattern(&words.join(" ")).replace(' ', "%");
+    let mut stmt = conn.prepare_cached(
+        "SELECT email, name, sent * 5 + recv, last_at FROM contacts
+         WHERE email LIKE ?1 ESCAPE '\\' OR name LIKE ?2 ESCAPE '\\'",
+    )?;
+    let rows = stmt.query_map([like_pattern(&q), name_like], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, i64>(2)?,
+            r.get::<_, i64>(3)?,
+        ))
+    })?;
+    let own: Vec<String> = own.iter().map(|o| o.to_ascii_lowercase()).collect();
+    // (prefix match, score, recency) first, then the address; computed once per row.
+    type Key = (Reverse<bool>, Reverse<i64>, Reverse<i64>);
+    let mut v: Vec<(Key, String, String)> = Vec::new();
+    for row in rows {
+        let (email, name, score, last) = row?;
+        if own.contains(&email) {
+            continue;
+        }
+        let name = clean_name(&name);
+        let lname = name.to_ascii_lowercase();
+        if !email.contains(&q) && !lname.contains(&q) {
+            continue;
+        }
+        // Prefix matches (address or a name word) rank first.
+        let prefix = email.starts_with(&q) || lname.split_whitespace().any(|w| w.starts_with(&q));
+        v.push((
+            (Reverse(prefix), Reverse(score), Reverse(last)),
+            email,
+            name,
+        ));
+    }
+    if limit == 0 {
+        return Ok(Vec::new());
+    }
+    let cmp = |a: &(Key, String, String), b: &(Key, String, String)| {
+        a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1))
+    };
+    if v.len() > limit {
+        v.select_nth_unstable_by(limit - 1, cmp);
+        v.truncate(limit);
+    }
+    v.sort_unstable_by(cmp);
+    Ok(v.into_iter()
+        .map(|(_, email, name)| Contact { name, email })
+        .collect())
+}
+
+/// The pre-v20 reader (scan of `messages`), kept to check the new one against.
+#[cfg(test)]
+fn old_suggest(conn: &Connection, q: &str, own: &[String], limit: usize) -> DbResult<Vec<Contact>> {
+    use super::threads::json_vec;
+    let q = q.trim().to_ascii_lowercase();
+    if q.is_empty() {
+        return Ok(Vec::new());
+    }
     let mut stmt = conn.prepare_cached(
         "SELECT from_addr, from_name, to_addrs, cc_addrs, received_at FROM messages
          WHERE from_addr LIKE ?1 ESCAPE '\\' OR from_name LIKE ?1 ESCAPE '\\'
             OR to_addrs LIKE ?1 ESCAPE '\\' OR cc_addrs LIKE ?1 ESCAPE '\\'
          ORDER BY received_at DESC LIMIT 5000",
     )?;
-    let rows = stmt.query_map([like], |r| {
+    let rows = stmt.query_map([like_pattern(&q)], |r| {
         Ok((
             r.get::<_, String>(0)?,
-            r.get::<_, String>(1)?,
             json_vec(r.get(2)?),
             json_vec(r.get(3)?),
             r.get::<_, i64>(4)?,
@@ -83,11 +153,9 @@ pub fn suggest(conn: &Connection, q: &str, own: &[String], limit: usize) -> DbRe
         }
     };
     for row in rows {
-        let (from, from_name, to, cc, at) = row?;
+        let (from, to, cc, at) = row?;
         let from = from.to_ascii_lowercase();
         let sent = own.contains(&from);
-        // Names are only trusted from mail I sent: a sender picks its own display name.
-        let _ = from_name;
         bump("", &from, 1, at);
         for (name, email) in to.iter().chain(&cc).filter_map(|a| parse_addr(a)) {
             bump(
@@ -215,6 +283,99 @@ mod tests {
                 0,
                 "LIKE wildcards escaped"
             );
+            Ok(())
+        })
+        .unwrap();
+    }
+    fn mc(id: i64, thr: i64, from: &str, to: &[&str], cc: &[&str]) -> NewMessage {
+        NewMessage {
+            gm_thrid: thr,
+            cc_addrs: cc.iter().map(|s| s.to_string()).collect(),
+            ..m(id, 1000 + id * 10, from, "Whoever", to)
+        }
+    }
+
+    /// Varied mail: case variants, "Name <a@b>" and bare recipients, Cc, own mail to
+    /// myself, a renamed contact, junk entries and a trashed thread.
+    fn seed_varied(c: &mut Connection, me: &str) {
+        let rows = [
+            mc(1, 1, "Ann@X.com", &[me], &[]),
+            mc(2, 1, me, &["\"Ann A.\" <ANN@x.com>"], &["bob@y.com"]),
+            mc(3, 2, "bob@y.com", &[me, "Carl <carl@z.com>"], &[]),
+            mc(
+                4,
+                3,
+                me,
+                &["Carl C <carl@z.com>", "not an address"],
+                &["Ann <ann@x.com>"],
+            ),
+            mc(5, 4, me, &["Me Myself <ME@example.com>", "dora@w.com"], &[]),
+            mc(6, 5, "anna@v.com", &["x <y>", me], &["Bob B <BOB@y.com>"]),
+            mc(
+                7,
+                6,
+                me,
+                &["Ann Newer <ann@x.com>", "Annabel <bel@u.com>"],
+                &[],
+            ),
+            mc(8, 7, "carlos@q.com", &[me], &[]),
+            mc(9, 8, me, &["Zed  \t Q <zed@q.com>"], &[]),
+        ];
+        for r in rows {
+            upsert_message(c, &r, Container::Feed).unwrap();
+        }
+        assert!(crate::db::trash::trash(c, 7).unwrap());
+    }
+
+    #[test]
+    fn new_matches_old() {
+        let db = Db::open_in_memory().unwrap();
+        db.with_conn(|c| {
+            let me = "me@example.com";
+            seed_varied(c, me);
+            let own = [me.to_string()];
+            for q in [
+                "a", "an", "ann", "ANN", "b", "bob", "carl", "c", "x.com", "@", "q", "zed",
+                "newer", "me", "%", "_", "dora", "y", "nobody", " ", "",
+            ] {
+                assert_eq!(
+                    suggest(c, q, &own, 10)?,
+                    old_suggest(c, q, &own, 10)?,
+                    "q={q}"
+                );
+            }
+            let r = suggest(c, "ann", &own, 10)?;
+            assert_eq!(r[0].email, "ann@x.com");
+            assert_eq!(r[0].name, "Ann Newer");
+            // Improvement: the old prefilter matched the raw header, so "Zed  \t Q" missed.
+            assert!(old_suggest(c, "zed q", &own, 10)?.is_empty());
+            assert_eq!(suggest(c, "zed q", &own, 10)?[0].name, "Zed Q");
+            assert_eq!(suggest(c, "a", &own, 2)?, old_suggest(c, "a", &own, 2)?);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    #[ignore = "timing; run with --ignored --release"]
+    fn suggest_is_fast_at_20k_contacts() {
+        let db = Db::open_in_memory().unwrap();
+        db.with_conn(|c| {
+            stats::ensure(c, &["me@example.com".to_string()])?;
+            c.execute_batch(
+                "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 20000)
+                 INSERT INTO contacts (email, name, sent, recv, last_at)
+                 SELECT 'person' || i || '@host' || (i % 97) || '.example',
+                        'Person ' || i, i % 3, i % 7, i FROM n",
+            )?;
+            for q in ["per", "person12", "host5", "zzz"] {
+                suggest(c, q, &[], 8)?;
+                let t = std::time::Instant::now();
+                for _ in 0..20 {
+                    suggest(c, q, &[], 8)?;
+                }
+                eprintln!("{q}: {:?} per call", t.elapsed() / 20);
+            }
             Ok(())
         })
         .unwrap();
