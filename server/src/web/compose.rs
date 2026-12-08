@@ -4,13 +4,17 @@ use axum::Form;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use maud::Markup;
+use rusqlite::{Connection, OptionalExtension};
 use serde::Deserialize;
 
 use super::error::{AppError, AppResult};
-use super::{AppState, templates};
-use crate::db::threads::{self, MessageRow};
-use crate::db::{attachments, contacts, thread_state};
+use super::{AppState, UiEvent, templates};
+use crate::db::push::{kv_get, kv_set};
+use crate::db::threads::{self, Container, MessageRow};
+use crate::db::workflow::GmailOp;
+use crate::db::{DbResult, attachments, contacts, imap_queue, thread_state};
 use crate::db::{now_unix, outbox, outbox_attachments};
+use crate::imap::ImapCommand;
 use crate::imap::parse;
 use crate::sender::quote::{self, Mode, Original, Quote};
 use crate::sender::{Attachment, OutgoingEmail, generate_message_id, render_markdown};
@@ -251,6 +255,52 @@ pub struct SendForm {
     /// which is dropped once that is queued.
     #[serde(default)]
     resend: String,
+    /// `stay` (default) / `done` / `waiting`: where a replied-to thread goes with the send.
+    #[serde(default)]
+    after: String,
+}
+
+/// Where a sent reply puts its thread (`after` field of `POST /send`).
+fn parse_after(s: &str) -> AppResult<Option<Container>> {
+    match s {
+        "" | "stay" => Ok(None),
+        "done" => Ok(Some(Container::Done)),
+        "waiting" => Ok(Some(Container::Waiting)),
+        _ => Err(AppError::bad("invalid value for after")),
+    }
+}
+
+fn after_key(outbox_id: &str) -> String {
+    format!("after_send:{outbox_id}")
+}
+
+/// Move a thread and queue the Gmail label mirror inside the caller's transaction. Returns the
+/// previous container when something moved (`None`: unknown thread or already there).
+fn move_in_txn(c: &Connection, gm_thrid: i64, target: Container) -> DbResult<Option<Container>> {
+    let todo_ops = thread_state::clear_todo_for_move(c, gm_thrid)?;
+    let Some(prev) = threads::set_container(c, gm_thrid, target)? else {
+        return Ok(None);
+    };
+    let now = now_unix();
+    for op in crate::db::workflow::merge_ops(todo_ops) {
+        imap_queue::push_gmail_op(c, op, now)?;
+    }
+    if prev == target {
+        return Ok(None);
+    }
+    let (add, remove) = crate::imap::sync::thread_move_delta(Some(prev), target);
+    let op = GmailOp::Labels {
+        gm_thrid: Some(gm_thrid),
+        uids: threads::thread_uids(c, gm_thrid)?,
+        add,
+        remove,
+    };
+    imap_queue::push_gmail_op(c, op, now)?;
+    Ok(Some(prev))
+}
+
+fn wake(s: &AppState) {
+    let _ = s.imap_tx.try_send(ImapCommand::Wake);
 }
 
 const MB: u64 = 1024 * 1024;
@@ -333,6 +383,7 @@ fn reply_body(f: &SendForm, last: Option<&MessageRow>) -> (String, String) {
 }
 
 pub async fn send(State(s): State<AppState>, Form(f): Form<SendForm>) -> AppResult<Markup> {
+    let after = parse_after(&f.after)?;
     let to = split_addrs(&f.to);
     let (cc, bcc) = (split_addrs(&f.cc), split_addrs(&f.bcc));
     if to.is_empty() || to.iter().chain(&cc).chain(&bcc).any(|a| !valid_addr(a)) {
@@ -426,14 +477,16 @@ pub async fn send(State(s): State<AppState>, Form(f): Form<SendForm>) -> AppResu
     let now = now_unix();
     let (send_at, later) = super::compose_extra::plan_send_at(f.send_at, now)?;
     let (from, resend) = (ident.email, f.resend);
-    let id =
+    let thread = f.thread;
+    let (id, moved) =
         s.db.call(move |c| {
+            // One transaction: the new row, its files, the failed row's removal and the
+            // after-send move land together.
+            let tx = c.transaction()?;
             // Checked again under the same connection: a file can only join one mail.
-            if !ids.is_empty() && outbox_attachments::pending_meta(c, &ids)?.is_none() {
+            if !ids.is_empty() && outbox_attachments::pending_meta(&tx, &ids)?.is_none() {
                 return Ok(Err(gone_file()));
             }
-            // One transaction: the new row, its files and the failed row's removal land together.
-            let tx = c.transaction()?;
             let id = outbox::enqueue(&tx, &from, &payload, send_at)?;
             outbox_attachments::attach(&tx, &id, &ids)?;
             for (i, a) in forwarded.iter().enumerate() {
@@ -450,10 +503,34 @@ pub async fn send(State(s): State<AppState>, Form(f): Form<SendForm>) -> AppResu
                 outbox_attachments::move_files(&tx, &resend, &id, ids.len() + forwarded.len())?;
                 outbox::discard_failed(&tx, &resend)?;
             }
+            // Keys of sends that are no longer queued (sent, failed, cancelled) are dropped here.
+            tx.execute(
+                "DELETE FROM app_kv WHERE key LIKE 'after_send:%'
+                   AND substr(key, 12) NOT IN (SELECT id FROM outbox WHERE status = 'queued')",
+                [],
+            )?;
+            let mut moved = None;
+            // A To do stays a To do when answered: `after` only moves ordinary threads.
+            let todo = match thread {
+                Some(t) => thread_state::get(&tx, t)?.is_some_and(|st| st.todo),
+                None => false,
+            };
+            if let (Some(t), Some(target), false) = (thread, after, todo)
+                && let Some(prev) = move_in_txn(&tx, t, target)?
+            {
+                let v =
+                    serde_json::json!({"thrid": t, "prev": prev.as_str(), "to": target.as_str()});
+                kv_set(&tx, &after_key(&id), &v.to_string())?;
+                moved = Some(t);
+            }
             tx.commit()?;
-            Ok(Ok(id))
+            Ok(Ok((id, moved)))
         })
         .await??;
+    if let Some(t) = moved {
+        wake(&s);
+        let _ = s.ui_tx.send(UiEvent::ThreadUpdated { gm_thrid: t });
+    }
     if let (Some(t), Ok(days @ 1..=365)) = (f.thread, f.remind_days.trim().parse::<i64>()) {
         // Counted from the scheduled send time when the mail goes out later.
         let base = if later { send_at } else { now };
@@ -482,11 +559,47 @@ fn resend_gone() -> AppError {
 
 pub async fn cancel(State(s): State<AppState>, Path(id): Path<String>) -> AppResult<Markup> {
     let id2 = id.clone();
-    let ok =
-        s.db.call(move |c| outbox::cancel(c, &id2, now_unix()))
-            .await?;
-    if !ok {
+    let restored =
+        s.db.call(move |c| {
+            let tx = c.transaction()?;
+            if !outbox::cancel(&tx, &id2, now_unix())? {
+                return Ok(None);
+            }
+            let key = after_key(&id2);
+            let mut restored = Some(None);
+            if let Some(raw) = kv_get(&tx, &key)? {
+                tx.execute("DELETE FROM app_kv WHERE key = ?1", [&key])?;
+                let v: serde_json::Value = serde_json::from_str(&raw).unwrap_or_default();
+                // Only while the thread is still where the send put it (a later move wins).
+                let now_in = |t: i64| -> DbResult<Option<String>> {
+                    Ok(tx
+                        .query_row(
+                            "SELECT container FROM threads WHERE gm_thrid = ?1",
+                            [t],
+                            |r| r.get(0),
+                        )
+                        .optional()?)
+                };
+                if let (Some(t), Some(prev), Some(to)) = (
+                    v["thrid"].as_i64(),
+                    v["prev"].as_str().and_then(|p| p.parse::<Container>().ok()),
+                    v["to"].as_str(),
+                ) && now_in(t)?.as_deref() == Some(to)
+                    && move_in_txn(&tx, t, prev)?.is_some()
+                {
+                    restored = Some(Some(t));
+                }
+            }
+            tx.commit()?;
+            Ok(restored)
+        })
+        .await?;
+    let Some(restored) = restored else {
         return Err(AppError(StatusCode::CONFLICT, "too late to undo".into()));
+    };
+    if let Some(t) = restored {
+        wake(&s);
+        let _ = s.ui_tx.send(UiEvent::ThreadUpdated { gm_thrid: t });
     }
     Ok(templates::note("Send cancelled"))
 }

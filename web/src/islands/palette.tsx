@@ -1,3 +1,4 @@
+import { rankLabels } from '../label-core';
 import { For, createMemo, createSignal, onCleanup, onMount, Show } from 'solid-js';
 import { defineIsland } from '@cascivo/solid';
 import htmx from 'htmx.org';
@@ -185,16 +186,16 @@ function Palette() {
   const [mode, setMode] = createSignal('');
   const [always, setAlways] = createSignal(false);
   const [alwaysWho, setAlwaysWho] = createSignal('');
+  // Labels arrive async: no "Create" row before they did (Enter would create a stray "Fin").
+  const [labelsReady, setLabelsReady] = createSignal(true);
   const items = createMemo(() => {
     if (mode() === 'snooze' || mode() === 'remind') return whenItems(mode(), q());
     if (mode() !== 'label') return all().filter((c) => fuzzy(q(), `${c.group} ${c.label}`));
-    const name = q().trim();
-    const hits = all().filter((c) => fuzzy(name, c.label));
-    // Typing a name no label has offers to create it (Gmail creates the label on first use).
-    if (name && !all().some((c) => c.label.toLowerCase() === name.toLowerCase())) {
-      hits.push({ group: 'New', label: `Create label “${name}”`, run: () => applyLabel(name, 'add') });
-    }
-    return hits;
+    // Exact > prefix > substring, "Create label" last (first only with no match): `label-core.ts`.
+    const byName = new Map(all().map((c) => [c.label, c]));
+    return rankLabels([...byName.keys()], q()).filter((r) => !r.create || labelsReady()).map((r) => r.create
+      ? { group: 'New', label: `Create label “${r.name}”`, run: () => applyLabel(r.name, 'add') }
+      : byName.get(r.name)!);
   });
   const show = (e: Event) => {
     opener = document.activeElement;
@@ -204,11 +205,12 @@ function Palette() {
       const k = subjectCount();
       if (!k) return;
       setAll([]);
+      setLabelsReady(false);
       setHint(k === 1 ? 'Label conversation…' : `Label ${k} conversations…`);
       void fetchLabels().then((names) => setAll(names.map((name) => {
         const on = hasLabel(name);
         return { group: 'Labels', label: name, desc: on ? 'applied' : undefined, key: on ? '✓' : undefined, run: () => applyLabel(name, on ? 'remove' : 'add') };
-      })));
+      }))).finally(() => { setLabelsReady(true); setSel(0); });
     } else if (m === 'goto-label') {
       setAll([]);
       setHint('Go to label…');

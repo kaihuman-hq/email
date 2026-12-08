@@ -544,6 +544,7 @@ mod web_layer {
             idle: Duration::from_millis(500),
             done: Duration::from_millis(500),
             backoff_min: Duration::from_millis(100),
+            ..Timing::default()
         };
         // As if synced up to uid 0: the new mail comes in incrementally, no backfill.
         st.db

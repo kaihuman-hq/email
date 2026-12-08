@@ -974,3 +974,25 @@ with an overlay set keep the server overlay. The shell has `<template id="row-ac
 only), when `motion.ts` hands `.hover` to a row, and after a settle for the hovered row. Disabled
 states and titles come from `data-container` (Done in Done, Waiting in Waiting; " stack" on heads).
 The pick-box check is a CSS mask (`span.pick-box` is empty).
+
+## Flow edges: after send, Screener keys, label picker, cursor (v21 WP-A)
+
+`POST /send` takes `after=stay|done|waiting` (missing = `stay`; any other value = 400, nothing
+stored). With a `thread`, `done` / `waiting` move the thread in the same transaction as the outbox
+insert, including its `imap_queue` label row (then `Wake`); a new mail ignores it, a thread already
+there does not move. The old container is kept in `app_kv` `after_send:<outbox id>` =
+`{"thrid":N,"prev":"needs-answer"}`; `DELETE /outbox/{id}` (undo) moves the thread back (label row
+again) and drops the key. Pref `after_send` (`done` default, `waiting`, `stay`) in `/prefs.json` and
+`/settings`. Client (`islands/composer.ts`): a hidden `after` field on replies set from the pref;
+Ctrl/⌘ Enter follows it, Ctrl/⌘ Shift D / L force Done / Waiting (not W: Ctrl+Shift+W closes the browser window); a forward sends `stay` and focuses To; the footer names it
+(`[data-after-note]`). On success `sent.ts` drops the row and opens the next one by `pref:advance`
+instead of reopening the thread; undo restores the form and refreshes the list.
+
+Screener (`screener.ts::decide`): `y` allow (with the row's selected target), `b` block; picked rows
+use the bulk form. `e` / `w` / `m` there only toast "Decide first". Label picker (`label-core.ts`):
+exact, prefix, substring, then "Create label" (first only with no match; hidden until the label list
+has loaded). Cursor rule (`cursor-core.ts`): after any removal the next visible row in document order,
+else the previous, else none; a refresh that dropped the cursor row uses the order before it; no cursor
+= row 1; `z` puts the cursor on the restored row. Keys: `keymap.ts` is the table the help dialog and
+hint bar are rendered from (`help.ts`); `keymap.test.ts` fails on a key in `keys.ts`, `fold.ts`,
+`filters.ts`, `more.ts`, `zen.ts`, `composer.ts` or `GOTO` that the table lacks.

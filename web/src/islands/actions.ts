@@ -1,5 +1,5 @@
 import htmx from 'htmx.org';
-import { clearPicks, cursor, isHead, members, pickedCount, removeRows, setCursor, stackOf, targets, type Target } from '../list';
+import { clearPicks, cursor, cursorToRestored, isHead, members, pickedCount, removeRows, setCursor, stackOf, targets, type Target } from '../list';
 import { runUndo, toast } from '../toast';
 import { threadIdOf, threads } from '../thread-cache.ts';
 import { failedPost, own, withRetry } from '../net.ts';
@@ -396,7 +396,7 @@ export function trash(row?: HTMLElement | null): void {
 
 export const archive = (row?: HTMLElement | null): void => moveTo('done', row);
 export const waiting = (row?: HTMLElement | null): void => moveTo('waiting', row);
-export const undo = (): void => void runUndo();
+export const undo = (): void => { if (runUndo()) cursorToRestored(); };
 
 export function kaihuman(): void {
   const c = currentThread();

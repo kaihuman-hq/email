@@ -70,19 +70,7 @@
           <span class="sep" aria-hidden="true"></span>
           <button type="button" data-act="clear" title="Clear selection (Esc)" aria-label="Clear selection (Esc)"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg><span class="label">Clear</span><kbd>Esc</kbd></button>
         </div>
-        <footer id="hints" aria-hidden="true">
-          <span><kbd>↑</kbd><kbd>↓</kbd> move</span>
-          <span><kbd>↵</kbd> open</span>
-          <span><kbd>e</kbd> done</span>
-          <span><kbd>x</kbd> select</span>
-          <span><kbd>l</kbd> label</span>
-          <span><kbd>m</kbd> move</span>
-          <span><kbd>z</kbd> undo</span>
-          <span><kbd>f</kbd> filter</span>
-          <span class="spacer"></span>
-          <span><kbd>v</kbd> preview</span>
-          <span><kbd>?</kbd> all keys</span>
-        </footer>
+        <footer id="hints" aria-hidden="true"><span class="spacer"></span></footer>
       </div>
       <!-- v21 phone: bottom tab bar (shown at most 720px wide; touch.ts marks the current tab and toggles More).
            The third slot (data-tab-slot="today") shows Overview until the Today view exists (WP-B swaps hx-get, href, icon, label). -->
@@ -99,87 +87,7 @@
     <dialog id="help" aria-labelledby="help-title">
       <header><h2 id="help-title">Keyboard shortcuts</h2><button type="button" class="btn btn-ghost btn-sm" data-help>Close <kbd>Esc</kbd></button></header>
       <div class="keys">
-        <h3>Move around</h3>
-        <dl>
-        <div><dt><kbd>↓</kbd><kbd>↑</kbd> <kbd>j</kbd><kbd>k</kbd></dt><dd>Next / previous</dd></div>
-        <div><dt><kbd>Home</kbd><kbd>End</kbd></dt><dd>First / last</dd></div>
-        <div><dt><kbd>↵</kbd></dt><dd>Open conversation or stack</dd></div>
-        <div><dt><kbd>→</kbd><kbd>←</kbd></dt><dd>Expand / collapse stack</dd></div>
-        <div><dt><kbd>Esc</kbd></dt><dd>Back to the list</dd></div>
-        <div><dt><kbd>1</kbd>…<kbd>6</kbd></dt><dd>Switch container</dd></div>
-        <div><dt><kbd>g</kbd> then <kbd>s</kbd> <kbd>a</kbd> <kbd>w</kbd> <kbd>f</kbd> <kbd>r</kbd> <kbd>e</kbd></dt><dd>Screener, Needs answer, Waiting, Feed, Records, Done</dd></div>
-        <div><dt><kbd>g</kbd> <kbd>i</kbd> / <kbd>g</kbd> <kbd>l</kbd></dt><dd>Inbox (Needs answer) / go to a label</dd></div>
-        <div><dt><kbd>g</kbd> <kbd>n</kbd> / <kbd>g</kbd> <kbd>o</kbd></dt><dd>Needs you / Overview (four lists at once)</dd></div>
-        <div><dt><kbd>[</kbd> <kbd>]</kbd> <kbd>Ctrl/⌘ ←↑↓→</kbd></dt><dd>Overview: previous / next list</dd></div>
-        <div><dt><kbd>/</kbd></dt><dd>Search</dd></div>
-        <div><dt><kbd>v</kbd></dt><dd>Toggle preview pane</dd></div>
-        <div><dt><kbd>Shift Z</kbd></dt><dd>Zen mode: this list only, nothing else on screen</dd></div>
-        <div><dt><kbd>g</kbd> <kbd>t</kbd></dt><dd>To do</dd></div>
-        <div><dt><kbd>g</kbd> <kbd>z</kbd></dt><dd>Zen mode: everything open but Done</dd></div>
-        <div><dt><kbd>g</kbd> <kbd>p</kbd></dt><dd>Settings: advance, zoom, start view, shortcuts</dd></div>
-        <div><dt><kbd>g</kbd> <kbd>,</kbd></dt><dd>Security: passkeys, password, sessions</dd></div>
-        <div><dt><kbd>Shift G</kbd></dt><dd>Last row of the list (loads the remaining pages first)</dd></div>
-        <div><dt><kbd>J</kbd> <kbd>K</kbd> <kbd>Shift E</kbd></dt><dd>Open thread: next / previous message, open the folded one with <kbd>o</kbd>, expand all</dd></div>
-        <div><dt><kbd>Space</kbd> <kbd>v</kbd></dt><dd>Zen: peek at the conversation (Esc closes, then leaves zen)</dd></div>
-        <div><dt><kbd>Ctrl/⌘ K</kbd> <kbd>.</kbd></dt><dd>Command palette (more actions)</dd></div>
-        </dl>
-        <h3>Quick filters (<kbd>f</kbd> then…)</h3>
-        <dl>
-        <div><dt><kbd>f</kbd> <kbd>u</kbd> / <kbd>r</kbd></dt><dd>Unread / read</dd></div>
-        <div><dt><kbd>f</kbd> <kbd>a</kbd></dt><dd>Has attachment</dd></div>
-        <div><dt><kbd>f</kbd> <kbd>k</kbd></dt><dd>Known sender (you wrote to them or allowed them)</dd></div>
-        <div><dt><kbd>f</kbd> <kbd>t</kbd> / <kbd>o</kbd></dt><dd>Last 24 h / older than 2 weeks</dd></div>
-        <div><dt><kbd>f</kbd> <kbd>n</kbd></dt><dd>Needs you</dd></div>
-        <div><dt><kbd>f</kbd> <kbd>x</kbd></dt><dd>Clear filters (per view, kept in the URL)</dd></div>
-        </dl>
-        <h3>Search results (<kbd>f</kbd> then…)</h3>
-        <dl>
-        <div><dt><kbd>f</kbd> <kbd>s</kbd></dt><dd>Cycle sort: newest, oldest, relevance</dd></div>
-        <div><dt><kbd>f</kbd> <kbd>u</kbd> / <kbd>a</kbd> / <kbd>m</kbd></dt><dd>Unread / attachments / from me</dd></div>
-        <div><dt><kbd>f</kbd> <kbd>7</kbd> / <kbd>3</kbd></dt><dd>Last 7 / 30 days</dd></div>
-        <div><dt><kbd>f</kbd> <kbd>i</kbd></dt><dd>Where to search (in:)</dd></div>
-        <div><dt><kbd>Tab</kbd></dt><dd>In the search box: complete an operator (from: to: in: is: has: label: subject: filename: newer_than: before: …)</dd></div>
-        </dl>
-        <h3>Handle mail</h3>
-        <dl>
-        <div><dt><kbd>e</kbd></dt><dd>Done (whole stack on a stack)</dd></div>
-        <div><dt><kbd>]</kbd> <kbd>[</kbd></dt><dd>Reader: Done and open the next / previous conversation</dd></div>
-        <div><dt><kbd>w</kbd></dt><dd>Move to Waiting</dd></div>
-        <div><dt><kbd>m</kbd></dt><dd>Move to… (then <kbd>1</kbd>…<kbd>6</kbd>; <kbd>Tab</kbd> or <kbd>⇧↵</kbd> = always for this sender)</dd></div>
-        <div><dt><kbd>l</kbd></dt><dd>Label… (fuzzy pick or create)</dd></div>
-        <div><dt><kbd>#</kbd> <kbd>Del</kbd></dt><dd>Delete (Gmail Trash; undo with z)</dd></div>
-        <div><dt><kbd>n</kbd></dt><dd>Flag / unflag “needs you”</dd></div>
-        <div><dt><kbd>g</kbd> <kbd>d</kbd></dt><dd>Go to Dev (move to Dev: palette)</dd></div>
-        <div><dt><kbd>Shift I</kbd></dt><dd>Mark read (whole stack on a stack head)</dd></div>
-        <div><dt><kbd>Shift U</kbd></dt><dd>Mark unread</dd></div>
-        <div><dt><kbd>!</kbd></dt><dd>Report spam (Gmail Spam; undo with z)</dd></div>
-        <div><dt><kbd>z</kbd></dt><dd>Undo last move, label, read, delete or spam</dd></div>
-        <div><dt><kbd>x</kbd></dt><dd>Select / deselect</dd></div>
-        <div><dt><kbd>Shift ↓</kbd><kbd>Shift ↑</kbd> <kbd>J</kbd><kbd>K</kbd></dt><dd>Extend selection</dd></div>
-        <div><dt><kbd>Shift</kbd>+click</dt><dd>Select a range</dd></div>
-        <div><dt><kbd>*</kbd> <kbd>a</kbd> / <kbd>n</kbd> <kbd>Ctrl/⌘ A</kbd></dt><dd>Select all / none in list</dd></div>
-        <div><dt><kbd>*</kbd> <kbd>r</kbd> / <kbd>u</kbd></dt><dd>Select read / unread</dd></div>
-        <div><dt><kbd>Esc</kbd></dt><dd>Clear selection</dd></div>
-        <div><dt><kbd>r</kbd> <kbd>a</kbd> <kbd>Shift F</kbd></dt><dd>Reply / reply all / forward</dd></div>
-        <div><dt><kbd>c</kbd></dt><dd>Compose</dd></div>
-        <div><dt><kbd>p</kbd></dt><dd>Send to kaihuman</dd></div>
-        </dl>
-        <h3>Thread state</h3>
-        <dl>
-        <div><dt><kbd>h</kbd></dt><dd>Snooze… (3h, 2d, fri 9, 2026-12-24)</dd></div>
-        <div><dt><kbd>Shift H</kbd></dt><dd>Remind me if no reply…</dd></div>
-        <div><dt><kbd>Shift M</kbd></dt><dd>Mute / unmute (archive, silence new mail)</dd></div>
-        <div><dt><kbd>t</kbd></dt><dd>To do: add / put back</dd></div>
-        <div><dt><kbd>s</kbd></dt><dd>Set aside / put back (starred in Gmail)</dd></div>
-        </dl>
-        <h3>Compose extras</h3>
-        <dl>
-        <div><dt><kbd>Shift O</kbd></dt><dd>Unsubscribe and move to Done</dd></div>
-        <div><dt><kbd>Ctrl/⌘ Shift ↵</kbd></dt><dd>Send later: pick a time (in 3h, fri 9, 2026-12-24)</dd></div>
-        <div><dt><kbd>Ctrl/⌘ Shift I</kbd></dt><dd>Instant intro: reply all, introducer to Bcc, thank them (or the reply bar button)</dd></div>
-        <div><dt><kbd>Esc</kbd></dt><dd>Close the composer; the draft is kept and restored next time</dd></div>
-        <div><dt><kbd>;name</kbd> <kbd>Space</kbd></dt><dd>Insert a snippet ({first}, {date}); manage in Ctrl/⌘ K → Snippets</dd></div>
-        </dl>
+        <div data-help-keys></div>
         <div hidden data-calendar-keys></div>
       </div>
     </dialog>

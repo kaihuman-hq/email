@@ -26,10 +26,12 @@ import './v20-c.css';
 import './v21-e.css';
 import './v21-b.css';
 import './v21-d.css';
+import './v21-a.css';
 import htmx from 'htmx.org';
 import { install as installCascivoHtmx } from '@cascivo/elements/htmx';
 import { mountIslands } from './islands/mount';
 import { initRsvpRows } from './islands/rsvp-rows';
+import { initHelp } from './help';
 import { initLiveUpdates } from './live';
 import { initImages, loadVisibleImages } from './images';
 import { initTheme } from './theme';
@@ -398,6 +400,7 @@ if (['Summarizer', 'LanguageModel', 'Rewriter'].some((k) => k in globalThis)) {
   later(() => void import('./local-ai').then((m) => m.initLocalAI(), () => undefined));
 }
 initRsvpRows();
+initHelp();
 mountIslands();
 localizeTimes(document);
 autoLoadImages(document);
