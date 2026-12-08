@@ -27,6 +27,7 @@ pub mod snippets;
 pub mod stats;
 pub mod thread_state;
 pub mod threads;
+pub mod today;
 pub mod trash;
 pub mod workflow;
 pub mod zero;

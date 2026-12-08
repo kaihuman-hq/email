@@ -903,3 +903,9 @@ Send checks (`send-core.ts`, `islands/send-check.ts`, on `htmx:confirm` of `#com
 without `@` or with a space blocks (field marked `.field-bad`); a body (before signature / quote)
 with attach / anbei / Anhang and no file, or an empty subject, opens one dialog (Enter = send anyway,
 Esc = back to the body). `manifest.webmanifest` + `icon-192/512.png` make the app installable.
+
+## Today and first run (v21 WP-B)
+
+- `GET /today?tzo=<getTimezoneOffset>` → list fragment. Local day = `[start, start+86400)` from `tzo` (clamped ±840). Sections in order: Agenda (events of the day from `calendar::store::events`, links `#calendar?v=day&d=`; absent without events), Needs you, To do, Due today (reminders `remind_at` and snoozes `snoozed_until` inside the day, row note `wakes HH:MM` / `reminder HH:MM`), No answer yet (Waiting, newest message from one of my addresses, older than 3 days, oldest first), Problems (failed sends, parked sync rows; links). Empty sections are not rendered; all empty → ordinary empty state "Nothing needs you today". Each thread appears once (first matching section). Thread sections are `section.quad[data-quad=needs|todo|due|stale]`, rows are ordinary unstacked rows; cap 20, "All N" opens the full view.
+- First run: `app_kv['backfill'] = {"done":false,"stored":n}` (absent or `done:true` = ready). While not ready: empty list states (any HTML response with `div.empty.empty-rich`) get title "Getting your mail", "n messages so far…" and a five-line container guide; `/empty/facts` shows "Getting your mail · n messages so far" and never "Inbox zero"; `POST /zero/tick` returns `on:false` and records nothing.
+- Pref `start` accepts `today`.

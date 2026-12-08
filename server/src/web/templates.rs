@@ -266,6 +266,11 @@ pub fn sidebar(
             }
         }
         nav.side-section aria-label="Views" {
+            a.container-link href="#today" hx-get="/today" hx-target="#list" hx-push-url="false"
+                title="Today: agenda, what needs you, what is due and what waits for an answer (g h)" {
+                (icon("calendar"))
+                span.label { "Today" }
+            }
             a.container-link.overview-link href="#overview" hx-get="/overview" hx-target="#list"
                 hx-push-url="false" title="Overview: Needs answer, Waiting, Feed and Records at once (g o)." {
                 (icon("grid"))
