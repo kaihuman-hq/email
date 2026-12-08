@@ -365,3 +365,213 @@ fn no_input_panics_or_breaks_fts_syntax() {
         }
     });
 }
+
+mod common;
+#[path = "imap_queue/fake.rs"]
+mod fake;
+
+// ---- web layer (v21 WP-C): highlight, ladder notice, recent, Gmail search ----
+
+mod web_layer {
+    use super::*;
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use axum::Router;
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode, header};
+    use email_server::config::Config;
+    use email_server::imap::client::ImapClient;
+    use email_server::imap::sync::{Timing, run_sync_with};
+    use email_server::sender::SenderRegistry;
+    use email_server::web::AppState;
+    use http_body_util::BodyExt;
+    use tokio::sync::{broadcast, mpsc};
+    use tower::ServiceExt;
+
+    use super::{common, fake};
+
+    const CFG: &str = "[server]\nauth_token_env = \"PATH\"\n[gmail]\nusername = \"me@gmail.com\"\napp_password_env = \"PATH\"\n";
+
+    fn state() -> (AppState, mpsc::Receiver<email_server::imap::ImapCommand>) {
+        let cfg = Arc::new(Config::from_toml_str(CFG).unwrap());
+        let (ui_tx, _) = broadcast::channel(16);
+        let (imap_tx, rx) = mpsc::channel(16);
+        let st = AppState {
+            senders: Arc::new(SenderRegistry::new(cfg.identities.clone())),
+            cfg,
+            db: Db::open_in_memory().unwrap(),
+            ui_tx,
+            imap_tx,
+        };
+        (st, rx)
+    }
+
+    async fn send(app: &Router, req: Request<Body>) -> (StatusCode, String) {
+        let res = app.clone().oneshot(req).await.unwrap();
+        let st = res.status();
+        let b = res.into_body().collect().await.unwrap().to_bytes();
+        (st, String::from_utf8_lossy(&b).into_owned())
+    }
+
+    async fn get(app: &Router, uri: &str) -> (StatusCode, String) {
+        let req = Request::get(uri)
+            .header(header::COOKIE, common::cookie())
+            .body(Body::empty())
+            .unwrap();
+        send(app, req).await
+    }
+
+    fn post_recent(q: &str, cookie: bool, site: Option<&str>) -> Request<Body> {
+        let mut b = Request::post("/search/recent")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .header("hx-request", "true");
+        if cookie {
+            b = b.header(header::COOKIE, common::cookie());
+        }
+        if let Some(s) = site {
+            b = b.header("sec-fetch-site", s);
+        }
+        b.body(Body::from(format!("q={q}"))).unwrap()
+    }
+
+    fn corpus_app() -> Router {
+        let (st, _rx) = state();
+        st.db
+            .with_conn(|c| {
+                corpus(c);
+                Ok(())
+            })
+            .unwrap();
+        common::router(st)
+    }
+
+    #[tokio::test]
+    async fn rows_highlight_and_stay_escaped() {
+        let app = corpus_app();
+        let (st, h) = get(&app, "/search?q=marmot").await;
+        assert_eq!(st, StatusCode::OK);
+        assert!(h.contains("<mark>marmot</mark>"), "{h}");
+        assert!(h.contains("&lt;script&gt;alert(1)&lt;/script&gt;"), "{h}");
+        assert!(!h.contains("<script>"), "{h}");
+        assert!(!h.contains('\u{1}') && !h.contains('\u{2}'));
+        assert!(!h.contains("search-notice"), "exact hit, no notice");
+        // Subject and sender get marks too.
+        let (_, h) = get(&app, "/search?q=kestrel").await;
+        assert!(
+            h.contains(r#"</span><mark>Kestrel</mark> launch plan"#),
+            "{h}"
+        );
+        let (_, h) = get(&app, "/search?q=zephyr").await;
+        assert!(h.contains(r#"<mark>Zephyr</mark> Jones"#), "{h}");
+    }
+
+    #[tokio::test]
+    async fn looser_steps_show_the_notice_and_zero_results_keep_the_bar() {
+        let app = corpus_app();
+        let (_, h) = get(&app, "/search?q=quarterly%20gizmo").await;
+        assert!(
+            h.contains(r#"<p class="search-notice muted" data-step="4">"#),
+            "{h}"
+        );
+        assert!(h.contains("No exact match. Showing looser matches."), "{h}");
+        assert!(h.contains("any of the words"), "{h}");
+        let (_, h) = get(&app, "/search?q=zzzqqq").await;
+        assert!(!h.contains("search-notice"), "{h}");
+        assert!(h.contains(r#"<nav class="filters sfilters""#), "{h}");
+        assert!(
+            h.contains(r#"data-f="gmail""#) && h.contains("gmail=1&amp;q=zzzqqq"),
+            "{h}"
+        );
+    }
+
+    #[tokio::test]
+    async fn recent_searches_roundtrip_and_protection() {
+        let (st, _rx) = state();
+        let app = common::router(st);
+        let (s, b) = get(&app, "/search/recent").await;
+        assert_eq!((s, b.as_str()), (StatusCode::OK, ""));
+        for q in ["one", "two", "one", "%20", "x%26y%3Cb%3E"] {
+            let (s, _) = send(&app, post_recent(q, true, None)).await;
+            assert_eq!(s, StatusCode::NO_CONTENT);
+        }
+        let (_, b) = get(&app, "/search/recent").await;
+        assert!(
+            b.starts_with(r#"<ul class="recent-q" role="listbox" aria-label="Recent searches">"#),
+            "{b}"
+        );
+        let pos = |t: &str| b.find(t).unwrap_or_else(|| panic!("{t} in {b}"));
+        assert!(pos(r#"data-q="x&amp;y&lt;b&gt;""#) < pos(r#"data-q="one""#));
+        assert!(pos(r#"data-q="one""#) < pos(r#"data-q="two""#));
+        assert_eq!(b.matches("<li").count(), 3);
+
+        // No session: refused (and nothing stored); cross-site: refused by the request guard.
+        let (s, _) = send(&app, post_recent("evil", false, None)).await;
+        assert_ne!(s, StatusCode::NO_CONTENT);
+        let (s, _) = send(&app, post_recent("evil", true, Some("cross-site"))).await;
+        assert_eq!(s, StatusCode::FORBIDDEN);
+        let req = Request::get("/search/recent").body(Body::empty()).unwrap();
+        let (s, b) = send(&app, req).await;
+        assert_ne!(s, StatusCode::OK, "{b}");
+        let (_, b) = get(&app, "/search/recent").await;
+        assert!(!b.contains("evil"));
+    }
+
+    #[tokio::test]
+    async fn gmail_search_failure_shows_the_error_block() {
+        let (st, rx) = state();
+        drop(rx);
+        let app = common::router(st);
+        let (s, h) = get(&app, "/search?gmail=1&q=invoice").await;
+        assert_eq!(s, StatusCode::OK);
+        assert!(h.contains("Gmail search failed:"), "{h}");
+        assert!(
+            h.contains("Retry") && h.contains("gmail=1&amp;q=invoice"),
+            "{h}"
+        );
+        assert!(h.contains("Gmail results"), "{h}");
+    }
+
+    #[tokio::test]
+    async fn gmail_search_maps_hits_to_local_rows() {
+        let srv = fake::Fake::start().await;
+        let raw = b"From: x@a.example\r\nTo: me@gmail.com\r\nSubject: Gmail only hit\r\n\r\nhi\r\n";
+        srv.add_message(1, 11, 5001, &["\\Inbox"], raw);
+        let (st, rx) = state();
+        let app = common::router(st.clone());
+        let client = ImapClient::plain("127.0.0.1", srv.addr().port(), "me@gmail.com");
+        let timing = Timing {
+            idle: Duration::from_millis(500),
+            done: Duration::from_millis(500),
+            backoff_min: Duration::from_millis(100),
+        };
+        // As if synced up to uid 0: the new mail comes in incrementally, no backfill.
+        st.db
+            .with_conn(|c| {
+                email_server::db::threads::set_sync_state(
+                    c,
+                    "[Gmail]/All Mail",
+                    email_server::db::threads::SyncState {
+                        uid_validity: 1,
+                        last_uid: 0,
+                        highest_modseq: 1,
+                    },
+                )
+            })
+            .unwrap();
+        let worker = tokio::spawn(run_sync_with(st, rx, client, timing));
+        let end = tokio::time::Instant::now() + Duration::from_secs(20);
+        loop {
+            let (_, h) = get(&app, "/search?gmail=1&q=anything").await;
+            if h.contains("Gmail only hit") {
+                assert!(h.contains(r#"data-thrid="5001""#), "{h}");
+                assert!(!h.contains("not stored locally"), "{h}");
+                assert!(h.contains("Gmail results"), "{h}");
+                break;
+            }
+            assert!(tokio::time::Instant::now() < end, "no rows: {h}");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        worker.abort();
+    }
+}
