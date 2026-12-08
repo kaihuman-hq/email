@@ -68,12 +68,19 @@ pub struct Recorded {
 
 /// Threads that keep the inbox from zero: Screener, Needs answer, and flagged mail elsewhere.
 pub fn open_count(c: &Connection) -> DbResult<i64> {
-    Ok(c.query_row(
+    let held: i64 = c.query_row(
         "SELECT COUNT(*) FROM threads WHERE trashed_at IS NULL
-         AND (container IN ('screener','needs-answer') OR (needs_action = 1 AND container != 'done'))",
+         AND container IN ('screener','needs-answer')",
         [],
         |r| r.get(0),
-    )?)
+    )?;
+    let flagged: i64 = c.query_row(
+        "SELECT COUNT(*) FROM threads INDEXED BY idx_threads_needs_action
+         WHERE trashed_at IS NULL AND needs_action = 1 AND container NOT IN ('done','screener','needs-answer')",
+        [],
+        |r| r.get(0),
+    )?;
+    Ok(held + flagged)
 }
 
 pub fn enabled(c: &Connection) -> DbResult<bool> {
@@ -192,6 +199,66 @@ mod tests {
 
     fn db() -> Db {
         Db::open_in_memory().unwrap()
+    }
+
+    fn old_open_count(c: &Connection) -> DbResult<i64> {
+        Ok(c.query_row(
+            "SELECT COUNT(*) FROM threads WHERE trashed_at IS NULL
+             AND (container IN ('screener','needs-answer') OR (needs_action = 1 AND container != 'done'))",
+            [],
+            |r| r.get(0),
+        )?)
+    }
+
+    #[test]
+    fn open_count_matches_old_and_uses_indexes() {
+        use crate::db::threads::{Container, NewMessage, upsert_message};
+        db().with_conn(|c| {
+            let cs = [
+                Container::Screener,
+                Container::NeedsAnswer,
+                Container::Feed,
+                Container::Done,
+                Container::Waiting,
+            ];
+            for i in 0..10i64 {
+                let m = NewMessage {
+                    gm_msgid: i + 1,
+                    gm_thrid: 100 + i,
+                    imap_uid: i as u32 + 1,
+                    message_id_header: format!("<{i}@t>"),
+                    from_addr: "a@x.com".into(),
+                    subject: "s".into(),
+                    received_at: i,
+                    ..Default::default()
+                };
+                upsert_message(c, &m, cs[i as usize % 5])?;
+                if i % 2 == 0 {
+                    c.execute("UPDATE threads SET needs_action = 1 WHERE gm_thrid = ?1", [100 + i])?;
+                }
+            }
+            crate::db::trash::trash(c, 100)?;
+            crate::db::trash::trash(c, 102)?;
+            let n = open_count(c)?;
+            assert_eq!(n, old_open_count(c)?);
+            assert!(n > 0);
+            for sql in [
+                "SELECT COUNT(*) FROM threads WHERE trashed_at IS NULL
+                 AND container IN ('screener','needs-answer')",
+                "SELECT COUNT(*) FROM threads INDEXED BY idx_threads_needs_action
+                 WHERE trashed_at IS NULL AND needs_action = 1 AND container NOT IN ('done','screener','needs-answer')",
+            ] {
+                let p: Vec<String> = c
+                    .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?
+                    .query_map([], |r| r.get::<_, String>(3))?
+                    .collect::<Result<_, _>>()?;
+                let p = p.join("|");
+                // Flagged threads are few: scanning their partial index is the point.
+                assert!(p.contains("idx_threads_live") || p.contains("idx_threads_needs_action"), "{p}");
+            }
+            Ok(())
+        })
+        .unwrap();
     }
 
     #[test]
