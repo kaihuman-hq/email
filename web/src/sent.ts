@@ -1,7 +1,10 @@
 // Leaving the compose view: after a successful send (or a discard) go back to what was there
 // before, the thread being answered or the list. The "Sending… Undo" toast stays; if the send is
 // undone the draft comes back as it was.
-import { closeReader, openThread } from './islands/actions';
+import { closeReader, openRow, openThread, pref, refresh } from './islands/actions';
+import { advanceTarget } from './advance-core';
+import { listItems } from './prefetch';
+import { removeRows, setCursor } from './list';
 import { toast } from './toast';
 
 interface Detail { elt?: Element; target?: Element; successful?: boolean; xhr?: XMLHttpRequest }
@@ -11,6 +14,20 @@ const drafts = new Map<string, HTMLFormElement>(); // outbox id → form of a se
 
 const pane = () => document.getElementById('pane');
 const back = (): void => (before ? openThread(before) : closeReader());
+
+const rowOf = (id: string) => document.querySelector<HTMLElement>(`#list .thread-row[data-thrid="${CSS.escape(id)}"]`);
+
+/** Send and Done / Waiting (v21 D1): the answered thread left its list, so its row goes and the
+ * advance rule (`pref:advance`) opens the next one instead of reopening the thread. */
+function advanceFrom(id: string, to: string): void {
+  const next = advanceTarget(listItems(), id, pref('advance'));
+  const row = rowOf(id);
+  closeReader();
+  const from = row?.dataset.container ?? row?.closest<HTMLElement>('[data-container]')?.dataset.container;
+  if (row && from !== to) removeRows([row]);
+  const n = next ? rowOf(next) : null;
+  if (n) { setCursor(n); openRow(n); }
+}
 
 export function initSent(): void {
   document.body.addEventListener('htmx:beforeSwap', (e) => {
@@ -26,7 +43,9 @@ export function initSent(): void {
     const id = /data-outbox-id="([^"]+)"/.exec(d.xhr?.responseText ?? '')?.[1];
     if (id) drafts.set(id, form);
     form.remove();
-    back();
+    const after = form.querySelector<HTMLInputElement>('input[name=after]')?.value ?? '';
+    if (before && (after === 'done' || after === 'waiting')) advanceFrom(before, after);
+    else back();
   });
   // Esc in the composer discards the form (islands/composer.ts); do not leave an empty pane behind.
   document.addEventListener('keydown', (e) => {
@@ -39,6 +58,8 @@ export function initSent(): void {
     const p = pane();
     drafts.delete(id);
     if (!form || !p) return;
+    // The server moved the thread back (send and Done undone): the list shows it again.
+    if (form.querySelector<HTMLInputElement>('input[name=after]')?.value !== 'stay') refresh();
     p.replaceChildren(form);
     document.getElementById('app')?.classList.add('has-pane');
     document.getElementById('list')?.setAttribute('inert', '');

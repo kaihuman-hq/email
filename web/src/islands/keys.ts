@@ -9,6 +9,8 @@ import { enterZen, exitZen, peeking, toggleZen, togglePeek, zenOn } from '../zen
 import { deleteAllProposed, keepCursor } from '../proposals';
 import { answerCursor, toggleSet } from './rsvp-rows';
 import { keyAnswer } from '../rsvp-core';
+import { decide, inScreener } from '../screener';
+import { toast } from '../toast';
 
 const typing = (t: EventTarget | null): boolean => {
   const el = t as HTMLElement | null;
@@ -107,6 +109,11 @@ export function keys(): void {
       e.preventDefault();
       extendPick(e.key === 'ArrowDown' || e.key === 'J' ? 1 : -1);
       return;
+    }
+    // Screener (v21 D1): `y` allow, `b` block; moves wait for a decision (`#` and `!` stay).
+    if (inScreener()) {
+      if (e.key === 'y' || e.key === 'b') { e.preventDefault(); decide(e.key === 'y' ? 'allow' : 'block'); return; }
+      if (e.key === 'e' || e.key === 'w' || e.key === 'm') { e.preventDefault(); toast('Decide first: y allow · b block'); return; }
     }
     switch (e.key) {
       case 'g': goto = Date.now(); break;

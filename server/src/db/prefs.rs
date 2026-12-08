@@ -18,6 +18,7 @@ pub const SPEC: &[(&str, &[&str])] = &[
     ("keys", &["on", "off"]),
     ("preview", &["off", "on"]),
     ("theme", &["auto", "light", "dark"]),
+    ("after_send", &["done", "waiting", "stay"]),
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -28,6 +29,7 @@ pub struct Prefs {
     pub keys: String,
     pub preview: String,
     pub theme: String,
+    pub after_send: String,
 }
 
 impl Default for Prefs {
@@ -53,6 +55,7 @@ impl Prefs {
             keys: pick("keys"),
             preview: pick("preview"),
             theme: pick("theme"),
+            after_send: pick("after_send"),
         }
     }
 }
@@ -120,6 +123,8 @@ mod tests {
                 ),
                 ("next", "auto", "on", "needs-answer")
             );
+            assert_eq!(d.after_send, "done");
+            assert!(update(c, &obj(json!({"after_send": "later"}))).is_err());
             let p = update(c, &obj(json!({"zoom": "1.15", "bogus": "x"}))).unwrap();
             assert_eq!(p.zoom, "1.15");
             assert_eq!(load(c)?.zoom, "1.15");

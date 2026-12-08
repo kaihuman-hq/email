@@ -100,6 +100,12 @@ const FIELDS: &[Field] = &[
         "Auto follows the system.",
         &[("auto", "Auto"), ("light", "Light"), ("dark", "Dark")],
     ),
+    (
+        "after_send",
+        "After sending a reply",
+        "Where the conversation goes when the reply is sent (Undo puts it back).",
+        &[("done", "Done"), ("waiting", "Waiting"), ("stay", "Stay")],
+    ),
 ];
 
 fn value<'a>(p: &'a Prefs, name: &str) -> &'a str {
@@ -109,6 +115,7 @@ fn value<'a>(p: &'a Prefs, name: &str) -> &'a str {
         "start" => &p.start,
         "keys" => &p.keys,
         "preview" => &p.preview,
+        "after_send" => &p.after_send,
         _ => &p.theme,
     }
 }

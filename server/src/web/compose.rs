@@ -4,13 +4,17 @@ use axum::Form;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use maud::Markup;
+use rusqlite::Connection;
 use serde::Deserialize;
 
 use super::error::{AppError, AppResult};
-use super::{AppState, templates};
-use crate::db::threads::{self, MessageRow};
-use crate::db::{attachments, contacts, thread_state};
+use super::{AppState, UiEvent, templates};
+use crate::db::push::{kv_get, kv_set};
+use crate::db::threads::{self, Container, MessageRow};
+use crate::db::workflow::GmailOp;
+use crate::db::{DbResult, attachments, contacts, imap_queue, thread_state};
 use crate::db::{now_unix, outbox, outbox_attachments};
+use crate::imap::ImapCommand;
 use crate::imap::parse;
 use crate::sender::quote::{self, Mode, Original, Quote};
 use crate::sender::{Attachment, OutgoingEmail, generate_message_id, render_markdown};
@@ -247,6 +251,52 @@ pub struct SendForm {
     /// Comma-separated indices of the forwarded original's attachments the user removed.
     #[serde(default)]
     fwd_drop: String,
+    /// `stay` (default) / `done` / `waiting`: where a replied-to thread goes with the send.
+    #[serde(default)]
+    after: String,
+}
+
+/// Where a sent reply puts its thread (`after` field of `POST /send`).
+fn parse_after(s: &str) -> AppResult<Option<Container>> {
+    match s {
+        "" | "stay" => Ok(None),
+        "done" => Ok(Some(Container::Done)),
+        "waiting" => Ok(Some(Container::Waiting)),
+        _ => Err(AppError::bad("invalid value for after")),
+    }
+}
+
+fn after_key(outbox_id: &str) -> String {
+    format!("after_send:{outbox_id}")
+}
+
+/// Move a thread and queue the Gmail label mirror inside the caller's transaction. Returns the
+/// previous container when something moved (`None`: unknown thread or already there).
+fn move_in_txn(c: &Connection, gm_thrid: i64, target: Container) -> DbResult<Option<Container>> {
+    let todo_ops = thread_state::clear_todo_for_move(c, gm_thrid)?;
+    let Some(prev) = threads::set_container(c, gm_thrid, target)? else {
+        return Ok(None);
+    };
+    let now = now_unix();
+    for op in crate::db::workflow::merge_ops(todo_ops) {
+        imap_queue::push_gmail_op(c, op, now)?;
+    }
+    if prev == target {
+        return Ok(None);
+    }
+    let (add, remove) = crate::imap::sync::thread_move_delta(Some(prev), target);
+    let op = GmailOp::Labels {
+        gm_thrid: Some(gm_thrid),
+        uids: threads::thread_uids(c, gm_thrid)?,
+        add,
+        remove,
+    };
+    imap_queue::push_gmail_op(c, op, now)?;
+    Ok(Some(prev))
+}
+
+fn wake(s: &AppState) {
+    let _ = s.imap_tx.try_send(ImapCommand::Wake);
 }
 
 const MB: u64 = 1024 * 1024;
@@ -329,6 +379,7 @@ fn reply_body(f: &SendForm, last: Option<&MessageRow>) -> (String, String) {
 }
 
 pub async fn send(State(s): State<AppState>, Form(f): Form<SendForm>) -> AppResult<Markup> {
+    let after = parse_after(&f.after)?;
     let to = split_addrs(&f.to);
     let (cc, bcc) = (split_addrs(&f.cc), split_addrs(&f.bcc));
     if to.is_empty() || to.iter().chain(&cc).chain(&bcc).any(|a| !valid_addr(a)) {
@@ -410,23 +461,38 @@ pub async fn send(State(s): State<AppState>, Form(f): Form<SendForm>) -> AppResu
     let now = now_unix();
     let (send_at, later) = super::compose_extra::plan_send_at(f.send_at, now)?;
     let from = ident.email;
-    let id =
+    let thread = f.thread;
+    let (id, moved) =
         s.db.call(move |c| {
+            let tx = c.transaction()?;
             // Checked again under the same connection: a file can only join one mail.
-            if !ids.is_empty() && outbox_attachments::pending_meta(c, &ids)?.is_none() {
+            if !ids.is_empty() && outbox_attachments::pending_meta(&tx, &ids)?.is_none() {
                 return Ok(None);
             }
-            let id = outbox::enqueue(c, &from, &payload, send_at)?;
-            outbox_attachments::attach(c, &id, &ids)?;
+            let id = outbox::enqueue(&tx, &from, &payload, send_at)?;
+            outbox_attachments::attach(&tx, &id, &ids)?;
             for (i, a) in forwarded.iter().enumerate() {
-                outbox_attachments::add_forwarded(c, &id, ids.len() + i, a, now)?;
+                outbox_attachments::add_forwarded(&tx, &id, ids.len() + i, a, now)?;
             }
-            Ok(Some(id))
+            let mut moved = None;
+            if let (Some(t), Some(target)) = (thread, after)
+                && let Some(prev) = move_in_txn(&tx, t, target)?
+            {
+                let v = serde_json::json!({"thrid": t, "prev": prev.as_str()});
+                kv_set(&tx, &after_key(&id), &v.to_string())?;
+                moved = Some(t);
+            }
+            tx.commit()?;
+            Ok(Some((id, moved)))
         })
         .await?
         .ok_or_else(|| {
             AppError::bad("An attached file is no longer available. Remove it and attach it again.")
         })?;
+    if let Some(t) = moved {
+        wake(&s);
+        let _ = s.ui_tx.send(UiEvent::ThreadUpdated { gm_thrid: t });
+    }
     if let (Some(t), Ok(days @ 1..=365)) = (f.thread, f.remind_days.trim().parse::<i64>()) {
         // Counted from the scheduled send time when the mail goes out later.
         let base = if later { send_at } else { now };
@@ -444,11 +510,35 @@ pub async fn send(State(s): State<AppState>, Form(f): Form<SendForm>) -> AppResu
 
 pub async fn cancel(State(s): State<AppState>, Path(id): Path<String>) -> AppResult<Markup> {
     let id2 = id.clone();
-    let ok =
-        s.db.call(move |c| outbox::cancel(c, &id2, now_unix()))
-            .await?;
-    if !ok {
+    let restored =
+        s.db.call(move |c| {
+            let tx = c.transaction()?;
+            if !outbox::cancel(&tx, &id2, now_unix())? {
+                return Ok(None);
+            }
+            let key = after_key(&id2);
+            let mut restored = Some(None);
+            if let Some(raw) = kv_get(&tx, &key)? {
+                tx.execute("DELETE FROM app_kv WHERE key = ?1", [&key])?;
+                let v: serde_json::Value = serde_json::from_str(&raw).unwrap_or_default();
+                if let (Some(t), Some(prev)) = (
+                    v["thrid"].as_i64(),
+                    v["prev"].as_str().and_then(|p| p.parse::<Container>().ok()),
+                ) && move_in_txn(&tx, t, prev)?.is_some()
+                {
+                    restored = Some(Some(t));
+                }
+            }
+            tx.commit()?;
+            Ok(restored)
+        })
+        .await?;
+    let Some(restored) = restored else {
         return Err(AppError(StatusCode::CONFLICT, "too late to undo".into()));
+    };
+    if let Some(t) = restored {
+        wake(&s);
+        let _ = s.ui_tx.send(UiEvent::ThreadUpdated { gm_thrid: t });
     }
     Ok(templates::note("Send cancelled"))
 }
