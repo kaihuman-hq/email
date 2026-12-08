@@ -203,21 +203,23 @@ for (const net of [false, true]) {
   await p.goto(base + '/#needs-answer');
   await p.waitForSelector('#list .thread-row');
   assert.equal(await p.locator('#list .thread-row:not(:has(.chip-invite)) > .row-actions').count(), 0, 'no server row actions');
-  const row = p.locator('#list li:not(.stack) > .thread-row').first();
+  const row = p.locator('#threads > li:not(.stack) > .thread-row:not(:has(.row-actions))').first();
   await row.hover();
   await p.waitForSelector('#list .thread-row:hover > .row-actions [data-act=trash]');
   const btn = await p.locator('#list .thread-row:hover > .row-actions [data-act=trash]').boundingBox();
-  const n0 = await p.locator('#list .thread-row:not(.leaving)').count();
+  // Top-level items: a click that lands on a stack head deletes the stack (one item).
+  const items = () => p.locator('#threads > li:not(.leaving)').count();
+  const n0 = await items();
   for (let i = 0; i < 3; i++) {
     await p.mouse.click(btn.x + btn.width / 2, btn.y + btn.height / 2);
     await p.waitForTimeout(450);
   }
-  const n1 = await p.locator('#list .thread-row:not(.leaving)').count();
+  const n1 = await items();
   console.log('rehover: rows', n0, '->', n1);
-  assert.equal(n0 - n1, 3, '3 clicks at one spot delete 3 rows');
+  assert.equal(n0 - n1, 3, '3 clicks at one spot delete 3 rows (items)');
   await p.goto(base + '/#done');
   await p.waitForSelector('#list .thread-row');
-  const r2 = p.locator('#list li:not(.stack) > .thread-row:not(:has(.chip-invite))').first();
+  const r2 = p.locator('#threads > li:not(.stack) > .thread-row:not(:has(.chip-invite))').first();
   await r2.hover();
   assert.ok(await p.locator('#list .thread-row:hover [data-act=done]').isDisabled(), 'Done disabled in Done');
   const inv = await p.evaluate(async () => {

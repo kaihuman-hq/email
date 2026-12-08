@@ -117,7 +117,8 @@ if (boot && !sameList(boot, initialList)) {
 } else if (boot) {
   const listEl = document.getElementById('list');
   const side = document.getElementById('sidebar');
-  listEl?.removeAttribute('hx-trigger');
+  // Not removed: without `hx-trigger` htmx would fetch the list on every click into it (default `click`).
+  listEl?.setAttribute('hx-trigger', 'boot-painted');
   boot.taken = true;
   side?.setAttribute('hx-trigger', 'mail-changed from:body');
   state.listUrl = boot.url;
