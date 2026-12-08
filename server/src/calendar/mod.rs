@@ -5,6 +5,8 @@ use serde_json::Value;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+pub mod feed;
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct AgendaEvent {
     pub summary: String,
@@ -45,9 +47,16 @@ fn secrets(cfg: &CalendarConfig) -> Option<Secrets> {
     ))
 }
 
-/// True when enabled and all three secrets resolve.
+/// The secret iCal URL (value never logged), when its env var is set.
+fn ical_url(cfg: &CalendarConfig) -> Option<String> {
+    resolve_secret(&cfg.ical_url_env)
+        .ok()
+        .filter(|u| !u.trim().is_empty())
+}
+
+/// True when enabled and either the secret iCal URL or all three OAuth secrets resolve.
 pub fn is_configured(cfg: &CalendarConfig) -> bool {
-    cfg.enabled && secrets(cfg).is_some()
+    cfg.enabled && (ical_url(cfg).is_some() || secrets(cfg).is_some())
 }
 
 /// Upcoming events from now to now+days, cached for 5 minutes.
@@ -60,8 +69,12 @@ pub async fn agenda(cfg: &CalendarConfig) -> Result<Vec<AgendaEvent>, CalendarEr
     {
         return Ok(ev.clone());
     }
-    let s = secrets(cfg).ok_or_else(|| CalendarError::Http("missing credentials".into()))?;
-    let ev = agenda_with(cfg, s).await?;
+    let ev = if let Some(url) = ical_url(cfg) {
+        feed::fetch(cfg, &url).await?
+    } else {
+        let s = secrets(cfg).ok_or_else(|| CalendarError::Http("missing credentials".into()))?;
+        agenda_with(cfg, s).await?
+    };
     STATE.lock().unwrap().agenda = Some((ev.clone(), Instant::now()));
     Ok(ev)
 }
@@ -203,8 +216,7 @@ fn split_dt(s: &str) -> Option<(String, String)> {
     Some((d.to_string(), t.get(..5)?.to_string()))
 }
 
-#[cfg(test)]
-fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+pub(crate) fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     let y = if m <= 2 { y - 1 } else { y };
     let era = y.div_euclid(400);
     let yoe = y - era * 400;
@@ -214,7 +226,7 @@ fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
-fn civil_from_days(z: i64) -> (i64, i64, i64) {
+pub(crate) fn civil_from_days(z: i64) -> (i64, i64, i64) {
     let z = z + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z - era * 146_097;

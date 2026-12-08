@@ -107,6 +107,8 @@ pub fn head(c: &ReplyCtx<'_>, whose: &str) -> Markup {
                 }
                 (seg("quote", "none", "No quote", None, false))
             }
+            button.btn.btn-ghost.btn-sm type="button" data-act="intro" hidden[fwd]
+                title="Instant intro: reply all, move the sender to Bcc and thank them (Ctrl/⌘ Shift I)" { "Instant intro" }
             input type="hidden" name="tz" value="";
         }
         details.reply-ctx data-reply-ctx open {

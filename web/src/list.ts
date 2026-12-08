@@ -164,6 +164,14 @@ export function extendPick(d: number): void {
 
 const pickable = (): HTMLElement[] => [...document.querySelectorAll<HTMLElement>('#list :is(#threads:not(.screener), .quad.focus .quad-list) .thread-row[data-thrid]')];
 
+/** Select the read (`* r`) or unread (`* u`) rows of the list, replacing the selection (Gmail). */
+export function pickRead(read: boolean): void {
+  picked.clear();
+  for (const r of pickable()) if (r.classList.contains('unread') !== read) picked.add(r.dataset.thrid!);
+  base = new Set(picked);
+  paintPicks();
+}
+
 /** Select every row of the list (Ctrl/⌘+A, `* a`); `toggle`: when all already are, clear instead. */
 export function pickAll(toggle = false): void {
   const all = pickable();

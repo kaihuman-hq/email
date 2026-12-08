@@ -11,7 +11,7 @@ use serde::Deserialize;
 use super::error::AppResult;
 use super::templates::{icon, label, time_el};
 use super::{AppState, help};
-use crate::db::{Container, DbResult, threads};
+use crate::db::{Container, DbResult, threads, zero};
 
 pub fn router() -> Router<AppState> {
     Router::new().route("/empty/facts", get(facts_route))
@@ -127,6 +127,8 @@ pub struct Facts {
     pub needs: i64,
     pub last_sync: Option<i64>,
     pub next_wake: Option<i64>,
+    /// Inbox-zero streak in days (None: game off or no streak).
+    pub streak: Option<i64>,
 }
 
 pub fn load(c: &rusqlite::Connection) -> DbResult<Facts> {
@@ -145,6 +147,12 @@ pub fn load(c: &rusqlite::Connection) -> DbResult<Facts> {
             [],
             |r| r.get(0),
         )?,
+        streak: if zero::enabled(c)? {
+            let today = zero::day_str(zero::utc_day(crate::db::now_unix()));
+            Some(zero::streak(c, &today)?.current).filter(|n| *n > 0)
+        } else {
+            None
+        },
     })
 }
 
@@ -167,7 +175,13 @@ pub fn facts(view: &str, f: &Facts, now: i64) -> Markup {
     let zero = n(Container::Screener) == 0 && n(Container::NeedsAnswer) == 0 && f.needs == 0;
     html! {
         @if zero && view != "search" {
-            span.fact.fact-zero { (icon("check")) "Inbox zero" }
+            @if let Some(n) = f.streak {
+                button.fact.fact-zero.zero-now type="button" hx-get="/zero" hx-target="#list" title="Inbox-zero streak (g y)" {
+                    (icon("check")) "Inbox zero \u{b7} day " (n)
+                }
+            } @else {
+                span.fact.fact-zero { (icon("check")) "Inbox zero" }
+            }
         }
         @for c in ELSEWHERE {
             @if c.as_str() != view && n(c) > 0 {

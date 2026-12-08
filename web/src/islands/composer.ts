@@ -1,5 +1,7 @@
 import htmx from 'htmx.org';
 import { enhanceRecipients } from './recipients';
+import { drafts } from './drafts';
+import { instantIntro } from './intro';
 
 function enhance(form: HTMLFormElement): void {
   if (form.dataset.enhanced) return;
@@ -11,13 +13,18 @@ function enhance(form: HTMLFormElement): void {
     ta.style.height = ta.scrollHeight + 'px';
   };
   enhanceRecipients(form);
+  drafts(form);
   ta?.addEventListener('input', grow);
   grow();
   form.addEventListener('keydown', (e) => {
     if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
       e.preventDefault();
       htmx.trigger(form, 'submit');
+    } else if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'i') {
+      e.preventDefault();
+      instantIntro();
     } else if (e.key === 'Escape') {
+      // Closes; what was typed stays as a draft (islands/drafts.ts).
       e.preventDefault();
       form.remove();
     }

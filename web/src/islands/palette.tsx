@@ -3,7 +3,7 @@ import { defineIsland } from '@cascivo/solid';
 import htmx from 'htmx.org';
 import { GOTO, applyLabel, archive, closeReader, compose, currentThread, devEnabled, fetchLabels, goDev, goList, hasLabel, kaihuman, moveContext, moveTo, moveToDev, reply, sendersRules, stackContext, subjectCount, toggleNeeds, trash, undo } from './actions';
 import { ALWAYS_TARGETS, MOVE_TARGETS } from './move-targets';
-import { clearPicks, pickAll, targets } from '../list';
+import { clearPicks, cursor, pickAll, pickRead, targets } from '../list';
 import { bulkAll, exportSelected, exportSelectedToGithub, markRead, reportSpam } from './bulk';
 import { stateCount, stateThreadCommands, stateViews, whenHint, whenItems } from './state';
 import { loadVisibleImages } from '../images';
@@ -15,7 +15,9 @@ import { exportContacts, exportThreads, exportView } from '../export';
 import { exportToGithub } from '../github-export';
 import { openScheduled, openSnippets, unsubscribe } from './compose-extra';
 import { openIdentities, openSignatures } from './signature';
-import { searchOp, searchSort } from '../search';
+import { searchFrom, searchOp, searchSort } from '../search';
+import { instantIntro } from './intro';
+import { deleteAllProposed, keepCursor } from '../proposals';
 
 interface Cmd {
   group: string;
@@ -60,6 +62,8 @@ const commands: Cmd[] = [
   { group: 'Actions', label: 'Log out', run: () => void fetch('/logout', { method: 'POST' }).finally(() => location.assign('/login')) },
   { group: 'Go to', label: 'Overview (four lists at once)', key: 'g o', run: () => goList('/overview') },
   { group: 'Go to', label: 'Categories (sender categories)', key: 'g c', run: () => goList('/categories') },
+  { group: 'Go to', label: 'Inbox zero streak', key: 'g y', run: () => goList('/zero') },
+  { group: 'Actions', label: 'Toggle inbox-zero game', run: () => { void fetch('/zero/pref', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'HX-Request': 'true' }, body: 'on=toggle' }).then(() => location.reload()); } },
   { group: 'Go to', label: 'Needs you', key: 'g n', run: () => goList('/view/needs-action') },
   { group: 'Go to', label: 'Dev', key: 'g d', dev: true, run: goDev },
   { group: 'Go to', label: 'Spam', run: () => { closeReader(); void htmx.ajax('get', '/spam', '#list'); } },
@@ -73,8 +77,15 @@ const commands: Cmd[] = [
   ...stateViews,
   { group: 'Actions', label: 'Select all in list', key: '* a', run: () => pickAll() },
   { group: 'Actions', label: 'Select none', key: '* n', run: () => { clearPicks(); } },
+  { group: 'Actions', label: 'Select read', key: '* r', run: () => pickRead(true) },
+  { group: 'Actions', label: 'Select unread', key: '* u', run: () => pickRead(false) },
+  { group: 'Go to', label: 'Label…', key: 'g l', run: () => window.dispatchEvent(new CustomEvent('open-palette', { detail: { mode: 'goto-label' } })) },
+  { group: 'Actions', label: 'Instant intro (reply all, introducer to Bcc)', key: 'Ctrl/⌘ ⇧I', run: () => { instantIntro(); } },
   { group: 'Actions', label: 'Done all in this list…', run: () => void bulkAll('done') },
   { group: 'Actions', label: 'Delete all in this list…', run: () => void bulkAll('trash') },
+  { group: 'Actions', label: 'Delete all proposed…', key: 'Shift D', run: () => void deleteAllProposed() },
+  { group: 'Actions', label: 'Keep this mail (not to be deleted)', key: 'y', run: () => keepCursor() },
+  { group: 'Go to', label: 'To be deleted (delete proposals)', key: 'g x', run: () => goList('/view/proposed') },
   { group: 'View', label: 'Load remote images', key: 'i', run: loadVisibleImages },
   { group: 'View', label: 'Toggle preview pane', key: 'v', run: togglePreview },
   { group: 'View', label: 'Zen mode: this list', key: 'Shift Z', run: toggleZen },
@@ -122,11 +133,14 @@ const threadCommands: Cmd[] = [
   { group: 'Conversation', label: 'Flag or unflag “needs you”', key: 'n', run: toggleNeeds },
   { group: 'Conversation', label: 'Move to Dev', dev: true, run: moveToDev },
   { group: 'Conversation', label: 'Send to kaihuman', key: 'p', run: kaihuman },
+  { group: 'Conversation', label: 'All mail from this sender', run: () => searchFrom(document.querySelector<HTMLElement>('#pane article[data-thrid]')?.dataset.from ?? currentRowFrom()) },
   { group: 'Export', label: 'Export this conversation (Markdown)', run: () => { const t = currentThread(); if (t) exportThreads([t.id], 'combined'); } },
   { group: 'Export', label: 'Export this conversation to GitHub…', run: () => { const t = currentThread(); if (t) void exportToGithub([t.id]); } },
   ...stateThreadCommands,
   { group: 'Conversation', label: 'Unsubscribe', key: 'O', run: () => void unsubscribe() },
 ];
+
+const currentRowFrom = (): string => cursor()?.dataset.from ?? '';
 
 function fuzzy(q: string, s: string): boolean {
   let i = 0;
@@ -176,6 +190,10 @@ function Palette() {
         const on = hasLabel(name);
         return { group: 'Labels', label: name, desc: on ? 'applied' : undefined, key: on ? '✓' : undefined, run: () => applyLabel(name, on ? 'remove' : 'add') };
       })));
+    } else if (m === 'goto-label') {
+      setAll([]);
+      setHint('Go to label…');
+      void fetchLabels().then((names) => setAll(names.map((name) => ({ group: 'Labels', label: name, run: () => goList(`/view/label?label=${encodeURIComponent(name)}`) }))));
     } else if (m === 'snooze' || m === 'remind') {
       if (!stateCount()) return;
       setAll([]);

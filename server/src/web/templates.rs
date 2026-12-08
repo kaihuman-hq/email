@@ -5,6 +5,7 @@ use maud::{DOCTYPE, Markup, PreEscaped, html};
 mod devmail;
 mod services;
 mod snippet;
+mod trackers;
 use devmail::{DevInfo, Kind, Status};
 
 use super::filter_templates::{self, FilterBar};
@@ -441,6 +442,8 @@ pub struct RowMeta {
     /// The row's sender uses one of my addresses without proof that I sent it (no Gmail
     /// `\Sent`, not in the outbox): shown with its address and a "Claims to be you" chip.
     pub spoofed: bool,
+    /// Delete proposal (v16): `(evidence, key)`; the row joins "To be deleted".
+    pub proposed: Option<(String, String)>,
 }
 
 /// True when the sender's address or display name matches a well-known service.
@@ -645,7 +648,7 @@ fn thread_row(
         div class={"thread-row" @if unread { " unread" } @if needs { " needs" } @if dev.is_some() { " dev" } @if m.mine { " mine" }}
             data-thrid=(t.gm_thrid) data-container=(t.container) data-status=[dev.as_ref().map(|d| d.status.as_str())]
             data-needs=[needs.then_some("1")] data-labels=(labels_json(&m.labels))
-            data-from=(m.from_addr.to_lowercase()) {
+            data-from=(m.from_addr.to_lowercase()) data-proposed=[m.proposed.as_ref().map(|p| p.1.as_str())] {
             span class={"lead" @if dev.is_none() && !m.mine { " " (activity_class(m.sender_count)) }}
                 title=[(dev.is_none() && !m.mine).then(|| activity_title(m.sender_count)).flatten()] {
                 @if let Some(d) = &dev {
@@ -670,6 +673,10 @@ fn thread_row(
                 span.snippet { @if let Some(e) = excerpt { (e) } @else { (snippet::clean(&t.snippet)) } }
             }
             span.meta {
+                @if let Some((why, _)) = &m.proposed {
+                    span.chip.chip-proposed title="Why this is proposed for deletion" { (why) }
+                    button.keep type="button" data-act="keep" title="Keep: never propose this mail again (y)" { "Keep" }
+                }
                 @if m.spoofed { (claims_me_chip()) }
                 @if let Some(w) = &m.warn {
                     span.chip.chip-warn title=(w) { (icon("shield")) "Double-check" }
@@ -1021,7 +1028,7 @@ pub(super) fn take_items(rows: Vec<(ThreadRow, RowMeta)>, n: usize) -> Vec<(Thre
 }
 
 pub fn thread_list(c: Container, rows: &[(ThreadRow, RowMeta)], total: i64) -> Markup {
-    thread_list_in(c, rows, total, None)
+    thread_list_in(c, rows, total, None, None)
 }
 
 /// `GET /containers/{name}` with quick filters.
@@ -1030,7 +1037,17 @@ pub fn thread_list_filtered(
     rows: &[(ThreadRow, RowMeta)],
     bar: &FilterBar,
 ) -> Markup {
-    thread_list_in(c, rows, bar.total, Some(bar))
+    thread_list_in(c, rows, bar.total, Some(bar), None)
+}
+
+/// [`thread_list_filtered`] with a trailing block (the "To be deleted" section, v16).
+pub fn thread_list_with(
+    c: Container,
+    rows: &[(ThreadRow, RowMeta)],
+    bar: &FilterBar,
+    trailing: Option<Markup>,
+) -> Markup {
+    thread_list_in(c, rows, bar.total, Some(bar), trailing)
 }
 
 fn thread_list_in(
@@ -1038,6 +1055,7 @@ fn thread_list_in(
     rows: &[(ThreadRow, RowMeta)],
     total: i64,
     bar: Option<&FilterBar>,
+    trailing: Option<Markup>,
 ) -> Markup {
     let now = crate::db::now_unix();
     html! {
@@ -1048,6 +1066,7 @@ fn thread_list_in(
             @else { (super::empty::view(c.as_str(), c.as_str(), &h.empty.0, &h.empty.1)) }
         }
         ul #threads data-container=(c.as_str()) { (list_items(rows, c.as_str(), true, now)) }
+        @if let Some(t) = trailing { (t) }
     }
 }
 
@@ -1237,10 +1256,23 @@ fn search_results_in(
 /// True when `h` has remote images that are (or would be) blocked. Stored HTML is already
 /// sanitized at ingest (`src` moved to `data-src`), so check for that form as well.
 pub fn has_blocked_images(h: &str) -> bool {
-    h.contains(" data-src=\"") || block_remote_images(h) != h
+    // Tracking pixels never load, so they alone do not offer "Load images".
+    trackers::defuse(h).contains(" data-src=\"") || block_remote_images(h) != h
 }
 
 pub use crate::imap::parse::block_remote_images;
+
+/// "N trackers blocked" chip (hosts in the tooltip); empty when the message has none.
+pub fn tracker_chip(hosts: &[String]) -> Markup {
+    html! {
+        @if !hosts.is_empty() {
+            span.chip.chip-tracker title={"Tracking pixels removed, never loaded: " (hosts.join(", "))} {
+                (icon("shield"))
+                @if hosts.len() == 1 { "Tracker blocked" } @else { (hosts.len()) " trackers blocked" }
+            }
+        }
+    }
+}
 
 /// CSP of the message frame; "Load images" (`images.ts`) widens `img-src` to `data: https:`.
 const FRAME_CSP: &str = "default-src 'none'; img-src data:; style-src 'unsafe-inline'";
@@ -1251,7 +1283,9 @@ fn message_doc(h: &str) -> String {
          <meta http-equiv=\"Content-Security-Policy\" content=\"{FRAME_CSP}\"><base target=_blank>\
          <style>body{{font:15px/1.6 system-ui,-apple-system,'Segoe UI',sans-serif;margin:16px 20px;color:#1d1f23;background:#fff;word-break:normal;overflow-wrap:break-word}}\
          th,td{{overflow-wrap:normal;min-width:min-content}}img{{max-width:100%;height:auto}}a{{color:#0b6b57}}</style>{}",
-        block_remote_images(&crate::imap::parse::scrub_for_frame(h))
+        trackers::defuse(&block_remote_images(&crate::imap::parse::scrub_for_frame(
+            h
+        )))
     )
 }
 
@@ -1404,11 +1438,12 @@ pub fn thread_view(
                             @if mine { (avatar_me()) } @else { (avatar(who, &m.from_addr)) }
                             div.who {
                                 strong { @if mine { span.sender-me { "You" } } @else { (who) } }
-                                span.addr { (m.from_addr) }
+                                a.addr href={"/search?q=from:" (url_escape(&m.from_addr))} data-from-sender=(m.from_addr) title="All mail from this sender" { (m.from_addr) }
                                 @if spoofed { (claims_me_chip()) }
                                 @if i > 0 && !own_addr && crate::triage::rules::is_new_sender(messages[..i].iter().map(|e| e.from_addr.as_str()), &m.from_addr) {
                                     span.chip.chip-warn title="This address has not written earlier in this thread" { (icon("shield")) "New sender in this conversation" }
                                 }
+                                @if let Some(h) = m.body_html_clean.as_deref() { (tracker_chip(&trackers::find(h))) }
                                 @if !m.to_addrs.is_empty() {
                                     span.to { "to " (m.to_addrs.join(", ")) }
                                 }
@@ -1585,7 +1620,7 @@ pub fn compose(
                     button.btn.btn-primary type="submit" { (icon("send")) "Send" }
                     (super::compose_extra_templates::send_later())
                     (rt::summary_line(&summary))
-                    span.muted.small { kbd { "Ctrl/⌘ ↵" } " send · " kbd { "Esc" } " discard · undo for a few seconds after sending" }
+                    span.muted.small { kbd { "Ctrl/⌘ ↵" } " send · " kbd { "Esc" } " close (draft kept) · undo for a few seconds after sending" }
                 }
             }
         }
@@ -1611,6 +1646,20 @@ pub fn note(msg: &str) -> Markup {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn message_doc_drops_tracker_sources_and_chip_names_hosts() {
+        let h = r#"<p>x</p><img src="data:x" data-src="https://a.sendgrid.net/wf/open?u=1" width="1" height="1"><img src="data:x" data-src="https://cdn.example/a.png">"#;
+        let doc = message_doc(h);
+        assert!(!doc.contains("sendgrid"), "{doc}");
+        assert!(doc.contains("cdn.example/a.png"), "{doc}");
+        let chip = tracker_chip(&trackers::find(h)).into_string();
+        assert!(
+            chip.contains("Tracker blocked") && chip.contains("a.sendgrid.net"),
+            "{chip}"
+        );
+        assert!(tracker_chip(&[]).into_string().is_empty());
+    }
 
     #[test]
     fn head_links_versioned_css() {

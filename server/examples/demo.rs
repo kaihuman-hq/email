@@ -8,6 +8,10 @@ use std::sync::Arc;
 
 #[path = "demo/extra.rs"]
 mod extra;
+#[path = "demo/proposals.rs"]
+mod proposals;
+#[path = "demo/zero.rs"]
+mod zero;
 
 use email_server::config::Config;
 use email_server::db::smart_rules::{self, RuleInput};
@@ -44,6 +48,8 @@ provider = "cf"
 signature = "Sam · Example Co\nsam@work.example"
 [dev]
 extra_senders = ["builds.example.org"]
+[calendar]
+enabled = true
 "#;
 
 struct Sample {
@@ -965,10 +971,22 @@ async fn main() -> anyhow::Result<()> {
             }
         }
     });
+    // Mock Google iCal feed for the agenda strip: set GOOGLE_CALENDAR_ICAL_URL to it.
+    if let Ok(l) = tokio::net::TcpListener::bind("127.0.0.1:8098").await {
+        let app = axum::Router::new().route(
+            "/cal.ics",
+            axum::routing::get(|| async { extra::demo_ics() }),
+        );
+        tokio::spawn(async move {
+            let _ = axum::serve(l, app).await;
+        });
+    }
     let db = Db::open_in_memory()?;
     seed(&db)?;
     seed_workflow(&db, &cfg)?;
     extra::seed(&db, &cfg)?;
+    zero::seed(&db)?;
+    proposals::seed(&db)?;
     let state = AppState {
         senders: Arc::new(SenderRegistry::new(cfg.identities.clone())),
         cfg,

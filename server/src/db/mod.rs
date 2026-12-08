@@ -7,6 +7,7 @@
 pub mod auth;
 pub mod categories;
 pub mod contacts;
+pub mod delete_log;
 pub mod filters;
 pub mod outbox;
 pub mod push;
@@ -22,11 +23,12 @@ pub mod thread_state;
 pub mod threads;
 pub mod trash;
 pub mod workflow;
+pub mod zero;
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, params};
 
 pub use threads::Container;
 
@@ -55,6 +57,11 @@ const MIGRATIONS: &[(i64, &str)] = &[
     ),
     (16, include_str!("../../migrations/016_todo.sql")),
     (17, include_str!("../../migrations/017_auth.sql")),
+    (18, include_str!("../../migrations/018_zero_days.sql")),
+    (
+        19,
+        include_str!("../../migrations/019_delete_proposals.sql"),
+    ),
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -170,14 +177,13 @@ pub fn migrate(conn: &mut Connection) -> DbResult<()> {
             applied_at INTEGER NOT NULL
         )",
     )?;
-    let current: i64 = conn
-        .query_row("SELECT MAX(version) FROM schema_migrations", [], |r| {
-            r.get::<_, Option<i64>>(0)
-        })
-        .optional()?
-        .flatten()
-        .unwrap_or(0);
-    for (version, sql) in MIGRATIONS.iter().filter(|(v, _)| *v > current) {
+    // Every missing version, not only those above the newest: migrations of parallel
+    // branches (018 / 019) may land in either order.
+    let applied: std::collections::HashSet<i64> = conn
+        .prepare("SELECT version FROM schema_migrations")?
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (version, sql) in MIGRATIONS.iter().filter(|(v, _)| !applied.contains(v)) {
         let tx = conn.transaction()?;
         tx.execute_batch(sql)?;
         tx.execute(
@@ -201,6 +207,31 @@ pub fn now_unix() -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rusqlite::OptionalExtension;
+
+    #[test]
+    fn a_missing_lower_migration_is_applied() {
+        let db = Db::open_in_memory().unwrap();
+        db.with_conn(|c| {
+            // As if 019 had landed before an 018-style gap: drop 17's row and table.
+            c.execute("DELETE FROM schema_migrations WHERE version = 17", [])?;
+            c.execute_batch("DROP TABLE sessions; DROP TABLE passkeys; DROP TABLE auth_kv;")?;
+            let has17 = |c: &Connection| -> DbResult<bool> {
+                Ok(c.query_row(
+                    "SELECT 1 FROM schema_migrations WHERE version = 17",
+                    [],
+                    |_| Ok(()),
+                )
+                .optional()?
+                .is_some())
+            };
+            assert!(!has17(c)?);
+            migrate(c)?;
+            assert!(has17(c)?);
+            Ok(())
+        })
+        .unwrap();
+    }
 
     #[test]
     fn migrations_idempotent() {
