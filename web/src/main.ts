@@ -143,7 +143,11 @@ document.addEventListener('htmx:afterSettle', (e) => {
   const t = (e as CustomEvent).detail?.target as Element | undefined;
   const a = document.activeElement as HTMLElement | null;
   if (focusWasIdle && t && /^(list|sidebar|preview|toast-root)$/.test(t.id) && a && t.contains(a)) a.blur();
-  if (focusWasIdle && t?.id === 'pane' && a && t.contains(a) && t.querySelector('article[data-thrid]')) a.blur();
+  if (focusWasIdle && t?.id === 'pane' && t.querySelector('article[data-thrid]')) {
+    // Space / arrows scroll the one scroller of the reader (its body), not an idle page.
+    if (a && t.contains(a)) a.blur();
+    t.querySelector<HTMLElement>('.thread-body')?.focus({ preventScroll: true });
+  }
 });
 
 document.body.addEventListener('htmx:afterSwap', (e) => {

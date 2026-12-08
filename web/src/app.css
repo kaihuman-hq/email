@@ -23,6 +23,7 @@
   --warn-bg: oklch(0.94 0.07 85);
   --warn-line: oklch(0.8 0.13 80);
   --danger: var(--bad);
+  --danger-fill: oklch(0.52 0.19 25);
   --hover: color-mix(in oklab, var(--fg) 3.5%, transparent);
   --shadow: 0 1px 2px oklch(0.2 0.02 262 / 0.06);
   --shadow-lg: 0 18px 48px oklch(0.2 0.02 262 / 0.18), 0 2px 6px oklch(0.2 0.02 262 / 0.08);
@@ -112,7 +113,7 @@ code { font: var(--fs-12_5) var(--mono); }
 #sidebar { grid-area: side; display: flex; flex-direction: column; gap: 1px; padding: 8px; background: var(--side); border-right: 1px solid var(--line); overflow: auto; }
 #main { grid-area: main; position: relative; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; grid-template-areas: 'list' 'hints'; }
 #list { grid-area: list; container: list / inline-size; overflow: auto; overscroll-behavior: contain; scroll-padding: 60px 0 12px; }
-#preview { grid-area: preview; display: none; overflow: auto; background: var(--pane); border-left: 1px solid var(--line); }
+#preview { grid-area: preview; display: none; overflow: hidden; background: var(--pane); border-left: 1px solid var(--line); }
 #pane { position: absolute; inset: 0; z-index: 5; display: none; overflow: auto; overscroll-behavior: contain; background: var(--bg); }
 /* Focus moves into the pane, but the whole page gets no outline (inner controls keep their rings). */
 #pane:focus, #pane:focus-visible { outline: none; }
@@ -162,6 +163,10 @@ code { font: var(--fs-12_5) var(--mono); }
 .btn-ghost { background: transparent; border-color: transparent; }
 .btn-ghost:hover { background: var(--hover); border-color: transparent; }
 .btn-danger { color: var(--danger); }
+/* A filled danger button (confirm dialogs): solid danger fill, white text, in light and dark. */
+.btn-primary.btn-danger { background: var(--danger-fill); color: #fff; border-color: transparent; }
+.btn-primary.btn-danger:hover { background: color-mix(in oklab, var(--danger-fill) 88%, #000); }
+.btn-primary.btn-danger:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
 .btn-sm { height: 26px; padding: 0 8px; font-size: var(--fs-12_5); }
 .btn-icon { width: 30px; padding: 0; }
 .htmx-request.btn, .btn.htmx-request { opacity: .6; cursor: progress; }
@@ -487,17 +492,25 @@ button.fact:hover .icon, button.fact:hover strong { color: inherit; }
 }
 
 /* ── Preview pane ──────────────────────────────────── */
-.preview { display: flex; flex-direction: column; min-height: 100%; padding: 18px 22px 0; }
+.preview { display: flex; flex-direction: column; height: 100%; padding: 18px 22px 0; }
+.preview-head { flex: none; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+.preview-scroll { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; display: flex; flex-direction: column; }
 .preview-head h2 { font-size: 16px; font-weight: 650; letter-spacing: -0.01em; text-wrap: balance; overflow-wrap: anywhere; }
 .preview-head p { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; font-size: var(--fs-12_5); }
 .preview-head strong { color: var(--fg); font-weight: 600; }
 .preview-body { flex: 1; padding: 16px 0 24px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; line-height: 1.6; color: var(--fg2); max-width: 72ch; }
-.preview-foot { position: sticky; bottom: 0; display: flex; gap: 6px; align-items: center; padding: 8px 0; background: var(--pane); border-top: 1px solid var(--line); }
+.preview-foot { flex: none; display: flex; gap: 6px; align-items: center; padding: 8px 0; background: var(--pane); border-top: 1px solid var(--line); }
 .preview-empty { display: grid; place-items: center; height: 100%; padding: 24px; color: var(--mut); text-align: center; }
 
 /* ── Reader (thread open in place) ─────────────────── */
 .pane-note { display: none; }
-.thread, .pane-page { max-width: 860px; margin: 0 auto; padding: 0 32px 48px; }
+.pane-page { max-width: 860px; margin: 0 auto; padding: 0 32px 48px; }
+/* Reader: header + toolbar stay put, .thread-body is the one scroller (frames grow to fit their mail). */
+#pane:has(> .thread) { overflow: hidden; }
+.thread { --gut: max(32px, calc((100% - 796px) / 2)); display: flex; flex-direction: column; height: 100%; max-width: none; padding: 0; }
+.thread > .pane-head { position: static; flex: none; padding: 16px var(--gut) 12px; }
+.thread > .toolbar { flex: none; padding: 0 var(--gut) 12px; margin-bottom: 0; border-bottom: 1px solid var(--line); }
+.thread-body { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 16px var(--gut) 48px; outline: none; }
 .pane-head { position: sticky; top: 0; z-index: 2; display: flex; align-items: flex-start; gap: 8px; padding: 16px 0 12px; background: color-mix(in oklab, var(--bg) 92%, transparent); backdrop-filter: blur(8px); }
 .pane-title { flex: 1; }
 .pane-title h1 { font-size: 24px; line-height: 1.25; font-weight: 700; letter-spacing: -0.024em; text-wrap: balance; overflow-wrap: anywhere; }
@@ -835,7 +848,9 @@ body.login { display: grid; place-items: center; padding: 16px; background: var(
   #selbar button { min-width: 44px; height: 44px; padding: 0 8px; justify-content: center; }
   #selbar { padding: 2px 4px 2px 12px; }
   #app:has(#selbar:not([hidden])) .sidebar-foot .compose-link { display: none; }
-  .thread, .pane-page { padding: 0 16px 40px; }
+  .pane-page { padding: 0 16px 40px; }
+  .thread { --gut: 16px; }
+  .thread-body { padding-bottom: 40px; }
   .pane-title h1 { font-size: var(--fs-20); }
   .toolbar .label, .toolbar kbd { display: none; }
   .toolbar .btn { padding: 0 12px; }

@@ -1,3 +1,4 @@
+import { frameHeight } from './frame-core.ts';
 // "Load remote images": un-defer data-src on <img> in the sandboxed iframe's srcdoc.
 const KEY = 'img-senders';
 const senders = (): string[] => {
@@ -85,16 +86,43 @@ export function initImages(): void {
   });
 }
 
-// Sandboxed message frames cannot be measured (no same-origin), so estimate a height from the
-// text length and block count the server put on them; the frame still scrolls if it is short.
+// Message frames are same-origin but script-free (sandbox without allow-scripts), so the page can
+// read their content height: the frame grows to fit and the surrounding pane is the one scroller.
+// Until the document loads (or if it cannot be read) a text-length estimate is used.
+const watched = new WeakSet<HTMLIFrameElement>();
+
+function estimate(f: HTMLIFrameElement): number {
+  const w = Math.max(240, f.clientWidth - 40);
+  const chars = Number(f.dataset.chars) || 0;
+  const blocks = Number(f.dataset.blocks) || 0;
+  const lines = blocks + Math.ceil((chars * 8) / w);
+  const rich = f.dataset.rich === '1' ? 640 : 0;
+  return Math.min(4000, Math.max(140, rich, 40 + lines * 25));
+}
+
+function fit(f: HTMLIFrameElement): void {
+  let measured: number | null = null;
+  try { measured = f.contentDocument?.documentElement?.getBoundingClientRect().height ?? null; } catch { /* cross-origin */ }
+  f.style.height = `${frameHeight(measured, estimate(f))}px`;
+}
+
+function watch(f: HTMLIFrameElement): void {
+  if (watched.has(f)) return;
+  watched.add(f);
+  const attach = () => {
+    fit(f);
+    const el = f.contentDocument?.documentElement;
+    if (el && typeof ResizeObserver !== 'undefined') new ResizeObserver(() => fit(f)).observe(el);
+  };
+  f.addEventListener('load', attach);
+  if (f.contentDocument?.readyState === 'complete' && f.contentDocument.body) attach();
+}
+
 export function sizeFrames(root: ParentNode): void {
   root.querySelectorAll<HTMLIFrameElement>('iframe[data-chars]').forEach((f) => {
     if (!f.clientWidth) return; // hidden (narrow list view): measure when shown
-    const w = Math.max(240, f.clientWidth - 40);
-    const chars = Number(f.dataset.chars) || 0;
-    const blocks = Number(f.dataset.blocks) || 0;
-    const lines = blocks + Math.ceil((chars * 8) / w);
-    const rich = f.dataset.rich === '1' ? 640 : 0;
-    f.style.height = `${Math.min(4000, Math.max(140, rich, 40 + lines * 25))}px`;
+    f.style.height = `${estimate(f)}px`;
+    watch(f);
+    fit(f);
   });
 }
