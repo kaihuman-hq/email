@@ -7,6 +7,9 @@ const d = (p: Partial<Draft>): Draft => ({ to: '', cc: '', bcc: '', subject: '',
 test('one draft per new message and per thread', () => {
   assert.equal(draftKey(''), 'draft:new');
   assert.equal(draftKey('42'), 'draft:42');
+  // "Edit and resend" has its own slot: a saved new mail or reply draft never fills it.
+  assert.equal(draftKey('', 'ob1'), 'draft:resend:ob1');
+  assert.equal(draftKey('42', 'ob1'), 'draft:resend:ob1');
 });
 
 test('only text the user wrote is worth saving (a signature alone is not)', () => {

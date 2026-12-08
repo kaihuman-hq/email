@@ -1,6 +1,7 @@
 // Settings (v20 WP-E). The server copy (`GET /prefs.json`, `POST /settings`) is the truth; every
 // pref is mirrored to localStorage `pref:<name>` so readers stay synchronous (theme-init.js reads
 // `pref:zoom` before first paint; WP-C reads `pref:advance` and `pref:keys`).
+import { afterFirstList } from './after-paint';
 export const NAMES = ['advance', 'zoom', 'start', 'keys', 'preview', 'theme'] as const;
 type Name = (typeof NAMES)[number];
 type Prefs = Record<Name, string>;
@@ -102,5 +103,5 @@ export function initSettings(): void {
   bindKeys();
   bindPage();
   followToggles();
-  void boot();
+  afterFirstList(() => void boot());
 }

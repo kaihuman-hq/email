@@ -17,7 +17,7 @@
 // v21 first load: start the first list and the sidebar now, while app.js still loads; main.ts swaps
 // the answers in (`window.__boot`). Twin of `startUrl` in src/boot-core.ts (boot-core.test.ts).
 function __bootUrl(hash, ls, ss, width) {
-  var named = { overview: '/overview', zen: '/zen', 'needs-you': '/view/needs-action', label: '/view/label', search: '/search',
+  var named = { overview: '/overview', today: '/today', zen: '/zen', 'needs-you': '/view/needs-action', label: '/view/label', search: '/search',
     spam: '/spam', 'set-aside': '/view/set-aside', snoozed: '/view/snoozed', dev: '/dev', categories: '/categories',
     todos: '/view/todos', proposed: '/view/proposed', calendar: '/calendar', settings: '/settings' };
   var h = hash, url = null;
@@ -56,7 +56,9 @@ function __bootUrl(hash, ls, ss, width) {
     var text = function (p) {
       return p.then(function (r) { return r.status === 200 && !r.redirected ? r.text() : null; }).catch(function () { return null; });
     };
-    var boot = { url: url, list: text(get(url, 'list')), sidebar: text(get('/sidebar', 'sidebar')) };
+    // Today needs the browser's offset (today.ts adds it to htmx requests the same way).
+    var listUrl = /^\/today(\?|$)/.test(url) ? url + (url.indexOf('?') < 0 ? '?' : '&') + 'tzo=' + new Date().getTimezoneOffset() : url;
+    var boot = { url: url, list: text(get(listUrl, 'list')), sidebar: text(get('/sidebar', 'sidebar')) };
     window.__boot = boot;
     // Paint the rows as soon as the page is parsed, before app.js has run (it runs after
     // `interactive`); main.ts then swaps the same text in properly (htmx, cursor, times).

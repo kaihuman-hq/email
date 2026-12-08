@@ -35,6 +35,8 @@ test('start url from pref:start, overview-first, default', () => {
   assert.equal(startUrl('', store({ 'pref:start': 'needs-answer', 'overview-first': '1' }), none, 1700), '/overview');
   assert.equal(startUrl('', store({ 'overview-first': '1' }), none, 1280), '/containers/needs-answer');
   assert.equal(startUrl('#feed', store({ 'pref:start': 'screener' }), none, 1280), '/containers/feed');
+  assert.equal(startUrl('', store({ 'pref:start': 'today' }), none, 1280), '/today');
+  assert.equal(startUrl('#today', none, none, 1280), '/today');
 });
 
 test('remembered filters of this tab ride along, never on search or an explicit f', () => {

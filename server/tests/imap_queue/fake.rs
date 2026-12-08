@@ -276,7 +276,10 @@ impl Conn {
             let lit = literal_len(&line);
             out.extend_from_slice(&line);
             let Some(n) = lit else { return Ok(Some(out)) };
-            self.send("+ Ready for literal\r\n").await?;
+            // `{n+}` (LITERAL+ / LITERAL-) gets no continuation.
+            if !line.ends_with(b"+}") {
+                self.send("+ Ready for literal\r\n").await?;
+            }
             let mut buf = vec![0u8; n];
             self.r.read_exact(&mut buf).await?;
             out.extend_from_slice(b"\r\n");

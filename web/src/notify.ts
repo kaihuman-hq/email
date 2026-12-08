@@ -5,6 +5,7 @@ import { badgeTitle, bellState, collapse, diagnose, prefOn, shouldAlert, type No
 import { liveStatus } from './live';
 import { openThread } from './islands/actions';
 import { toast } from './toast';
+import { afterFirstList } from './after-paint';
 
 const KEY = 'notify';
 const BASE_TITLE = document.title || 'mail';
@@ -217,7 +218,7 @@ export function initNotify(): void {
       if (d?.type === 'open-thread' && d.thrid) openThread(d.thrid);
     });
   }
-  void json<Settings>('/notify/settings').then((s) => { settings = s; return refreshPush(); }).then(sync);
+  afterFirstList(() => void json<Settings>('/notify/settings').then((s) => { settings = s; return refreshPush(); }).then(sync));
   // A push notification clicked while no tab was open: `/?open=<thrid>`.
   const open = new URLSearchParams(location.search).get('open');
   if (open) {

@@ -14,7 +14,8 @@ const write = (k: string, d: Draft | null): void => {
 const own = (b: string): string => { const s = span(b); return s ? b.slice(0, s[0]) + b.slice(s[1]) : b; };
 
 export function drafts(form: HTMLFormElement): void {
-  const key = draftKey(form.querySelector<HTMLInputElement>('input[name=thread]')?.value ?? '');
+  const val = (n: string) => form.querySelector<HTMLInputElement>(`input[name=${n}]`)?.value ?? '';
+  const key = draftKey(val('thread'), val('resend'));
   const field = (n: string) => form.querySelector<HTMLInputElement | HTMLTextAreaElement>(`[name=${n}]`);
   const initSubject = field('subject')?.value ?? '';
   const snap = (): Draft => ({

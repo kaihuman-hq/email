@@ -88,7 +88,7 @@ for (const scheme of ['light', 'dark']) {
     const q = await smallInputs(p, '#bar');
     check('search: form text at least 16px', () => assert.deepEqual(q, []));
     const tabs = await p.$$eval('#tabbar .tab-label', (ls) => ls.map((l) => l.textContent));
-    check('tab bar: Screener, Needs answer, Overview, Feed, More', () => assert.deepEqual(tabs, ['Screener', 'Needs answer', 'Overview', 'Feed', 'More']));
+    check('tab bar: Screener, Needs answer, Today, Feed, More', () => assert.deepEqual(tabs, ['Screener', 'Needs answer', 'Today', 'Feed', 'More']));
     const cur = await p.getAttribute('#tabbar [data-tab="needs-answer"]', 'aria-current');
     check('tab bar: current list marked', () => assert.equal(cur, 'page'));
     const hints = await p.$eval('#hints', (h) => getComputedStyle(h).display);

@@ -107,10 +107,13 @@ impl SyncState {
     }
 }
 
+/// First-run state from the sync worker's backfill marker (`imap::sync::read_backfill`).
 pub fn sync_state(conn: &Connection) -> DbResult<SyncState> {
-    Ok(SyncState::parse(
-        super::push::kv_get(conn, "backfill")?.as_deref(),
-    ))
+    Ok(match crate::imap::sync::read_backfill(conn)? {
+        None | Some(crate::imap::sync::Backfill { done: true, .. }) => SyncState::Ready,
+        Some(b) if b.stored <= 0 => SyncState::First,
+        Some(b) => SyncState::Syncing(b.stored),
+    })
 }
 
 #[cfg(test)]
@@ -208,6 +211,41 @@ mod tests {
             SyncState::parse(Some(r#"{"done":false,"stored":1240}"#)),
             SyncState::Syncing(1240)
         );
+    }
+
+    #[test]
+    fn sync_state_follows_the_worker_marker() {
+        use crate::imap::sync::{Backfill, write_backfill};
+        let db = Db::open_in_memory().unwrap();
+        db.with_conn(|c| {
+            assert_eq!(sync_state(c)?, SyncState::Ready);
+            write_backfill(
+                c,
+                Backfill {
+                    done: false,
+                    stored: 0,
+                },
+            )?;
+            assert_eq!(sync_state(c)?, SyncState::First);
+            write_backfill(
+                c,
+                Backfill {
+                    done: false,
+                    stored: 1240,
+                },
+            )?;
+            assert_eq!(sync_state(c)?, SyncState::Syncing(1240));
+            write_backfill(
+                c,
+                Backfill {
+                    done: true,
+                    stored: 5000,
+                },
+            )?;
+            assert_eq!(sync_state(c)?, SyncState::Ready);
+            Ok(())
+        })
+        .unwrap();
     }
 
     #[test]

@@ -146,8 +146,11 @@ async fn today_sections_in_order_and_empty_ones_absent() {
     assert!(section(&h, "stale").unwrap().contains(r#"data-thrid="5""#));
     // No calendar connected: no Agenda section. No problems: no Problems section.
     assert!(!h.contains("today-agenda") && !h.contains("today-problems"));
-    // Rows are ordinary rows: actions are there.
-    assert!(h.contains(r#"data-act="done""#));
+    // Rows are ordinary rows: the browser adds the actions from `data-container` (v21 WP-D).
+    assert!(
+        h.contains(r#"class="thread-row"#) && h.contains("data-container="),
+        "{h}"
+    );
     // Sections left empty are not rendered at all.
     let (app2, state2) = ctx();
     add(&state2, 1, Container::NeedsAnswer);

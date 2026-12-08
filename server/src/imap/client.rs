@@ -687,13 +687,12 @@ pub async fn append_sent(
     Ok(())
 }
 
-/// `UID SEARCH X-GM-RAW "<query>"` (Gmail search syntax) in the selected mailbox.
+/// `UID SEARCH X-GM-RAW "<query>"` (Gmail search syntax) in the selected mailbox. A non-ASCII
+/// query goes as `CHARSET UTF-8 X-GM-RAW {n+}` (non-synchronizing literal; Gmail has LITERAL-,
+/// so at most 4096 bytes).
 pub async fn search_raw(session: &mut ImapSession, query: &str) -> anyhow::Result<Vec<u32>> {
-    if !query.is_ascii() || query.contains(['\r', '\n']) {
-        return Err(Rejected("X-GM-RAW query must be single-line ASCII".into()).into());
-    }
     let mut uids: Vec<u32> = session
-        .uid_search(format!("X-GM-RAW {}", quote(query)))
+        .uid_search(raw_search_args(query)?)
         .await?
         .into_iter()
         .collect();
@@ -701,9 +700,40 @@ pub async fn search_raw(session: &mut ImapSession, query: &str) -> anyhow::Resul
     Ok(uids)
 }
 
+/// Arguments of the `UID SEARCH` for an X-GM-RAW query.
+fn raw_search_args(query: &str) -> anyhow::Result<String> {
+    if query.contains(['\r', '\n', '\0']) {
+        return Err(Rejected("X-GM-RAW query must be a single line".into()).into());
+    }
+    if query.is_ascii() {
+        return Ok(format!("X-GM-RAW {}", quote(query)));
+    }
+    if query.len() > 4096 {
+        return Err(Rejected("X-GM-RAW query is too long".into()).into());
+    }
+    Ok(format!(
+        "CHARSET UTF-8 X-GM-RAW {{{}+}}\r\n{query}",
+        query.len()
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn raw_search_sends_utf8_as_a_literal() {
+        assert_eq!(
+            raw_search_args(r#"from:a "b""#).unwrap(),
+            r#"X-GM-RAW "from:a \"b\"""#
+        );
+        assert_eq!(
+            raw_search_args("Müller").unwrap(),
+            "CHARSET UTF-8 X-GM-RAW {7+}\r\nMüller"
+        );
+        assert!(raw_search_args("a\r\nb").is_err());
+        assert!(raw_search_args(&"ü".repeat(3000)).is_err());
+    }
 
     #[tokio::test]
     async fn plain_refuses_non_loopback() {

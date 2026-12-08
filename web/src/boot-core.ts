@@ -5,7 +5,7 @@
 
 /** Hash names of list views other than containers (same table as `filters.ts` NAMED). */
 export const NAMED: Record<string, string> = {
-  overview: '/overview', zen: '/zen', 'needs-you': '/view/needs-action', label: '/view/label', search: '/search',
+  overview: '/overview', today: '/today', zen: '/zen', 'needs-you': '/view/needs-action', label: '/view/label', search: '/search',
   spam: '/spam', 'set-aside': '/view/set-aside', snoozed: '/view/snoozed', dev: '/dev', categories: '/categories',
   todos: '/view/todos', proposed: '/view/proposed', calendar: '/calendar', settings: '/settings',
 };

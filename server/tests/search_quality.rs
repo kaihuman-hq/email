@@ -563,11 +563,19 @@ mod web_layer {
         let worker = tokio::spawn(run_sync_with(st, rx, client, timing));
         let end = tokio::time::Instant::now() + Duration::from_secs(20);
         loop {
-            let (_, h) = get(&app, "/search?gmail=1&q=anything").await;
+            // Non-ASCII goes out as a UTF-8 literal (`CHARSET UTF-8 X-GM-RAW {n+}`).
+            let (_, h) = get(&app, "/search?gmail=1&q=M%C3%BCller%20Stra%C3%9Fe").await;
             if h.contains("Gmail only hit") {
                 assert!(h.contains(r#"data-thrid="5001""#), "{h}");
                 assert!(!h.contains("not stored locally"), "{h}");
                 assert!(h.contains("Gmail results"), "{h}");
+                assert!(!h.contains("Gmail search failed"), "{h}");
+                let cmds = srv.commands();
+                assert!(
+                    cmds.iter()
+                        .any(|c| c.contains("UID SEARCH CHARSET UTF-8 X-GM-RAW {15+}")),
+                    "{cmds:?}"
+                );
                 break;
             }
             assert!(tokio::time::Instant::now() < end, "no rows: {h}");
