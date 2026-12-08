@@ -4,7 +4,7 @@
 set -euo pipefail
 
 # Web pure-logic unit tests (node:test with type stripping; no install needed).
-node --test web/src/*.test.ts
+node --test web/src/*.test.ts web/src/calendar/*.test.ts
 
 # Supply chain: every workflow `uses:` is pinned to a 40-hex commit sha. Local `./` actions and
 # lines marked `owner-pin-pending` are exempt (the owner pins those: docs/security/owner-steps.md).

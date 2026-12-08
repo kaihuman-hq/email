@@ -138,12 +138,13 @@ function block(ev: CalEvent, p: Placed): HTMLElement {
   b.dataset.ev = ev.id;
   b.tabIndex = -1;
   b.setAttribute('role', 'button');
-  vars(b, { '--s': p.start, '--d': Math.max(dur, 0), '--c': p.col, '--n': p.cols, '--w': p.span, '--h': hue(ev) });
+  // Not the last column: reach into the next one (drawn under the later event), as Google does.
+  vars(b, { '--s': p.start, '--d': Math.max(dur, 0), '--c': p.col, '--n': p.cols, '--w': p.span + (p.col + p.span < p.cols ? 0.7 : 0), '--h': hue(ev) });
   const name = ev.summary || '(no title)';
   const when = `${fmtTime(ev.start_ts)} – ${fmtTime(ev.end_ts)}`;
   b.setAttribute('aria-label', `${name}, ${when}`);
   if (short) {
-    b.append(el('span', 'tm', fmtTime(ev.start_ts)), ' ', el('span', 't', name));
+    b.append(el('span', 'tm', fmtTime(ev.start_ts)), el('span', 't', name));
   } else {
     b.append(el('span', 't', name), el('span', 'tm', when));
     if (ev.location && dur >= 75) b.append(el('span', 'loc', ev.location));
@@ -376,14 +377,17 @@ function render(): void {
   const ds = days();
   const evs = events(ds);
   body.dataset.view = S.v;
+  const keep = body.querySelector<HTMLElement>('.cal-scroll')?.scrollTop;
   body.replaceChildren(S.v === 'month' ? month(ds, evs) : grid(ds, evs));
   if (S.v === 'month' && measureCap()) body.replaceChildren(month(ds, evs));
   applySel();
+  const sc0 = body.querySelector<HTMLElement>('.cal-scroll');
+  if (sc0 && keep !== undefined && !scrollPending) sc0.scrollTop = keep;
   if (S.v !== 'month' && scrollPending) {
-    scrollPending = false;
     const sc = body.querySelector<HTMLElement>('.cal-scroll');
     const col = body.querySelector<HTMLElement>('.cal-col');
-    if (sc && col) {
+    if (sc && col && col.offsetHeight && sc.clientHeight) {
+      scrollPending = false;
       const hour = col.offsetHeight / 24;
       const target = ds.includes(today()) ? Math.max(browserLocal(nowTs()).minutes / 60 - 1, 7) : 7;
       sc.scrollTop = Math.round(hour * target);

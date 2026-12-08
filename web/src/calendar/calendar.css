@@ -60,7 +60,7 @@
 .cal-dh.today .num, .cal-cell.today .num { background: var(--acc); color: var(--on-acc); font-weight: 600; }
 .cal-band { border-bottom: 1px solid var(--line2); }
 .cal-bandlabel { align-items: center; padding-bottom: 0; }
-.cal-band-grid { display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); row-gap: 2px; padding: 3px 0; min-height: calc(var(--cal-chip) + 6px); position: relative; }
+.cal-band-grid { grid-column: 2 / -1; display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); row-gap: 2px; padding: 3px 0; min-height: calc(var(--cal-chip) + 6px); position: relative; }
 .cal-bandcell { grid-row: 1 / -1; border-right: 1px solid var(--line); margin: -3px 0; }
 .cal-bandcell.we, .cal-col.we { background: var(--we); }
 .cal-allday { position: relative; z-index: 1; margin: 0 3px; height: var(--cal-chip); display: flex; align-items: center; padding: 0 8px; border-radius: 4px; font-size: var(--fs-12_5); font-weight: 500; color: var(--ev-fg); background: oklch(var(--ev-l) var(--ev-c) var(--h)); box-shadow: inset 3px 0 0 oklch(var(--bar-l) var(--bar-c) var(--h)); cursor: pointer; overflow: hidden; }
@@ -92,7 +92,7 @@
 }
 .cal-ev .t { font-weight: 600; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
 .cal-ev .tm, .cal-ev .loc { font-size: var(--fs-11_5); color: var(--fg2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
-.cal-ev.short { flex-direction: row; align-items: center; gap: 0; padding-top: 0; padding-bottom: 0; white-space: nowrap; }
+.cal-ev.short { flex-direction: row; align-items: center; gap: 5px; padding-top: 0; padding-bottom: 0; white-space: nowrap; }
 .cal-ev.short .t { display: inline; -webkit-line-clamp: none; }
 .cal-ev.short .tm { flex: none; }
 .cal-ev.cont-top { border-top-left-radius: 0; border-top-right-radius: 0; }
