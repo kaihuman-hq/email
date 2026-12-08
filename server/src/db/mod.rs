@@ -30,6 +30,7 @@ pub mod workflow;
 pub mod zero;
 
 use std::path::Path;
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use rusqlite::{Connection, params};
@@ -123,6 +124,8 @@ impl Db {
     fn init(mut conn: Connection) -> DbResult<Self> {
         configure(&conn)?;
         migrate(&mut conn)?;
+        conn.execute_batch("PRAGMA optimize")?;
+        LAST_OPTIMIZE.fetch_max(now_unix(), Ordering::Relaxed);
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
         })
@@ -137,6 +140,7 @@ impl Db {
         let conn = Arc::clone(&self.conn);
         tokio::task::spawn_blocking(move || {
             let mut guard = conn.lock().map_err(|_| DbError::Poisoned)?;
+            optimize_if_due(&guard);
             f(&mut guard)
         })
         .await?
@@ -176,8 +180,34 @@ fn configure(conn: &Connection) -> rusqlite::Result<()> {
     // journal_mode returns a row; in-memory DBs report "memory", which is fine.
     let _mode: String = conn.query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0))?;
     conn.execute_batch(
-        "PRAGMA foreign_keys = ON; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000;",
-    )
+        "PRAGMA foreign_keys = ON; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000;
+         PRAGMA cache_size = -65536; PRAGMA mmap_size = 268435456; PRAGMA temp_store = MEMORY;",
+    )?;
+    conn.set_prepared_statement_cache_capacity(128);
+    Ok(())
+}
+
+/// Unix time of the last `PRAGMA optimize` (process-wide; one database per process).
+static LAST_OPTIMIZE: AtomicI64 = AtomicI64::new(0);
+
+/// Run `PRAGMA optimize` at most once an hour (cheap clock check otherwise).
+pub fn optimize_if_due(conn: &Connection) {
+    optimize_if_due_at(conn, now_unix());
+}
+
+fn optimize_if_due_at(conn: &Connection, now: i64) -> bool {
+    let last = LAST_OPTIMIZE.load(Ordering::Relaxed);
+    if now - last < 3600
+        || LAST_OPTIMIZE
+            .compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed)
+            .is_err()
+    {
+        return false;
+    }
+    if let Err(e) = conn.execute_batch("PRAGMA optimize") {
+        tracing::warn!(error = %e, "PRAGMA optimize failed");
+    }
+    true
 }
 
 /// Apply all pending migrations, each in its own transaction.
@@ -219,6 +249,22 @@ pub fn now_unix() -> i64 {
 mod tests {
     use super::*;
     use rusqlite::OptionalExtension;
+
+    #[test]
+    fn optimize_runs_at_most_hourly() {
+        let db = Db::open_in_memory().unwrap();
+        db.with_conn(|c| {
+            let t = 4_000_000_000_000;
+            assert!(optimize_if_due_at(c, t));
+            assert!(!optimize_if_due_at(c, t + 10));
+            assert!(!optimize_if_due_at(c, t + 3599));
+            assert!(optimize_if_due_at(c, t + 3600));
+            let cache: i64 = c.query_row("PRAGMA cache_size", [], |r| r.get(0))?;
+            assert_eq!(cache, -65536);
+            Ok(())
+        })
+        .unwrap();
+    }
 
     #[test]
     fn a_missing_lower_migration_is_applied() {

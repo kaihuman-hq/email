@@ -380,22 +380,43 @@ pub struct LabelSummary {
 
 /// Known Gmail labels plus labels seen on stored threads, with thread counts.
 pub fn list_labels(conn: &Connection) -> DbResult<Vec<LabelSummary>> {
+    use std::collections::HashMap;
+    let mut counts: HashMap<String, (i64, i64)> = HashMap::new();
     let mut stmt = conn.prepare_cached(
-        "WITH names AS (SELECT name FROM gmail_labels UNION SELECT label FROM thread_labels)
-         SELECT n.name, COUNT(t.gm_thrid), COALESCE(SUM(t.unread_count > 0), 0)
-         FROM names n
-         LEFT JOIN thread_labels tl ON tl.label = n.name
-         LEFT JOIN threads t ON t.gm_thrid = tl.gm_thrid AND t.trashed_at IS NULL
-         GROUP BY n.name ORDER BY n.name COLLATE NOCASE",
+        "SELECT tl.label, COUNT(*), COALESCE(SUM(t.unread_count > 0), 0)
+         FROM thread_labels tl JOIN threads t ON t.gm_thrid = tl.gm_thrid
+         WHERE t.trashed_at IS NULL GROUP BY tl.label",
     )?;
-    let rows = stmt.query_map([], |r| {
-        Ok(LabelSummary {
-            name: r.get(0)?,
-            threads: r.get(1)?,
-            unread_threads: r.get(2)?,
+    for r in stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, (r.get(1)?, r.get(2)?))))? {
+        let (k, v) = r?;
+        counts.insert(k, v);
+    }
+    // Labels with only trashed threads still count as seen (zero counts).
+    let mut stmt = conn.prepare_cached(
+        "SELECT name FROM gmail_labels UNION SELECT DISTINCT label FROM thread_labels",
+    )?;
+    let names: Vec<String> = stmt
+        .query_map([], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    let mut out: Vec<LabelSummary> = names
+        .into_iter()
+        .map(|name| {
+            let (threads, unread_threads) = counts.get(&name).copied().unwrap_or((0, 0));
+            LabelSummary {
+                name,
+                threads,
+                unread_threads,
+            }
         })
-    })?;
-    Ok(rows.collect::<Result<_, _>>()?)
+        .collect();
+    // SQLite NOCASE folds ASCII only; ties (names differing in case) fall back to bytes.
+    out.sort_by(|a, b| {
+        a.name
+            .to_ascii_lowercase()
+            .cmp(&b.name.to_ascii_lowercase())
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    Ok(out)
 }
 
 pub fn thread_labels(conn: &Connection, gm_thrid: i64) -> DbResult<Vec<String>> {
@@ -817,6 +838,66 @@ mod tests {
             key: key.into(),
             title: key.into(),
         }
+    }
+
+    fn old_list_labels(conn: &Connection) -> DbResult<Vec<LabelSummary>> {
+        let mut stmt = conn.prepare(
+            "WITH names AS (SELECT name FROM gmail_labels UNION SELECT label FROM thread_labels)
+             SELECT n.name, COUNT(t.gm_thrid), COALESCE(SUM(t.unread_count > 0), 0)
+             FROM names n
+             LEFT JOIN thread_labels tl ON tl.label = n.name
+             LEFT JOIN threads t ON t.gm_thrid = tl.gm_thrid AND t.trashed_at IS NULL
+             GROUP BY n.name ORDER BY n.name COLLATE NOCASE",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(LabelSummary {
+                name: r.get(0)?,
+                threads: r.get(1)?,
+                unread_threads: r.get(2)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    #[test]
+    fn list_labels_matches_old() {
+        let db = Db::open_in_memory().unwrap();
+        db.with_conn(|c| {
+            upsert_message(
+                c,
+                &msg(1, 10, "a@x.com", "a", &["Zed", "alpha"]),
+                Container::Feed,
+            )?;
+            upsert_message(
+                c,
+                &msg(2, 20, "a@x.com", "b", &["Alpha", "Zed"]),
+                Container::Feed,
+            )?;
+            upsert_message(c, &msg(3, 30, "a@x.com", "c", &["Gone"]), Container::Feed)?;
+            for t in [10, 20, 30] {
+                refresh_thread_labels(c, t)?;
+            }
+            crate::db::trash::trash(c, 30)?;
+            c.execute(
+                "INSERT INTO gmail_labels (name, updated_at) VALUES ('Empty', 0)",
+                [],
+            )?;
+            let new = list_labels(c)?;
+            assert_eq!(new, old_list_labels(c)?);
+            assert!(new.iter().any(|l| l.name == "Gone" && l.threads == 0));
+            assert!(new.iter().any(|l| l.name == "Empty" && l.threads == 0));
+            let p: Vec<String> = c
+                .prepare(
+                    "EXPLAIN QUERY PLAN SELECT tl.label, COUNT(*) FROM thread_labels tl
+                     JOIN threads t ON t.gm_thrid = tl.gm_thrid
+                     WHERE t.trashed_at IS NULL GROUP BY tl.label",
+                )?
+                .query_map([], |r| r.get::<_, String>(3))?
+                .collect::<Result<_, _>>()?;
+            assert!(p.join("|").contains("idx_thread_labels_cover"), "{p:?}");
+            Ok(())
+        })
+        .unwrap();
     }
 
     #[test]
