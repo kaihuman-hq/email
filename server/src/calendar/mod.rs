@@ -6,6 +6,12 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 pub mod feed;
+pub mod google;
+pub mod model;
+pub mod oauth;
+pub mod recur;
+pub mod seal;
+pub mod store;
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct AgendaEvent {
@@ -30,14 +36,10 @@ type Secrets = (String, String, String);
 const AGENDA_TTL: Duration = Duration::from_secs(300);
 
 struct State {
-    token: Option<(String, Instant)>,
     agenda: Option<(Vec<AgendaEvent>, Instant)>,
 }
 
-static STATE: Mutex<State> = Mutex::new(State {
-    token: None,
-    agenda: None,
-});
+static STATE: Mutex<State> = Mutex::new(State { agenda: None });
 
 fn secrets(cfg: &CalendarConfig) -> Option<Secrets> {
     Some((
@@ -83,16 +85,125 @@ fn http_err(e: impl std::fmt::Display) -> CalendarError {
     CalendarError::Http(e.to_string())
 }
 
-async fn access_token(
-    client: &reqwest::Client,
+/// A reqwest error without its URL (URLs may carry secrets).
+pub(crate) fn req_err(e: reqwest::Error) -> CalendarError {
+    CalendarError::Http(e.without_url().to_string())
+}
+
+/// Where calendar data comes from, best first.
+#[derive(Clone)]
+pub enum Source {
+    /// An account connected in the app: sealed refresh token in the db; writable.
+    Connected {
+        refresh: oauth::Secret,
+        client: (String, String),
+    },
+    /// The secret iCal URL: read-only.
+    Feed(oauth::Secret),
+    /// The legacy `GOOGLE_REFRESH_TOKEN` env: reads only (D1: never used for writes).
+    Legacy(Secrets),
+    /// Nothing configured.
+    Off,
+}
+
+impl Source {
+    pub fn connected(&self) -> bool {
+        matches!(self, Source::Connected { .. })
+    }
+    pub fn writable(&self) -> bool {
+        self.connected()
+    }
+}
+
+/// Pick the source from the config, the stored account (if any) and a secret lookup.
+pub fn source_with(
     cfg: &CalendarConfig,
-    (id, secret, refresh): &Secrets,
-) -> Result<String, CalendarError> {
-    if let Some((t, exp)) = &STATE.lock().unwrap().token
+    account: Option<&crate::db::calendar::Account>,
+    lookup: &dyn Fn(&str) -> Option<String>,
+) -> Source {
+    if !cfg.enabled {
+        return Source::Off;
+    }
+    let get = |n: &str| crate::config::resolve_secret_with(n, lookup).ok();
+    if let Some(a) = account
+        && let (Some(key), Some(id), Some(sec)) = (
+            get(&cfg.token_key_env),
+            get(&cfg.client_id_env),
+            get(&cfg.client_secret_env),
+        )
+        && let Some(plain) = seal::open(&key, &a.nonce, &a.token)
+        && let Ok(refresh) = String::from_utf8(plain)
+    {
+        return Source::Connected {
+            refresh: oauth::Secret::new(refresh),
+            client: (id, sec),
+        };
+    }
+    if let Some(u) = get(&cfg.ical_url_env).filter(|u| !u.trim().is_empty()) {
+        return Source::Feed(oauth::Secret::new(u));
+    }
+    if let (Some(a), Some(b), Some(c)) = (
+        get(&cfg.client_id_env),
+        get(&cfg.client_secret_env),
+        get(&cfg.refresh_token_env),
+    ) {
+        return Source::Legacy((a, b, c));
+    }
+    Source::Off
+}
+
+/// Per-source access tokens, memory only, keyed by source kind + token endpoint.
+static TOKENS: Mutex<Vec<(String, String, Instant)>> = Mutex::new(Vec::new());
+
+pub(crate) fn forget_tokens() {
+    TOKENS.lock().unwrap().clear();
+}
+
+/// An access token for a Google source (`Connected` or `Legacy`). Never logged; errors carry
+/// a status only.
+pub async fn access_token(cfg: &CalendarConfig, src: &Source) -> Result<String, CalendarError> {
+    let (kind, id, secret, refresh) = match src {
+        Source::Connected { refresh, client } => ("conn", &client.0, &client.1, refresh.expose()),
+        Source::Legacy((i, s, r)) => ("legacy", i, s, r.as_str()),
+        _ => return Err(CalendarError::Disabled),
+    };
+    let key = format!("{kind}|{}", cfg.token_url);
+    if let Some((_, t, exp)) = TOKENS.lock().unwrap().iter().find(|(k, ..)| *k == key)
         && Instant::now() < *exp
     {
         return Ok(t.clone());
     }
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .build()
+        .map_err(req_err)?;
+    let (tok, ttl) = exchange(&client, cfg, id, secret, refresh).await?;
+    if ttl > 0 {
+        let mut g = TOKENS.lock().unwrap();
+        g.retain(|(k, ..)| *k != key);
+        g.push((key, tok.clone(), Instant::now() + Duration::from_secs(ttl)));
+    }
+    Ok(tok)
+}
+
+/// Drop the cached access token of a source (after a 401).
+pub(crate) fn drop_token(cfg: &CalendarConfig, src: &Source) {
+    let kind = if matches!(src, Source::Legacy(_)) {
+        "legacy"
+    } else {
+        "conn"
+    };
+    let key = format!("{kind}|{}", cfg.token_url);
+    TOKENS.lock().unwrap().retain(|(k, ..)| *k != key);
+}
+
+async fn exchange(
+    client: &reqwest::Client,
+    cfg: &CalendarConfig,
+    id: &str,
+    secret: &str,
+    refresh: &str,
+) -> Result<(String, u64), CalendarError> {
     let resp = client
         .post(&cfg.token_url)
         .header("content-type", "application/x-www-form-urlencoded")
@@ -104,24 +215,24 @@ async fn access_token(
         ))
         .send()
         .await
-        .map_err(http_err)?;
+        .map_err(req_err)?;
     if !resp.status().is_success() {
         return Err(CalendarError::Http(format!(
             "token endpoint: {}",
             resp.status()
         )));
     }
-    let v: Value = resp.json().await.map_err(http_err)?;
+    let v: Value = resp.json().await.map_err(req_err)?;
     let tok = v["access_token"]
         .as_str()
         .ok_or_else(|| CalendarError::Http("no access_token in response".into()))?
         .to_string();
     let ttl = v["expires_in"].as_u64().unwrap_or(0).saturating_sub(60);
-    if ttl > 0 {
-        STATE.lock().unwrap().token =
-            Some((tok.clone(), Instant::now() + Duration::from_secs(ttl)));
-    }
-    Ok(tok)
+    Ok((tok, ttl))
+}
+
+async fn legacy_token(cfg: &CalendarConfig, s: &Secrets) -> Result<String, CalendarError> {
+    access_token(cfg, &Source::Legacy(s.clone())).await
 }
 
 /// Fetch without the agenda cache (token cache still applies).
@@ -130,7 +241,7 @@ async fn agenda_with(cfg: &CalendarConfig, s: Secrets) -> Result<Vec<AgendaEvent
         .timeout(Duration::from_secs(15))
         .build()
         .map_err(http_err)?;
-    let tok = access_token(&client, cfg, &s).await?;
+    let tok = legacy_token(cfg, &s).await?;
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
@@ -151,7 +262,7 @@ async fn agenda_with(cfg: &CalendarConfig, s: Secrets) -> Result<Vec<AgendaEvent
         .map_err(http_err)?;
     if !resp.status().is_success() {
         if resp.status() == reqwest::StatusCode::UNAUTHORIZED {
-            STATE.lock().unwrap().token = None;
+            drop_token(cfg, &Source::Legacy(s));
         }
         return Err(CalendarError::Http(format!("events: {}", resp.status())));
     }
@@ -159,7 +270,7 @@ async fn agenda_with(cfg: &CalendarConfig, s: Secrets) -> Result<Vec<AgendaEvent
     Ok(parse_events(&body))
 }
 
-fn urlencode(s: &str) -> String {
+pub(crate) fn urlencode(s: &str) -> String {
     let mut o = String::new();
     for b in s.bytes() {
         if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {

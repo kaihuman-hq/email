@@ -112,6 +112,9 @@ pub fn icon(name: &str) -> Markup {
         "rules" => {
             r#"<path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/>"#
         }
+        "calendar" => {
+            r#"<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/>"#
+        }
         "search" => r#"<circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/>"#,
         "clip" => {
             r#"<path d="M20 11l-8.5 8.5a5 5 0 0 1-7-7L13 4a3.5 3.5 0 0 1 5 5l-8.5 8.5a2 2 0 0 1-3-3L14 7"/>"#
@@ -246,6 +249,11 @@ pub fn sidebar(
                 hx-push-url="false" title="Overview: Needs answer, Waiting, Feed and Records at once (g o)." {
                 (icon("grid"))
                 span.label { "Overview" }
+            }
+            a.container-link href="#calendar" hx-get="/calendar" hx-target="#list"
+                hx-push-url="false" title="Calendar (g k)" {
+                (icon("calendar"))
+                span.label { "Calendar" }
             }
             a.container-link href="#needs-you" hx-get="/view/needs-action" hx-target="#list"
                 hx-push-url="false" title=(help::needs_you().tooltip) {

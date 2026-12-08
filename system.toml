@@ -145,3 +145,17 @@ keyless_exempt = "Owner-typed recovery secret; no federation applies"
 rotation = { strategy = "manual", command = "hoist secrets rotate auth-enroll", steps = ["fly secrets set -a kaihuman-email AUTH_ENROLL=$(openssl rand -hex 32) (restarts the server, opening the 15 min window)", "Open /auth/enrol, enter the value, add a passkey and set a password", "fly secrets unset -a kaihuman-email AUTH_ENROLL"] }
 storage = [{ kind = "fly-secret", app = "kaihuman-email", key = "AUTH_ENROLL" }]
 consumers = [{ app = "kaihuman-email", service = "email-server" }]
+
+[[credential]]
+id = "cal-token-key"
+provider = "fly"
+kind = "api_token"
+role = "calendar-token-seal"
+purpose = "CAL_TOKEN_KEY (calendar.token_key_env): random string whose SHA-256 is the AEAD key that seals the stored Google Calendar refresh token; losing it only means reconnecting the calendar"
+owner = "TODO"
+max_ttl = "1y"
+rotate_every = "1y"
+keyless_exempt = "Local encryption key; no federation applies"
+rotation = { strategy = "manual", command = "hoist secrets rotate cal-token-key", steps = ["Generate a random value (32 random bytes, hex)", "Set CAL_TOKEN_KEY as a Fly secret on kaihuman-email", "Reconnect Google Calendar in the app (the old sealed token no longer opens)"] }
+storage = [{ kind = "fly-secret", app = "kaihuman-email", key = "CAL_TOKEN_KEY" }]
+consumers = [{ app = "kaihuman-email", service = "email-server" }]

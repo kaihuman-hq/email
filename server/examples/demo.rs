@@ -8,6 +8,8 @@ use std::sync::Arc;
 
 #[path = "demo/attachments.rs"]
 mod attachments;
+#[path = "demo/calendar.rs"]
+mod calendar;
 #[path = "demo/extra.rs"]
 mod extra;
 #[path = "demo/proposals.rs"]
@@ -960,7 +962,9 @@ async fn main() -> anyhow::Result<()> {
     let github = std::env::var("DEMO_GITHUB_API")
         .map(|api| format!("\n[github]\napi_base = \"{api}\"\ntoken_env = \"DEMO_TOKEN\"\n"))
         .unwrap_or_default();
-    let cfg = Arc::new(Config::from_toml_str(&format!("{CFG}{github}"))?);
+    let cal_mode = calendar::Mode::from_env();
+    let cal_keys = calendar::config_keys();
+    let cfg = Arc::new(Config::from_toml_str(&format!("{CFG}{cal_keys}{github}"))?);
     let (ui_tx, _) = broadcast::channel(16);
     let (imap_tx, mut imap_rx) = mpsc::channel(64);
     // Fake IMAP worker: label/flag changes are logged and dropped; moves out of All Mail (delete)
@@ -987,10 +991,13 @@ async fn main() -> anyhow::Result<()> {
     });
     // Mock Google iCal feed for the agenda strip: set GOOGLE_CALENDAR_ICAL_URL to it.
     if let Ok(l) = tokio::net::TcpListener::bind("127.0.0.1:8098").await {
-        let app = axum::Router::new().route(
-            "/cal.ics",
-            axum::routing::get(|| async { extra::demo_ics() }),
-        );
+        // Also the fake Google Calendar API (`calendar.rs`, `DEMO_CAL` modes).
+        let app = axum::Router::new()
+            .route(
+                "/cal.ics",
+                axum::routing::get(|| async { extra::demo_ics() }),
+            )
+            .merge(calendar::router(cal_mode));
         tokio::spawn(async move {
             let _ = axum::serve(l, app).await;
         });
@@ -1009,6 +1016,7 @@ async fn main() -> anyhow::Result<()> {
         ui_tx,
         imap_tx,
     };
+    calendar::connect(&state, cal_mode).await?;
     tokio::spawn(email_server::workflow::timers::run_worker(state.clone()));
     tokio::spawn(email_server::push::run_dispatcher(state.clone()));
     // `DEMO_NEW_MAIL_EVERY=<secs>`: a new unread Screener message every N seconds.

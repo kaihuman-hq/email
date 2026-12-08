@@ -92,3 +92,26 @@ async fn mock_router_serves_without_login_and_marks_pages() {
     assert_eq!(st, StatusCode::OK);
     assert!(body.contains("mock-badge"), "shell lacks badge");
 }
+
+#[tokio::test]
+async fn calendar_serves_in_mock_mode_and_never_points_at_a_mock_google() {
+    let extra = "[calendar]\nenabled = true\npublic_origin = \"http://127.0.0.1:8099\"\n";
+    let app = mock::router(state(extra).unwrap());
+    let (st, body, _) = get(&app, "/calendar").await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(body.contains("id=\"calendar\""), "no section#calendar");
+    // The `email` binary's config has only the real Google endpoints unless the owner overrides
+    // them; no key or env switch can enable the demo's fake API.
+    let cfg = state(extra).unwrap().cfg;
+    assert!(
+        cfg.calendar
+            .api_base
+            .starts_with("https://www.googleapis.com/")
+    );
+    assert!(
+        cfg.calendar
+            .token_url
+            .starts_with("https://oauth2.googleapis.com/")
+    );
+    assert!(state("[calendar]\nmock = true\n").is_err());
+}
