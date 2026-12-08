@@ -257,7 +257,7 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | siphasher | 1.0.4 | MIT OR Apache-2.0 | no | no | https://github.com/jedisct1/rust-siphash |
 | cargo | slab | 0.4.12 | MIT | no | no | https://github.com/tokio-rs/slab |
 | cargo | smallvec | 1.16.6 | MIT OR Apache-2.0 | no | no | https://github.com/smallvec/smallvec |
-| cargo | socket2 | 0.6.5 | MIT OR Apache-2.0 | no | no | https://github.com/rust-lang/socket2 |
+| cargo | socket2 | 0.6.5 | MIT OR Apache-2.0 | yes | no | https://github.com/rust-lang/socket2 |
 | cargo | sqlite-wasm-rs | 0.6.3 | MIT | no | no | https://github.com/Spxg/sqlite-wasm-rs |
 | cargo | stable_deref_trait | 1.2.1 | MIT OR Apache-2.0 | no | no | https://github.com/storyyeller/stable_deref_trait |
 | cargo | stop-token | 0.7.0 | MIT OR Apache-2.0 | no | no | https://github.com/async-rs/stop-token |

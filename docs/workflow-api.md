@@ -814,3 +814,23 @@ Fixture: `web/src/calendar/fixture.json` = `{"tz","now","events":[Event]}`; WP-B
 - `remove` (cancelled invites): deletes the cached calendar event (`via: "calendar"`); 400 when the event is not in the connected calendar.
 - Response: `{ok, via, answer, label, outbox_id?}`, `label` = Going / Maybe / Not going (Removed). Unknown answer 400, no invite in the thread 404.
 - Row markup: `.chip-invite[data-kind=invite|update|cancelled|reply][data-rsvp]` and `.rsvp-row[data-msgid][data-uid][data-cal-id?]` with `button.rsvp[data-answer]` (`aria-pressed` = current answer) or `button.rsvp[data-act-rsvp=remove]`. Keys Shift Y / T / N act on the cursor row.
+
+## Sync problems
+
+Gmail mutations (label / flag STOREs: moves, read / unread, labels, smart-rule effects, container labels of new mail) are rows of
+the durable table `imap_queue` (migration 024) until Gmail answers OK; nothing is lost when the IMAP channel is full, the
+connection drops or the process restarts. The worker merges due rows with equal add / remove sets into one UID-set STORE per sign
+(`db::imap_queue::merge_queue`; per-thread order kept). A tagged NO / BAD backs the row off (`30 s * 4^tries`: 2 min, 8 min,
+32 min, 2 h 8 min) and parks it after 5 tries (`last_error` kept). Request / reply commands (APPEND, MOVE, FETCH, LIST, search)
+stay on the channel.
+
+`GET /sync/problems`: pane page, or JSON with `Accept: application/json`:
+`{count, queued, problems: [{id, gm_thrid, subject, kind: "labels"|"flags", uids, add, remove, tries, last_error, created_at}]}`
+(`count` = parked rows; `queued` = all rows not yet sent; `uids` = number of messages).
+
+`POST /sync/problems`, form `id=<row id>|all`, `action=retry|drop`: `retry` gives the row a fresh try budget and wakes the
+worker; `drop` deletes it (the local change stays, Gmail keeps its labels). Answers like the GET plus `HX-Trigger: mail-changed`.
+Errors: 400 bad id / action, 404 unknown row id. Sidebar count (WP-D): `db::imap_queue::count_parked`.
+
+SSE: a client whose `/events` stream fell behind (broadcast `Lagged`) gets `event: resync` (`data: {}`) and should reload the
+list, sidebar and open thread.

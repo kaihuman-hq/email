@@ -1,7 +1,7 @@
 //! Bulk actions: mark read / unread and report spam, each mirrored to Gmail.
 
 mod common;
-use common::{cookie, router};
+use common::{cookie, router, take_mutation};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -96,11 +96,15 @@ fn unread(state: &AppState, id: i64) -> i64 {
         .unread_count
 }
 
-async fn next_cmd(rx: &mut mpsc::Receiver<ImapCommand>) -> ImapCommand {
-    tokio::time::timeout(Duration::from_secs(5), rx.recv())
-        .await
-        .expect("no IMAP command")
-        .expect("channel closed")
+async fn next_cmd(state: &AppState, rx: &mut mpsc::Receiver<ImapCommand>) -> ImapCommand {
+    let end = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Some(cmd) = take_mutation(state, rx) {
+            return cmd;
+        }
+        assert!(tokio::time::Instant::now() < end, "no IMAP command");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
 }
 
 #[tokio::test]
@@ -115,7 +119,7 @@ async fn read_and_unread_flip_state_and_mirror_seen() {
     assert_eq!(st, StatusCode::OK, "{body}");
     assert_eq!(trig.as_deref(), Some("mail-changed"));
     assert_eq!(unread(&c.state, 10), 0);
-    match c.imap_rx.try_recv().expect("no SetFlags") {
+    match take_mutation(&c.state, &mut c.imap_rx).expect("no SetFlags") {
         ImapCommand::SetFlags { uids, add, remove } => {
             assert_eq!(uids, vec![1, 3]);
             assert_eq!(add, vec!["\\Seen".to_string()]);
@@ -126,13 +130,13 @@ async fn read_and_unread_flip_state_and_mirror_seen() {
     // Already read: nothing to mirror.
     let (st, _, _) = post(&c.app, "/threads/10/read", "value=true").await;
     assert_eq!(st, StatusCode::OK);
-    assert!(c.imap_rx.try_recv().is_err());
+    assert!(take_mutation(&c.state, &mut c.imap_rx).is_none());
 
     // Unread: only the latest message loses \Seen.
     let (st, _, body) = post(&c.app, "/threads/10/read", "value=false").await;
     assert_eq!(st, StatusCode::OK, "{body}");
     assert_eq!(unread(&c.state, 10), 1);
-    match next_cmd(&mut c.imap_rx).await {
+    match next_cmd(&c.state, &mut c.imap_rx).await {
         ImapCommand::SetFlags { uids, add, remove } => {
             assert_eq!(uids, vec![3]);
             assert!(add.is_empty());
@@ -150,11 +154,11 @@ async fn read_and_unread_flip_state_and_mirror_seen() {
 
     // Exact undo of a mark read: the listed UIDs become unread again.
     post(&c.app, "/threads/10/read", "value=true").await;
-    let _ = next_cmd(&mut c.imap_rx).await;
+    let _ = next_cmd(&c.state, &mut c.imap_rx).await;
     let (st, _, body) = post(&c.app, "/threads/10/read", "value=false&uid=1&uid=3").await;
     assert_eq!(st, StatusCode::OK, "{body}");
     assert_eq!(unread(&c.state, 10), 2);
-    match next_cmd(&mut c.imap_rx).await {
+    match next_cmd(&c.state, &mut c.imap_rx).await {
         ImapCommand::SetFlags { uids, remove, .. } => {
             assert_eq!(uids, vec![1, 3]);
             assert_eq!(remove, vec!["\\Seen".to_string()]);
@@ -176,7 +180,7 @@ async fn spam_moves_to_junk_after_window() {
     let (st, trig, body) = post(&c.app, "/threads/10/spam", "").await;
     assert_eq!(st, StatusCode::OK, "{body}");
     assert_eq!(trig.as_deref(), Some("mail-changed"));
-    match next_cmd(&mut c.imap_rx).await {
+    match next_cmd(&c.state, &mut c.imap_rx).await {
         ImapCommand::MoveOut {
             gm_thrid,
             uids,
@@ -220,13 +224,16 @@ async fn spam_undo_within_window_sends_nothing() {
     assert_eq!(st, StatusCode::OK);
     assert_eq!(list(&c), 1);
     tokio::time::sleep(Duration::from_millis(2300)).await;
-    assert!(c.imap_rx.try_recv().is_err(), "undone spam reached Gmail");
+    assert!(
+        take_mutation(&c.state, &mut c.imap_rx).is_none(),
+        "undone spam reached Gmail"
+    );
     // A later delete goes to Trash, not Junk (the undo forgot the destination).
     let mut c2 = ctx(0);
     add(&c2.state, 1, 10, true);
     post(&c2.app, "/threads/10/spam", "").await;
     // A failed commit stays undoable; undo forgets the spam destination.
-    match next_cmd(&mut c2.imap_rx).await {
+    match next_cmd(&c2.state, &mut c2.imap_rx).await {
         ImapCommand::MoveOut { dest, ack, .. } => {
             assert_eq!(dest, MoveDest::Junk);
             ack.send(Err("offline".into())).unwrap();
@@ -237,7 +244,7 @@ async fn spam_undo_within_window_sends_nothing() {
     let (st, _, _) = post(&c2.app, "/threads/10/untrash", "").await;
     assert_eq!(st, StatusCode::OK);
     post(&c2.app, "/threads/10/trash", "").await;
-    match next_cmd(&mut c2.imap_rx).await {
+    match next_cmd(&c2.state, &mut c2.imap_rx).await {
         ImapCommand::MoveOut { dest, ack, .. } => {
             assert_eq!(dest, MoveDest::Trash);
             ack.send(Ok(())).unwrap();

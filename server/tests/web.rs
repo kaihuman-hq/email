@@ -1,7 +1,7 @@
 //! Route tests: in-memory DB, `tower::ServiceExt::oneshot`.
 
 mod common;
-use common::{cookie, router};
+use common::{cookie, router, take_mutation};
 use std::sync::Arc;
 
 use axum::Router;
@@ -254,7 +254,7 @@ async fn move_and_screener_decide() {
     .await;
     assert_eq!(st, StatusCode::OK);
     assert_eq!(h["hx-trigger"], "mail-changed");
-    match c.imap_rx.try_recv().unwrap() {
+    match take_mutation(&c.state, &mut c.imap_rx).unwrap() {
         ImapCommand::SetLabels {
             gm_thrid,
             uids,
@@ -278,7 +278,7 @@ async fn move_and_screener_decide() {
         true,
     )
     .await;
-    match c.imap_rx.try_recv().unwrap() {
+    match take_mutation(&c.state, &mut c.imap_rx).unwrap() {
         ImapCommand::SetLabels { add, remove, .. } => {
             assert!(add.is_empty(), "{add:?}");
             assert!(remove.contains(&"\\Inbox".to_string()) && remove.len() == 6);
@@ -292,7 +292,7 @@ async fn move_and_screener_decide() {
         true,
     )
     .await;
-    match c.imap_rx.try_recv().unwrap() {
+    match take_mutation(&c.state, &mut c.imap_rx).unwrap() {
         ImapCommand::SetLabels { add, remove, .. } => {
             assert_eq!(add, vec!["c/waiting", "\\Inbox"]);
             assert_eq!(remove.len(), 4);
@@ -539,7 +539,7 @@ async fn opening_thread_syncs_seen_flag() {
         call(&c.app, hx(get("/threads/100")), true).await.0,
         StatusCode::OK
     );
-    match c.imap_rx.try_recv().unwrap() {
+    match take_mutation(&c.state, &mut c.imap_rx).unwrap() {
         ImapCommand::SetFlags { uids, add, remove } => {
             assert_eq!(uids, vec![7]);
             assert_eq!(add, vec!["\\Seen"]);
@@ -549,7 +549,7 @@ async fn opening_thread_syncs_seen_flag() {
     }
     // Already read: nothing more to sync.
     call(&c.app, get("/threads/100"), true).await;
-    assert!(c.imap_rx.try_recv().is_err());
+    assert!(take_mutation(&c.state, &mut c.imap_rx).is_none());
 }
 
 #[tokio::test]
@@ -828,7 +828,10 @@ async fn preview_does_not_mark_read_or_sync() {
         "{body}"
     );
     assert!(unread(&c) > 0, "preview must not mark read");
-    assert!(c.imap_rx.try_recv().is_err(), "preview must not queue IMAP");
+    assert!(
+        take_mutation(&c.state, &mut c.imap_rx).is_none(),
+        "preview must not queue IMAP"
+    );
     // A normal open still marks it read.
     call(&c.app, hx(get("/threads/100")), true).await;
     assert_eq!(unread(&c), 0);

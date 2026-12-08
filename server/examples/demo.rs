@@ -18,6 +18,8 @@ mod invites;
 mod proposals;
 #[path = "demo/security.rs"]
 mod security;
+#[path = "demo/sync.rs"]
+mod sync;
 #[path = "demo/zero.rs"]
 mod zero;
 
@@ -1014,6 +1016,7 @@ async fn main() -> anyhow::Result<()> {
     proposals::seed(&db)?;
     invites::seed(&db)?;
     attachments::seed(&db)?;
+    sync::seed(&db)?;
     if mock_mode() {
         security::seed(&db)?;
     }

@@ -11,6 +11,7 @@ pub mod categories;
 pub mod contacts;
 pub mod delete_log;
 pub mod filters;
+pub mod imap_queue;
 pub mod outbox;
 pub mod outbox_attachments;
 pub mod push;
@@ -71,6 +72,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
         include_str!("../../migrations/021_outbox_attachments.sql"),
     ),
     (22, include_str!("../../migrations/022_calendar.sql")),
+    (24, include_str!("../../migrations/024_imap_queue.sql")),
 ];
 
 #[derive(Debug, thiserror::Error)]

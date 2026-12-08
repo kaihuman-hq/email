@@ -78,3 +78,30 @@ async fn same_origin(mut req: Request, next: Next) -> Response {
     }
     next.run(req).await
 }
+
+/// Next Gmail mutation a route queued (v20 WP-B): a non-`Wake` command on the channel, else
+/// the oldest `imap_queue` row (removed). `None` when neither has one.
+pub fn take_mutation(
+    state: &AppState,
+    rx: &mut tokio::sync::mpsc::Receiver<email_server::imap::ImapCommand>,
+) -> Option<email_server::imap::ImapCommand> {
+    use email_server::db::imap_queue;
+    use email_server::imap::ImapCommand;
+    while let Ok(cmd) = rx.try_recv() {
+        if !matches!(cmd, ImapCommand::Wake) {
+            return Some(cmd);
+        }
+    }
+    state
+        .db
+        .with_conn(|c| {
+            let Some(r) = imap_queue::due(c, i64::MAX, 1)?.into_iter().next() else {
+                return Ok(None);
+            };
+            imap_queue::done(c, &[r.id])?;
+            Ok(Some(ImapCommand::from(imap_queue::to_gmail_op(
+                r.gm_thrid, r.op,
+            ))))
+        })
+        .unwrap()
+}

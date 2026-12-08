@@ -43,6 +43,7 @@ pub mod sse;
 pub mod stack_routes;
 pub mod state_routes;
 pub mod state_templates;
+pub mod sync_routes;
 pub mod templates;
 pub mod trash_routes;
 pub mod upload_routes;
@@ -234,6 +235,7 @@ fn limited_routes() -> Router<AppState> {
         .merge(attachments::router())
         .merge(calendar_routes::router())
         .merge(ai_routes::routes())
+        .merge(sync_routes::router())
         .fallback(routes::static_asset)
 }
 

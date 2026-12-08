@@ -554,18 +554,35 @@ pub async fn search(State(s): State<AppState>, Query(p): Query<SearchQuery>) -> 
     Ok(templates::search_results_bar(&q, &parsed, &hits))
 }
 
-/// Queue a Gmail mutation without waiting: SQLite is the source of truth, so a
-/// full or closed IMAP channel only logs (the change is not synced to Gmail).
+/// Queue a Gmail mutation without waiting: the row goes to `imap_queue` (durable, v20 WP-B),
+/// then the worker is woken. A full channel only drops the wake-up (the worker reads the
+/// table on its next pass); request / reply commands are sent as before.
 pub(super) fn queue_imap(s: &AppState, cmd: ImapCommand, gm_thrid: i64) {
     use tokio::sync::mpsc::error::TrySendError;
+    let cmd = match cmd.durable() {
+        Some(op) => match s
+            .db
+            .with_conn(|c| crate::db::imap_queue::push_gmail_op(c, op, crate::db::now_unix()))
+        {
+            Ok(_) => ImapCommand::Wake,
+            Err(e) => {
+                tracing::warn!(gm_thrid, error = %e, "imap_queue insert failed; sending directly");
+                cmd
+            }
+        },
+        None => cmd,
+    };
+    let wake = matches!(cmd, ImapCommand::Wake);
     match s.imap_tx.try_send(cmd) {
         Ok(()) => {}
+        Err(TrySendError::Full(_)) if wake => {}
         Err(TrySendError::Full(_)) => {
             tracing::warn!(
                 gm_thrid,
                 "imap command queue full; change not synced to Gmail"
             )
         }
+        Err(TrySendError::Closed(_)) if wake => {}
         Err(TrySendError::Closed(_)) => {
             tracing::warn!(gm_thrid, "imap worker gone; change not synced to Gmail")
         }
@@ -754,7 +771,11 @@ pub async fn events(
                         let ev = Event::default().event(ev.name()).data(data);
                         return Some((Ok(ev), (rx, tick, check)));
                     }
-                    Err(RecvError::Lagged(_)) => continue,
+                    // Events were lost: the client reloads everything (contract with WP-C).
+                    Err(RecvError::Lagged(_)) => {
+                        let ev = Event::default().event("resync").data("{}");
+                        return Some((Ok(ev), (rx, tick, check)));
+                    }
                     Err(RecvError::Closed) => return None,
                 },
                 _ = tick.tick(), if check.is_some() => {
