@@ -144,6 +144,10 @@ pub const CALENDAR_KEYS: &[(&[&str], &str)] = &[
         &["Shift Y", "Shift T", "Shift N"],
         "Mail list: accept / maybe / decline the invite on the row",
     ),
+    (
+        &["Shift C"],
+        "Mail list: swap the row's hover buttons between calendar and mail",
+    ),
     (&["z"], "Undo the last calendar change"),
     (&["r"], "Refresh from Google"),
     (&["Esc"], "Close the popover, clear the selection"),

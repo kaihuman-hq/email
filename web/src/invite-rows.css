@@ -13,18 +13,14 @@
 .chip-invite[data-removed] { color: var(--mut); }
 .chip-invite[data-removed]::before { background: var(--mut); }
 
-.rsvp-row { display: none; }
-@media (min-width: 721px) {
-  /* Out of the grid: right end of line 2, under the time. */
-  .thread-row > .rsvp-row { display: flex; gap: 3px; position: absolute; right: 20px; bottom: 6px; z-index: 2; padding-left: 14px; background: linear-gradient(to right, transparent, var(--row-bg, var(--bg)) 12px); }
-  /* The hover overlay (.row-actions: six square buttons + 28px fade) covers the right edge: stay left of it. */
-  .thread-row:is(:hover, .hover) > .rsvp-row, .thread-row:focus-within > .rsvp-row { right: calc(6 * var(--row2) + 28px); padding-left: 0; background: none; }
-  .thread-row.selected > .rsvp-row { --row-bg: var(--bg); }
-  .quad .thread-row > .rsvp-row { right: 12px; }
-  .quad .thread-row:is(:hover, .hover) > .rsvp-row { right: calc(6 * var(--row2) + 28px); }
-}
-.rsvp { display: grid; place-items: center; width: 22px; height: 19px; padding: 0; border: 1px solid var(--line2); border-radius: 5px; background: var(--bg); color: var(--fg2); cursor: pointer; }
-.rsvp .icon { width: 12px; height: 12px; }
-.rsvp:hover { background: color-mix(in oklab, var(--fg) 10%, var(--bg)); color: var(--fg); }
-.rsvp[aria-pressed=true] { background: var(--acc); border-color: var(--acc); color: var(--on-acc); }
-.rsvp[data-act-rsvp=remove]:hover { color: var(--danger); }
+/* Hover overlay of invite rows: two sets of the regular square buttons (.row-actions .act), one visible at a time. */
+.row-actions .set-cal, .row-actions .set-mail { display: contents; }
+.row-actions[data-set=mail] .set-cal, .row-actions[data-set=cal] .set-mail { display: none; }
+.row-actions .rsvp[aria-pressed=true], .row-actions .rsvp[aria-pressed=true]:hover:not(:disabled) { background: var(--acc); color: var(--on-acc); }
+.row-actions .rsvp[data-act-rsvp=remove]:hover { color: var(--danger); }
+/* The overlay may cover the chip: the toggle back to the calendar set shows the answer as a dot. */
+.row-actions .set-toggle { position: relative; }
+.row-actions .set-toggle[data-rsvp]::after { content: ''; position: absolute; top: 28%; right: 26%; width: 7px; height: 7px; border-radius: 50%; background: var(--fg2); box-shadow: 0 0 0 2px var(--row-bg, var(--bg)); }
+.row-actions .set-toggle[data-rsvp=accepted]::after { background: var(--ok); }
+.row-actions .set-toggle[data-rsvp=tentative]::after { background: var(--warn); }
+.row-actions .set-toggle[data-rsvp=declined]::after { background: var(--bad); }

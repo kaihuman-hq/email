@@ -19,7 +19,7 @@ import { searchFrom, searchOp, searchSort } from '../search';
 import { instantIntro } from './intro';
 import { deleteAllProposed, keepCursor } from '../proposals';
 import { calendarCommand } from '../calendar/view';
-import { answerCursor } from './rsvp-rows';
+import { answerCursor, toggleSet } from './rsvp-rows';
 import { toast } from '../toast';
 
 interface Cmd {
@@ -101,6 +101,7 @@ const commands: Cmd[] = [
   { group: 'Calendar', label: 'Accept invite', key: 'Shift Y', run: () => { if (!answerCursor('accepted')) toast('No invite on this row'); } },
   { group: 'Calendar', label: 'Maybe (invite)', key: 'Shift T', run: () => { if (!answerCursor('tentative')) toast('No invite on this row'); } },
   { group: 'Calendar', label: 'Decline invite', key: 'Shift N', run: () => { if (!answerCursor('declined')) toast('No invite on this row'); } },
+  { group: 'Calendar', label: 'Toggle calendar / mail actions on the row', key: 'Shift C', run: () => { if (!toggleSet(cursor())) toast('No invite on this row'); } },
   { group: 'Go to', label: 'To be deleted (delete proposals)', key: 'g x', run: () => goList('/view/proposed') },
   { group: 'View', label: 'Load remote images', key: 'i', run: loadVisibleImages },
   { group: 'View', label: 'Toggle preview pane', key: 'v', run: togglePreview },

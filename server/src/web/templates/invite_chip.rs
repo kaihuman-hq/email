@@ -171,8 +171,23 @@ pub fn chip(i: &RowInvite) -> Markup {
     }
 }
 
-/// Answer buttons, placed outside `.meta` next to the time. Empty when nothing applies.
-pub fn rsvp_row(i: &RowInvite) -> Markup {
+/// Which overlay set an invite row shows first: `Some("cal")` (calendar buttons) for an invite
+/// that still awaits an answer, `Some("mail")` when answered or cancelled, `None` when the row
+/// has no calendar buttons at all (replies, unanswerable, cancelled and not in the calendar).
+pub fn overlay_set(i: &RowInvite) -> Option<&'static str> {
+    if i.kind == InviteKind::Reply {
+        return None;
+    }
+    match i.kind {
+        InviteKind::Cancelled => i.cal_event_id.is_some().then_some("mail"),
+        _ if !i.answerable => None,
+        _ => Some(if i.rsvp.is_some() { "mail" } else { "cal" }),
+    }
+}
+
+/// Calendar buttons of the hover overlay (same `.act` squares as the mail ones) plus the toggle
+/// that swaps to the mail set. `data-msgid` / `data-uid` / `data-cal-id` ride on the group.
+pub fn rsvp_buttons(i: &RowInvite) -> Markup {
     let answers: [(&str, &str, &str, &str, PartStat); 3] = [
         (
             "accepted",
@@ -197,18 +212,26 @@ pub fn rsvp_row(i: &RowInvite) -> Markup {
         ),
     ];
     html! {
-        @if i.kind != InviteKind::Reply && (i.answerable && i.kind != InviteKind::Cancelled || i.kind == InviteKind::Cancelled && i.cal_event_id.is_some()) {
-            span.rsvp-row data-msgid=(i.gm_msgid) data-uid=(i.uid) data-cal-id=[i.cal_event_id.as_deref()] {
-                @if i.kind == InviteKind::Cancelled {
-                    button.rsvp type="button" data-act-rsvp="remove" title="Remove from calendar" aria-label="Remove from calendar" { (icon("trash")) }
-                } @else {
-                    @for (key, tip, label, ic, p) in answers {
-                        button.rsvp type="button" data-answer=(key) title=(tip) aria-label=(label)
-                            aria-pressed=(if i.rsvp == Some(p) { "true" } else { "false" }) { (icon(ic)) }
-                    }
+        span.set-cal data-msgid=(i.gm_msgid) data-uid=(i.uid) data-cal-id=[i.cal_event_id.as_deref()] {
+            @if i.kind == InviteKind::Cancelled {
+                button.act.rsvp type="button" data-act-rsvp="remove" title="Remove from calendar" aria-label="Remove from calendar" { (icon("trash")) }
+            } @else {
+                @for (key, tip, label, ic, p) in answers {
+                    button.act.rsvp type="button" data-answer=(key) title=(tip) aria-label=(label)
+                        aria-pressed=(if i.rsvp == Some(p) { "true" } else { "false" }) { (icon(ic)) }
                 }
             }
+            button.act.set-toggle type="button" data-set-toggle="mail" title="Mail actions (Shift C)" aria-label="Mail actions" { (icon("mail")) }
         }
+    }
+}
+
+/// The toggle shown in the mail set: back to the calendar buttons. Carries the answer so the
+/// state stays visible when the overlay covers the chip.
+pub fn calendar_toggle(i: &RowInvite) -> Markup {
+    html! {
+        button.act.set-toggle type="button" data-set-toggle="cal" data-rsvp=[i.rsvp.map(PartStat::as_str)]
+            title="Calendar actions (Shift C)" aria-label="Calendar actions" { (icon("calendar")) }
     }
 }
 
@@ -291,18 +314,29 @@ ORGANIZER;CN=Org:mailto:org@x.example\r\n{attendee}\r\nSEQUENCE:{seq}\r\nSUMMARY
             h.contains("Invite · ") && h.contains("rsvp-state\">Maybe"),
             "{h}"
         );
-        let b = rsvp_row(&r).into_string();
+        let b = rsvp_buttons(&r).into_string();
         assert_eq!(b.matches("data-answer=").count(), 3, "{b}");
         assert!(b.contains(r#"data-answer="tentative""#) && b.contains(r#"aria-pressed="true""#));
+        assert!(b.contains(r#"data-set-toggle="mail""#) && b.contains("Mail actions"));
+        assert!(
+            calendar_toggle(&r)
+                .into_string()
+                .contains(r#"data-rsvp="tentative""#)
+        );
+        assert_eq!(overlay_set(&r), Some("mail"));
+        r.rsvp = None;
+        assert_eq!(overlay_set(&r), Some("cal"));
         r.kind = InviteKind::Cancelled;
         r.answerable = false;
-        assert!(rsvp_row(&r).into_string().is_empty());
+        assert_eq!(overlay_set(&r), None);
         r.cal_event_id = Some("ev1".into());
-        let b = rsvp_row(&r).into_string();
+        assert_eq!(overlay_set(&r), Some("mail"));
+        let b = rsvp_buttons(&r).into_string();
         assert!(
             b.contains(r#"data-act-rsvp="remove""#) && b.contains(r#"data-cal-id="ev1""#),
             "{b}"
         );
+        assert_eq!(b.matches("data-answer=").count(), 0);
         let rep = row(
             "REPLY",
             0,
@@ -310,6 +344,6 @@ ORGANIZER;CN=Org:mailto:org@x.example\r\n{attendee}\r\nSEQUENCE:{seq}\r\nSUMMARY
             None,
         );
         assert!(chip(&rep).into_string().contains("Reply · Accepted"));
-        assert!(rsvp_row(&rep).into_string().is_empty());
+        assert_eq!(overlay_set(&rep), None);
     }
 }

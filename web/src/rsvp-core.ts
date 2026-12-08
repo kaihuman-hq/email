@@ -23,3 +23,16 @@ export function confirmText(a: Answer, title: string, via: string): string {
   const where = via === 'calendar' ? 'Google Calendar' : 'reply sent';
   return `${PAST[a]}${title ? ` · ${title}` : ''} (${where})`;
 }
+
+export type OverlaySet = 'cal' | 'mail';
+
+/** The set an invite row's overlay starts with: calendar while unanswered, mail otherwise. */
+export function defaultSet(kind: string, answered: boolean, answerable: boolean): OverlaySet {
+  return answerable && !answered && kind !== 'cancelled' ? 'cal' : 'mail';
+}
+
+/** The other set (the toggle button). */
+export const otherSet = (s: OverlaySet): OverlaySet => (s === 'cal' ? 'mail' : 'cal');
+
+/** Shift C toggles the overlay set. */
+export const isToggleKey = (key: string, shift: boolean): boolean => shift && key === 'C';

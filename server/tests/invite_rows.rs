@@ -130,7 +130,7 @@ async fn chips_in_one_list_and_only_for_the_newest_message() {
     }
     assert!(html.contains("Tue 15 Dec 10:00"), "{html}");
     // Answer buttons for the two requests only, outside .meta.
-    assert_eq!(html.matches("class=\"rsvp-row\"").count(), 2, "{html}");
+    assert_eq!(html.matches("class=\"set-cal\"").count(), 2, "{html}");
     assert_eq!(html.matches("data-answer=\"accepted\"").count(), 2);
 }
 

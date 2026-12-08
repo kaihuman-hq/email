@@ -117,6 +117,9 @@ pub fn icon(name: &str) -> Markup {
         "calendar" => {
             r#"<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/>"#
         }
+        "mail" => {
+            r#"<rect x="3.5" y="5.5" width="17" height="13" rx="2"/><path d="M4 7l8 6 8-6"/>"#
+        }
         "search" => r#"<circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/>"#,
         "clip" => {
             r#"<path d="M20 11l-8.5 8.5a5 5 0 0 1-7-7L13 4a3.5 3.5 0 0 1 5 5l-8.5 8.5a2 2 0 0 1-3-3L14 7"/>"#
@@ -615,7 +618,7 @@ fn activity_title(n: i64) -> Option<String> {
 
 /// Hover actions of a row: the same six buttons in the same places on every row (v14-c).
 /// Ones that do not apply are disabled with a reason; the rest (read, expand, ...) sit behind More.
-fn row_actions(container: &str, stack: bool) -> Markup {
+fn row_actions(container: &str, stack: bool, invite: Option<&RowInvite>) -> Markup {
     let of = if stack { " stack" } else { "" };
     let done_off = container == "done";
     let wait_off = container == "waiting";
@@ -626,14 +629,20 @@ fn row_actions(container: &str, stack: bool) -> Markup {
             text
         }
     };
+    // Invite rows: two sets in one overlay (calendar buttons / the six mail ones), a toggle each.
+    let set = invite.and_then(|i| invite_chip::overlay_set(i).map(|s| (i, s)));
     html! {
-        span.row-actions {
+        span.row-actions data-set=[set.map(|(_, s)| s)] {
+            @if let Some((i, _)) = set { (invite_chip::rsvp_buttons(i)) }
+            span.set-mail {
             button.act type="button" data-act="done" disabled[done_off] title=(tip(done_off, format!("Done{of} (e)"), "already done")) aria-label={"Mark" (of) " done"} { (icon("done")) }
             button.act type="button" data-act="waiting" disabled[wait_off] title=(tip(wait_off, format!("Waiting{of} (w)"), "already waiting")) aria-label={"Move" (of) " to Waiting"} { (icon("waiting")) }
             button.act type="button" data-act="move" title={"Move" (of) " (m)"} aria-label={"Move" (of) " to…"} { (icon("move")) }
             button.act type="button" data-act="label" title={"Label" (of) " (l)"} aria-label={"Label" (of)} { (icon("tag")) }
             button.act type="button" data-act="trash" title={"Delete" (of) " (#)"} aria-label={"Delete" (of)} { (icon("trash")) }
             button.act type="button" data-act="more" title="More actions (Ctrl/Cmd+K)" aria-label="More actions" { (icon("command")) }
+            @if let Some((i, _)) = set { (invite_chip::calendar_toggle(i)) }
+            }
         }
     }
 }
@@ -717,10 +726,9 @@ fn thread_row(
                 @if m.messages > 1 { span.msg-count title="Messages in thread" { (m.messages) } }
                 @if m.attachments { span.clip title="Has attachments" { (icon("clip")) } }
             }
-            @if let Some(i) = &m.invite { (invite_chip::rsvp_row(i)) }
             (time_el(t.last_message_at, now))
             @if actions {
-                (row_actions(&t.container, false))
+                (row_actions(&t.container, false, m.invite.as_ref()))
             }
         }
     }
@@ -865,7 +873,7 @@ fn stack_item(
                     @if n_unread > 0 { span.chip.chip-new { (n_unread) " new" } }
                 }
                 (time_el(ts, now))
-                (row_actions(container, true))
+                (row_actions(container, true, None))
             }
             ul.stack-items {
                 @for &i in members {
@@ -1933,6 +1941,34 @@ mod tests {
             "{w}"
         );
         assert!(!a.contains("disabled"), "{a}");
+    }
+
+    #[test]
+    fn invite_rows_get_two_overlay_sets() {
+        let mut m = meta("Org", "o@x.example");
+        m.invite = Some(RowInvite {
+            gm_msgid: 5,
+            kind: InviteKind::Invite,
+            uid: "u".into(),
+            when_text: String::new(),
+            when_iso: String::new(),
+            rsvp: None,
+            reply: None,
+            answerable: true,
+            cal_event_id: None,
+        });
+        let t = row(7, "S", "x", 0);
+        let h = thread_row(&t, &m, None, 0, true).into_string();
+        assert!(h.contains(r#"class="row-actions" data-set="cal""#), "{h}");
+        assert!(!h.contains("rsvp-row"), "{h}");
+        assert_eq!(h.matches("data-answer=").count(), 3);
+        assert_eq!(h.matches("data-set-toggle=").count(), 2);
+        assert!(h.contains(r#"class="set-mail""#));
+        m.invite.as_mut().unwrap().rsvp = Some(crate::ics::PartStat::Accepted);
+        let h = thread_row(&t, &m, None, 0, true).into_string();
+        assert!(h.contains(r#"data-set="mail""#), "{h}");
+        let plain = thread_row(&t, &meta("A", "a@b.example"), None, 0, true).into_string();
+        assert!(!plain.contains("data-set"), "{plain}");
     }
 
     #[test]
