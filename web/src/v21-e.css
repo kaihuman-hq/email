@@ -1,0 +1,8 @@
+/* v21 WP-E: "Send failed" rows on /outbox/scheduled (compose_extra_templates::failed_row) and
+   the copied files of "Edit and resend" (resend_routes::resend_block). Tokens only. */
+.sched-kind { color: var(--warn); font-size: var(--fs-12_5); font-weight: 600; }
+.sched-files { display: inline-flex; align-items: center; gap: 4px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sched-files .icon { width: 14px; height: 14px; flex: none; }
+.sched-error { overflow-wrap: anywhere; }
+.resend-files { margin: 8px 0 0; }
+.resend-files > p { margin: 0 0 4px; }

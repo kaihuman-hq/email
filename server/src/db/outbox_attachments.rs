@@ -1,7 +1,7 @@
 //! Files attached to outgoing mail (`outbox_attachments`, migration 021; v17 WP-2).
 //!
 //! Lifecycle: upload -> pending (`outbox_id IS NULL`) -> [`attach`] to an outbox row ->
-//! loaded by the worker -> deleted when the row is `sent` / `failed`. Undo releases uploaded
+//! loaded by the worker -> deleted when the row is `sent` or a `failed` row is discarded. Undo releases uploaded
 //! files back to pending (a restored compose can send them again) and drops forward copies.
 
 use rusqlite::{Connection, OptionalExtension, params};
@@ -154,7 +154,48 @@ pub fn release(conn: &Connection, outbox_id: &str) -> DbResult<()> {
     Ok(())
 }
 
-/// Delete every file of an outbox row (sent, failed).
+/// File names of an outbox row, in order (no data read).
+pub fn names(conn: &Connection, outbox_id: &str) -> DbResult<Vec<String>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT filename FROM outbox_attachments WHERE outbox_id = ?1 ORDER BY pos, rowid",
+    )?;
+    let rows = stmt.query_map([outbox_id], |r| r.get(0))?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// Copy every file of an outbox row (uploads and forwarded copies, in order) into new
+/// pending uploads, for "Edit and resend" of a failed send. Returns their metadata.
+pub fn copy_to_pending(conn: &Connection, outbox_id: &str, now: i64) -> DbResult<Vec<Meta>> {
+    let src: Vec<(String, String, i64, String)> = {
+        let mut stmt = conn.prepare_cached(
+            "SELECT id, filename, content_type, size FROM outbox_attachments
+             WHERE outbox_id = ?1 ORDER BY pos, rowid",
+        )?;
+        let rows = stmt.query_map([outbox_id], |r| {
+            Ok((r.get(1)?, r.get(2)?, r.get(3)?, r.get(0)?))
+        })?;
+        rows.collect::<Result<_, _>>()?
+    };
+    let mut out = Vec::with_capacity(src.len());
+    for (filename, content_type, size, old) in src {
+        let id = uuid::Uuid::new_v4().to_string();
+        conn.execute(
+            "INSERT INTO outbox_attachments (id, filename, content_type, size, data, created_at)
+             SELECT ?1, filename, content_type, size, data, ?2 FROM outbox_attachments
+             WHERE id = ?3",
+            params![id, now, old],
+        )?;
+        out.push(Meta {
+            id,
+            filename,
+            content_type,
+            size: size as u64,
+        });
+    }
+    Ok(out)
+}
+
+/// Delete every file of an outbox row (sent, discarded after failing).
 pub fn delete_for_outbox(conn: &Connection, outbox_id: &str) -> DbResult<usize> {
     Ok(conn.execute(
         "DELETE FROM outbox_attachments WHERE outbox_id = ?1",
@@ -214,6 +255,31 @@ mod tests {
             assert!(pending_meta(c, std::slice::from_ref(&a.id))?.is_some());
             assert!(delete_pending(c, &a.id)?);
             assert!(!delete_pending(c, &a.id)?);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn copy_to_pending_keeps_the_original() {
+        let db = Db::open_in_memory().unwrap();
+        db.with_conn(|c| {
+            let a = insert_pending(c, "a.bin", "x/y", b"AAA", 100)?;
+            let o = outbox::enqueue(c, "me@a.com", "{}", 0)?;
+            attach(c, &o, std::slice::from_ref(&a.id))?;
+            add_forwarded(c, &o, 1, &att("f.txt", b"F"), 100)?;
+            let copies = copy_to_pending(c, &o, 200)?;
+            let got: Vec<_> = copies.iter().map(|m| m.filename.as_str()).collect();
+            assert_eq!(got, ["a.bin", "f.txt"]);
+            assert_eq!(copies[0].size, 3);
+            assert!(copies.iter().all(|m| m.id != a.id));
+            let ids: Vec<String> = copies.iter().map(|m| m.id.clone()).collect();
+            assert!(
+                pending_meta(c, &ids)?.is_some(),
+                "copies are pending uploads"
+            );
+            assert_eq!(load(c, &o)?.len(), 2, "the row keeps its files");
+            assert_eq!(names(c, &o)?, ["a.bin", "f.txt"]);
             Ok(())
         })
         .unwrap();

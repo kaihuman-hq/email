@@ -19,18 +19,7 @@ pub fn scheduled_page(rows: &[ScheduledRow], failed: &[FailedRow], now: i64) -> 
             @if !failed.is_empty() {
                 h2.sched-h { "Send failed" }
                 ul.sched-list {
-                    @for f in failed {
-                        li.sched-row.sched-failed data-id=(f.row.id) {
-                            div.sched-main {
-                                span.sched-to { (f.row.to.join(", ")) }
-                                span.sched-subject { (if f.row.subject.is_empty() { "(no subject)" } else { f.row.subject.as_str() }) }
-                                span.sched-error.muted { (f.error) }
-                            }
-                            span.sched-actions {
-                                button.btn.btn-sm.btn-ghost type="button" data-sched="discard" { "Discard" }
-                            }
-                        }
-                    }
+                    @for f in failed { (failed_row(f)) }
                 }
             }
             @if rows.is_empty() {
@@ -53,6 +42,39 @@ pub fn scheduled_page(rows: &[ScheduledRow], failed: &[FailedRow], now: i64) -> 
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+/// One "Send failed" row: a refused send (Edit and resend, Discard; files kept) or a
+/// delivered mail not filed in Gmail's Sent (Retry files it; never re-sent). v21 WP-E.
+fn failed_row(f: &FailedRow) -> Markup {
+    let id = &f.row.id;
+    html! {
+        li.sched-row.sched-failed.(if f.not_filed { "sched-not-filed" } else { "sched-refused" }) data-id=(id) {
+            div.sched-main {
+                @if f.not_filed { span.sched-kind { "Sent, but not filed in Gmail" } }
+                span.sched-to { (f.row.to.join(", ")) }
+                span.sched-subject { (if f.row.subject.is_empty() { "(no subject)" } else { f.row.subject.as_str() }) }
+                @if !f.files.is_empty() {
+                    span.sched-files.muted.small { (super::templates::icon("clip")) " " (f.files.join(", ")) }
+                }
+                @if f.not_filed {
+                    span.sched-error.muted { "Delivered; the copy in Sent failed: " (f.error) }
+                } @else {
+                    span.sched-error.muted { (f.error) }
+                }
+            }
+            span.sched-actions {
+                @if f.not_filed {
+                    button.btn.btn-sm type="button" hx-post={"/outbox/" (id) "/refile"} hx-target="#pane" hx-swap="innerHTML"
+                        title="File the delivered mail in Gmail's Sent again (it is not re-sent)" { "Retry" }
+                } @else {
+                    button.btn.btn-sm type="button" hx-get={"/outbox/" (id) "/resend"} hx-target="#pane" hx-swap="innerHTML"
+                        title="Open it in compose with its recipients, text and files" { "Edit and resend" }
+                    button.btn.btn-sm.btn-ghost type="button" data-sched="discard" { "Discard" }
                 }
             }
         }

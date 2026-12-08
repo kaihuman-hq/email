@@ -25,6 +25,7 @@ import './calendar/calendar.css';
 import './calendar/editor.css';
 import './v20-b.css';
 import './v20-c.css';
+import './v21-e.css';
 import htmx from 'htmx.org';
 import { install as installCascivoHtmx } from '@cascivo/elements/htmx';
 import { mountIslands } from './islands/mount';

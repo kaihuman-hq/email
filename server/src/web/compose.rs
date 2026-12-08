@@ -247,6 +247,11 @@ pub struct SendForm {
     /// Comma-separated indices of the forwarded original's attachments the user removed.
     #[serde(default)]
     fwd_drop: String,
+    /// "Edit and resend" (`resend_routes`): failed row to drop once queued + its file copies.
+    #[serde(default)]
+    resend: String,
+    #[serde(default)]
+    resend_atts: String,
 }
 
 const MB: u64 = 1024 * 1024;
@@ -350,7 +355,7 @@ pub async fn send(State(s): State<AppState>, Form(f): Form<SendForm>) -> AppResu
                 crate::sender::reply_headers(&m.message_id_header, m.references_header.as_deref());
         }
     }
-    let ids = split_ids(&f.atts);
+    let ids = [split_ids(&f.atts), split_ids(&f.resend_atts)].concat();
     let uploads = if ids.is_empty() {
         Vec::new()
     } else {
@@ -409,7 +414,7 @@ pub async fn send(State(s): State<AppState>, Form(f): Form<SendForm>) -> AppResu
     let payload = serde_json::to_string(&email).map_err(|e| AppError::bad(e.to_string()))?;
     let now = now_unix();
     let (send_at, later) = super::compose_extra::plan_send_at(f.send_at, now)?;
-    let from = ident.email;
+    let (from, resend) = (ident.email, f.resend);
     let id =
         s.db.call(move |c| {
             // Checked again under the same connection: a file can only join one mail.
@@ -421,6 +426,7 @@ pub async fn send(State(s): State<AppState>, Form(f): Form<SendForm>) -> AppResu
             for (i, a) in forwarded.iter().enumerate() {
                 outbox_attachments::add_forwarded(c, &id, ids.len() + i, a, now)?;
             }
+            outbox::discard_failed(c, &resend)?;
             Ok(Some(id))
         })
         .await?
