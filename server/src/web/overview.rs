@@ -105,7 +105,7 @@ fn load(c: &rusqlite::Connection, me: &[String]) -> DbResult<(Vec<Quad>, i64)> {
                 Ok((t, m))
             })
             .collect::<DbResult<Vec<_>>>()?;
-        fill_sender_counts(c, &mut rows)?;
+        fill_sender_counts(c, me, &mut rows)?;
         let rows = templates::take_items(rows, ITEMS);
         quads.push(Quad {
             container,

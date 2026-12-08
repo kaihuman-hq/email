@@ -12,6 +12,8 @@ mod attachments;
 mod calendar;
 #[path = "demo/extra.rs"]
 mod extra;
+#[path = "demo/invites.rs"]
+mod invites;
 #[path = "demo/proposals.rs"]
 mod proposals;
 #[path = "demo/zero.rs"]
@@ -1008,6 +1010,7 @@ async fn main() -> anyhow::Result<()> {
     extra::seed(&db, &cfg)?;
     zero::seed(&db)?;
     proposals::seed(&db)?;
+    invites::seed(&db)?;
     attachments::seed(&db)?;
     let state = AppState {
         senders: Arc::new(SenderRegistry::new(cfg.identities.clone())),

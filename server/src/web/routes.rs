@@ -1,5 +1,6 @@
 //! HTMX fragment endpoints (spec §8), SSE and static assets.
 
+use std::collections::HashMap;
 use std::convert::Infallible;
 
 use axum::Form;
@@ -186,6 +187,8 @@ pub(crate) fn row_meta(
         mine: pick.is_some_and(|p| p.4),
         spoofed: pick.is_some_and(|p| p.3 && !p.4),
         proposed: None,
+        gm_thrid,
+        invite: None,
         labels: info.map(|i| i.labels).unwrap_or_default(),
     })
 }
@@ -193,17 +196,55 @@ pub(crate) fn row_meta(
 /// Fill `sender_count` for a page of rows with one aggregate query.
 pub(crate) fn fill_sender_counts<T>(
     c: &rusqlite::Connection,
+    me: &[String],
     rows: &mut [(T, templates::RowMeta)],
 ) -> crate::db::DbResult<()> {
     let addrs: Vec<&str> = rows.iter().map(|(_, m)| m.from_addr.as_str()).collect();
     let counts = sender_counts::counts(c, &addrs)?;
     let cats = categories::resolve_many(c, &addrs)?;
-    for (_, m) in rows {
+    for (_, m) in rows.iter_mut() {
         m.category = cats.get(&m.from_addr.to_lowercase()).copied();
         m.sender_count = counts
             .get(&m.from_addr.to_lowercase())
             .copied()
             .unwrap_or(0);
+    }
+    fill_invites(c, me, rows)
+}
+
+/// Calendar invite of each row's NEWEST message: one query for all threads, one more for the
+/// cached Google events with the same UIDs (only when the account is connected).
+fn fill_invites<T>(
+    c: &rusqlite::Connection,
+    me: &[String],
+    rows: &mut [(T, templates::RowMeta)],
+) -> crate::db::DbResult<()> {
+    let thrids: Vec<i64> = rows.iter().map(|(_, m)| m.gm_thrid).collect();
+    let found = crate::ics::newest_for_threads(c, &thrids)?;
+    if found.is_empty() {
+        return Ok(());
+    }
+    let mut by_thr: HashMap<i64, templates::RowInvite> = HashMap::new();
+    for (thrid, msgid, text, rsvp) in found {
+        if let Some(i) = crate::ics::parse(&text)
+            .and_then(|inv| templates::RowInvite::from_ics(msgid, &inv, rsvp.as_deref(), me))
+        {
+            by_thr.insert(thrid, i);
+        }
+    }
+    if crate::db::calendar::account_get(c)?.is_some() {
+        let uids: Vec<String> = by_thr
+            .values()
+            .filter(|i| !i.uid.is_empty())
+            .map(|i| i.uid.clone())
+            .collect();
+        let ids = crate::db::calendar::ids_by_uid(c, &uids)?;
+        for i in by_thr.values_mut() {
+            i.cal_event_id = ids.get(&i.uid).cloned();
+        }
+    }
+    for (_, m) in rows {
+        m.invite = by_thr.remove(&m.gm_thrid);
     }
     Ok(())
 }
@@ -286,7 +327,7 @@ pub async fn container(
                 })
                 .collect::<crate::db::DbResult<Vec<_>>>()
                 .and_then(|mut rows| {
-                    fill_sender_counts(c0, &mut rows)?;
+                    fill_sender_counts(c0, &me, &mut rows)?;
                     Ok(rows)
                 })?;
             // v16: proposals leave the list for the "To be deleted" section.
@@ -322,7 +363,7 @@ pub async fn needs_action_view(
                 })
                 .collect::<crate::db::DbResult<Vec<_>>>()
                 .and_then(|mut rows| {
-                    fill_sender_counts(c, &mut rows)?;
+                    fill_sender_counts(c, &me, &mut rows)?;
                     Ok(rows)
                 })?;
             Ok((rows, lf, shown, total))
@@ -364,7 +405,7 @@ pub async fn label_view(
                 })
                 .collect::<crate::db::DbResult<Vec<_>>>()
                 .and_then(|mut rows| {
-                    fill_sender_counts(c, &mut rows)?;
+                    fill_sender_counts(c, &me, &mut rows)?;
                     Ok(rows)
                 })?;
             Ok((rows, lf, shown, total))
@@ -502,7 +543,7 @@ pub async fn search(State(s): State<AppState>, Query(p): Query<SearchQuery>) -> 
                     Ok((h, m))
                 })
                 .collect::<crate::db::DbResult<Vec<_>>>()?;
-            fill_sender_counts(c, &mut rows)?;
+            fill_sender_counts(c, &me, &mut rows)?;
             Ok(rows)
         })
         .await?

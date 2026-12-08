@@ -178,6 +178,24 @@ pub fn event_get(conn: &Connection, id: &str) -> DbResult<Option<Event>> {
         .optional()?)
 }
 
+/// Cached event id per iCalendar UID (earliest instance wins for series).
+pub fn ids_by_uid(
+    conn: &Connection,
+    uids: &[String],
+) -> DbResult<std::collections::HashMap<String, String>> {
+    let mut out = std::collections::HashMap::new();
+    let mut st = conn.prepare_cached(
+        "SELECT id FROM cal_events WHERE ical_uid = ?1 AND status != 'cancelled'
+         ORDER BY start_ts LIMIT 1",
+    )?;
+    for u in uids {
+        if let Some(id) = st.query_row([u], |r| r.get::<_, String>(0)).optional()? {
+            out.insert(u.clone(), id);
+        }
+    }
+    Ok(out)
+}
+
 pub fn event_delete(conn: &Connection, id: &str) -> DbResult<()> {
     conn.execute("DELETE FROM cal_events WHERE id = ?1", [id])?;
     Ok(())

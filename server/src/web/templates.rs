@@ -3,10 +3,12 @@
 use maud::{DOCTYPE, Markup, PreEscaped, html};
 
 mod devmail;
+mod invite_chip;
 mod services;
 mod snippet;
 mod trackers;
 use devmail::{DevInfo, Kind, Status};
+pub use invite_chip::{InviteKind, RowInvite};
 
 use super::attachment_templates::attachment_list;
 use super::filter_templates::{self, FilterBar};
@@ -467,6 +469,10 @@ pub struct RowMeta {
     pub spoofed: bool,
     /// Delete proposal (v16): `(evidence, key)`; the row joins "To be deleted".
     pub proposed: Option<(String, String)>,
+    /// Thread id (batch fills key on it).
+    pub gm_thrid: i64,
+    /// Calendar invite in the newest message (filled in batch by `fill_invites`).
+    pub invite: Option<RowInvite>,
 }
 
 /// True when the sender's address or display name matches a well-known service.
@@ -696,6 +702,7 @@ fn thread_row(
                 span.snippet { @if let Some(e) = excerpt { (e) } @else { (snippet::clean(&t.snippet)) } }
             }
             span.meta {
+                @if let Some(i) = &m.invite { (invite_chip::chip(i)) }
                 @if let Some((why, _)) = &m.proposed {
                     span.chip.chip-proposed title="Why this is proposed for deletion" { (why) }
                     button.keep type="button" data-act="keep" title="Keep: never propose this mail again (y)" { "Keep" }
@@ -710,6 +717,7 @@ fn thread_row(
                 @if m.messages > 1 { span.msg-count title="Messages in thread" { (m.messages) } }
                 @if m.attachments { span.clip title="Has attachments" { (icon("clip")) } }
             }
+            @if let Some(i) = &m.invite { (invite_chip::rsvp_row(i)) }
             (time_el(t.last_message_at, now))
             @if actions {
                 (row_actions(&t.container, false))

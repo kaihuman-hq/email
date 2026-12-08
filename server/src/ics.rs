@@ -505,6 +505,42 @@ pub fn set_rsvp(
     )? > 0)
 }
 
+/// Record an answer that went to Google Calendar directly (no outbox row to undo).
+pub fn set_rsvp_local(conn: &Connection, gm_msgid: i64, answer: PartStat) -> DbResult<bool> {
+    Ok(conn.execute(
+        "UPDATE message_ics SET rsvp = ?2, rsvp_at = ?3, rsvp_outbox_id = NULL WHERE gm_msgid = ?1",
+        params![gm_msgid, answer.as_str(), now_unix()],
+    )? > 0)
+}
+
+/// (gm_thrid, gm_msgid, ics, rsvp) of a thread's newest message.
+pub type NewestInvite = (i64, i64, String, Option<String>);
+
+/// The invite of each thread whose NEWEST message carries one, in one query:
+/// (gm_thrid, gm_msgid, ics, rsvp).
+pub fn newest_for_threads(conn: &Connection, thrids: &[i64]) -> DbResult<Vec<NewestInvite>> {
+    let mut out = Vec::new();
+    for chunk in thrids.chunks(400) {
+        let ids = chunk
+            .iter()
+            .map(i64::to_string)
+            .collect::<Vec<_>>()
+            .join(",");
+        let mut st = conn.prepare(&format!(
+            "SELECT m.gm_thrid, i.gm_msgid, i.ics, {RSVP_COL} FROM messages m
+             JOIN message_ics i ON i.gm_msgid = m.gm_msgid
+             WHERE m.gm_thrid IN ({ids}) AND m.id = (
+                 SELECT m2.id FROM messages m2 WHERE m2.gm_thrid = m.gm_thrid
+                 ORDER BY m2.received_at DESC, m2.id DESC LIMIT 1)"
+        ))?;
+        let rows = st
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+            .collect::<Result<Vec<_>, _>>()?;
+        out.extend(rows);
+    }
+    Ok(out)
+}
+
 /// `rsvp` unless its outbox row was cancelled (Undo Send deletes it).
 const RSVP_COL: &str = "CASE WHEN i.rsvp_outbox_id IS NULL
     OR EXISTS (SELECT 1 FROM outbox o WHERE o.id = i.rsvp_outbox_id) THEN i.rsvp END";
