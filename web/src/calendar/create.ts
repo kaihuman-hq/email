@@ -206,7 +206,7 @@ export function initCreate(): void {
     const { day, minutes } = (e as CustomEvent<{ day: string; minutes: number | null }>).detail ?? {};
     if (!day || !writable()) return;
     // A drag-create already opened the popover with its own range.
-    if (Date.now() - dragOpenedAt < 300) return;
+    if (dragOpened) return;
     const anchor = minutes === null
       ? document.querySelector(`#calendar .cal-cell[data-day="${day}"]`)
       : null;
@@ -216,9 +216,10 @@ export function initCreate(): void {
   quickField();
 }
 
-let dragOpenedAt = 0;
+let dragOpened = false;
 /** Called by drag-create: suppresses the click's `cal-slot` that follows the pointer up. */
 export function openFromDrag(d: Draft, anchor: Element | null): void {
-  dragOpenedAt = Date.now();
-  openCreate(d, anchor);
+  dragOpened = true;
+  // After the pointerup / click of the drag, else light dismiss closes the popover at once.
+  setTimeout(() => { dragOpened = false; openCreate(d, anchor); }, 0);
 }

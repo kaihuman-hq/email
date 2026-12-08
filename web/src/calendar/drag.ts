@@ -24,7 +24,9 @@ interface Drag {
 const SNAP = 15;
 const EDGE = 6;
 let drag: Drag | null = null;
-let swallowClick = 0;
+/** Set on a drag's pointerup / Esc; the click that follows is swallowed, then it clears itself. */
+let swallowClick = false;
+const swallowNext = (): void => { swallowClick = true; setTimeout(() => { swallowClick = false; }, 0); };
 
 const phone = (): boolean => matchMedia('(max-width: 720px)').matches;
 const snap = (m: number): number => Math.round(m / SNAP) * SNAP;
@@ -67,6 +69,7 @@ function evMinutes(ev: CalEvent): { s: number; e: number } {
 }
 
 function onDown(e: PointerEvent): void {
+  swallowClick = false;
   if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || phone() || !writable()) return;
   const t = e.target as HTMLElement;
   if (!t.closest('#calendar .cal-body') || t.closest('.cal-more, button, a, input')) return;
@@ -77,11 +80,11 @@ function onDown(e: PointerEvent): void {
   if (chip) {
     const ev = store.byId(chip.dataset.ev!);
     const cell = chip.closest<HTMLElement>('[data-day]');
-    if (!ev || !cell) return;
+    if (!ev || !ev.is_organizer || !cell) return;
     drag = { ...base, mode: 'month', ev, el: chip, day0: cell.dataset.day!, min0: 0, day: cell.dataset.day!, min: 0 };
   } else if (block && col) {
     const ev = store.byId(block.dataset.ev!);
-    if (!ev || block.classList.contains('ghost')) return;
+    if (!ev || !ev.is_organizer || block.classList.contains('ghost')) return;
     const r = block.getBoundingClientRect();
     const resize = r.bottom - e.clientY <= EDGE && !block.classList.contains('cont-bot');
     const m = minutesAt(col, e.clientY);
@@ -139,7 +142,7 @@ function onUp(e: PointerEvent): void {
   const d = drag;
   if (!d) return;
   if (!d.started) { drag = null; return; }
-  swallowClick = Date.now();
+  swallowNext();
   const anchor = d.ghost;
   const ghostRect = anchor?.getBoundingClientRect();
   cleanup();
@@ -184,11 +187,11 @@ export function initDrag(): void {
   document.addEventListener('pointerup', onUp);
   document.addEventListener('pointercancel', () => { if (drag) cleanup(); });
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && drag?.started) { e.preventDefault(); e.stopPropagation(); swallowClick = Date.now(); cleanup(); }
+    if (e.key === 'Escape' && drag?.started) { e.preventDefault(); e.stopPropagation(); swallowClick = true; cleanup(); }
     else if (e.key === 'Escape' && drag) drag = null;
   }, true);
   // The click that ends a drag must not select a slot / open a popover.
   document.addEventListener('click', (e) => {
-    if (Date.now() - swallowClick < 250 && (e.target as Element).closest?.('#calendar')) { e.stopPropagation(); e.preventDefault(); }
+    if (swallowClick && (e.target as Element).closest?.('#calendar')) { swallowClick = false; e.stopPropagation(); e.preventDefault(); }
   }, true);
 }

@@ -32,13 +32,13 @@ function offerUndo(msg: string, u: Undo | null, scope: Scope, notify: boolean): 
     last = null;
     void runUndoOp(u, scope, notify);
   };
-  last = { fn, at: Date.now() };
+  last = { fn, at: performance.now() };
   toast(msg, fn);
 }
 
 function undoKey(): void {
   const l = last;
-  if (l && Date.now() - l.at < 10_000) { if (!runUndo()) l.fn(); return; }
+  if (l && performance.now() - l.at < 10_000) { if (!runUndo()) l.fn(); return; }
   toast('Nothing to undo');
 }
 
@@ -200,7 +200,7 @@ export async function answer(id: string, a: Answer): Promise<void> {
       last = null;
       void rsvp(id, back, scope).then((x) => { if (scope === 'all') void store.refresh(true); else store.apply({ kind: 'update', id, event: x }); toast('Undone'); }, fail);
     };
-    last = { fn, at: Date.now() };
+    last = { fn, at: performance.now() };
     toast(`Going: ${LABEL[a]}`, fn);
   } catch (e) {
     store.revert(op);

@@ -415,7 +415,10 @@ fn rule_of(master: &Value) -> Option<String> {
 }
 
 fn is_master(e: &Value) -> bool {
-    e.get("recurrence").is_some()
+    // `recurrence: []` is a plain event (Google drops an empty list).
+    e.get("recurrence")
+        .and_then(Value::as_array)
+        .is_some_and(|r| !r.is_empty())
 }
 
 /// The instance of `master` on `day`, or `None` when the rule skips it.
@@ -430,6 +433,7 @@ fn instance(master: &Value, day: i64) -> Option<Value> {
         return None;
     }
     let parts: HashMap<&str, &str> = rule.split(';').filter_map(|p| p.split_once('=')).collect();
+    // UNTIL is an instant (`YYYYMMDDTHHMMSSZ`) or a whole day (`YYYYMMDD`); compare instance starts with it.
     if let Some(u) = parts.get("UNTIL")
         && let Some(ud) = u.get(0..8).and_then(|s| {
             Some(days_from_civil(
@@ -438,9 +442,21 @@ fn instance(master: &Value, day: i64) -> Option<Value> {
                 num(s.get(6..8)?)?,
             ))
         })
-        && day > ud
     {
-        return None;
+        let until = match u.get(9..15) {
+            Some(t) => {
+                ud * 86_400
+                    + num(&t[0..2]).unwrap_or(0) * 3600
+                    + num(&t[2..4]).unwrap_or(0) * 60
+                    + num(&t[4..6]).unwrap_or(0)
+            }
+            None => (ud + 1) * 86_400 - 1,
+        };
+        let inst = endpoint_ts(&master["start"]).unwrap_or(start_day * 86_400)
+            + (day - start_day) * 86_400;
+        if inst > until {
+            return None;
+        }
     }
     let ok = match parts.get("FREQ").copied() {
         Some("DAILY") => true,
