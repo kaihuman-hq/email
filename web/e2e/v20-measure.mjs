@@ -114,17 +114,11 @@ console.log(JSON.stringify(out));
   assert.equal(new Set(ids).size, ids.length, 'unique row ids');
   assert.equal(await p.locator('#list [aria-selected=true]').count(), 1, 'one aria-selected');
   const folded = await p.evaluate(async () => {
-    for (const row of document.querySelectorAll('#list .thread-row')) {
-      const id = row.getAttribute('data-thrid');
-      const r = await fetch(`/threads/${id}?prefetch=1`, { headers: { 'HX-Request': 'true' } });
-      const t = await r.text();
-      const m = t.match(/class="message[^"]*folded/g);
-      if (m && m.length >= 8) return { id, folded: m.length };
-    }
-    return null;
+    const t = await (await fetch('/threads/6000?prefetch=1', { headers: { 'HX-Request': 'true' } })).text();
+    return (t.match(/class="message[^"]*folded/g) ?? []).length;
   });
   console.log('fold', folded);
-  assert.ok(folded, 'a long thread folds');
+  assert.equal(folded, 10, 'the 12-message demo thread folds 10');
   assert.ok(await p.locator('[data-parked-group]').count() === 1, 'parked group');
   await ctx.close();
 }

@@ -641,6 +641,9 @@ pub struct SearchQuery {
     f: String,
     #[serde(default)]
     offset: i64,
+    /// Refresh of a scrolled result list (`more.ts`): first window size, like [`PagedQuery`].
+    #[serde(default)]
+    limit: i64,
 }
 
 pub async fn search(State(s): State<AppState>, Query(p): Query<SearchQuery>) -> AppResult<Markup> {
@@ -659,7 +662,12 @@ pub async fn search(State(s): State<AppState>, Query(p): Query<SearchQuery>) -> 
         return Ok(templates::search_prompt());
     }
     let me = my_addrs(&s);
-    let offset = p.offset.max(0);
+    let (offset, size) = PagedQuery {
+        f: String::new(),
+        offset: p.offset,
+        limit: p.limit,
+    }
+    .window();
     let (hits, has_more) = {
         let parsed = parsed.clone();
         s.db.call(move |c| {
@@ -669,13 +677,13 @@ pub async fn search(State(s): State<AppState>, Query(p): Query<SearchQuery>) -> 
                 &parsed,
                 &me,
                 crate::db::now_unix(),
-                offset + PAGE + 1,
+                offset + size + 1,
             )?;
-            let has_more = hits.len() as i64 > offset + PAGE;
+            let has_more = hits.len() as i64 > offset + size;
             let mut rows = hits
                 .into_iter()
                 .skip(offset as usize)
-                .take(PAGE as usize)
+                .take(size as usize)
                 .map(|h| {
                     let m = row_meta(c, &me, h.thread.gm_thrid)?;
                     Ok((h, m))
@@ -688,7 +696,7 @@ pub async fn search(State(s): State<AppState>, Query(p): Query<SearchQuery>) -> 
     };
     let page = templates::Page {
         offset,
-        size: PAGE,
+        size,
         more: has_more,
     };
     let more = templates::more_tail(

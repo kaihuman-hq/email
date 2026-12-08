@@ -235,3 +235,15 @@ async fn rows_are_options_in_a_listbox() {
     u.dedup();
     assert_eq!(u.len(), 5);
 }
+
+#[tokio::test]
+async fn search_refresh_keeps_scrolled_rows_with_limit() {
+    let (app, state) = ctx();
+    fill(&state, 250);
+    // `more.ts` asks a refresh of a scrolled list for `limit` rows; search honours it.
+    let (_, h) = get(&app, "/search?q=subject&limit=200").await;
+    assert_eq!(thrids(&h).len(), 200);
+    assert!(h.contains("offset=200"), "tail continues after the window");
+    let (_, p) = get(&app, "/search?q=subject&offset=200&limit=200").await;
+    assert_eq!(thrids(&p).len(), 50, "offset pages stay PAGE-sized");
+}

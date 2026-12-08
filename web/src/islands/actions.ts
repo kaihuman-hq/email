@@ -60,6 +60,8 @@ function advance(): boolean {
  * the first open, `null` after the reader closed. */
 let wanted: string | null | undefined;
 export const wantedThread = (): string | null | undefined => wanted;
+/** A thread load into the pane that `openThread` did not start (plain `hx-get` links, live refresh). */
+export const wantThread = (id: string): void => { wanted = id; };
 
 export function closeReader(): void {
   const a = app();
@@ -94,7 +96,11 @@ export function openThread(id: string, unread = true): void {
     method: 'POST',
     headers: { 'HX-Request': 'true', Accept: 'application/json' },
     body: new URLSearchParams({ value: 'true' }),
-  }).catch(() => {});
+  }).then(
+    // `own` hides this write's SSE echo, so the unread counts follow here.
+    (r) => { if (r.ok) htmx.trigger(document.body, 'mail-changed'); },
+    () => {},
+  );
 }
 /** Open a list row's thread (its unread mark goes at once). */
 export function openRow(row: HTMLElement): void {

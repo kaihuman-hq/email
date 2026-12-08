@@ -34,7 +34,7 @@ import { initImages, loadVisibleImages } from './images';
 import { initTheme } from './theme';
 import { localizeTimes } from './time';
 import { autoLoadImages, sizeFrames } from './images';
-import { archive, closeReader, disarmAdvance, wantedThread, markStackRead, moveTo, openRow, trash, waiting } from './islands/actions';
+import { archive, closeReader, disarmAdvance, wantThread, wantedThread, markStackRead, moveTo, openRow, trash, waiting } from './islands/actions';
 import { cacheable, lists, shown } from './list-cache.ts';
 import { threadIdOf, threads } from './thread-cache.ts';
 import { initPrefetch } from './prefetch';
@@ -165,6 +165,13 @@ document.body.addEventListener('htmx:beforeSwap', (e) => {
   }
   // A reply / forward changes its thread: drop the copies.
   if (url.startsWith('/send')) threads.clear();
+});
+
+// Any thread load into the pane (also plain `hx-get` links, e.g. on Sync problems) is the one wanted.
+document.body.addEventListener('htmx:beforeRequest', (e) => {
+  const d = (e as CustomEvent).detail as { target?: Element; pathInfo?: { requestPath?: string } };
+  const m = /^\/threads\/(\d+)$/.exec(d.pathInfo?.requestPath ?? '');
+  if (d.target?.id === 'pane' && m) wantThread(m[1]!);
 });
 
 // v20: a list or thread that failed to load shows an error block with a focused Retry (Enter);

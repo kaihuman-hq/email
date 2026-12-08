@@ -184,14 +184,18 @@ fn rows(conn: &Connection, sql: &str, p: impl rusqlite::Params) -> DbResult<Vec<
 }
 
 /// Rows due at `now` (not parked), oldest first, at most `limit`. A row waits while an older
-/// row of its thread is backing off (per-thread order survives a NO).
+/// row of its thread, or one of its kind touching any of its UIDs, is backing off (order survives a NO).
 pub fn due(conn: &Connection, now: i64, limit: usize) -> DbResult<Vec<Row>> {
     rows(
         conn,
         &format!(
             "SELECT {COLS} FROM imap_queue q WHERE tries < ?1 AND next_at <= ?2
-             AND NOT EXISTS (SELECT 1 FROM imap_queue b WHERE b.gm_thrid = q.gm_thrid
-               AND b.id < q.id AND b.tries > 0 AND b.tries < ?1 AND b.next_at > ?2)
+             AND NOT EXISTS (SELECT 1 FROM imap_queue b
+               WHERE b.id < q.id AND b.tries > 0 AND b.tries < ?1 AND b.next_at > ?2
+                 AND (b.gm_thrid = q.gm_thrid
+                      OR (json_extract(b.cmd, '$.type') = json_extract(q.cmd, '$.type')
+                          AND EXISTS (SELECT 1 FROM json_each(b.cmd, '$.uids') bu
+                                 JOIN json_each(q.cmd, '$.uids') qu ON bu.value = qu.value))))
              ORDER BY id LIMIT ?3"
         ),
         params![MAX_TRIES, now, limit as i64],
@@ -210,23 +214,59 @@ pub fn next_due_at(conn: &Connection) -> DbResult<Option<i64>> {
         .flatten())
 }
 
-/// Delete rows Gmail accepted.
-/// Delete rows Gmail accepted. A parked label row of the same thread that is older than an
-/// accepted label row is dropped too (a later change superseded it; retrying it would undo
-/// the newer one).
+/// Delete rows Gmail accepted. A parked row older than an accepted row is dropped too when the
+/// accepted one supersedes it (retrying it would undo the newer change): same kind, it covers
+/// all the parked row's messages (labels: same thread, whole thread or a UID superset; flags:
+/// UID superset) and touches every label / flag the parked row adds or removes.
 pub fn done(conn: &Connection, ids: &[i64]) -> DbResult<()> {
-    let mut sup = conn.prepare_cached(
-        "DELETE FROM imap_queue WHERE tries >= ?2 AND id < ?1
-           AND json_extract(cmd, '$.type') = 'labels'
-           AND gm_thrid = (SELECT gm_thrid FROM imap_queue WHERE id = ?1
-                           AND json_extract(cmd, '$.type') = 'labels')",
-    )?;
+    let mut parked_rows: Option<Vec<Row>> = None;
     let mut st = conn.prepare_cached("DELETE FROM imap_queue WHERE id = ?1")?;
-    for id in ids {
-        sup.execute(params![id, MAX_TRIES])?;
+    for &id in ids {
+        let acc = rows(
+            conn,
+            &format!("SELECT {COLS} FROM imap_queue WHERE id = ?1"),
+            [id],
+        )?;
+        if let Some(a) = acc.first() {
+            let parked = match &mut parked_rows {
+                Some(p) => p,
+                None => parked_rows.insert(parked(conn)?),
+            };
+            parked.retain(|p| {
+                if p.id < a.id && supersedes(a, p) {
+                    let _ = conn.execute("DELETE FROM imap_queue WHERE id = ?1", [p.id]);
+                    false
+                } else {
+                    true
+                }
+            });
+        }
         st.execute([id])?;
     }
     Ok(())
+}
+
+/// `newer` (accepted) makes the parked row `old` pointless.
+fn supersedes(newer: &Row, old: &Row) -> bool {
+    let touched = |o: &Op| -> HashSet<String> {
+        match o {
+            Op::Labels { add, remove, .. } | Op::Flags { add, remove, .. } => {
+                add.iter().chain(remove).cloned().collect()
+            }
+        }
+    };
+    let covers_msgs = match (&newer.op, &old.op) {
+        (Op::Labels { uids: nu, .. }, Op::Labels { uids: ou, .. }) => {
+            newer.gm_thrid.is_some()
+                && newer.gm_thrid == old.gm_thrid
+                && (nu.is_empty() || (!ou.is_empty() && ou.iter().all(|u| nu.contains(u))))
+        }
+        (Op::Flags { uids: nu, .. }, Op::Flags { uids: ou, .. }) => {
+            !ou.is_empty() && ou.iter().all(|u| nu.contains(u))
+        }
+        _ => false,
+    };
+    covers_msgs && touched(&old.op).is_subset(&touched(&newer.op))
 }
 
 /// Count a NO / BAD for `ids`: `tries += 1`, `next_at = now + backoff`, error kept.
@@ -514,14 +554,14 @@ mod tests {
     fn a_backed_off_row_holds_back_later_rows_of_its_thread() {
         let db = Db::open_in_memory().unwrap();
         db.with_conn(|c| {
-            let op = |l: &str| Op::Labels {
-                uids: vec![1],
+            let op = |u: u32, l: &str| Op::Labels {
+                uids: vec![u],
                 add: vec![l.into()],
                 remove: vec![],
             };
-            let a = push(c, Some(7), &op("A"), 0)?;
-            let b = push(c, Some(7), &op("B"), 0)?;
-            let other = push(c, Some(8), &op("A"), 0)?;
+            let a = push(c, Some(7), &op(1, "A"), 0)?;
+            let b = push(c, Some(7), &op(1, "B"), 0)?;
+            let other = push(c, Some(8), &op(2, "A"), 0)?;
             failed(c, &[a], "NO", 100)?;
             let ids = |v: Vec<Row>| v.into_iter().map(|r| r.id).collect::<Vec<_>>();
             assert_eq!(ids(due(c, 100, 10)?), vec![other]);
@@ -532,9 +572,9 @@ mod tests {
             }
             assert_eq!(ids(due(c, 100, 10)?), vec![b, other]);
             assert_eq!(queued_label_threads(c)?, HashSet::from([7, 8]));
-            // A newer label change of thread 7 reaching Gmail drops the parked one.
+            // A newer change of another label does not drop the parked one (it is not covered).
             done(c, &[b])?;
-            assert_eq!(count_parked(c)?, 0);
+            assert_eq!(count_parked(c)?, 1);
             Ok(())
         })
         .unwrap();
@@ -576,6 +616,103 @@ mod tests {
             assert!(due(c, 1119, 10)?.is_empty());
             assert_eq!(due(c, 1120, 10)?.len(), 1);
             assert_eq!(next_due_at(c)?, Some(1120));
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    fn labels(uids: &[u32], add: &[&str], remove: &[&str]) -> Op {
+        Op::Labels {
+            uids: uids.to_vec(),
+            add: add.iter().map(|s| s.to_string()).collect(),
+            remove: remove.iter().map(|s| s.to_string()).collect(),
+        }
+    }
+
+    fn park(c: &Connection, id: i64) {
+        for _ in 0..MAX_TRIES {
+            failed(c, &[id], "NO", 0).unwrap();
+        }
+    }
+
+    #[test]
+    fn accepted_row_drops_only_parked_rows_it_covers() {
+        let db = Db::open_in_memory().unwrap();
+        db.with_conn(|c| {
+            // Parked move; a new message's own label row on the thread must not drop it.
+            let mv = push(
+                c,
+                Some(7),
+                &labels(&[], &["c/feed"], &["c/needs-answer"]),
+                0,
+            )?;
+            park(c, mv);
+            let one = push(c, Some(7), &labels(&[9], &["c/feed"], &[]), 0)?;
+            done(c, &[one])?;
+            assert_eq!(count_parked(c)?, 1, "partial change keeps the parked row");
+            // A later whole-thread move touching both labels supersedes it.
+            let mv2 = push(
+                c,
+                Some(7),
+                &labels(&[], &["c/done"], &["c/feed", "c/needs-answer"]),
+                0,
+            )?;
+            done(c, &[mv2])?;
+            assert_eq!(count_parked(c)?, 0);
+            // Flags: a later -\Seen on the same UIDs supersedes a parked +\Seen.
+            let seen = Op::Flags {
+                uids: vec![3, 4],
+                add: vec!["\\Seen".into()],
+                remove: vec![],
+            };
+            let p = push(c, Some(8), &seen, 0)?;
+            park(c, p);
+            let other = Op::Flags {
+                uids: vec![3],
+                add: vec![],
+                remove: vec!["\\Seen".into()],
+            };
+            let o = push(c, Some(8), &other, 0)?;
+            done(c, &[o])?;
+            assert_eq!(count_parked(c)?, 1, "uid 4 not covered");
+            let all = Op::Flags {
+                uids: vec![3, 4],
+                add: vec![],
+                remove: vec!["\\Seen".into()],
+            };
+            let a = push(c, Some(8), &all, 0)?;
+            done(c, &[a])?;
+            assert_eq!(count_parked(c)?, 0);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn backed_off_flags_row_holds_back_later_rows_on_its_uids() {
+        let db = Db::open_in_memory().unwrap();
+        db.with_conn(|c| {
+            let seen = Op::Flags {
+                uids: vec![5],
+                add: vec!["\\Seen".into()],
+                remove: vec![],
+            };
+            let unseen = Op::Flags {
+                uids: vec![5],
+                add: vec![],
+                remove: vec!["\\Seen".into()],
+            };
+            let other = Op::Flags {
+                uids: vec![6],
+                add: vec![],
+                remove: vec!["\\Seen".into()],
+            };
+            let a = push(c, None, &seen, 0)?;
+            push(c, None, &unseen, 0)?;
+            let o = push(c, None, &other, 0)?;
+            failed(c, &[a], "NO", 0)?;
+            let ids: Vec<i64> = due(c, 1, 10)?.into_iter().map(|r| r.id).collect();
+            assert_eq!(ids, vec![o]);
             Ok(())
         })
         .unwrap();
