@@ -62,6 +62,7 @@ import { initZero } from './zero';
 import { initProposals } from './proposals';
 import { initFold } from './fold';
 import { initRowActions } from './row-actions';
+import { initTouch } from './touch';
 import { initMore } from './more';
 import { initCalendar } from './calendar/view';
 
@@ -79,6 +80,7 @@ document.addEventListener('htmx:afterSettle', (e) => {
 installCascivoHtmx();
 initMotion();
 initRowActions();
+initTouch();
 initExport();
 initGithubExport();
 initRules();
