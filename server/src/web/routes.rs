@@ -416,7 +416,7 @@ pub async fn thread(
         ));
     }
     let me = my_addrs(&s);
-    let (t, msgs, read_uids, info, sent) =
+    let (t, msgs, read_uids, info, sent, atts) =
         s.db.call(move |c| {
             let t = threads::get_thread(c, id)?;
             let read_uids = if t.is_some() {
@@ -427,7 +427,13 @@ pub async fn thread(
             let t = threads::get_thread(c, id)?;
             let msgs = threads::thread_messages(c, id)?;
             let sent = crate::db::thread_state::sent_ids(c, &me, &msgs)?;
-            Ok((t, msgs, read_uids, wf::thread_info(c, id)?, sent))
+            let ids: Vec<i64> = msgs
+                .iter()
+                .filter(|m| m.has_attachments)
+                .map(|m| m.gm_msgid)
+                .collect();
+            let atts = crate::db::attachments::for_messages(c, &ids)?;
+            Ok((t, msgs, read_uids, wf::thread_info(c, id)?, sent, atts))
         })
         .await?;
     let t = t.ok_or_else(|| AppError::not_found("thread not found"))?;
@@ -453,6 +459,7 @@ pub async fn thread(
             info.as_ref().is_some_and(|i| i.needs_action),
             &my_addrs(&s),
             &sent,
+            &atts,
         )
         .into_response(),
     ))

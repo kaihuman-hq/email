@@ -12,7 +12,6 @@ export function replyView(bar: HTMLElement): void {
   const box = form.querySelector<HTMLDetailsElement>('[data-quote-box]');
   const ta = box?.querySelector<HTMLTextAreaElement>('textarea');
   const title = box?.querySelector<HTMLElement>('[data-quote-title]');
-  const attNote = box?.querySelector<HTMLElement>('[data-att-note]');
   const choice = bar.querySelector<HTMLElement>('[data-quote-choice]');
   const line = form.querySelector<HTMLElement>('[data-send-summary]');
   const tz = field('tz');
@@ -40,7 +39,6 @@ export function replyView(bar: HTMLElement): void {
     if (ib) ib.hidden = fwd;
     if (box) box.hidden = !fwd && q === 'none';
     if (title) title.textContent = fwd ? `Forwarded message from ${d.fromName ?? ''}` : q === 'selection' ? `${attr} (selection)` : attr;
-    if (attNote) attNote.hidden = !(fwd && d.att === '1');
     if (line) line.textContent = summary(m, q, d.whose ?? '', d.att === '1');
     const h1 = form.querySelector('.pane-title h1');
     if (h1) h1.textContent = fwd ? 'Forward' : m === 'all' ? 'Reply all' : 'Reply';

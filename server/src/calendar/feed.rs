@@ -38,12 +38,14 @@ pub async fn fetch(cfg: &CalendarConfig, url: &str) -> Result<Vec<AgendaEvent>, 
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0);
     let today = (now + i64::from(cfg.ical_offset_minutes) * 60).div_euclid(86_400);
-    Ok(events(
+    let ev = events(
         &String::from_utf8_lossy(&body),
         today,
         i64::from(cfg.days.clamp(1, 31)),
         cfg.ical_offset_minutes,
-    ))
+    );
+    tracing::info!(bytes = body.len(), events = ev.len(), "ical feed loaded");
+    Ok(ev)
 }
 
 /// `Time`: naive minutes since 1970-01-01 plus whether it is a date only.
@@ -90,7 +92,18 @@ fn parse_time(value: &str, utc: bool, off: i32) -> Option<T> {
     })
 }
 
-fn parse_raws(text: &str, off: i32) -> Vec<Raw> {
+/// VEVENTs that can touch `[from_day, to_day)`: recurring ones, overrides, and single
+/// events starting within a day of the window. Google's feed holds the whole history, so
+/// filtering (not a count cap) keeps memory small without dropping upcoming events.
+fn parse_raws(text: &str, off: i32, from_day: i64, to_day: i64) -> Vec<Raw> {
+    let relevant = |r: &Raw| {
+        r.rrule.is_some()
+            || r.recurrence_id.is_some()
+            || r.start.is_some_and(|t| {
+                let d = t.min.div_euclid(1440);
+                d >= from_day - 1 && d <= to_day
+            })
+    };
     let mut out = Vec::new();
     let mut cur: Option<Raw> = None;
     let mut sub = 0usize;
@@ -106,7 +119,7 @@ fn parse_raws(text: &str, off: i32) -> Vec<Raw> {
         match p.name.as_str() {
             "BEGIN" => sub += 1,
             "END" if sub > 0 => sub -= 1,
-            "END" if up == "VEVENT" => out.extend(cur.take()),
+            "END" if up == "VEVENT" => out.extend(cur.take().filter(|r| relevant(r))),
             _ if sub > 0 => {}
             "UID" => ev.uid = p.value.trim().to_string(),
             "SUMMARY" => ev.summary = unescape(p.value),
@@ -124,7 +137,7 @@ fn parse_raws(text: &str, off: i32) -> Vec<Raw> {
             ),
             _ => {}
         }
-        if out.len() >= MAX_EVENTS * 4 {
+        if out.len() >= MAX_EVENTS * 20 {
             break;
         }
     }
@@ -201,7 +214,21 @@ fn occurrences(start: T, rule: &Rule, from_day: i64, to_day: i64) -> Vec<i64> {
         }
         true
     };
-    for k in 0..5000_i64 {
+    // Without COUNT, earlier occurrences need not be counted: start just before the window
+    // so a rule that began decades ago still reaches today within the loop bound.
+    let skip = |period: i64, first: i64| {
+        if rule.count.is_some() {
+            0
+        } else {
+            ((from_day - first).div_euclid(period) - 1).max(0)
+        }
+    };
+    let k0 = match rule.freq.as_str() {
+        "DAILY" => skip(rule.interval, day0),
+        "WEEKLY" => skip(7 * rule.interval, day0 - weekday(day0)),
+        _ => 0,
+    };
+    for k in k0..k0 + 5000 {
         match rule.freq.as_str() {
             "DAILY" => {
                 let day = day0 + k * rule.interval;
@@ -265,8 +292,8 @@ fn day_str(day: i64) -> String {
 
 /// Agenda for the days `[today, today + days)` (`today` = days since epoch), sorted.
 pub fn events(text: &str, today: i64, days: i64, off: i32) -> Vec<AgendaEvent> {
-    let raws = parse_raws(text, off);
     let (from, to) = (today, today + days);
+    let raws = parse_raws(text, off, from, to);
     // Overridden occurrences (uid, original start) are replaced by their own VEVENT.
     let overridden: HashSet<(String, i64)> = raws
         .iter()
@@ -392,6 +419,38 @@ mod tests {
                 ("Pill", "2026-12-07"),
                 ("Pill", "2026-12-08"),
                 ("Rent", "2026-12-10")
+            ]
+        );
+    }
+
+    #[test]
+    fn long_history_still_finds_upcoming() {
+        // Google's feed lists every event ever, oldest first: thousands of past events
+        // must not hide the upcoming ones.
+        let mut body = String::new();
+        for i in 0..3000 {
+            body.push_str(&format!(
+                "BEGIN:VEVENT\r\nUID:old{i}\r\nSUMMARY:Old\r\nDTSTART:20150101T090000Z\r\nEND:VEVENT\r\n"
+            ));
+        }
+        body.push_str(
+            "BEGIN:VEVENT\r\nUID:n\r\nSUMMARY:Next\r\nDTSTART:20261208T090000Z\r\nEND:VEVENT\r\n\
+             BEGIN:VEVENT\r\nUID:d\r\nSUMMARY:Standup\r\nDTSTART:19950102T090000\r\nRRULE:FREQ=DAILY\r\nEND:VEVENT\r\n\
+             BEGIN:VEVENT\r\nUID:w\r\nSUMMARY:Gym\r\nDTSTART:19800101T180000\r\nRRULE:FREQ=WEEKLY;BYDAY=TU\r\nEND:VEVENT\r\n",
+        );
+        let ev = events(&wrap(&body), TODAY, 3, 0);
+        let names: Vec<_> = ev
+            .iter()
+            .map(|e| (e.summary.as_str(), e.day.as_str()))
+            .collect();
+        assert_eq!(
+            names,
+            [
+                ("Standup", "2026-12-07"),
+                ("Next", "2026-12-08"),
+                ("Standup", "2026-12-08"),
+                ("Gym", "2026-12-08"),
+                ("Standup", "2026-12-09"),
             ]
         );
     }

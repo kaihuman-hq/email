@@ -11,6 +11,7 @@ use tokio::sync::oneshot;
 
 use super::{OutgoingEmail, build_mime};
 use crate::db::outbox::{self, OutboxRow, OutboxStatus};
+use crate::db::outbox_attachments;
 use crate::db::{self, DbResult};
 use crate::imap::ImapCommand;
 use crate::web::{AppState, UiEvent};
@@ -86,6 +87,16 @@ async fn append_sent(
     }
 }
 
+/// Put the row's stored files into `email` (the payload JSON carries none).
+async fn load_files(state: &AppState, id: &str, email: &mut OutgoingEmail) -> DbResult<()> {
+    let id = id.to_string();
+    email.attachments = state
+        .db
+        .call(move |c| outbox_attachments::load(c, &id))
+        .await?;
+    Ok(())
+}
+
 /// Claim due rows and process each one.
 pub async fn tick(state: &AppState, now: i64, append_timeout: Duration) -> DbResult<usize> {
     let rows = state
@@ -128,10 +139,14 @@ async fn fail(state: &AppState, id: &str, err: String) {
 
 async fn process(state: &AppState, row: OutboxRow, now: i64, append_timeout: Duration) {
     let id = row.id.clone();
-    let email: OutgoingEmail = match serde_json::from_str(&row.payload_json) {
+    let mut email: OutgoingEmail = match serde_json::from_str(&row.payload_json) {
         Ok(e) => e,
         Err(e) => return fail(state, &id, format!("bad payload: {e}")).await,
     };
+    if let Err(e) = load_files(state, &id, &mut email).await {
+        // The row cannot go out without its files; the DB is local, so retrying is pointless.
+        return fail(state, &id, format!("attachments unavailable: {e}")).await;
+    }
     match state.senders.send(&email).await {
         Ok(res) => {
             tracing::info!(%id, provider_id = %res.provider_id, "outbox: provider accepted");
@@ -197,13 +212,17 @@ pub async fn retry_unarchived(state: &AppState, append_timeout: Duration) -> DbR
     let rows = state.db.call(|c| outbox::list_sent_unarchived(c)).await?;
     let mut done = 0;
     for row in rows {
-        let email: OutgoingEmail = match serde_json::from_str(&row.payload_json) {
+        let mut email: OutgoingEmail = match serde_json::from_str(&row.payload_json) {
             Ok(e) => e,
             Err(e) => {
                 tracing::error!(id = %row.id, error = %e, "outbox: unarchived row has bad payload");
                 continue;
             }
         };
+        if let Err(e) = load_files(state, &row.id, &mut email).await {
+            tracing::error!(id = %row.id, error = %e, "outbox: attachments unavailable for APPEND");
+            continue;
+        }
         match append_sent(state, &email, &row.id, append_timeout).await {
             Ok(()) => {
                 let id = row.id.clone();
@@ -237,6 +256,7 @@ mod tests {
     use crate::sender::{EmailSender, SendError, SendResult, SenderRegistry};
 
     struct Fake {
+        seen: Arc<std::sync::Mutex<Vec<usize>>>,
         saves: bool,
         calls: Arc<AtomicUsize>,
         result: fn() -> Result<SendResult, SendError>,
@@ -246,7 +266,8 @@ mod tests {
         fn saves_to_sent(&self) -> bool {
             self.saves
         }
-        async fn send(&self, _: &OutgoingEmail) -> Result<SendResult, SendError> {
+        async fn send(&self, e: &OutgoingEmail) -> Result<SendResult, SendError> {
+            self.seen.lock().unwrap().push(e.attachments.len());
             self.calls.fetch_add(1, Ordering::SeqCst);
             (self.result)()
         }
@@ -265,6 +286,7 @@ mod tests {
         rx: broadcast::Receiver<UiEvent>,
         id: String,
         appends: Arc<AtomicUsize>,
+        seen: Arc<std::sync::Mutex<Vec<usize>>>,
     }
 
     /// `append`: ack result of the fake IMAP task (None = drop the ack).
@@ -286,6 +308,7 @@ mod tests {
         .unwrap();
         let db = Db::open_in_memory().unwrap();
         let calls = Arc::new(AtomicUsize::new(0));
+        let seen: Arc<std::sync::Mutex<Vec<usize>>> = Arc::default();
         let mut reg = SenderRegistry::new(vec![Identity {
             email: "me@domain-a.com".into(),
             name: "Me".into(),
@@ -296,6 +319,7 @@ mod tests {
         reg.insert(
             "p",
             Arc::new(Fake {
+                seen: seen.clone(),
                 saves,
                 calls: calls.clone(),
                 result,
@@ -332,6 +356,7 @@ mod tests {
             rx,
             id,
             appends,
+            seen,
         }
     }
 
@@ -361,6 +386,27 @@ mod tests {
         assert_eq!(h.calls.load(Ordering::SeqCst), 1);
         assert_eq!(h.appends.load(Ordering::SeqCst), 1);
         assert_eq!(events(&mut h), [OutboxStatus::Sending, OutboxStatus::Sent]);
+    }
+
+    #[tokio::test]
+    async fn stored_files_reach_the_provider_and_go_when_sent() {
+        let h = harness(ok, Some(Ok(())));
+        h.state
+            .db
+            .with_conn(|c| {
+                let up = outbox_attachments::insert_pending(c, "a.bin", "x/y", b"AAA", 1)?;
+                outbox_attachments::attach(c, &h.id, &[up.id])
+            })
+            .unwrap();
+        tick(&h.state, 10, T).await.unwrap();
+        assert_eq!(row(&h).status, OutboxStatus::Sent);
+        assert_eq!(*h.seen.lock().unwrap(), [1], "the provider got the file");
+        let left = h
+            .state
+            .db
+            .with_conn(|c| outbox_attachments::load(c, &h.id))
+            .unwrap();
+        assert!(left.is_empty(), "deleted once sent");
     }
 
     #[tokio::test]

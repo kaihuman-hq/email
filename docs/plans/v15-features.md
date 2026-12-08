@@ -17,8 +17,8 @@ Value (V) and complexity (C) on 1-3 (3 = high).
 | Instant intro | Superhuman `⌘⇧I` | 2 | 1 | Move the introducer to Bcc and thank them. |
 | All mail from this sender | Superhuman contact panel, HEY | 2 | 1 | `from:` search one key away. |
 | Gmail / Superhuman key conventions | Gmail, Superhuman | 2 | 1 | `g i` inbox, `g l` label, `* r` / `* u` select read / unread, `.` more actions. |
-| Attachments in compose | Gmail, Superhuman | 3 | 3 | Needs multipart upload, outbox blob storage, `build_mime` parts. Next. |
-| Attachment download / Files view | HEY Files | 3 | 3 | Bodies are not stored raw: needs an IMAP part fetch on demand. Next, with the above. |
+| Attachments in compose | Gmail, Superhuman | 3 | 3 | Needs multipart upload, outbox blob storage, `build_mime` parts. Done in v17 (`docs/plans/v17-attachments.md`). |
+| Attachment download / Files view | HEY Files | 3 | 3 | Bodies are not stored raw: needs an IMAP part fetch on demand. Done in v17 (download; no Files view). |
 | Server-side drafts (Gmail Drafts sync) | Gmail, Superhuman | 2 | 3 | IMAP APPEND to `[Gmail]/Drafts` + edit loop. Later; local autosave covers the loss. |
 | Rename thread / merge threads | HEY | 1 | 2 | Local-only overrides. Later. |
 | Clips (save highlighted text) | HEY | 1 | 2 | Selection inside sandboxed frames is not readable. Skip. |

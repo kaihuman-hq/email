@@ -6,7 +6,7 @@ use maud::{Markup, html};
 
 use super::templates::{avatar, fmt_time, iso};
 use crate::db::threads::MessageRow;
-use crate::sender::quote::{ATTACHMENTS_NOTE, Mode, Quote};
+use crate::sender::quote::{Mode, Quote};
 
 pub struct ReplyCtx<'a> {
     pub mode: Mode,
@@ -35,7 +35,7 @@ pub fn summary(mode: Mode, quote: Quote, whose: Option<&str>, attachments: bool)
     };
     let what = match (mode, quote) {
         (Mode::Forward, _) if attachments => {
-            format!("forwards {w} message · attachments not included")
+            format!("forwards {w} message · attachments included")
         }
         (Mode::Forward, _) => format!("forwards {w} message"),
         (_, Quote::Below) => format!("quotes {w} message"),
@@ -136,7 +136,6 @@ pub fn quote_box(c: &ReplyCtx<'_>) -> Markup {
                 span.muted.small { "show / edit" }
             }
             textarea name="quote_body" rows="6" aria-label="Quoted text" spellcheck="false" { (m.body_text) }
-            p.muted.small data-att-note hidden[!(fwd && m.has_attachments)] { (ATTACHMENTS_NOTE) }
         }
     }
 }
@@ -158,7 +157,7 @@ mod tests {
         );
         assert_eq!(
             summary(Mode::Forward, Quote::None, Some("your"), true),
-            "Plain text + HTML · forwards your message · attachments not included · threaded in Gmail"
+            "Plain text + HTML · forwards your message · attachments included · threaded in Gmail"
         );
         assert_eq!(
             summary(Mode::ReplyAll, Quote::None, Some("Bo's"), false),

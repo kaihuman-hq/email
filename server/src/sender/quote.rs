@@ -75,8 +75,6 @@ pub struct Quoted {
     pub html: String,
 }
 
-pub const ATTACHMENTS_NOTE: &str = "[Original attachments are not included.]";
-
 const WEEKDAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const MONTHS: [&str; 12] = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
@@ -195,21 +193,11 @@ fn forward(o: &Original<'_>, body_text: &str, body_html: &str, tz_min: i64) -> Q
     if !o.cc.is_empty() {
         head.push(format!("Cc: {}", o.cc.join(", ")));
     }
-    let note = if o.has_attachments {
-        format!("\n\n{ATTACHMENTS_NOTE}")
-    } else {
-        String::new()
-    };
     let head_html = head.iter().map(|l| esc(l)).collect::<Vec<_>>().join("<br>");
     Quoted {
-        text: format!("{}\n\n{body_text}{note}", head.join("\n")),
+        text: format!("{}\n\n{body_text}", head.join("\n")),
         html: format!(
-            "<div class=\"gmail_quote\"><div dir=\"ltr\" class=\"gmail_attr\">{head_html}<br></div><br>{body_html}{}</div>",
-            if o.has_attachments {
-                format!("<p><i>{}</i></p>", esc(ATTACHMENTS_NOTE))
-            } else {
-                String::new()
-            }
+            "<div class=\"gmail_quote\"><div dir=\"ltr\" class=\"gmail_attr\">{head_html}<br></div><br>{body_html}</div>"
         ),
     }
 }
@@ -327,7 +315,7 @@ mod tests {
     }
 
     #[test]
-    fn forward_has_header_block_and_attachment_note() {
+    fn forward_has_header_block_and_no_attachment_note() {
         let (to, cc) = orig();
         let q = build(
             Mode::Forward,
@@ -340,9 +328,9 @@ mod tests {
         assert!(q.text.starts_with(
             "---------- Forwarded message ---------\nFrom: Maya Lin <maya@y.com>\nDate: Tue, 1 Dec 2026 at 10:00\nSubject: Plans\nTo: me@x.com\nCc: bo@y.com\n\nHi,\n\nLunch <Friday>?"
         ), "{}", q.text);
-        assert!(q.text.ends_with(ATTACHMENTS_NOTE), "{}", q.text);
+        assert!(!q.text.contains("not included"), "{}", q.text);
         assert!(q.html.contains("Forwarded message"), "{}", q.html);
-        assert!(q.html.contains(ATTACHMENTS_NOTE), "{}", q.html);
+        assert!(!q.html.contains("not included"), "{}", q.html);
         let q = build(
             Mode::Forward,
             Quote::Below,
@@ -352,7 +340,7 @@ mod tests {
         )
         .unwrap();
         assert!(
-            !q.text.contains("Cc:") && !q.text.contains(ATTACHMENTS_NOTE),
+            !q.text.contains("Cc:") && !q.text.contains("not included"),
             "{}",
             q.text
         );

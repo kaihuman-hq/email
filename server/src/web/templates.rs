@@ -8,16 +8,18 @@ mod snippet;
 mod trackers;
 use devmail::{DevInfo, Kind, Status};
 
+use super::attachment_templates::attachment_list;
 use super::filter_templates::{self, FilterBar};
 use super::help;
 use crate::config::{Identity, ProviderConfig};
 use crate::db::Container;
+use crate::db::attachments::AttachmentRow;
 use crate::db::categories::SenderCategory;
 use crate::db::rules::SenderRule;
 use crate::db::threads::{MessageRow, ScreenerRow, SearchHit, ThreadRow};
 use crate::db::workflow::LabelSummary;
 use crate::workflow::Group;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 fn head(title: &str) -> Markup {
     html! {
@@ -113,6 +115,19 @@ pub fn icon(name: &str) -> Markup {
         "search" => r#"<circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/>"#,
         "clip" => {
             r#"<path d="M20 11l-8.5 8.5a5 5 0 0 1-7-7L13 4a3.5 3.5 0 0 1 5 5l-8.5 8.5a2 2 0 0 1-3-3L14 7"/>"#
+        }
+        "file" => r#"<path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/>"#,
+        "pdf" => {
+            r#"<path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/><path d="M9.5 16.5h5M9.5 13h5"/>"#
+        }
+        "archive" => {
+            r#"<path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/><path d="M11 11h2M11 14h2M11 17h2"/>"#
+        }
+        "sheet" => {
+            r#"<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M4 10h16M4 15h16M10 4v16"/>"#
+        }
+        "doc" => {
+            r#"<path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/><path d="M10 12h6M10 15h6M10 18h4"/>"#
         }
         "out" => r#"<path d="M7 17L17 7M9 7h8v8"/>"#,
         "git" => {
@@ -1357,6 +1372,7 @@ pub fn thread_view(
     needs: bool,
     me: &[String],
     sent: &[i64],
+    atts: &HashMap<i64, Vec<AttachmentRow>>,
 ) -> Markup {
     let now = crate::db::now_unix();
     let cont = t.container.parse::<Container>().ok();
@@ -1462,6 +1478,7 @@ pub fn thread_view(
                             }
                             _ => { div.body-text { (m.body_text) } }
                         }
+                        @if let Some(list) = atts.get(&m.gm_msgid) { (attachment_list(m.gm_msgid, list)) }
                     }
                 }
             }
@@ -1535,6 +1552,9 @@ pub struct ComposeInit<'a> {
     pub thread: Option<i64>,
     /// Reply view extras (mode, quote, context); `None` for a new message.
     pub reply: Option<&'a super::reply_templates::ReplyCtx<'a>>,
+    /// Attachments of the message a forward would carry (download order); chips the user can
+    /// remove, shown by the attachments island in forward mode only.
+    pub fwd_files: &'a [crate::db::attachments::AttachmentRow],
 }
 
 /// "Sends via Gmail SMTP as x; lands in Gmail Sent" for one identity.
@@ -1549,6 +1569,44 @@ fn from_hint(i: &Identity, providers: &BTreeMap<String, ProviderConfig>) -> Stri
             i.email
         ),
         None => format!("Sends as {}", i.email),
+    }
+}
+
+/// Attachments area of the compose form (`islands/attachments.ts`): hidden `atts` / `fwd_drop`,
+/// Attach button, file input, list, the forwarded original's chips and an icon template.
+fn attach_block(fwd: &[crate::db::attachments::AttachmentRow]) -> Markup {
+    use super::attachment_templates::{human_size, icon_kind};
+    html! {
+        div.attach data-island="attachments" {
+            input type="hidden" name="atts" value="";
+            input type="hidden" name="fwd_drop" value="";
+            div.attach-bar {
+                button.btn.btn-ghost.attach-btn type="button" data-attach-pick title="Attach files (Ctrl/⌘ Shift A)" {
+                    (icon("clip")) "Attach"
+                }
+                input.attach-input type="file" multiple hidden data-attach-input aria-label="Attach files";
+                span.muted.small data-attach-msg role="status" aria-live="polite" {}
+            }
+            ul.att-list data-att-list aria-label="Attachments" {}
+            @if !fwd.is_empty() {
+                ul.att-list.att-fwd data-att-fwd hidden aria-label="Attachments of the original" {
+                    @for a in fwd {
+                        li.att-item data-fwd=(a.idx) data-size=(a.size.unwrap_or(0)) {
+                            (icon(icon_kind(&a.filename, a.content_type.as_deref())))
+                            span.att-name { (a.filename) }
+                            @if let Some(n) = a.size { span.att-size { (human_size(n)) } }
+                            button.att-x type="button" data-att-drop aria-label={"Remove " (a.filename)} title="Remove" { (icon("x")) }
+                        }
+                    }
+                }
+            }
+            template data-att-icons {
+                @for k in ["image", "pdf", "archive", "sheet", "doc", "file"] {
+                    span data-kind=(k) { (icon(k)) }
+                }
+                span data-kind="x" { (icon("x")) }
+            }
+        }
     }
 }
 
@@ -1593,7 +1651,10 @@ pub fn compose(
                 label.row { span { "From" }
                     select name="from" {
                         @for i in identities {
-                            option value=(i.email) selected[i.email.eq_ignore_ascii_case(init.from)] data-hint=(from_hint(i, providers)) {
+                            @let prov = providers.get(&i.provider);
+                            option value=(i.email) selected[i.email.eq_ignore_ascii_case(init.from)] data-hint=(from_hint(i, providers))
+                                data-att-limit=(prov.map_or(25 * 1024 * 1024, ProviderConfig::max_attachment_bytes))
+                                data-att-provider=(prov.map_or("Gmail", ProviderConfig::label)) {
                                 @if !i.name.is_empty() { (i.name) " " }
                                 "<" (i.email) ">"
                                 @if let Some(p) = providers.get(&i.provider) { " · via " (p.label()) }
@@ -1614,6 +1675,7 @@ pub fn compose(
                 label.row { span { "Subject" } input name="subject" type="text" value=(init.subject); }
                 @if init.thread.is_some() { (super::state_templates::remind_row()) }
                 textarea name="body" rows="14" placeholder="Write your message. Markdown works." aria-label="Message" data-island="composer" {}
+                (attach_block(init.fwd_files))
                 // Signature slot (UI): a signature block goes here, between the body and the quote.
                 @if let Some(r) = init.reply { (rt::quote_box(r)) }
                 footer.sheet-foot {
@@ -1689,6 +1751,7 @@ mod tests {
             subject: "",
             thread: None,
             reply: None,
+            fwd_files: &[],
         };
         let h = compose(&cfg.identities, &cfg.providers, &init).into_string();
         assert!(h.contains("me@gmail.com&gt; · via Gmail"), "{h}");
@@ -1923,13 +1986,25 @@ mod tests {
             false,
             &me,
             &[],
+            &HashMap::new(),
         )
         .into_string();
         assert!(
             forged.contains("Claims to be you") && !forged.contains("sender-me"),
             "{forged}"
         );
-        let real = thread_view(&t, &[m], "me@x.com", "", &[], false, &me, &[7]).into_string();
+        let real = thread_view(
+            &t,
+            &[m],
+            "me@x.com",
+            "",
+            &[],
+            false,
+            &me,
+            &[7],
+            &HashMap::new(),
+        )
+        .into_string();
         assert!(
             real.contains("sender-me") && !real.contains("Claims to be you"),
             "{real}"
@@ -2188,7 +2263,18 @@ mod tests {
         };
         let t = row(1, "S", "", 0);
         let view = |m: MessageRow| {
-            thread_view(&t, &[m], "me@x.com", "", &[], false, &[], &[]).into_string()
+            thread_view(
+                &t,
+                &[m],
+                "me@x.com",
+                "",
+                &[],
+                false,
+                &[],
+                &[],
+                &HashMap::new(),
+            )
+            .into_string()
         };
         let with = view(mk(r#"<p>hi</p><img src="https://t.x/p.gif">"#));
         assert!(
@@ -2280,7 +2366,18 @@ mod tests {
             has_ics: false,
             received_at: 0,
         };
-        let v = thread_view(&t, &[m], "me@x.com", "", &[], false, &[], &[]).into_string();
+        let v = thread_view(
+            &t,
+            &[m],
+            "me@x.com",
+            "",
+            &[],
+            false,
+            &[],
+            &[],
+            &HashMap::new(),
+        )
+        .into_string();
         assert!(
             v.contains("&lt;b&gt;x&lt;/b&gt;") && !v.contains("<iframe"),
             "{v}"

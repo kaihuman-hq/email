@@ -1,0 +1,31 @@
+/* Attachment chips under a message (v17 WP-1). Ink & paper: hairline pills on the card tone. */
+.attachments { list-style: none; margin: 10px 0 0; padding: 0 0 0 40px; display: flex; flex-wrap: wrap; gap: 8px; }
+.attachments > li { display: inline-flex; align-items: center; gap: 4px; }
+.attachments a.att { display: inline-flex; align-items: center; gap: 7px; max-width: 320px; min-height: 30px; padding: 0 11px 0 9px; color: var(--fg); text-decoration: none; background: var(--card); border: 1px solid var(--line2); border-radius: 8px; font-size: var(--fs-12_5); }
+.attachments a.att:hover { border-color: color-mix(in oklab, var(--acc) 50%, var(--line2)); background: var(--acc-sub); }
+.attachments a.att:focus-visible, .attachments a.att-preview:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+.attachments a.att .icon { flex: none; width: 15px; height: 15px; color: var(--mut); }
+.attachments .att-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 550; }
+.attachments .att-size { flex: none; color: var(--mut); font-variant-numeric: tabular-nums; }
+.attachments a.att-preview { padding: 0 6px; font-size: var(--fs-12_5); color: var(--acc-text); text-decoration: none; }
+.attachments a.att-preview:hover { text-decoration: underline; }
+@media (max-width: 720px) { .attachments { padding-left: 0; } }
+
+/* Compose attachments (v17 WP-2, islands/attachments.ts) */
+.attach { margin: 6px 0 2px; }
+.attach-bar { display: flex; align-items: center; gap: 10px; }
+.attach-btn .icon { width: 15px; height: 15px; margin-right: 6px; }
+[data-attach-msg].bad { color: var(--danger, #b3261e); }
+.att-list { list-style: none; margin: 6px 0 0; padding: 0 18px; display: flex; flex-wrap: wrap; gap: 8px; }
+.att-list[hidden], .att-item[hidden] { display: none; }
+.att-item { display: inline-flex; align-items: center; gap: 7px; max-width: 320px; min-height: 30px; padding: 0 4px 0 9px; background: var(--card); border: 1px solid var(--line2); border-radius: 8px; font-size: var(--fs-12_5); }
+.att-item .icon { flex: none; width: 15px; height: 15px; color: var(--mut); }
+.att-item .att-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 550; }
+.att-item .att-size { flex: none; color: var(--mut); font-variant-numeric: tabular-nums; }
+.att-item.busy { opacity: .7; }
+.att-x { display: inline-grid; place-items: center; flex: none; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--mut); cursor: pointer; }
+.att-x:hover { background: var(--acc-sub); color: var(--fg); }
+.att-x:focus-visible { outline: 2px solid var(--acc); outline-offset: 1px; }
+.att-x .icon { width: 12px; height: 12px; }
+form.att-drop { outline: 2px dashed var(--acc); outline-offset: -4px; background: var(--acc-sub); }
+@media (pointer: coarse) { .att-x { width: 44px; height: 44px; } }

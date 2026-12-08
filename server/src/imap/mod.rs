@@ -156,7 +156,19 @@ pub enum ImapCommand {
         dest: MoveDest,
         ack: oneshot::Sender<Result<(), String>>,
     },
+    /// Fetch the whole raw message `gm_msgid` (`BODY.PEEK[]` on All Mail, size-capped like
+    /// ingest). Errors: [`IMAP_OFFLINE`], [`FETCH_NOT_FOUND`], [`FETCH_TOO_LARGE`] (the message
+    /// is over the size cap). Not replayed offline.
+    FetchRaw {
+        gm_msgid: i64,
+        ack: oneshot::Sender<Result<Vec<u8>, String>>,
+    },
 }
+
+/// `FetchRaw` error: the message is not stored or no longer in All Mail.
+pub const FETCH_NOT_FOUND: &str = "not found";
+/// `FetchRaw` error: the message is over the size cap (25 MB).
+pub const FETCH_TOO_LARGE: &str = "too large";
 
 /// Special-use mailbox a [`ImapCommand::MoveOut`] moves into.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
