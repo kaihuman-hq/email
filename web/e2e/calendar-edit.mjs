@@ -34,6 +34,17 @@ const blockBox = async (page, id) => page.locator(`.cal-col [data-ev="${id}"]`).
 const colBox = async (page, day) => page.locator(`.cal-col[data-day="${day}"]`).boundingBox();
 const yAt = (box, minutes) => box.y + (box.height * minutes) / 1440;
 const waitToast = (page, re) => page.waitForFunction((s) => new RegExp(s).test(document.querySelector('#toast-root')?.textContent ?? ''), re.source);
+// waitToast can match a "Saved" toast left over from the previous step, so steps that read the
+// backend right after a save poll for the expected state instead of trusting the toast.
+const until = async (fn, ms = 10000) => {
+  const t0 = Date.now();
+  for (;;) {
+    const v = await fn();
+    if (v) return v;
+    if (Date.now() - t0 > ms) throw new Error('timed out waiting for the saved state');
+    await new Promise((r) => setTimeout(r, 150));
+  }
+};
 const results = [];
 const step = async (name, fn) => { await fn(); results.push(name); console.log('ok', name); };
 
@@ -180,7 +191,10 @@ await step('series: "This event" leaves the others', async () => {
   await shot(page, 'scope-dialog.png');
   await page.keyboard.press('1');
   await waitToast(page, /Saved/);
-  const after = await weekly();
+  const after = await until(async () => {
+    const a = await weekly();
+    return a.find((e) => e.id === 'weekly_20261215')?.summary === 'Weekly sync (just this)' ? a : null;
+  });
   assert.equal(after.find((e) => e.id === 'weekly_20261215').summary, 'Weekly sync (just this)');
   assert.equal(after.find((e) => e.id === 'weekly_20261222').summary, target.summary);
 });
@@ -196,9 +210,11 @@ await step('series: "All events" moves all', async () => {
   await page.waitForSelector('dialog.cal-choice.scope');
   await page.keyboard.press('3');
   await waitToast(page, /Saved/);
-  const after = await weekly();
   const w29b = before.find((e) => e.id === 'weekly_20261229');
-  const w29a = after.find((e) => e.id === 'weekly_20261229');
+  const w29a = await until(async () => {
+    const e = (await weekly()).find((x) => x.id === 'weekly_20261229');
+    return e && e.start_ts !== w29b.start_ts ? e : null;
+  });
   assert.equal(w29a.start_ts - w29b.start_ts, 3600);
 });
 
@@ -213,7 +229,10 @@ await step('series: "This and following" splits', async () => {
   await page.waitForSelector('dialog.cal-choice.scope');
   await page.keyboard.press('2');
   await waitToast(page, /Saved/);
-  const all = await find(page, (e) => /^Weekly sync/.test(e.summary));
+  const all = await until(async () => {
+    const a = await find(page, (e) => /^Weekly sync/.test(e.summary));
+    return a.some((e) => e.summary === 'Weekly sync v2') ? a : null;
+  });
   const early = all.filter((e) => e.start_ts < Date.UTC(2026, 11, 20) / 1000 && e.recurring_id === 'weekly');
   const late = all.filter((e) => e.start_ts >= Date.UTC(2026, 11, 22) / 1000);
   assert.ok(early.length >= 1);
