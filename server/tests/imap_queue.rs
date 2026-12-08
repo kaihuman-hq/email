@@ -373,3 +373,25 @@ async fn silent_server_is_left_and_reconnected() {
     wait_for("reconnect", || srv.logins().len() >= 2).await;
     worker.abort();
 }
+
+#[tokio::test]
+async fn workflow_ops_land_in_the_table_in_request_order() {
+    // Capacity 1, nobody reads: `queue_ops` (label edits, bulk, timers) must not go over the
+    // channel, or its rows get ids only when the worker absorbs them (after later inserts).
+    let (state, _rx) = state_with(Db::open_in_memory().unwrap(), 1, 16);
+    let app = router(state.clone());
+    add(&state, 1001, Container::NeedsAnswer);
+    let (st, body) = post(&app, "/threads/1001/labels", "label=Work&op=add").await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    let (st, body) = post(&app, "/threads/1001/container", "container=done").await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    let ops: Vec<String> = state
+        .db
+        .with_conn(|c| imap_queue::due(c, i64::MAX, 10))
+        .unwrap()
+        .into_iter()
+        .map(|r| format!("{:?}", r.op))
+        .collect();
+    assert_eq!(ops.len(), 2, "{ops:?}");
+    assert!(ops[0].contains("Work"), "label row first: {ops:?}");
+}

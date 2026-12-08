@@ -119,13 +119,28 @@ fn check_label(label: &str) -> AppResult<String> {
 
 /// Queue Gmail ops, waiting for channel capacity (the IMAP worker drains it
 /// between fetch chunks), so no change is dropped while it is busy.
+/// Store Gmail label / flag ops as `imap_queue` rows (in order, one transaction) and wake the
+/// worker, like `routes::queue_imap`: a full channel only drops the wake-up.
 pub(crate) async fn queue_ops(s: &AppState, ops: Vec<GmailOp>) {
-    for op in ops {
-        if s.imap_tx.send(op.into()).await.is_err() {
-            tracing::warn!("imap worker gone; change not synced to Gmail");
-            return;
-        }
+    if ops.is_empty() {
+        return;
     }
+    let stored =
+        s.db.call(move |c| {
+            let tx = c.transaction()?;
+            let now = crate::db::now_unix();
+            for op in ops {
+                crate::db::imap_queue::push_gmail_op(&tx, op, now)?;
+            }
+            tx.commit()?;
+            Ok(())
+        })
+        .await;
+    if let Err(e) = stored {
+        tracing::warn!(error = %e, "imap_queue insert failed; change not synced to Gmail");
+        return;
+    }
+    let _ = s.imap_tx.try_send(ImapCommand::Wake);
 }
 
 pub(crate) fn notify(s: &AppState, ids: &[i64]) {

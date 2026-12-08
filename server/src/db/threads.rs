@@ -471,6 +471,15 @@ pub fn container_counts_unread(conn: &Connection) -> DbResult<Vec<(Container, i6
         .collect())
 }
 
+/// Threads flagged "needs action" outside Done (sidebar "Needs you"); walks the partial
+/// index `idx_threads_needs_action` instead of scanning `threads`.
+pub const NEEDS_ACTION_COUNT_SQL: &str = "SELECT COUNT(*) FROM threads INDEXED BY idx_threads_needs_action
+     WHERE needs_action = 1 AND container != 'done' AND trashed_at IS NULL";
+
+pub fn needs_action_count(conn: &Connection) -> DbResult<i64> {
+    Ok(conn.query_row(NEEDS_ACTION_COUNT_SQL, [], |r| r.get(0))?)
+}
+
 /// Messages of a thread, oldest first.
 pub fn thread_messages(conn: &Connection, gm_thrid: i64) -> DbResult<Vec<MessageRow>> {
     let mut stmt = conn.prepare_cached(
@@ -692,6 +701,24 @@ mod tests {
             .query_map(params_from_iter(args.iter()), |r| r.get::<_, String>(3))
             .unwrap();
         rows.map(|r| r.unwrap()).collect::<Vec<_>>().join(" | ")
+    }
+
+    #[test]
+    fn needs_action_count_uses_partial_index() {
+        let db = seeded();
+        db.with_conn(|c| {
+            let p = plan(c, NEEDS_ACTION_COUNT_SQL, &[]);
+            assert!(p.contains("idx_threads_needs_action"), "{p}");
+            c.execute("UPDATE threads SET needs_action = 1 WHERE rowid % 2 = 0", [])?;
+            let old: i64 = c.query_row(
+                "SELECT COUNT(*) FROM threads WHERE needs_action = 1 AND container != 'done' AND trashed_at IS NULL",
+                [],
+                |r| r.get(0),
+            )?;
+            assert_eq!(needs_action_count(c)?, old);
+            Ok(())
+        })
+        .unwrap();
     }
 
     fn old_container_counts(conn: &Connection) -> DbResult<Vec<(Container, i64)>> {

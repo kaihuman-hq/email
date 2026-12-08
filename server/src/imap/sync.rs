@@ -520,6 +520,13 @@ impl Syncer<'_> {
                 while let Some(ids) = work.pop_front() {
                     let part: Vec<imap_queue::Row> =
                         ids.iter().map(|id| by_id[id].clone()).collect();
+                    // A row refused earlier in this split blocks later rows of its thread / UIDs.
+                    if part.iter().any(|r| {
+                        r.gm_thrid.is_some_and(|t| blocked_threads.contains(&t))
+                            || r.op.uids().iter().any(|u| blocked_uids.contains(u))
+                    }) {
+                        continue;
+                    }
                     let merged = imap_queue::merge_queue(&part);
                     let op = match merged.as_slice() {
                         [one] => imap_queue::to_gmail_op(one.gm_thrid, one.op.clone()),

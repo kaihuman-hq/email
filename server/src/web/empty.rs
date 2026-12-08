@@ -140,12 +140,7 @@ pub struct Facts {
 pub fn load(c: &rusqlite::Connection) -> DbResult<Facts> {
     Ok(Facts {
         counts: threads::container_counts(c)?,
-        needs: c.query_row(
-            "SELECT COUNT(*) FROM threads
-             WHERE needs_action = 1 AND container != 'done' AND trashed_at IS NULL",
-            [],
-            |r| r.get(0),
-        )?,
+        needs: crate::db::threads::needs_action_count(c)?,
         last_sync: c.query_row("SELECT MAX(updated_at) FROM sync_state", [], |r| r.get(0))?,
         next_wake: c.query_row(
             "SELECT MIN(snoozed_until) FROM threads

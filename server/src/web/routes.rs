@@ -92,25 +92,14 @@ pub async fn sidebar(State(s): State<AppState>) -> AppResult<Markup> {
     let (counts, needs, labels, dev, todo, parked) =
         s.db.call(move |c| {
             let mut out = Vec::new();
-            for (container, total) in threads::container_counts(c)? {
-                let unread: i64 = c.query_row(
-                    "SELECT COUNT(*) FROM threads
-                     WHERE container = ?1 AND unread_count > 0 AND trashed_at IS NULL",
-                    [container.as_str()],
-                    |r| r.get(0),
-                )?;
+            for (container, total, unread) in threads::container_counts_unread(c)? {
                 out.push(templates::SidebarCount {
                     container,
                     unread,
                     total,
                 });
             }
-            let needs: i64 = c.query_row(
-                "SELECT COUNT(*) FROM threads
-                 WHERE needs_action = 1 AND container != 'done' AND trashed_at IS NULL",
-                [],
-                |r| r.get(0),
-            )?;
+            let needs: i64 = threads::needs_action_count(c)?;
             let dev = if dev_on {
                 Some(wf::dev_attention(c)?)
             } else {

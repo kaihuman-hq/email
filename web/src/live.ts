@@ -41,6 +41,7 @@ const seen = (): void => {
 export function initLiveUpdates(): void {
   const updated = new Set<string>();
   let arrived = false; // new mail or a reconnect: never only an own action's echo
+  let resync = false; // the server dropped events: the open thread is stale too
   let timer: ReturnType<typeof setTimeout> | undefined;
   let es: EventSource | undefined;
   let attempt = 0;
@@ -53,13 +54,15 @@ export function initLiveUpdates(): void {
     updated.clear();
     const mine = !arrived && own.all(ids);
     arrived = false;
+    const all = resync;
+    resync = false;
     ids.forEach(dropThread);
     // The echo of an own action (last 3 s): the page already shows it, so no refetch.
     if (mine) return;
     htmx.trigger(document.body, 'mail-changed');
     htmx.trigger(document.body, 'list-stale');
     const open = document.querySelector<HTMLElement>('#pane article[data-thrid]')?.dataset.thrid;
-    if (open && ids.has(open) && !own.has(open) && !document.querySelector('#pane #compose')) {
+    if (open && (all || (ids.has(open) && !own.has(open))) && !document.querySelector('#pane #compose')) {
       void htmx.ajax('get', `/threads/${encodeURIComponent(open)}`, '#pane');
     }
   };
@@ -104,7 +107,7 @@ export function initLiveUpdates(): void {
     src.addEventListener('cal-changed', () => window.dispatchEvent(new CustomEvent('cal-remote')));
     src.addEventListener('thread_updated', (e) => { seen(); schedule(e); });
     // WP-B: the server dropped events (lagged): every copy may be stale.
-    src.addEventListener('resync', () => { seen(); threads.clear(); lists.clear(); schedule(); });
+    src.addEventListener('resync', () => { seen(); threads.clear(); lists.clear(); resync = true; schedule(); });
     src.addEventListener('outbox_status', (e) => {
       seen();
       const d = parse(e);

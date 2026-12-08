@@ -75,7 +75,8 @@ function bindPage(): void {
 /** Single-letter shortcuts off: mod-key ones, Esc and typing stay. Capture, so it runs before every key listener. */
 function bindKeys(): void {
   document.addEventListener('keydown', (e) => {
-    if (html.getAttribute('data-keys') !== 'off' || e.metaKey || e.ctrlKey || e.key === 'Escape') return;
+    // Only single characters: Enter, arrows, Tab, Delete keep working (like `islands/keys.ts`).
+    if (html.getAttribute('data-keys') !== 'off' || e.metaKey || e.ctrlKey || e.key.length !== 1) return;
     const t = e.target as HTMLElement | null;
     if (t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable)) return;
     if (document.querySelector('dialog[open], .palette')) return;

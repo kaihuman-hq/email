@@ -4,7 +4,7 @@ import htmx from 'htmx.org';
 import { clearPicks, removeRows, targets, type Target } from '../list';
 import { toast } from '../toast';
 import { formatWhen, parseWhen, presets, remindPresets, unix } from '../when';
-import { closeReader, moveTo, refresh, send } from './actions';
+import { closeReader, moveTo, refresh, send, settle } from './actions';
 
 export interface PaletteCmd { group: string; label: string; key?: string; desc?: string; disabled?: boolean; run: () => void; runAlways?: () => void }
 
@@ -33,6 +33,9 @@ function reloadChips(): void {
   if (id) void htmx.ajax('get', url(id, 'state'), { target: '.state-slot', swap: 'innerHTML' });
 }
 const settled = () => { refresh(); reloadChips(); };
+/** The change went through: the rows are already gone (or unchanged), so the sidebar now and the
+ * list once actions pause (v20 `settle`), not an immediate list refetch. Undo keeps `settled`. */
+const done = () => { settle(); reloadChips(); };
 const all = (items: Target[], what: string, values: Record<string, string>) => Promise.all(items.map((t) => send(url(t.id, what), values)));
 
 // ── Snooze ───────────────────────────────────────────────────────────────────
@@ -43,7 +46,7 @@ export function snoozeUntil(d: Date): void {
   closeReader();
   removeRows(rows);
   clearPicks();
-  void all(items, 'snooze', { until: String(unix(d)) }).then(settled, settled);
+  void all(items, 'snooze', { until: String(unix(d)) }).then(done, settled);
   toast(`${many(items.length)} snoozed until ${formatWhen(d)}`, () => {
     void all(items, 'unsnooze', {}).then(settled, settled);
     toast('Snooze undone');
@@ -74,7 +77,7 @@ export function remindAt(d: Date): void {
   const { items } = subjects();
   if (!items.length) return;
   clearPicks();
-  void all(items, 'remind', { at: String(unix(d)) }).then(settled, settled);
+  void all(items, 'remind', { at: String(unix(d)) }).then(done, settled);
   toast(`Reminder ${formatWhen(d)} if no reply`, () => {
     void all(items, 'remind', { at: '0' }).then(settled, settled);
     toast('Reminder removed');
@@ -102,7 +105,7 @@ export async function toggleMute(): Promise<void> {
     removeRows(rows);
   }
   clearPicks();
-  void all(items, 'mute', value(on)).then(settled, settled);
+  void all(items, 'mute', value(on)).then(done, settled);
   toast(`${many(items.length)} ${on ? 'muted' : 'unmuted'}`, () => {
     // Muting archived the threads: undo also moves them back to where they came from.
     const back = on ? items.filter((t) => t.from && t.from !== 'done') : [];
@@ -121,7 +124,7 @@ export async function togglePin(): Promise<void> {
   const on = !(await stateOf(first.id)).pinned;
   const value = (v: boolean) => ({ value: String(v) });
   clearPicks();
-  void all(items, 'pin', value(on)).then(settled, settled);
+  void all(items, 'pin', value(on)).then(done, settled);
   toast(`${many(items.length)} ${on ? 'set aside' : 'put back'}`, () => {
     void all(items, 'pin', value(!on)).then(settled, settled);
     toast(on ? 'Set aside undone' : 'Put back undone');
@@ -139,7 +142,7 @@ export async function toggleTodo(): Promise<void> {
   removeRows(rows);
   clearPicks();
   const value = (v: boolean) => ({ value: String(v) });
-  void all(items, 'todo', value(false)).then(settled, settled);
+  void all(items, 'todo', value(false)).then(done, settled);
   toast(`${many(items.length)} put back`, () => {
     void all(items, 'todo', value(true)).then(settled, settled);
     toast('Put back undone');

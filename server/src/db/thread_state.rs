@@ -566,20 +566,7 @@ pub fn parked_counts(conn: &Connection, now: i64) -> DbResult<Parked> {
     )?;
     let scheduled = super::outbox::count_scheduled(conn, now)?;
     let failed = super::outbox::count_failed(conn)?;
-    // WP-B's `sync_problems` table; absent (older branch / schema) counts as zero.
-    let has: bool = conn
-        .query_row(
-            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sync_problems'",
-            [],
-            |_| Ok(true),
-        )
-        .optional()?
-        .unwrap_or(false);
-    let sync_problems = if has {
-        conn.query_row("SELECT COUNT(*) FROM sync_problems", [], |r| r.get(0))?
-    } else {
-        0
-    };
+    let sync_problems = super::imap_queue::count_parked(conn)?;
     Ok(Parked {
         aside,
         snoozed,
@@ -973,6 +960,28 @@ mod tests {
             assert_eq!(todo_counts(c)?, (2, 1));
             // Not a to-do: untouched.
             assert_eq!(on_new_message(c, 30, false)?, NewMessageOutcome::default());
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn parked_counts_sync_problems_from_imap_queue() {
+        use crate::db::imap_queue::{self, MAX_TRIES, Op};
+        let db = Db::open_in_memory().unwrap();
+        db.with_conn(|c| {
+            let op = Op::Flags {
+                uids: vec![1],
+                add: vec!["\\Seen".into()],
+                remove: vec![],
+            };
+            let id = imap_queue::push(c, Some(7), &op, 0)?;
+            imap_queue::push(c, Some(8), &op, 0)?;
+            assert_eq!(parked_counts(c, 0)?.sync_problems, 0);
+            for _ in 0..MAX_TRIES {
+                imap_queue::failed(c, &[id], "NO", 0)?;
+            }
+            assert_eq!(parked_counts(c, 0)?.sync_problems, 1);
             Ok(())
         })
         .unwrap();
