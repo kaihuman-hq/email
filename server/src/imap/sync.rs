@@ -3,11 +3,14 @@
 //! Flow per connection: SELECT (CONDSTORE) All Mail → backfill (first run or
 //! UIDVALIDITY reset) or delta by `last_uid` + `CHANGEDSINCE` flag refresh → loop
 //! { run queued commands → IDLE until server data, timeout or a command }.
+//! Label / flag mutations live in the durable `imap_queue` table (v20 WP-B): rows are merged
+//! into UID-set STOREs, deleted on OK, backed off on NO / BAD and parked after 5 tries.
 //! Commands are also serviced between FETCH chunks, so a long backfill does not
-//! starve APPENDs and label moves. A tagged NO/BAD fails only that command;
-//! I/O / connection errors drop the connection and reconnect with exponential backoff.
+//! starve APPENDs and label moves. I/O / connection errors drop the connection and
+//! reconnect with exponential backoff (queued rows stay).
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
+use std::sync::Arc;
 use std::time::Duration;
 
 use rusqlite::Connection;
@@ -17,26 +20,57 @@ use super::client::{self, FETCH_FLAGS, FETCH_FULL, FetchedMessage, ImapClient, I
 use super::labels::{INBOX, is_inbox};
 use super::{ImapCommand, Mailboxes, MoveDest, SpamAction, parse};
 use crate::config::Config;
+use crate::db::imap_queue;
 use crate::db::threads::{self, NewMessage, SyncState};
 use crate::db::workflow::{self as wf, GmailOp};
 use crate::db::{Container, DbResult, now_unix, smart_rules, thread_state};
 use crate::triage::rules::decide;
 use crate::web::{AppState, UiEvent};
 use crate::workflow::Facts;
-use crate::workflow::smart::{self, RuleInput};
+use crate::workflow::smart::{self, CompiledRule, RuleInput};
 
 /// UIDs per FETCH during backfill/delta (bounds memory: full RFC 822 bodies).
 const FETCH_CHUNK: usize = 50;
 /// Max messages hydrated per deep search.
 const SEARCH_LIMIT: usize = 100;
-/// Re-issue IDLE before Gmail's ~30 min cutoff.
-const IDLE_TIMEOUT: Duration = Duration::from_secs(25 * 60);
-const BACKOFF_MIN: Duration = Duration::from_secs(1);
 const BACKOFF_MAX: Duration = Duration::from_secs(300);
-/// Commands kept while offline; older label updates are dropped beyond this.
-const MAX_PENDING: usize = 1000;
+/// Queue rows read per pass (merged into a few STOREs).
+const QUEUE_BATCH: usize = 5000;
 
-pub async fn run_sync(state: AppState, mut rx: mpsc::Receiver<ImapCommand>) {
+/// Liveness timings of the worker (tests shrink them).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Timing {
+    /// IDLE is re-issued after this long (a silent server is noticed at the DONE).
+    pub idle: Duration,
+    /// Wait for the answer to `DONE`; none → reconnect.
+    pub done: Duration,
+    /// First reconnect delay (doubles up to 5 min).
+    pub backoff_min: Duration,
+}
+
+impl Default for Timing {
+    fn default() -> Self {
+        Self {
+            idle: Duration::from_secs(9 * 60),
+            done: Duration::from_secs(30),
+            backoff_min: Duration::from_secs(1),
+        }
+    }
+}
+
+/// Production entry: Gmail over TLS with the default [`Timing`].
+pub async fn run_sync(state: AppState, rx: mpsc::Receiver<ImapCommand>) {
+    let client = ImapClient::new(&state.cfg.gmail);
+    run_sync_with(state, rx, client, Timing::default()).await
+}
+
+/// Start repairs, connect IMAP, regroup stacks in the background, then sync forever.
+pub async fn run_sync_with(
+    state: AppState,
+    mut rx: mpsc::Receiver<ImapCommand>,
+    client: ImapClient,
+    timing: Timing,
+) {
     let cfg = std::sync::Arc::clone(&state.cfg);
     match state
         .db
@@ -63,7 +97,44 @@ pub async fn run_sync(state: AppState, mut rx: mpsc::Receiver<ImapCommand>) {
     if let Ok(n @ 1..) = migrated {
         tracing::info!(n, "stack rules moved to new keys");
     }
-    // Regroup in short batches so the web UI is not blocked on a large mailbox.
+    // IMAP first; stacks are regrouped in short batches beside it.
+    tokio::spawn(regroup(state.clone()));
+    let mut pending: VecDeque<ImapCommand> = VecDeque::new();
+    let mut backoff = timing.backoff_min;
+    loop {
+        let result = match state.cfg.gmail_app_password() {
+            Ok(pw) => {
+                session_loop(
+                    &state,
+                    &client,
+                    &pw,
+                    &mut rx,
+                    &mut pending,
+                    &mut backoff,
+                    timing,
+                )
+                .await
+            }
+            Err(e) => Err(anyhow::anyhow!(e)),
+        };
+        match result {
+            Ok(()) => {
+                tracing::info!("IMAP command channel closed; sync worker exiting");
+                return;
+            }
+            Err(e) => {
+                tracing::warn!(error = %format!("{e:#}"), ?backoff, "IMAP session failed; reconnecting")
+            }
+        }
+        if !offline_wait(&state, backoff, &mut rx, &mut pending).await {
+            return;
+        }
+        backoff = (backoff * 2).min(BACKOFF_MAX);
+    }
+}
+
+/// Recompute stacks in batches of 500 so neither the web UI nor sync waits on a big mailbox.
+async fn regroup(state: AppState) {
     let (mut after, mut regrouped) = (i64::MIN, 0);
     loop {
         let cfg = std::sync::Arc::clone(&state.cfg);
@@ -87,42 +158,67 @@ pub async fn run_sync(state: AppState, mut rx: mpsc::Receiver<ImapCommand>) {
         }
     }
     tracing::info!(regrouped, "stacks recomputed");
-    let client = ImapClient::new(&state.cfg.gmail);
-    let mut pending: VecDeque<ImapCommand> = VecDeque::new();
-    let mut backoff = BACKOFF_MIN;
-    loop {
-        let result = match state.cfg.gmail_app_password() {
-            Ok(pw) => session_loop(&state, &client, &pw, &mut rx, &mut pending, &mut backoff).await,
-            Err(e) => Err(anyhow::anyhow!(e)),
-        };
-        match result {
-            Ok(()) => {
-                tracing::info!("IMAP command channel closed; sync worker exiting");
-                return;
-            }
-            Err(e) => {
-                tracing::warn!(error = %format!("{e:#}"), ?backoff, "IMAP session failed; reconnecting")
-            }
-        }
-        if !offline_wait(backoff, &mut rx, &mut pending).await {
-            return;
-        }
-        backoff = (backoff * 2).min(BACKOFF_MAX);
-    }
 }
 
-/// Sleep `dur` while accepting commands: label updates are queued for replay,
+/// Store label / flag mutations in `imap_queue` (one transaction); keep the rest in
+/// `pending`. A failed insert keeps the command in `pending` (run in memory, as before).
+async fn absorb(
+    state: &AppState,
+    cmds: Vec<ImapCommand>,
+    pending: &mut VecDeque<ImapCommand>,
+) -> anyhow::Result<()> {
+    let mut ops = Vec::new();
+    for cmd in cmds {
+        match cmd.durable() {
+            Some(op) => ops.push((op, cmd)),
+            None if matches!(cmd, ImapCommand::Wake) => {}
+            None => pending.push_back(cmd),
+        }
+    }
+    if ops.is_empty() {
+        return Ok(());
+    }
+    let rows: Vec<GmailOp> = ops.iter().map(|(op, _)| op.clone()).collect();
+    let stored = state
+        .db
+        .call(move |c| {
+            let tx = c.transaction()?;
+            let now = now_unix();
+            for op in rows {
+                imap_queue::push_gmail_op(&tx, op, now)?;
+            }
+            tx.commit()?;
+            Ok(())
+        })
+        .await;
+    if let Err(e) = stored {
+        tracing::error!(error = %e, "imap_queue insert failed; running in memory");
+        pending.extend(ops.into_iter().map(|(_, cmd)| cmd));
+    }
+    Ok(())
+}
+
+/// Every command waiting on the channel (non-blocking).
+fn drain(rx: &mut mpsc::Receiver<ImapCommand>) -> Vec<ImapCommand> {
+    let mut out = Vec::new();
+    while let Ok(cmd) = rx.try_recv() {
+        out.push(cmd);
+    }
+    out
+}
+
+/// Sleep `dur` while accepting commands: label / flag updates go to `imap_queue`,
 /// APPENDs and searches fail fast (the outbox retries APPEND; `sent_unarchived`).
 /// Returns `false` when the channel closed.
 async fn offline_wait(
+    state: &AppState,
     dur: Duration,
     rx: &mut mpsc::Receiver<ImapCommand>,
     pending: &mut VecDeque<ImapCommand>,
 ) -> bool {
     // Commands queued from a failed session: fail the ones that cannot wait.
-    let queued: Vec<ImapCommand> = pending.drain(..).collect();
-    for cmd in queued {
-        queue_offline(cmd, pending);
+    for cmd in pending.drain(..) {
+        fail_offline(cmd);
     }
     let sleep = tokio::time::sleep(dur);
     tokio::pin!(sleep);
@@ -130,29 +226,38 @@ async fn offline_wait(
         tokio::select! {
             _ = &mut sleep => return true,
             cmd = rx.recv() => match cmd {
-                Some(cmd) => queue_offline(cmd, pending),
+                Some(cmd) => {
+                    let mut cmds = vec![cmd];
+                    cmds.extend(drain(rx));
+                    let mut rest = VecDeque::new();
+                    let _ = absorb(state, cmds, &mut rest).await;
+                    for cmd in rest {
+                        fail_offline(cmd);
+                    }
+                }
                 None => return false,
             },
         }
     }
 }
 
-fn queue_offline(cmd: ImapCommand, pending: &mut VecDeque<ImapCommand>) {
+/// Answer a request / reply command that arrived while offline.
+fn fail_offline(cmd: ImapCommand) {
     match cmd {
         ImapCommand::AppendSent { outbox_id, ack, .. } => {
             tracing::warn!(%outbox_id, "IMAP offline; APPEND failed");
             if let Some(ack) = ack {
-                let _ = ack.send(Err("imap offline".into()));
+                let _ = ack.send(Err(super::IMAP_OFFLINE.into()));
             }
         }
         ImapCommand::SearchRaw { ack, .. } => {
-            let _ = ack.send(Err("imap offline".into()));
+            let _ = ack.send(Err(super::IMAP_OFFLINE.into()));
         }
         ImapCommand::ListLabels { ack } => {
-            let _ = ack.send(Err("imap offline".into()));
+            let _ = ack.send(Err(super::IMAP_OFFLINE.into()));
         }
         ImapCommand::FetchSpam { ack, .. } => {
-            let _ = ack.send(Err("imap offline".into()));
+            let _ = ack.send(Err(super::IMAP_OFFLINE.into()));
         }
         ImapCommand::Spam { ack, .. } | ImapCommand::MoveOut { ack, .. } => {
             let _ = ack.send(Err(super::IMAP_OFFLINE.into()));
@@ -160,12 +265,10 @@ fn queue_offline(cmd: ImapCommand, pending: &mut VecDeque<ImapCommand>) {
         ImapCommand::FetchRaw { ack, .. } => {
             let _ = ack.send(Err(super::IMAP_OFFLINE.into()));
         }
-        cmd @ (ImapCommand::SetLabels { .. } | ImapCommand::SetFlags { .. }) => {
-            if pending.len() >= MAX_PENDING {
-                pending.pop_front();
-            }
-            pending.push_back(cmd);
+        ImapCommand::SetLabels { .. } | ImapCommand::SetFlags { .. } => {
+            tracing::warn!("IMAP offline and imap_queue failing; label change lost")
         }
+        ImapCommand::Wake => {}
     }
 }
 
@@ -177,6 +280,7 @@ async fn session_loop(
     rx: &mut mpsc::Receiver<ImapCommand>,
     pending: &mut VecDeque<ImapCommand>,
     backoff: &mut Duration,
+    timing: Timing,
 ) -> anyhow::Result<()> {
     let mut s = client.connect(password).await?;
     let boxes = match client::list_mailboxes(&mut s).await {
@@ -208,7 +312,7 @@ async fn session_loop(
             (false, None, mb.uid_validity.unwrap_or(0))
         }
     };
-    *backoff = BACKOFF_MIN;
+    *backoff = timing.backoff_min;
     tracing::info!(uid_validity, condstore, "IMAP connected");
     let mut sync = Syncer {
         state,
@@ -230,11 +334,14 @@ async fn session_loop(
             sync.run_commands(&mut s).await?;
         }
 
-        // 2. IDLE until the server reports something, the timeout hits, or a command arrives.
+        // 2. IDLE until the server reports something, a queued row falls due, the
+        //    re-issue timer hits, or a command arrives.
+        let next_due = sync.state.db.call(|c| imap_queue::next_due_at(c)).await?;
+        let wait = idle_wait(timing.idle, next_due, now_unix());
         let mut idle = s.idle();
         idle.init().await?;
         let (response, cmd) = {
-            let (fut, stop) = idle.wait_with_timeout(IDLE_TIMEOUT);
+            let (fut, stop) = idle.wait_with_timeout(wait);
             tokio::pin!(fut);
             tokio::select! {
                 r = &mut fut => (r, None),
@@ -244,17 +351,23 @@ async fn session_loop(
                 }
             }
         };
-        // Keep a received command even if IDLE teardown fails (replayed after reconnect).
+        // Keep a received command even if IDLE teardown fails (stored before DONE).
         let closed = match cmd {
             Some(Some(cmd)) => {
-                sync.pending.push_back(cmd);
+                let mut cmds = vec![cmd];
+                cmds.extend(drain(sync.rx));
+                absorb(sync.state, cmds, sync.pending).await?;
                 false
             }
             Some(None) => true,
             None => false,
         };
         let response = response?;
-        s = idle.done().await?;
+        // A server that stopped answering (half-open socket) is noticed here.
+        s = match tokio::time::timeout(timing.done, idle.done()).await {
+            Ok(r) => r?,
+            Err(_) => anyhow::bail!("no answer to IDLE DONE within {:?}", timing.done),
+        };
         if closed {
             let _ = s.logout().await;
             return Ok(());
@@ -267,6 +380,14 @@ async fn session_loop(
             sync.run_commands(&mut s).await?;
             sync.refresh(&mut s, None).await?;
         }
+    }
+}
+
+/// How long to IDLE: the re-issue period, cut short when a backed-off queue row falls due.
+pub fn idle_wait(idle: Duration, next_due: Option<i64>, now: i64) -> Duration {
+    match next_due {
+        Some(at) => idle.min(Duration::from_secs(at.saturating_sub(now).max(1) as u64)),
+        None => idle,
     }
 }
 
@@ -338,12 +459,12 @@ struct Syncer<'a> {
 }
 
 impl Syncer<'_> {
-    /// Drain the channel into `pending` and run everything queued. Errors only on
-    /// connection-level failures (the failed command is re-queued when replayable).
+    /// Store channel commands, run due `imap_queue` rows (merged), then the request /
+    /// reply commands. Errors only on connection-level failures (queued rows stay).
     async fn run_commands(&mut self, s: &mut ImapSession) -> anyhow::Result<()> {
-        while let Ok(cmd) = self.rx.try_recv() {
-            self.pending.push_back(cmd);
-        }
+        let cmds = drain(self.rx);
+        absorb(self.state, cmds, self.pending).await?;
+        self.run_queue(s).await?;
         while let Some(cmd) = self.pending.pop_front() {
             if let Err((e, retry)) = self.execute(s, cmd).await {
                 if let Some(cmd) = retry {
@@ -352,6 +473,109 @@ impl Syncer<'_> {
                 return Err(e);
             }
         }
+        Ok(())
+    }
+
+    /// Run due queue rows: merged batches first; a batch answered NO / BAD is split and each
+    /// row retried alone, so one bad row does not hold back the rest.
+    async fn run_queue(&mut self, s: &mut ImapSession) -> anyhow::Result<()> {
+        loop {
+            let rows = self
+                .state
+                .db
+                .call(|c| {
+                    let mut rows = imap_queue::due(c, now_unix(), QUEUE_BATCH)?;
+                    // Whole-thread rows get the thread's UIDs now, so they can merge.
+                    for r in &mut rows {
+                        if let (Some(t), imap_queue::Op::Labels { uids, .. }) =
+                            (r.gm_thrid, &mut r.op)
+                            && uids.is_empty()
+                        {
+                            *uids = threads::thread_uids(c, t)?;
+                        }
+                    }
+                    Ok(rows)
+                })
+                .await?;
+            if rows.is_empty() {
+                return Ok(());
+            }
+            let by_id: HashMap<i64, imap_queue::Row> =
+                rows.iter().map(|r| (r.id, r.clone())).collect();
+            // Threads / UIDs with a refused row in this pass: their later rows wait (the
+            // next `due` holds them back while the refused row backs off).
+            let mut blocked_threads: Vec<i64> = Vec::new();
+            let mut blocked_uids: Vec<u32> = Vec::new();
+            for b in imap_queue::merge_queue(&rows) {
+                let held = b.ids.iter().any(|id| {
+                    let r = &by_id[id];
+                    r.gm_thrid.is_some_and(|t| blocked_threads.contains(&t))
+                        || r.op.uids().iter().any(|u| blocked_uids.contains(u))
+                });
+                if held {
+                    continue;
+                }
+                // A refused batch is halved until the refused rows are alone.
+                let mut work: VecDeque<Vec<i64>> = VecDeque::from([b.ids.clone()]);
+                while let Some(ids) = work.pop_front() {
+                    let part: Vec<imap_queue::Row> =
+                        ids.iter().map(|id| by_id[id].clone()).collect();
+                    let merged = imap_queue::merge_queue(&part);
+                    let op = match merged.as_slice() {
+                        [one] => imap_queue::to_gmail_op(one.gm_thrid, one.op.clone()),
+                        _ => imap_queue::to_gmail_op(b.gm_thrid, b.op.clone()),
+                    };
+                    let Some(err) = self.run_queued(s, op, &ids).await? else {
+                        continue;
+                    };
+                    if ids.len() > 1 {
+                        let (l, r) = ids.split_at(ids.len() / 2);
+                        work.push_front(r.to_vec());
+                        work.push_front(l.to_vec());
+                        continue;
+                    }
+                    for r in &part {
+                        blocked_threads.extend(r.gm_thrid);
+                        blocked_uids.extend_from_slice(r.op.uids());
+                    }
+                    self.queue_failed(ids, err).await?;
+                }
+            }
+            if !blocked_threads.is_empty() || !blocked_uids.is_empty() {
+                // Held rows run on the next pass, after their refused row is due again.
+                return Ok(());
+            }
+        }
+    }
+
+    /// Run one queued op; on OK delete its rows. `Some(error)` for a NO / BAD,
+    /// `Err` for a connection failure.
+    async fn run_queued(
+        &mut self,
+        s: &mut ImapSession,
+        op: GmailOp,
+        ids: &[i64],
+    ) -> anyhow::Result<Option<String>> {
+        match self.run_op(s, op).await {
+            Ok(()) => {
+                let ids = ids.to_vec();
+                self.state
+                    .db
+                    .call(move |c| imap_queue::done(c, &ids))
+                    .await?;
+                Ok(None)
+            }
+            Err(e) if is_connection_error(&e) => Err(e),
+            Err(e) => Ok(Some(format!("{e:#}"))),
+        }
+    }
+
+    async fn queue_failed(&mut self, ids: Vec<i64>, err: String) -> anyhow::Result<()> {
+        tracing::warn!(?ids, error = %err, "queued STORE refused; backing off");
+        self.state
+            .db
+            .call(move |c| imap_queue::failed(c, &ids, &err, now_unix()))
+            .await?;
         Ok(())
     }
 
@@ -446,14 +670,15 @@ impl Syncer<'_> {
             }
             // A move made while the fetch was in flight is still queued: its labels would
             // revert it, so those threads keep their container (flags still update).
-            while let Ok(cmd) = self.rx.try_recv() {
-                self.pending.push_back(cmd);
-            }
-            let skip = queued_label_threads(self.pending.iter());
+            let cmds = drain(self.rx);
+            absorb(self.state, cmds, self.pending).await?;
             let thrids = self
                 .state
                 .db
-                .call(move |c| apply_flag_changes(c, &changed, &skip))
+                .call(move |c| {
+                    let skip = imap_queue::queued_label_threads(c)?;
+                    apply_flag_changes(c, &changed, &skip)
+                })
                 .await?;
             for gm_thrid in thrids {
                 let _ = self.state.ui_tx.send(UiEvent::ThreadUpdated { gm_thrid });
@@ -483,44 +708,59 @@ impl Syncer<'_> {
     ) -> anyhow::Result<()> {
         for chunk in uids.chunks(FETCH_CHUNK) {
             let fetched = client::uid_fetch_capped(s, chunk, &self.items(FETCH_FULL)).await?;
+            // Smart rules: read once per chunk (live mail only).
+            let rules = if backfill {
+                None
+            } else {
+                Some(Arc::new(
+                    self.state.db.call(|c| smart_rules::load_enabled(c)).await?,
+                ))
+            };
             for f in fetched {
                 st.last_uid = st.last_uid.max(f.uid);
                 st.highest_modseq = st.highest_modseq.max(f.modseq.unwrap_or(0));
-                self.ingest_one(s, f, backfill).await?;
+                self.ingest_one(f, backfill, rules.clone()).await?;
             }
             if let Some(max) = chunk.iter().max() {
                 st.last_uid = st.last_uid.max(*max);
             }
             self.save_state(*st).await?;
-            // Service APPENDs / label moves between chunks (long backfills).
+            // Service APPENDs / label moves between chunks (long backfills); the chunk's
+            // label STOREs are queued rows by now and merge into a few STOREs.
             self.run_commands(s).await?;
         }
         Ok(())
     }
 
+    /// Parse (outside the database lock), then ingest and queue its Gmail label changes in
+    /// one transaction. The STOREs run with the next `run_commands`.
     async fn ingest_one(
         &mut self,
-        s: &mut ImapSession,
         f: FetchedMessage,
         backfill: bool,
+        rules: Option<Arc<Vec<CompiledRule>>>,
     ) -> anyhow::Result<()> {
         let cfg = std::sync::Arc::clone(&self.state.cfg);
+        let (f, parsed) = tokio::task::spawn_blocking(move || {
+            let p = parse_fetched(&f);
+            (f, p)
+        })
+        .await?;
         let out = self
             .state
             .db
-            .call(move |c| ingest(c, &cfg, &f, backfill))
+            .call(move |c| {
+                ingest_queued(
+                    c,
+                    &cfg,
+                    &f,
+                    parsed,
+                    backfill,
+                    rules.as_deref().map(Vec::as_slice),
+                    now_unix(),
+                )
+            })
             .await?;
-        if let Some(change) = &out.labels
-            && let Err(e) = client::store_labels(s, &change.uids, &change.add, &change.remove).await
-        {
-            tracing::warn!(gm_thrid = out.gm_thrid, error = %e, "syncing c/* label to Gmail failed");
-            if is_connection_error(&e) {
-                return Err(e);
-            }
-        }
-        // Smart-rule ops go through the replayable command queue (survive reconnects).
-        self.pending
-            .extend(out.ops.iter().cloned().map(ImapCommand::from));
         if out.inserted && !backfill {
             let _ = self.state.ui_tx.send(UiEvent::NewMail {
                 gm_thrid: out.gm_thrid,
@@ -666,6 +906,7 @@ impl Syncer<'_> {
                     Err(e) => fatal(e, None),
                 }
             }
+            ImapCommand::Wake => Ok(()),
             ImapCommand::SearchRaw { query, ack } => {
                 let res = self.search(s, &query).await;
                 let reply = res.as_ref().map(Vec::clone).map_err(|e| format!("{e:#}"));
@@ -970,7 +1211,7 @@ impl Syncer<'_> {
             .collect();
         for chunk in missing.chunks(FETCH_CHUNK) {
             for f in client::uid_fetch_capped(s, chunk, FETCH_FULL).await? {
-                self.ingest_one(s, f, true).await?;
+                self.ingest_one(f, true, None).await?;
             }
         }
         let mut thrids: Vec<i64> = Vec::new();
@@ -1073,16 +1314,78 @@ pub fn ingest(
     f: &FetchedMessage,
     backfill: bool,
 ) -> DbResult<Ingested> {
-    let gm_thrid = f.gm_thrid as i64;
-    let gm_msgid = f.gm_msgid as i64;
-    let parsed = f
-        .raw
+    let parsed = parse_fetched(f);
+    in_savepoint(conn, |c| ingest_parsed(c, cfg, f, parsed, backfill, None))
+}
+
+/// Parse a fetched message (CPU only; run before taking the database lock).
+pub fn parse_fetched(f: &FetchedMessage) -> parse::ParsedMessage {
+    f.raw
         .as_deref()
         .and_then(parse::parse)
         .unwrap_or_else(|| parse::ParsedMessage {
             subject: "(unparseable message)".into(),
             ..Default::default()
-        });
+        })
+}
+
+/// [`ingest`] of an already parsed message plus its Gmail label changes queued in
+/// `imap_queue`, all in one transaction. `rules`: enabled smart rules read once per chunk
+/// (`None`: read here).
+pub fn ingest_queued(
+    conn: &mut Connection,
+    cfg: &Config,
+    f: &FetchedMessage,
+    parsed: parse::ParsedMessage,
+    backfill: bool,
+    rules: Option<&[CompiledRule]>,
+    now: i64,
+) -> DbResult<Ingested> {
+    in_savepoint(conn, |c| {
+        let out = ingest_parsed(c, cfg, f, parsed, backfill, rules)?;
+        if let Some(lc) = &out.labels {
+            let op = imap_queue::Op::Labels {
+                uids: lc.uids.clone(),
+                add: lc.add.clone(),
+                remove: lc.remove.clone(),
+            };
+            imap_queue::push(c, Some(out.gm_thrid), &op, now)?;
+        }
+        for op in &out.ops {
+            imap_queue::push_gmail_op(c, op.clone(), now)?;
+        }
+        Ok(out)
+    })
+}
+
+/// Run `f` inside one savepoint (a transaction at top level): all or nothing.
+fn in_savepoint<T>(
+    conn: &mut Connection,
+    f: impl FnOnce(&mut Connection) -> DbResult<T>,
+) -> DbResult<T> {
+    conn.execute_batch("SAVEPOINT ingest_msg")?;
+    match f(conn) {
+        Ok(v) => {
+            conn.execute_batch("RELEASE ingest_msg")?;
+            Ok(v)
+        }
+        Err(e) => {
+            let _ = conn.execute_batch("ROLLBACK TO ingest_msg; RELEASE ingest_msg");
+            Err(e)
+        }
+    }
+}
+
+fn ingest_parsed(
+    conn: &mut Connection,
+    cfg: &Config,
+    f: &FetchedMessage,
+    parsed: parse::ParsedMessage,
+    backfill: bool,
+    rules: Option<&[CompiledRule]>,
+) -> DbResult<Ingested> {
+    let gm_thrid = f.gm_thrid as i64;
+    let gm_msgid = f.gm_msgid as i64;
     let known = threads::message_exists(conn, gm_msgid)?;
     // Mine only with proof (Gmail `\Sent` or an outbox Message-ID); a bare own `From`
     // is forged and triaged like a stranger's mail (X7).
@@ -1224,7 +1527,14 @@ pub fn ingest(
         }
     }
     if inserted && !backfill && !own {
-        let rules = smart_rules::load_enabled(conn)?;
+        let loaded;
+        let rules: &[CompiledRule] = match rules {
+            Some(r) => r,
+            None => {
+                loaded = smart_rules::load_enabled(conn)?;
+                &loaded
+            }
+        };
         if !rules.is_empty() {
             let mut labels_now = wf::thread_labels(conn, gm_thrid)?;
             labels_now.extend(
@@ -1243,7 +1553,7 @@ pub fn ingest(
                 group_key: group.as_ref().map(|g| g.key.as_str()),
                 labels: &labels_now,
             };
-            let (effects, hits) = smart::evaluate(&rules, &input);
+            let (effects, hits) = smart::evaluate(rules, &input);
             let effects = effects.with_dev_label(&cfg.dev.label);
             if !effects.is_empty()
                 && let Some(applied) = wf::apply_effects(conn, gm_thrid, &effects)?
@@ -1313,20 +1623,6 @@ fn classify_message(
         wf::set_dev_auto(conn, nm.gm_thrid, true)?;
     }
     Ok((group, dev))
-}
-
-/// Threads with a label change still queued for Gmail (their local container is newer
-/// than whatever labels the server reports).
-fn queued_label_threads<'a>(
-    cmds: impl Iterator<Item = &'a ImapCommand>,
-) -> std::collections::HashSet<i64> {
-    cmds.filter_map(|c| match c {
-        ImapCommand::SetLabels {
-            gm_thrid: Some(t), ..
-        } => Some(*t),
-        _ => None,
-    })
-    .collect()
 }
 
 /// Apply `CHANGEDSINCE` results to known messages. A message carrying a `c/*`
@@ -2150,6 +2446,46 @@ mod tests {
     }
 
     #[test]
+    fn ingest_queued_is_one_transaction_and_queues_label_stores() {
+        let db = Db::open_in_memory().unwrap();
+        let cfg = cfg();
+        db.with_conn(|c| {
+            // New live mail in the Inbox gets its container label: one queued row.
+            let f = fetched(1, 11, 100, "x@a.com", &["\\Inbox"]);
+            let out = ingest_queued(c, &cfg, &f, parse_fetched(&f), false, Some(&[]), 5)?;
+            assert!(out.inserted && out.labels.is_some());
+            assert!(c.is_autocommit(), "transaction left open");
+            let rows = imap_queue::due(c, 5, 10)?;
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].gm_thrid, Some(100));
+            // A failure anywhere rolls the whole message back (no half-ingested thread).
+            c.execute_batch(
+                "CREATE TRIGGER boom BEFORE INSERT ON imap_queue BEGIN SELECT RAISE(ABORT, 'boom'); END;",
+            )?;
+            let g = fetched(2, 22, 200, "y@b.com", &["\\Inbox"]);
+            assert!(ingest_queued(c, &cfg, &g, parse_fetched(&g), false, Some(&[]), 5).is_err());
+            assert!(c.is_autocommit());
+            assert!(threads::get_thread(c, 200)?.is_none());
+            assert!(!threads::message_exists(c, 22)?);
+            assert_eq!(imap_queue::count(c)?, 1);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn idle_wait_is_cut_short_by_a_due_row() {
+        let nine = Duration::from_secs(540);
+        assert_eq!(idle_wait(nine, None, 100), nine);
+        assert_eq!(idle_wait(nine, Some(220), 100), Duration::from_secs(120));
+        assert_eq!(idle_wait(nine, Some(50), 100), Duration::from_secs(1));
+        assert_eq!(idle_wait(nine, Some(100_000), 100), nine);
+        // Worst case for a half-open socket: re-issue + DONE answer (keepalive is faster).
+        let t = Timing::default();
+        assert!(t.idle + t.done <= Duration::from_secs(10 * 60));
+    }
+
+    #[test]
     fn flag_changes_keep_container_of_threads_with_a_queued_move() {
         let db = Db::open_in_memory().unwrap();
         let cfg = cfg();
@@ -2164,13 +2500,15 @@ mod tests {
             let mut f = fetched(1, 11, 100, "x@a.com", &["c/feed"]);
             f.flags = vec!["\\Seen".into()];
             f.raw = None;
-            let cmds = [ImapCommand::SetLabels {
+            let cmd = ImapCommand::SetLabels {
                 gm_thrid: Some(100),
                 uids: vec![],
                 add: vec!["c/needs-answer".into()],
                 remove: vec!["c/feed".into()],
-            }];
-            let skip = queued_label_threads(cmds.iter());
+            };
+            // The skip set comes from the durable queue (v20 WP-B).
+            imap_queue::push_gmail_op(c, cmd.durable().unwrap(), 0)?;
+            let skip = imap_queue::queued_label_threads(c)?;
             assert_eq!(
                 apply_flag_changes(c, std::slice::from_ref(&f), &skip)?,
                 vec![100]

@@ -163,6 +163,36 @@ pub enum ImapCommand {
         gm_msgid: i64,
         ack: oneshot::Sender<Result<Vec<u8>, String>>,
     },
+    /// Nothing to run: wakes the worker so it reads `imap_queue` (rows inserted by
+    /// `web::routes::queue_imap`). Dropped when the channel is full (the row stays).
+    Wake,
+}
+
+impl ImapCommand {
+    /// The durable form of a label / flag mutation (stored in `imap_queue`); `None` for
+    /// request / reply commands, which stay on the channel.
+    pub fn durable(&self) -> Option<crate::db::workflow::GmailOp> {
+        use crate::db::workflow::GmailOp;
+        match self {
+            ImapCommand::SetLabels {
+                gm_thrid,
+                uids,
+                add,
+                remove,
+            } => Some(GmailOp::Labels {
+                gm_thrid: *gm_thrid,
+                uids: uids.clone(),
+                add: add.clone(),
+                remove: remove.clone(),
+            }),
+            ImapCommand::SetFlags { uids, add, remove } => Some(GmailOp::Flags {
+                uids: uids.clone(),
+                add: add.clone(),
+                remove: remove.clone(),
+            }),
+            _ => None,
+        }
+    }
 }
 
 /// `FetchRaw` error: the message is not stored or no longer in All Mail.

@@ -823,3 +823,23 @@ No new routes; storage behind existing ones (migration 023, `db/stats.rs`).
 - `contacts(email, name, name_at, sent, recv, last_at)`: `sent` = To / Cc appearances in my mail, `recv` = everything else (sender, To / Cc of other mail). `GET /contacts/suggest` ranks prefix matches (address or name word) first, then `sent * 5 + recv`, then `last_at`; own addresses excluded. `sent > 0` = "known" (quick filter `known`, delete proposals' "wrote to").
 - Upkeep: triggers on `messages`; `stats::rebuild` runs at start when `app_kv` `stats_v` != `stats::VERSION` or the own addresses changed (`stats_me`), in batches of 5000 messages. Bump `VERSION` to force a rebuild.
 - `GET /search`: same results and order as before; phase 1 picks the page's thread ids (date order, or `bm25` for `sort:relevance`; operator-only queries start from `threads` with `EXISTS`), phase 2 the best message and `snippet()` per thread.
+
+## Sync problems
+
+Gmail mutations (label / flag STOREs: moves, read / unread, labels, smart-rule effects, container labels of new mail) are rows of
+the durable table `imap_queue` (migration 024) until Gmail answers OK; nothing is lost when the IMAP channel is full, the
+connection drops or the process restarts. The worker merges due rows with equal add / remove sets into one UID-set STORE per sign
+(`db::imap_queue::merge_queue`; per-thread order kept). A tagged NO / BAD backs the row off (`30 s * 4^tries`: 2 min, 8 min,
+32 min, 2 h 8 min) and parks it after 5 tries (`last_error` kept). Request / reply commands (APPEND, MOVE, FETCH, LIST, search)
+stay on the channel.
+
+`GET /sync/problems`: pane page, or JSON with `Accept: application/json`:
+`{count, queued, problems: [{id, gm_thrid, subject, kind: "labels"|"flags", uids, add, remove, tries, last_error, created_at}]}`
+(`count` = parked rows; `queued` = all rows not yet sent; `uids` = number of messages).
+
+`POST /sync/problems`, form `id=<row id>|all`, `action=retry|drop`: `retry` gives the row a fresh try budget and wakes the
+worker; `drop` deletes it (the local change stays, Gmail keeps its labels). Answers like the GET plus `HX-Trigger: mail-changed`.
+Errors: 400 bad id / action, 404 unknown row id. Sidebar count (WP-D): `db::imap_queue::count_parked`.
+
+SSE: a client whose `/events` stream fell behind (broadcast `Lagged`) gets `event: resync` (`data: {}`) and should reload the
+list, sidebar and open thread.

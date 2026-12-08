@@ -206,7 +206,8 @@ pub fn upsert_message(
     m: &NewMessage,
     initial_container: Container,
 ) -> DbResult<bool> {
-    let tx = conn.transaction()?;
+    // A savepoint, so ingest can wrap the whole message in one transaction (v20 WP-B).
+    let tx = conn.savepoint()?;
     tx.execute(
         "INSERT INTO threads (gm_thrid, subject, snippet, last_message_at, container)
          VALUES (?1, ?2, ?3, ?4, ?5)
