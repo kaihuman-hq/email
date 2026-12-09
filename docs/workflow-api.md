@@ -426,7 +426,7 @@ Ingest marks live own mail addressed only to my own addresses as a to-do (`todo_
 
 | Method | Path | Input | Effect |
 |---|---|---|---|
-| POST | `/threads/{id}/todo` | `value` = `true` \| `false` | `true`: remember container (`needs-answer` when already `done`), move to `done`, add label `To do`; `false`: label removed, back to `todo_prev` (only if still in `done`). Answers `ThreadState` JSON (`todo` field) or chips |
+| POST | `/threads/{id}/todo` | `value` = `true` \| `false`; optional `prev` (container to remember when `true`, e.g. undo of a completion; ignored when already a to-do) | `true`: remember container (`needs-answer` when already `done`), move to `done`, add label `To do`; `false`: label removed, back to `todo_prev` (only if still in `done`). Answers `ThreadState` JSON (`todo`, `todo_prev` fields) or chips |
 | POST | `/threads/{id}/container` | `container=todo` | pseudo container: same as `/todo value=true`; JSON `{gm_thrid, container:"done", previous, rule:null}` |
 | GET | `/view/todos` | none | threads with the label, newest first; rows carry `data-container="todo"` |
 
@@ -580,7 +580,7 @@ the chip bar edits it and the address bar mirrors it (`#search?q=…`). Parser:
 | `label:` | Gmail label, case-insensitive; spaces / `/` may be written as `-` |
 | `has:attachment` | a message has an attachment |
 | `filename:` | substring of an attachment file name (table `message_attachments`, migration 013, filled at ingest) |
-| `is:` | `unread`, `read`, `starred` (set aside), `snoozed`, `muted`, `needs` (needs you) |
+| `is:` | `unread`, `read`, `starred` (set aside), `snoozed`, `muted`, `needs` (needs you), `todo` (label `To do`, same set as the To do view) |
 | `newer_than:` `older_than:` | `Nh`, `Nd`, `Nw`, `Nm` (30 d), `Ny` (365 d), against message dates |
 | `after:` `before:` | `YYYY-MM-DD` or `YYYY/MM/DD`, UTC midnight; after is inclusive, before exclusive |
 | `sort:` | `newest` (default), `oldest`, `relevance` |
@@ -629,7 +629,7 @@ Categories (key in the view): `1 finance`, `2 shopping`, `3 travel`, `4 dev` (Wo
 
 | Method | Path | Input | Output |
 |---|---|---|---|
-| GET | `/categories` | `?cat=` (`<id>`, `none` = uncategorized, `auto` = auto only, `manual`; empty = all), `&q=` (substring of address or name) | View fragment for `#list` (senders: uncategorized, then auto, then set by you, each by count; 300 max; my identities excluded). With `HX-Target: cat-body` only the list |
+| GET | `/categories` | `?cat=` (`<id>`, `none` = uncategorized, `auto` = auto only, `manual`; empty = all), `&q=` (substring of address or name) | View fragment for `#list` (senders: uncategorized, then auto, then set by you, each by count; 100 per page, then `li.cat-more` (`hx-trigger="intersect once"`) loads `?offset=n` = the next rows + tail only; my identities excluded; v23: was 300 at once). With `HX-Target: cat-body` only the list |
 | POST | `/categories/set` | repeated `pattern` (address or `@domain`), `category=<id>\|clear`, echo `cat`, `q` | New list markup + `HX-Trigger: mail-changed`; `400` without patterns, on an unknown category or a free-mail `@domain` |
 
 - Rows: icon-only `span.chip.chip-cat[data-cat]` in `.meta` (title "Finance · auto" / "· set by you").
@@ -920,8 +920,8 @@ Esc = back to the body). `manifest.webmanifest` + `icon-192/512.png` make the ap
   the same flags.
 - Sent copy (migration 025: `outbox.append_tries`, `append_next_at`): APPEND backoff 30 s * 2^(n-1), cap
   1 h; after 12 tries the row stays `sent_unarchived` and is listed under "Send failed" as "Sent, but not
-  filed in Gmail". `POST /outbox/{id}/refile` (Retry) resets the tries; the worker files it on its next
-  pass (about 30 s). The mail is never sent again. `count_failed` includes these rows.
+  filed in Gmail". `POST /outbox/{id}/refile` (Retry) resets the tries and runs the APPEND retry at
+  once (the answer waits up to 2.5 s for it, then it goes on in the background; v23). The mail is never sent again. `count_failed` includes these rows.
 - Failed send keeps its files (`outbox_attachments`) until `DELETE /outbox/{id}/failed` (Discard), which
   deletes them. `GET /outbox/{id}/resend` (Edit and resend) renders compose with from, to, cc, bcc,
   subject, body and chips of the failed row's files (nothing copied on open); a failed reply keeps its thread
@@ -1007,7 +1007,7 @@ Table `drafts` (migration 026): `key` = the localStorage key without `draft:`, `
 (body + fields) per draft, 200 rows (oldest `updated_at` dropped). Auth and the request guard as
 on every route.
 
-- `GET /drafts/{key}`: `{key, body, fields, updated_at}`; 404 when none.
+- `GET /drafts/{key}`: `{key, body, fields, updated_at}`; 204 (no body) when none (v23; was 404).
 - `PUT /drafts/{key}` with JSON `{body, fields, updated_at}`: 204. An `updated_at` older than the
   stored one: 409 with the stored draft (nothing written). 413 over the cap, 400 for a bad key
   (`[A-Za-z0-9:_-]{1,80}`) or non-object `fields`.
@@ -1032,3 +1032,17 @@ message is compared with index terms (porter stems) of the same first letter: ed
 nearest first, then most messages. The stem is shown as the word found in a message holding it.
 The results head shows `p.search-suggest` "Did you mean <query>?" (`a[data-suggest]`, `hx-get`
 the corrected search).
+
+## Server loose ends (v23 WP-B)
+
+- `GET /drafts/{key}` without a draft: 204, no body (was 404).
+- `GET /zen`: 60 rows per container (was 200); a group with more ends in `li.more`
+  (`hx-trigger="intersect once"`, inside the group's `ul`) -> `GET /zen?c=<container>&offset=n` =
+  rows + next tail only (`400` for `done` or an unknown container). `Shift G` does not load zen tails.
+- `DELETE /outbox/{id}/failed` (Discard) also undoes the after-send move (`app_kv`
+  `after_send:<id>`, `compose::undo_after_send`, same guard as undo send: only while the thread is
+  still where the send put it).
+- Gmail star: `sync::apply_flag_changes` pins a thread when a changed message carries `\Flagged`
+  and unpins only when the batch saw every message of the thread unstarred; threads with a live
+  queued `\Flagged` row keep their local state.
+- `/settings` has no inline handler (CSP `script-src 'self'`).

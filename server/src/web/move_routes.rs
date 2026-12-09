@@ -242,7 +242,7 @@ async fn mark_todo(s: &AppState, h: &HeaderMap, id: i64) -> AppResult<Response> 
             let tx = c.transaction()?;
             let prev = crate::db::threads::get_thread(&tx, id)?
                 .and_then(|t| t.container.parse::<Container>().ok());
-            let ops = crate::db::thread_state::set_todo(&tx, id, true)?
+            let ops = crate::db::thread_state::set_todo(&tx, id, true, None)?
                 .map(crate::db::workflow::merge_ops);
             if let Some(o) = &ops {
                 super::workflow_routes::push_ops(&tx, o.clone())?;

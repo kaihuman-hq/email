@@ -204,7 +204,7 @@ pub fn seed(db: &Db, cfg: &Config) -> anyhow::Result<()> {
         simple(conn, 362, Feed, me("Sofia Marin", "sofia@marin.example"), "Book recommendations", "The three I mentioned over lunch.", 60 * 60, false)?;
         simple(conn, 363, NeedsAnswer, me("Piet de Vries", "piet@devries.example"), "Re: Bike repair quote", "New quote attached, can you confirm?", 20, true)?;
         for id in [360, 361, 362, 363] {
-            email_server::db::thread_state::set_todo(conn, id, true)?;
+            email_server::db::thread_state::set_todo(conn, id, true, None)?;
         }
 
         // Invites: tomorrow-ish and next week (shown with the RSVP buttons).

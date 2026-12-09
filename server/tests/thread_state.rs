@@ -493,3 +493,32 @@ async fn todo_mark_view_and_complete() {
     send(&c.app, form("/threads/12/todo", "value=false"), false).await;
     assert_eq!(container(&c.state, 12), "feed");
 }
+
+#[tokio::test]
+async fn todo_undo_keeps_prev_and_is_todo_search_matches_the_view() {
+    let mut c = ctx();
+    add(&c.state, 1, 10, "a@x.com", Container::Feed);
+    add(&c.state, 2, 11, "a@x.com", Container::Feed);
+    send(&c.app, form("/threads/10/todo", "value=true"), true).await;
+    let (_, body) = send(&c.app, get("/threads/10/state"), true).await;
+    assert_eq!(json(&body)["todo_prev"], "feed");
+    // Complete, then undo with the earlier container.
+    send(&c.app, form("/threads/10/todo", "value=false"), true).await;
+    assert_eq!(container(&c.state, 10), "feed");
+    let (st, body) = send(
+        &c.app,
+        form("/threads/10/todo", "value=true&prev=feed"),
+        true,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    assert_eq!(json(&body)["todo_prev"], "feed");
+    let _ = drain(&c.state, &mut c.imap_rx);
+    let (_, view) = send(&c.app, get("/view/todos"), false).await;
+    let (_, found) = send(&c.app, get("/search?q=is%3Atodo"), false).await;
+    assert!(view.contains("subject 1") && !view.contains("subject 2"));
+    assert!(
+        found.contains("subject 1") && !found.contains("subject 2"),
+        "{found}"
+    );
+}

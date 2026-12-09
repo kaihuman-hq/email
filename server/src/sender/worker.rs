@@ -24,7 +24,7 @@ const APPEND_RETRY_EVERY: u32 = 15;
 const CLAIM_BATCH: i64 = 10;
 /// How long a tick waits for the APPEND ack. An APPEND still running after this is skipped
 /// (`is_abandoned`), and the sent-copy search makes the later retry idempotent.
-const APPEND_TIMEOUT: Duration = Duration::from_secs(60);
+pub(crate) const APPEND_TIMEOUT: Duration = Duration::from_secs(60);
 
 pub async fn run_outbox_worker(state: AppState) {
     match state.db.call(|c| outbox::recover_stale_sending(c)).await {

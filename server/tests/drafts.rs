@@ -69,7 +69,7 @@ fn del(key: &str) -> Request<Body> {
 #[tokio::test]
 async fn round_trip_conflict_and_delete() {
     let a = app();
-    assert_eq!(call(&a, get("42"), true).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(call(&a, get("42"), true).await.0, StatusCode::NO_CONTENT);
     assert_eq!(
         call(&a, put("42", "Hello", 2000), true).await.0,
         StatusCode::NO_CONTENT
@@ -101,7 +101,7 @@ async fn round_trip_conflict_and_delete() {
     assert!(call(&a, get("42"), true).await.1.contains("Newer"));
 
     assert_eq!(call(&a, del("42"), true).await.0, StatusCode::NO_CONTENT);
-    assert_eq!(call(&a, get("42"), true).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(call(&a, get("42"), true).await.0, StatusCode::NO_CONTENT);
     assert_eq!(call(&a, get("resend:ob1"), true).await.0, StatusCode::OK);
 }
 
@@ -117,7 +117,7 @@ async fn caps_and_bad_input() {
         call(&a, put("a.b", "x", 1), true).await.0,
         StatusCode::BAD_REQUEST
     );
-    assert_eq!(call(&a, get("new"), true).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(call(&a, get("new"), true).await.0, StatusCode::NO_CONTENT);
 }
 
 #[tokio::test]
@@ -134,5 +134,5 @@ async fn needs_login_and_same_origin() {
     req.headers_mut()
         .insert("sec-fetch-site", "cross-site".parse().unwrap());
     assert_eq!(call(&a, req, true).await.0, StatusCode::FORBIDDEN);
-    assert_eq!(call(&a, get("new"), true).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(call(&a, get("new"), true).await.0, StatusCode::NO_CONTENT);
 }

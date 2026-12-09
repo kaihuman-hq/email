@@ -4,12 +4,12 @@
 //! live in the browser (`web/src/zen.ts`, `zen.css`).
 
 use axum::Router;
-use axum::extract::State;
+use axum::extract::{Query, State};
 use axum::routing::get;
 use maud::{Markup, html};
 
 use super::AppState;
-use super::error::AppResult;
+use super::error::{AppError, AppResult};
 use super::routes::{fill_sender_counts, my_addrs, row_meta};
 use super::templates::{self, RowMeta, icon, label};
 use crate::db::threads::{self, ThreadRow};
@@ -23,14 +23,29 @@ pub const GROUPS: [Container; 5] = [
     Container::Feed,
     Container::PaperTrail,
 ];
-/// Rows per container.
-const ROWS: i64 = 200;
+/// Rows per container and page (v23 S1: was 200 at once; the rest loads from a `li.more` tail).
+const ROWS: i64 = 60;
 
 pub fn router() -> Router<AppState> {
     Router::new().route("/zen", get(zen))
 }
 
-type Group = (Container, Vec<(ThreadRow, RowMeta)>);
+/// A container's rows and whether more follow.
+type Group = (Container, Vec<(ThreadRow, RowMeta)>, bool);
+
+/// `li.more` of one zen group: `GET /zen?c=<container>&offset=n` when it comes into view
+/// (`intersect`: the tail sits inside a group, not directly under `#threads`).
+fn tail(c: Container, offset: i64, more: bool) -> Markup {
+    let next = offset + ROWS;
+    html! {
+        @if more {
+            li.more hx-get={"/zen?c=" (c.as_str()) "&offset=" (next)} hx-trigger="intersect once"
+                hx-swap="outerHTML" hx-target="this" data-next=(next) role="presentation" {
+                span.more-text { "Loading more…" }
+            }
+        }
+    }
+}
 
 pub fn page(groups: &[Group]) -> Markup {
     let now = crate::db::now_unix();
@@ -39,39 +54,73 @@ pub fn page(groups: &[Group]) -> Markup {
             div { h1 { "Everything but Done" } }
         }
         div #threads data-container="" data-zen-all {
-            @for (c, rows) in groups {
+            @for (c, rows, more) in groups {
                 section.zen-group data-zen-group=(c.as_str()) {
                     h2.zen-group-head { (icon(c.as_str())) (label(*c)) }
-                    ul { (templates::list_items(rows, c.as_str(), false, now)) }
+                    ul { (templates::list_items(rows, c.as_str(), false, now)) (tail(*c, 0, *more)) }
                 }
             }
         }
     }
 }
 
+/// One page of a container: up to [`ROWS`] rows from `offset`, and whether more follow.
+fn rows_of(
+    c: &rusqlite::Connection,
+    me: &[String],
+    container: Container,
+    offset: i64,
+) -> DbResult<(Vec<(ThreadRow, RowMeta)>, bool)> {
+    let mut list = threads::list_container(c, container, ROWS + 1, offset)?;
+    let more = list.len() as i64 > ROWS;
+    list.truncate(ROWS as usize);
+    let mut rows = list
+        .into_iter()
+        .map(|t| {
+            let m = row_meta(c, me, t.gm_thrid)?;
+            Ok((t, m))
+        })
+        .collect::<DbResult<Vec<_>>>()?;
+    fill_sender_counts(c, me, &mut rows)?;
+    Ok((rows, more))
+}
+
 fn load(c: &rusqlite::Connection, me: &[String]) -> DbResult<Vec<Group>> {
-    let mut seen = std::collections::HashSet::new();
     let mut out = Vec::new();
     for container in GROUPS {
-        let mut rows = threads::list_container(c, container, ROWS, 0)?
-            .into_iter()
-            .filter(|t| seen.insert(t.gm_thrid))
-            .map(|t| {
-                let m = row_meta(c, me, t.gm_thrid)?;
-                Ok((t, m))
-            })
-            .collect::<DbResult<Vec<_>>>()?;
-        if rows.is_empty() {
-            continue;
+        let (rows, more) = rows_of(c, me, container, 0)?;
+        if !rows.is_empty() {
+            out.push((container, rows, more));
         }
-        fill_sender_counts(c, me, &mut rows)?;
-        out.push((container, rows));
     }
     Ok(out)
 }
 
-async fn zen(State(s): State<AppState>) -> AppResult<Markup> {
+/// `?c=<container>&offset=n`: one more page of a group (rows + next tail only).
+#[derive(serde::Deserialize, Default)]
+struct PageQuery {
+    c: Option<String>,
+    #[serde(default)]
+    offset: i64,
+}
+
+async fn zen(State(s): State<AppState>, Query(q): Query<PageQuery>) -> AppResult<Markup> {
     let me = my_addrs(&s);
-    let groups = s.db.call(move |c| load(c, &me)).await?;
-    Ok(page(&groups))
+    let Some(name) = q.c else {
+        let groups = s.db.call(move |c| load(c, &me)).await?;
+        return Ok(page(&groups));
+    };
+    let container: Container = name
+        .parse()
+        .ok()
+        .filter(|c| GROUPS.contains(c))
+        .ok_or_else(|| AppError::bad("not a zen container"))?;
+    let offset = q.offset.max(0);
+    let (rows, more) =
+        s.db.call(move |c| rows_of(c, &me, container, offset))
+            .await?;
+    let now = crate::db::now_unix();
+    Ok(html! {
+        (templates::list_items(&rows, container.as_str(), false, now)) (tail(container, offset, more))
+    })
 }

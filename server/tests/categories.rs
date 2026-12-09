@@ -190,3 +190,33 @@ async fn thread_rows_carry_the_chip_and_search_filters() {
     let (_, _, h) = call(&app, "GET", "/search?q=category%3Adev", "", None).await;
     assert!(h.contains("subject 1") && !h.contains("subject 2"), "{h}");
 }
+
+#[tokio::test]
+async fn view_pages_100_senders_with_a_tail() {
+    let (app, st) = ctx();
+    for n in 1..=130 {
+        add(&st, n, &format!("p{n:03}@corp{n}.example"), Container::Feed);
+    }
+    let (_, _, h) = call(&app, "GET", "/categories", "", None).await;
+    assert_eq!(h.matches("class=\"cat-row").count(), 100);
+    assert!(h.contains("class=\"cat-more\""), "tail");
+    assert!(h.contains(r#"hx-get="/categories?offset=100""#), "{h}");
+    // The tail answer: the next rows and no further tail, without the page chrome.
+    let (code, _, p) = call(&app, "GET", "/categories?offset=100", "", Some("this")).await;
+    assert_eq!(code, StatusCode::OK);
+    assert_eq!(p.matches("class=\"cat-row").count(), 30);
+    assert!(!p.contains("cat-more") && !p.contains("cat-head") && !p.contains("cat-form"));
+    // Filters ride along in the tail URL.
+    let (_, _, b) = call(
+        &app,
+        "GET",
+        "/categories?q=corp&cat=none",
+        "",
+        Some("cat-body"),
+    )
+    .await;
+    assert!(
+        b.contains(r#"hx-get="/categories?cat=none&amp;q=corp&amp;offset=100""#),
+        "{b}"
+    );
+}

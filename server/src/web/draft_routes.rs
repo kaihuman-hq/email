@@ -38,7 +38,9 @@ async fn read(State(s): State<AppState>, Path(key): Path<String>) -> AppResult<R
     let d = s.db.call(move |c| drafts::get(c, &key)).await?;
     match d {
         Some(d) => Ok(Json(out(&d)).into_response()),
-        None => Err(AppError::not_found("no draft")),
+        // No draft is an ordinary answer, not an error (v23 C6: a 404 logged a console error on
+        // every thread and composer open).
+        None => Ok(StatusCode::NO_CONTENT.into_response()),
     }
 }
 

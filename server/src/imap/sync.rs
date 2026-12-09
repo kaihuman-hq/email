@@ -1756,7 +1756,7 @@ fn ingest_parsed(
         if to_self
             && prior.is_none()
             && label_container.is_none()
-            && let Some(todo_ops) = thread_state::set_todo(conn, gm_thrid, true)?
+            && let Some(todo_ops) = thread_state::set_todo(conn, gm_thrid, true, None)?
         {
             ops.extend(todo_ops);
             container = Container::Done;
@@ -1837,8 +1837,63 @@ pub fn apply_flag_changes(
             out.push(thrid);
         }
     }
+    // A star set or cleared in Gmail pins / unpins the thread (any changed message flagged).
+    // Threads with a queued `\Flagged` row keep their local state: Gmail's answer is stale.
+    let queued = queued_star_uids(&tx)?;
+    let mut stars: Vec<(i64, bool)> = Vec::new();
+    for f in changed {
+        let thrid = f.gm_thrid as i64;
+        if !out.contains(&thrid) || stars.iter().any(|(t, s)| *t == thrid && *s) {
+            continue;
+        }
+        let star = f.flags.iter().any(|x| x.eq_ignore_ascii_case("\\Flagged"));
+        stars.retain(|(t, _)| *t != thrid);
+        stars.push((thrid, star));
+    }
+    let skipped: std::collections::HashSet<i64> = changed
+        .iter()
+        .filter(|f| queued.contains(&f.uid))
+        .map(|f| f.gm_thrid as i64)
+        .collect();
+    for (thrid, star) in stars {
+        // `messages` keeps no flag column: unpin only when this batch saw every message of
+        // the thread unstarred (a read of one unstarred message must not drop a pin).
+        let seen = changed
+            .iter()
+            .filter(|f| f.gm_thrid as i64 == thrid)
+            .map(|f| f.gm_msgid)
+            .collect::<std::collections::HashSet<_>>()
+            .len() as i64;
+        let all: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM messages WHERE gm_thrid = ?1",
+            [thrid],
+            |r| r.get(0),
+        )?;
+        if !skipped.contains(&thrid) && (star || seen >= all) {
+            tx.execute(
+                "UPDATE threads SET pinned = ?2 WHERE gm_thrid = ?1 AND pinned != ?2",
+                rusqlite::params![thrid, star],
+            )?;
+        }
+    }
     tx.commit()?;
     Ok(out)
+}
+
+/// UIDs named by a live (not parked) queued `\Flagged` flag row.
+fn queued_star_uids(conn: &Connection) -> DbResult<std::collections::HashSet<u32>> {
+    let mut stmt = conn.prepare(
+        "SELECT cmd FROM imap_queue
+         WHERE json_extract(cmd, '$.type') = 'flags' AND cmd LIKE '%Flagged%' AND tries < ?1",
+    )?;
+    let cmds: Vec<String> = stmt
+        .query_map([imap_queue::MAX_TRIES], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(cmds
+        .iter()
+        .filter_map(|c| serde_json::from_str::<imap_queue::Op>(c).ok())
+        .flat_map(|op| op.uids().to_vec())
+        .collect())
 }
 
 #[cfg(test)]
@@ -2697,6 +2752,65 @@ mod tests {
             // Without the queued move the stale label wins.
             apply_flag_changes(c, &[f], &Default::default())?;
             assert_eq!(threads::get_thread(c, 100)?.unwrap().container, "feed");
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    fn star_change(on: bool) -> FetchedMessage {
+        let mut f = fetched(1, 11, 100, "x@a.com", &["\\Inbox"]);
+        f.flags = if on { vec!["\\Flagged".into()] } else { vec![] };
+        f.raw = None;
+        f
+    }
+
+    #[test]
+    fn gmail_star_pins() {
+        let db = Db::open_in_memory().unwrap();
+        let cfg = cfg();
+        db.with_conn(|c| {
+            ingest(c, &cfg, &fetched(1, 11, 100, "x@a.com", &["\\Inbox"]), true)?;
+            apply_flag_changes(c, &[star_change(true)], &Default::default())?;
+            assert!(threads::get_thread(c, 100)?.is_some());
+            let pinned = |c: &Connection| {
+                c.query_row("SELECT pinned FROM threads WHERE gm_thrid = 100", [], |r| {
+                    r.get::<_, bool>(0)
+                })
+            };
+            assert!(pinned(c)?);
+            apply_flag_changes(c, &[star_change(false)], &Default::default())?;
+            assert!(!pinned(c)?);
+            // Two messages, star on the older: a change of the newer one alone keeps the pin.
+            ingest(c, &cfg, &fetched(2, 12, 100, "x@a.com", &["\\Inbox"]), true)?;
+            apply_flag_changes(c, &[star_change(true)], &Default::default())?;
+            let mut newer = fetched(2, 12, 100, "x@a.com", &["\\Inbox"]);
+            newer.raw = None;
+            apply_flag_changes(c, &[newer], &Default::default())?;
+            assert!(pinned(c)?, "an unstarred newer message does not unpin");
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn gmail_star_skips_queued() {
+        let db = Db::open_in_memory().unwrap();
+        let cfg = cfg();
+        db.with_conn(|c| {
+            ingest(c, &cfg, &fetched(1, 11, 100, "x@a.com", &["\\Inbox"]), true)?;
+            crate::db::thread_state::set_pinned(c, 100, true)?;
+            let op = imap_queue::Op::Flags {
+                uids: vec![1],
+                add: vec![],
+                remove: vec!["\\Flagged".into()],
+            };
+            imap_queue::push(c, None, &op, 0)?;
+            apply_flag_changes(c, &[star_change(false)], &Default::default())?;
+            let p: bool =
+                c.query_row("SELECT pinned FROM threads WHERE gm_thrid = 100", [], |r| {
+                    r.get(0)
+                })?;
+            assert!(p, "queued flag row keeps the local pin");
             Ok(())
         })
         .unwrap();
