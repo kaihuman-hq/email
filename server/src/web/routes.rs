@@ -294,6 +294,9 @@ pub struct PagedQuery {
     after: String,
     #[serde(default)]
     n: i64,
+    /// Container tails: `messages.id` the first page was read at (`thread_state::container_page_at`).
+    #[serde(default)]
+    asof: Option<i64>,
 }
 
 const MAX_LIMIT: i64 = 1000;
@@ -306,6 +309,7 @@ pub(super) struct Win {
     pub offset: i64,
     pub size: i64,
     pub after: Option<crate::db::keyset::Cursor>,
+    pub asof: Option<i64>,
     pub tail: bool,
 }
 
@@ -336,6 +340,7 @@ impl PagedQuery {
             offset,
             size,
             after,
+            asof: self.asof,
             tail,
         })
     }
@@ -420,7 +425,7 @@ pub async fn container(
     }
     let me = my_addrs(&s);
     let fparam = fq.f.clone();
-    let (rows, proposed, lf, shown, more, next) =
+    let (rows, proposed, lf, shown, more, next, asof) =
         s.db.call(move |c0| {
             let lf = list_filter(c0, &fq.f, &me)?;
             let shown = if lf.is_empty() {
@@ -428,9 +433,10 @@ pub async fn container(
             } else {
                 threads::count_container_filtered(c0, c, &lf)?
             };
-            let pg =
-                crate::db::thread_state::container_page_at(c0, c, &lf, w.size, w.offset, w.after)?;
-            let (more, next) = (pg.more, pg.next);
+            let pg = crate::db::thread_state::container_page_at(
+                c0, c, &lf, w.size, w.offset, w.after, w.asof,
+            )?;
+            let (more, next, asof) = (pg.more, pg.next, pg.asof);
             let rows = pg
                 .rows
                 .into_iter()
@@ -449,7 +455,7 @@ pub async fn container(
             } else {
                 (rows, Vec::new())
             };
-            Ok((rows, proposed, lf, shown, more, next))
+            Ok((rows, proposed, lf, shown, more, next, asof))
         })
         .await?;
     let base = format!("/containers/{}", c.as_str());
@@ -458,6 +464,7 @@ pub async fn container(
         size: w.size,
         more,
         next,
+        asof: Some(asof),
     };
     let more = templates::more_tail(&base, &fparam, page);
     if w.tail {
@@ -512,6 +519,7 @@ pub async fn needs_action_view(
         size: w.size,
         more,
         next,
+        asof: None,
     };
     let more = templates::more_tail("/view/needs-action", &fparam, page);
     if w.tail {
@@ -547,6 +555,7 @@ pub async fn label_view(
         limit: q.limit,
         after: q.after.clone(),
         n: q.n,
+        asof: None,
     }
     .win()?;
     let me = my_addrs(&s);
@@ -583,6 +592,7 @@ pub async fn label_view(
         size: w.size,
         more,
         next,
+        asof: None,
     };
     let more = templates::more_tail(&base, &q.f, page);
     if w.tail {
@@ -814,6 +824,7 @@ pub async fn search(State(s): State<AppState>, Query(p): Query<SearchQuery>) -> 
         size,
         more: has_more,
         next: None,
+        asof: None,
     };
     let more = templates::more_tail(
         &format!("/search?q={}", templates::url_escape(&q)),

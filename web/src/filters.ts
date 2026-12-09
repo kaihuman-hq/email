@@ -3,6 +3,9 @@
 // filters (a view opened without `f` gets them back) and the address bar (`#feed?f=unread`), so
 // reload and bookmarks restore view + filters.
 
+import { KEYMAP, remap } from './keymap.ts';
+import { translateKey } from './keymap-core.ts';
+
 // Search results add m (from me), 7 / 3 (last 7 / 30 days), s (cycle sort: Best / Newest / Oldest), i (where: picker), g (search Gmail instead).
 const CHORD: Record<string, string> = { u: 'unread', r: 'read', a: 'attach', k: 'known', o: 'old', t: 'day', n: 'needs', x: 'clear', '0': 'clear', m: 'me', '7': '7d', '3': '30d', s: 'sort', i: 'in', g: 'gmail' };
 const ARMED_MS = 1500;
@@ -94,7 +97,8 @@ export function initFilters(): void {
       if (e.key === 'Shift') return;
       e.preventDefault();
       e.stopImmediatePropagation();
-      const token = CHORD[e.key.toLowerCase()];
+      const key = translateKey(e.key, remap(), KEYMAP, 'f'); // remap: a target acts as the original, a freed original is dead
+      const token = key === 'dead' ? undefined : CHORD[key];
       disarm();
       const el = token ? (token === 'gmail' ? document.querySelector<HTMLElement>('#list button.gmail-search') : chips()?.querySelector<HTMLElement>(`[data-f="${token}"]`)) : null;
       if (el instanceof HTMLSelectElement) {

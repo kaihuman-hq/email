@@ -1,14 +1,58 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { KEYMAP } from './keymap.ts';
 import { displayKeys, effectiveKey, mapKeys, parseRemap, translateKey } from './keymap-core.ts';
 
 const map = { done: 'd' };
 
-test('remappable rows are single keys with unique ids', () => {
+test('remappable rows end in one character; ids are unique', () => {
   const rm = KEYMAP.filter((r) => r.remap);
-  assert.ok(rm.length >= 15);
-  for (const r of rm) assert.equal(r.keys.split(' / ')[0]!.length, 1, r.id);
+  assert.ok(rm.length >= 40);
+  for (const r of rm) assert.equal(r.keys.split(' / ')[0]!.split(' ').pop()!.length, 1, r.id);
+  assert.equal(new Set(KEYMAP.map((r) => r.id)).size, KEYMAP.length);
+});
+
+test('calendar remap: own namespace, a freed original is dead, mail keys are not affected', () => {
+  const m = { 'calendar:t': 'x', done: 'd' };
+  assert.equal(translateKey('x', m, KEYMAP, 'calendar'), 't');
+  assert.equal(translateKey('t', m, KEYMAP, 'calendar'), 'dead');
+  assert.equal(translateKey('d', m, KEYMAP, 'calendar'), 'd'); // Day view stays d here
+  assert.equal(translateKey('t', m, KEYMAP), 't'); // todo stays t in the lists
+  assert.equal(translateKey('d', m, KEYMAP), 'e');
+  const swap = { 'calendar:d': 'w', 'calendar:w': 'd' };
+  assert.equal(translateKey('w', swap, KEYMAP, 'calendar'), 'd');
+  assert.equal(displayKeys(KEYMAP.find((r) => r.id === 'calendar:t')!, m, KEYMAP), 'x');
+  assert.equal(displayKeys(KEYMAP.find((r) => r.id === 'calendar:g k')!, { 'calendar:k': 'p' }, KEYMAP), 'g k');
+});
+
+test('f chords: second key remaps, case-insensitive, hint and help follow', () => {
+  const m = { 'filter-unread': 'p' };
+  assert.equal(translateKey('p', m, KEYMAP, 'f'), 'u');
+  assert.equal(translateKey('P', m, KEYMAP, 'f'), 'u');
+  assert.equal(translateKey('u', m, KEYMAP, 'f'), 'dead');
+  assert.equal(translateKey('r', m, KEYMAP, 'f'), 'r');
+  assert.equal(displayKeys(KEYMAP.find((r) => r.id === 'filter-unread')!, m, KEYMAP), 'f p');
+  assert.equal(mapKeys('f u', m, KEYMAP), 'f p');
+  assert.equal(mapKeys('f 0', m, KEYMAP), 'f 0');
+  assert.equal(displayKeys(KEYMAP.find((r) => r.id === 'filter-clear')!, { 'filter-clear': 'z' }, KEYMAP), 'f z / f 0');
+  assert.equal(translateKey('u', m, KEYMAP), 'u'); // main keys untouched
+});
+
+test('composer keys: Ctrl/⌘ Shift + letter remaps, shown upper-case', () => {
+  const m = { 'compose:Ctrl/⌘ Shift D': 'k' };
+  assert.equal(translateKey('K', m, KEYMAP, 'compose'), 'd');
+  assert.equal(translateKey('D', m, KEYMAP, 'compose'), 'dead');
+  assert.equal(translateKey('L', m, KEYMAP, 'compose'), 'l');
+  assert.equal(displayKeys(KEYMAP.find((r) => r.id === 'compose:Ctrl/⌘ Shift D')!, m, KEYMAP), 'Ctrl/⌘ Shift K');
+  assert.equal(effectiveKey('compose:Ctrl/⌘ Shift D', m, KEYMAP), 'k');
+});
+
+test('handlers outside islands/keys.ts translate their keys', () => {
+  const rd = (f: string) => readFileSync(new URL(`./${f}`, import.meta.url), 'utf8');
+  assert.match(rd('calendar/keys.ts'), /translateKey\(key, remap\(\), KEYMAP, 'calendar'\)/);
+  assert.match(rd('islands/composer.ts'), /translateKey\(e\.key, remap\(\), KEYMAP, 'compose'\)/);
+  assert.match(rd('filters.ts'), /translateKey\(e\.key, remap\(\), KEYMAP, 'f'\)/);
 });
 
 test('a remapped target acts as the original, the freed original does nothing', () => {
@@ -31,8 +75,9 @@ test('help and hints show the remapped key', () => {
   assert.equal(displayKeys(reader, map, KEYMAP), 'd');
   assert.equal(mapKeys('↓ / ↑', map, KEYMAP), '↓ / ↑');
   assert.equal(mapKeys('e', map, KEYMAP), 'd');
+  // Calendar keys have their own namespace: the mail remap does not touch them.
   const cal = KEYMAP.find((r) => r.id === 'calendar:e')!;
-  assert.equal(displayKeys(cal, map, KEYMAP), 'e'); // calendar keys are not remapped
+  assert.equal(displayKeys(cal, map, KEYMAP), 'e');
 });
 
 test('parseRemap ignores junk', () => {

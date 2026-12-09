@@ -4,6 +4,8 @@ import { drafts } from './drafts';
 import { instantIntro } from './intro';
 import { sendCheck } from './send-check';
 import { pref } from './actions';
+import { KEYMAP, remap } from '../keymap';
+import { translateKey } from '../keymap-core';
 
 const AFTER: Record<string, string> = { done: 'then Done', waiting: 'then Waiting', stay: 'thread stays' };
 
@@ -19,6 +21,8 @@ function afterField(form: HTMLFormElement): HTMLInputElement | null {
   return f;
 }
 const forwarding = (form: HTMLFormElement): boolean => form.querySelector<HTMLInputElement>('input[name=mode]:checked')?.value === 'forward';
+/** The composer key (Ctrl/⌘ Shift + letter) with the user's remap applied: the original letter, or 'dead'. */
+const composeKey = (e: KeyboardEvent): string => translateKey(e.key, remap(), KEYMAP, 'compose');
 function setAfter(form: HTMLFormElement, v?: string): void {
   const f = afterField(form);
   if (!f) return;
@@ -55,12 +59,16 @@ function enhance(form: HTMLFormElement): void {
       e.preventDefault();
       setAfter(form);
       htmx.trigger(form, 'submit');
-    } else if (mod && e.shiftKey && (e.key.toLowerCase() === 'd' || e.key.toLowerCase() === 'l')) {
+    } else if (mod && e.shiftKey && composeKey(e) === 'd') {
+      e.preventDefault();
+      setAfter(form, 'done');
+      htmx.trigger(form, 'submit');
+    } else if (mod && e.shiftKey && composeKey(e) === 'l') {
       e.preventDefault();
       // L ("later"), not W: Ctrl+Shift+W closes the window in Chrome / Firefox and cannot be caught.
-      setAfter(form, e.key.toLowerCase() === 'd' ? 'done' : 'waiting');
+      setAfter(form, 'waiting');
       htmx.trigger(form, 'submit');
-    } else if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'i') {
+    } else if (mod && e.shiftKey && composeKey(e) === 'i') {
       e.preventDefault();
       instantIntro();
     } else if (e.key === 'Escape') {

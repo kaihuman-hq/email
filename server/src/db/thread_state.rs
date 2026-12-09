@@ -524,7 +524,7 @@ pub fn container_page(
     limit: i64,
     offset: i64,
 ) -> DbResult<Vec<ThreadRow>> {
-    Ok(container_page_at(conn, container, f, limit, offset, None)?.rows)
+    Ok(container_page_at(conn, container, f, limit, offset, None, None)?.rows)
 }
 
 /// A page of [`container_page_at`]: rows in list order, whether more follow and the keyset
@@ -533,11 +533,18 @@ pub struct ContainerPage {
     pub rows: Vec<ThreadRow>,
     pub more: bool,
     pub next: Option<Cursor>,
+    /// Highest `messages.id` the page was read at; the tail URL carries it (`asof=`).
+    pub asof: i64,
 }
 
 /// [`container_page`] from an offset or (fix WP-1) after a keyset cursor: "earlier pages" are
 /// then every thread at or before the cursor in list order, so own removals and new mail never
 /// shift the window.
+///
+/// `asof` (fix2 keys) = the highest `messages.id` when the first page was read. A tail replays
+/// the stacks that page showed: a thread counts for the cursor side by its newest message with
+/// `id <= asof`, so mail that arrived since (a new thread, or new mail on an old member) does not
+/// make a stack look "already shown" while its older members were never paged in. `None` = now.
 pub fn container_page_at(
     conn: &Connection,
     container: Container,
@@ -545,7 +552,14 @@ pub fn container_page_at(
     limit: i64,
     offset: i64,
     after: Option<Cursor>,
+    asof: Option<i64>,
 ) -> DbResult<ContainerPage> {
+    let asof = match asof {
+        Some(a) => a,
+        None => conn.query_row("SELECT COALESCE(MAX(id), 0) FROM messages", [], |r| {
+            r.get(0)
+        })?,
+    };
     let mut window = threads::list_container_at(conn, container, f, limit + 1, offset, after)?;
     let more = window.len() as i64 > limit;
     window.truncate(limit.max(0) as usize);
@@ -554,16 +568,18 @@ pub fn container_page_at(
     let keys = keyed(conn, &ids)?;
     let mut earlier: HashSet<String> = match after {
         Some(cur) => {
-            let (extra, vals) = f.sql("t", 4);
+            let (extra, vals) = f.sql("t", 5);
             let mut stmt = conn.prepare_cached(&format!(
                 "SELECT DISTINCT t.group_key FROM threads t WHERE t.container = ?1
                  AND t.trashed_at IS NULL AND t.group_key IS NOT NULL
-                 AND (t.last_message_at, t.gm_thrid) >= (?2, ?3){extra}"
+                 AND ((SELECT MAX(m.received_at) FROM messages m
+                        WHERE m.gm_thrid = t.gm_thrid AND m.id <= ?4), t.gm_thrid) >= (?2, ?3){extra}"
             ))?;
             let mut p: Vec<Value> = vec![
                 container.as_str().to_string().into(),
                 cur.at.into(),
                 cur.id.into(),
+                asof.into(),
             ];
             p.extend(vals);
             stmt.query_map(params_from_iter(p), |r| r.get::<_, String>(0))?
@@ -609,6 +625,7 @@ pub fn container_page_at(
         rows: out,
         more,
         next,
+        asof,
     })
 }
 

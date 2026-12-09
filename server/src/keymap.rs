@@ -51,77 +51,108 @@ fn single(s: &str) -> Option<char> {
     }
 }
 
-/// The single character a remappable row is bound to by default.
+/// Namespace of a row: a remap only competes with keys of its own namespace (calendar and composer
+/// keys and the second key of an `f` chord have their own handlers).
+fn ns(r: &Row) -> &'static str {
+    match r.when.as_str() {
+        "calendar" => "calendar",
+        "compose" => "compose",
+        _ if r.keys.starts_with("f ") => "f",
+        _ => "main",
+    }
+}
+
+/// Composer and `f` keys are matched case-insensitively; they are stored lower-case.
+fn fold(ns: &str, c: char) -> char {
+    if matches!(ns, "compose" | "f") {
+        c.to_lowercase().next().unwrap_or(c)
+    } else {
+        c
+    }
+}
+
+/// The single character a remappable row is bound to by default: the last part of its first alternative.
 fn orig(r: &Row) -> char {
-    single(r.keys.split(" / ").next().unwrap_or("")).unwrap_or('\0')
+    let last = r
+        .keys
+        .split(" / ")
+        .next()
+        .and_then(|a| a.rsplit(' ').next())
+        .unwrap_or("");
+    fold(ns(r), single(last).unwrap_or('\0'))
 }
 
 /// Validate a remap `{id: key}`: ids must be remappable rows, keys single printable characters that
-/// are not a chord prefix and not used by another action (also not by two remapped ones). Entries
-/// equal to the default are dropped. Nothing is applied on error.
+/// are not a chord prefix (main and calendar) and not used by another action of the same namespace
+/// (also not by two remapped ones). Composer and `f` keys are stored lower-case (letters and digits
+/// only for the composer). Entries equal to the default are dropped. Nothing is applied on error.
 pub fn validate(map: &Map<String, Value>) -> Result<BTreeMap<String, String>, String> {
     let table = rows();
-    let mut want: BTreeMap<String, (char, char)> = BTreeMap::new(); // id -> (orig, target)
+    let mut want: BTreeMap<String, (&'static str, char, char)> = BTreeMap::new(); // id -> (ns, orig, target)
     for (id, v) in map {
         let row = table
             .iter()
             .find(|r| &r.id == id && r.remap)
             .ok_or_else(|| format!("{id} cannot be remapped"))?;
+        let n = ns(row);
         let t = v
             .as_str()
             .and_then(single)
             .filter(|c| !c.is_control() && !c.is_whitespace())
+            .map(|c| fold(n, c))
             .ok_or_else(|| format!("{}: use one printable character", row.label))?;
+        if n == "compose" && !t.is_alphanumeric() {
+            return Err(format!("{}: use a letter or digit", row.label));
+        }
         if t != orig(row) {
-            want.insert(id.clone(), (orig(row), t));
+            want.insert(id.clone(), (n, orig(row), t));
         }
     }
     // Chord prefixes: first part of every multi-part alternative that is one character.
     let mut prefixes: HashSet<char> = HashSet::new();
-    // Characters taken by the keys that act in the lists, reader and Screener (calendar and
-    // composer keys are handled by their own listeners, where the remap does not apply).
-    let mut taken: HashMap<char, &str> = HashMap::new();
+    // Characters taken by the keys of each namespace.
+    let mut taken: HashMap<(&str, char), &str> = HashMap::new();
     for r in table {
+        let n = ns(r);
         for alt in alternatives(&r.keys) {
             if alt.len() > 1
                 && let Some(c) = single(&alt[0])
             {
                 prefixes.insert(c);
             }
-            if matches!(r.when.as_str(), "calendar" | "compose") {
-                continue;
-            }
-            let c = match alt.as_slice() {
-                [k] => single(k),
-                [s, k] if s == "Shift" => single(k),
+            let c = match (n, alt.as_slice()) {
+                ("main" | "calendar", [k]) => single(k),
+                ("main" | "calendar", [s, k]) if s == "Shift" => single(k),
+                ("f", [f, k]) if f == "f" => single(k),
+                ("compose", [m, s, k]) if m.starts_with("Ctrl") && s == "Shift" => single(k),
                 _ => None,
             };
             if let Some(c) = c {
-                taken.entry(c).or_insert(&r.label);
+                taken.entry((n, fold(n, c))).or_insert(&r.label);
             }
         }
     }
-    let vacated: HashSet<char> = want.values().map(|(o, _)| *o).collect();
-    let mut used: HashMap<char, &str> = HashMap::new();
-    for (id, (_, t)) in &want {
+    let vacated: HashSet<(&str, char)> = want.values().map(|(n, o, _)| (*n, *o)).collect();
+    let mut used: HashMap<(&str, char), &str> = HashMap::new();
+    for (id, (n, _, t)) in &want {
         let label = table.iter().find(|r| &r.id == id).map_or("", |r| &r.label);
-        if prefixes.contains(t) {
+        if matches!(*n, "main" | "calendar") && prefixes.contains(t) {
             return Err(format!(
                 "'{t}' starts a shortcut sequence; pick another key"
             ));
         }
-        if let Some(other) = used.insert(*t, label) {
+        if let Some(other) = used.insert((n, *t), label) {
             return Err(format!("'{t}' is used twice ({other} and {label})"));
         }
-        if !vacated.contains(t)
-            && let Some(other) = taken.get(t)
+        if !vacated.contains(&(*n, *t))
+            && let Some(other) = taken.get(&(*n, *t))
         {
             return Err(format!("'{t}' is already used by: {other}"));
         }
     }
     Ok(want
         .into_iter()
-        .map(|(id, (_, t))| (id, t.to_string()))
+        .map(|(id, (_, _, t))| (id, t.to_string()))
         .collect())
 }
 
@@ -141,7 +172,16 @@ mod tests {
             assert!(ids.insert(r.id.as_str()), "duplicate id {}", r.id);
             if r.remap {
                 assert!(
-                    single(r.keys.split(" / ").next().unwrap()).is_some(),
+                    single(
+                        r.keys
+                            .split(" / ")
+                            .next()
+                            .unwrap()
+                            .rsplit(' ')
+                            .next()
+                            .unwrap()
+                    )
+                    .is_some(),
                     "{}",
                     r.id
                 );
@@ -162,18 +202,46 @@ mod tests {
             json!({"done": ""}),
             json!({"done": " "}),
             json!({"done": 5}),
-            json!({"done": "g"}),       // chord prefix
-            json!({"done": "*"}),       // chord prefix
-            json!({"done": "f"}),       // chord prefix
-            json!({"done": "r"}),       // taken by Reply
-            json!({"done": "j"}),       // taken (next row)
-            json!({"done": "D"}),       // Shift D
-            json!({"done": "1"}),       // range 1…6
-            json!({"nope": "d"}),       // unknown id
-            json!({"calendar:t": "d"}), // not remappable
+            json!({"done": "g"}),         // chord prefix
+            json!({"done": "*"}),         // chord prefix
+            json!({"done": "f"}),         // chord prefix
+            json!({"done": "r"}),         // taken by Reply
+            json!({"done": "j"}),         // taken (next row)
+            json!({"done": "D"}),         // Shift D
+            json!({"done": "1"}),         // range 1…6
+            json!({"nope": "d"}),         // unknown id
+            json!({"calendar:Esc": "d"}), // not remappable
             json!({"done": "d", "waiting": "d"}),
         ] {
             assert!(validate(&m(bad.clone())).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn remap_other_namespaces() {
+        // Calendar keys compete only with calendar keys (`d` is Done in the lists, Day here).
+        assert_eq!(
+            validate(&m(json!({"calendar:t": "x"}))).unwrap()["calendar:t"],
+            "x"
+        );
+        assert!(validate(&m(json!({"calendar:t": "d"}))).is_err()); // Day view
+        assert!(validate(&m(json!({"calendar:t": "g"}))).is_err()); // chord prefix
+        assert!(validate(&m(json!({"calendar:d": "w", "calendar:w": "d"}))).is_ok());
+        // `f` chords: second key; lower-cased; unique inside the chord only (`e` is Done elsewhere).
+        let ok = validate(&m(json!({"filter-unread": "E"}))).unwrap();
+        assert_eq!(ok["filter-unread"], "e");
+        assert!(validate(&m(json!({"filter-unread": "a"}))).is_err()); // f a
+        assert!(validate(&m(json!({"filter-unread": "0"}))).is_err()); // f 0
+        assert!(validate(&m(json!({"filter-unread": "p", "filter-read": "p"}))).is_err());
+        assert!(validate(&m(json!({"filter-unread": "r", "filter-read": "u"}))).is_ok());
+        // Composer: Ctrl/⌘ Shift + letter.
+        assert_eq!(
+            validate(&m(json!({"compose:Ctrl/⌘ Shift D": "K"}))).unwrap()["compose:Ctrl/⌘ Shift D"],
+            "k"
+        );
+        assert!(validate(&m(json!({"compose:Ctrl/⌘ Shift D": "l"}))).is_err());
+        assert!(validate(&m(json!({"compose:Ctrl/⌘ Shift D": "#"}))).is_err());
+        // The same character in two namespaces is fine.
+        assert!(validate(&m(json!({"done": "`", "calendar:t": "p", "filter-unread": "p", "compose:Ctrl/⌘ Shift D": "p"}))).is_ok());
     }
 }
