@@ -675,16 +675,20 @@ fn top_bound(
             .collect::<Result<_, _>>()?;
         let exhausted = (top.len() as i64) < l;
         let r_l = top.last().map_or(0.0, |t| t.1);
-        let pairs: Vec<String> = top.iter().map(|(id, r)| format!("[{id},{r:e}]")).collect();
+        let top_ids: Vec<i64> = top.iter().map(|t| t.0).collect();
         let mut s = base.fresh();
         let p = s.parts(q, me, now);
         let (tw, mw) = (all(&p.thread), all(&p.msg));
-        let fj = s.p(format!("[{}]", pairs.join(",")));
+        let w = s.p(words.to_string());
+        let fj = s.p(json_ids(&top_ids));
         let n = s.p(now);
         let rank = relevance("h.r", &n);
         let sql = format!(
+            // `bm25` again for these rows only (exactly the values `phase1` orders by; no float
+            // round trip through text).
             "WITH f AS MATERIALIZED (
-                SELECT value ->> 0 AS id, value ->> 1 AS r FROM json_each({fj})
+                SELECT rowid AS id, {BM25} AS r FROM messages_fts
+                WHERE messages_fts MATCH {w} AND +rowid IN (SELECT value FROM json_each({fj}))
             ), h AS (
                 SELECT thr, r, id FROM (
                     SELECT m.gm_thrid AS thr, f.r AS r, f.id AS id, row_number() OVER (
@@ -1274,7 +1278,8 @@ pub fn rank(conn: &Connection, q: &Query, me: &[String], now: i64, limit: i64) -
 fn corrected_query(q: &Query, pairs: &[(String, String)]) -> Query {
     let mut q = q.clone();
     for c in &mut q.clauses {
-        if let Cond::Text { text, .. } = &mut c.cond
+        if !c.neg
+            && let Cond::Text { text, .. } = &mut c.cond
             && let Some((_, to)) = pairs
                 .iter()
                 .find(|(from, _)| text.eq_ignore_ascii_case(from))
