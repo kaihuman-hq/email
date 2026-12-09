@@ -284,7 +284,6 @@ pub const CHECK_MIN_AGE: i64 = 600;
 /// Mirrored copies worth looking for in Gmail: `(key, message_id)`, at most `limit`. Copies on
 /// the trash list, copies younger than [`CHECK_MIN_AGE`] and drafts with a queued job (an
 /// APPEND may be in flight) are left out.
-
 pub fn check_candidates(
     conn: &Connection,
     now: i64,
