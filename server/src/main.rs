@@ -30,6 +30,25 @@ async fn main() -> anyhow::Result<()> {
         .collect();
     db.call(move |c| email_server::db::stats::rebuild(c, &me))
         .await?;
+    // fix2 search: words of mail stored before migration 032, in small batches.
+    {
+        let db = db.clone();
+        tokio::spawn(async move {
+            loop {
+                match db
+                    .call(|c| email_server::db::vocab_words::backfill(c, 2000))
+                    .await
+                {
+                    Ok(false) => tokio::task::yield_now().await,
+                    Ok(true) => break,
+                    Err(e) => {
+                        tracing::warn!(error = %e, "vocab words backfill stopped");
+                        break;
+                    }
+                }
+            }
+        });
+    }
     let recovered = db.call(|c| outbox::recover_stale_sending(c)).await?;
     if recovered > 0 {
         tracing::warn!(recovered, "requeued outbox rows left in `sending`");

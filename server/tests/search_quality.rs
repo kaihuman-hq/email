@@ -697,3 +697,74 @@ fn ladder_steps_two_and_four_rank_by_relevance() {
         assert_eq!(ids, vec![212, 213]);
     });
 }
+
+// fix2: suffix / inner-word match, three-part compounds, joins in longer queries.
+#[rustfmt::skip]
+const FIX2: &[Mail] = &[
+    Mail { thr: 230, days: 15, name: "Rae", addr: "rae@v.example", subject: "Wasser", body: "das Wasser im Kocher, der Deckel ist lose" },
+    Mail { thr: 231, days: 16, name: "Sol", addr: "sol@w.example", subject: "Ersatzteil", body: "ein neuer Wasserkocherdeckel kommt" },
+    Mail { thr: 232, days: 17, name: "Tom", addr: "tom@x.example", subject: "Bitte", body: "bitte die Kundennummer heute senden" },
+    Mail { thr: 233, days: 18, name: "Uli", addr: "uli@y.example", subject: "Hausnummer", body: "falsch eingetragen" },
+];
+
+fn fix2_db(f: impl FnOnce(&Connection)) {
+    let db = Db::open_in_memory().unwrap();
+    db.with_conn(|c| {
+        corpus(c);
+        for (i, m) in WP3.iter().chain(FIX2).enumerate() {
+            put(c, 900 + i as i64, m);
+        }
+        f(c);
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn inner_word_finds_compounds_ending_in_it() {
+    fix2_db(|c| {
+        // `Nummer` alone is in no message: looser step 3 finds words ending in it.
+        let (step, mut ids) = ladder_ids(c, "Nummer");
+        ids.sort();
+        assert_eq!(step, 3);
+        assert_eq!(
+            ids,
+            vec![200, 201, 232, 233],
+            "Belegnummer, Kundennummer, Hausnummer"
+        );
+        // A suffix of a word that is not a compound tail of 3+ letters finds nothing extra.
+        assert!(ladder_ids(c, "ummerx").1.is_empty());
+    });
+}
+
+#[test]
+fn three_part_compound_is_split() {
+    fix2_db(|c| {
+        // Nobody wrote `Wasserkocherdeckel` as one word in 230; its three parts are there.
+        let (step, ids) = ladder_ids(c, "Wasserkocherdeckel");
+        assert_eq!(step, 1, "231 has the word itself");
+        assert_eq!(ids, vec![231]);
+        let (step, ids) = ladder_ids(c, "Kocherdeckelwasser");
+        assert_eq!((step, ids), (3, vec![230]));
+    });
+}
+
+#[test]
+fn three_words_join_into_one_compound() {
+    fix2_db(|c| {
+        let (step, mut ids) = ladder_ids(c, "Wasser Kocher Deckel");
+        ids.sort();
+        assert_eq!(step, 1);
+        assert_eq!(ids, vec![230, 231], "parts (230) and the joined word (231)");
+    });
+}
+
+#[test]
+fn long_queries_still_join_adjacent_words() {
+    fix2_db(|c| {
+        assert_eq!(
+            ladder_ids(c, "bitte die Kunden Nummer heute senden"),
+            (1, vec![232])
+        );
+    });
+}

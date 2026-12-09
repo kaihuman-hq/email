@@ -1197,8 +1197,13 @@ pub fn more_tail(base: &str, f: &str, page: Page) -> Markup {
         url.push_str("&f=");
         url.push_str(&url_escape(f));
     }
+    more_tail_url(&url, next, page.more)
+}
+
+/// The `li.more` tail that loads `url` (rows from position `next` on) when it scrolls into view.
+pub fn more_tail_url(url: &str, next: i64, more: bool) -> Markup {
     html! {
-        @if page.more {
+        @if more {
             li.more hx-get=(url) hx-trigger="revealed" hx-swap="outerHTML" hx-target="this"
                 data-next=(next) role="presentation" { span.more-text { "Loading more…" } }
         }

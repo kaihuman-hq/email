@@ -243,6 +243,34 @@ fn main() -> anyhow::Result<()> {
         // Fix WP-3: a compound of two common words (ladder step 3 split) and a step-2 hit.
         let comp = search_query::parse("reportbudget");
         time("search ladder compound split (step 3)", 10, || email_server::db::search::search_ladder(c, &comp, &me2, 1_800_000_000, 100))?;
+        // fix2: `best` is exact for very common words (cutoff, not capped). `now` = an hour after
+        // the newest mail (the lines above use a `now` two years later, where every thread is old).
+        let now_real = 1_700_000_000 + n * 600 + 3600;
+        for (label, q) in [
+            ("search best, word in ~80% of mail (exact)", "invoice"),
+            ("search best, 2 common words (exact)", "invoice meeting"),
+            ("search best, 3 common words (exact)", "report budget team"),
+        ] {
+            let p = search_query::parse(q);
+            time(label, 10, || email_server::db::search::search(c, &p, &me2, now_real, 100))?;
+        }
+        // The bench inserts rows directly: backfill every message, as after migration 032.
+        c.execute("INSERT OR REPLACE INTO app_kv VALUES ('vocab_words_hi', (SELECT max(id) FROM messages))", [])?;
+        let t = Instant::now();
+        while !email_server::db::vocab_words::backfill(c, 2000)? {}
+        println!("| vocab_words backfill (all messages, once) | {:.2} |", t.elapsed().as_secs_f64() * 1000.0);
+        for (label, q) in [
+            ("search ladder suffix (step 3, `shipping` for `pping`)", "pping"),
+            ("search ladder 3-part compound (step 3)", "reportbudgetteam"),
+            ("search 6 words with joins", "please send the invoice meeting notes"),
+        ] {
+            let p = search_query::parse(q);
+            time(label, 10, || email_server::db::search::search_ladder(c, &p, &me2, now_real, 100))?;
+        }
+        let p = search_query::parse("invoice");
+        let key = email_server::db::search_snap::page(c, "invoice", &p, &me2, now_real, "", 0, 100)?.key;
+        time("search snapshot page 1 (500 ids ranked)", 10, || email_server::db::search_snap::page(c, "invoice", &p, &me2, now_real, "", 0, 100))?;
+        time("search snapshot tail (n=100)", 10, || email_server::db::search_snap::page(c, "invoice", &p, &me2, now_real, &key, 100, 100))?;
         let s2 = search_query::parse("zebrafish 59999");
         time("search ladder step 2 (ranked)", 10, || email_server::db::search::search_ladder(c, &s2, &me2, 1_800_000_000, 100))?;
         time("contacts::suggest (\"sen\")", 50, || contacts::suggest(c, "sen", &me, 8))?;

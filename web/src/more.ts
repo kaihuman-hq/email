@@ -71,7 +71,8 @@ export function initMore(): void {
     if (d.verb !== 'get') return;
     if (isTail(d.path)) {
       // Keyset tails (`after=`, fix WP-1) start after the last row seen: nothing to correct.
-      // Offset tails (search, old pages): step back by the rows removed since the refresh so
+      // Search snapshot tails (`snap=`, fix2) do not shift either. Offset tails (old pages):
+      // step back by the rows removed since the refresh so
       // none is skipped; `beforeSwap` drops the rows that then come again (C3).
       const off = offsetOf(d.path);
       if (keyset(d.path) || off === null || !tailUrl(d.elt) || d.path.startsWith('/zen')) return;
