@@ -165,6 +165,35 @@ pub fn imported(
     Ok(())
 }
 
+fn partial_key(message_id: &str) -> String {
+    format!("draft_partial:{message_id}")
+}
+
+/// Mark (or unmark) the Gmail copy `message_id` as holding more than the imported draft (files
+/// over the cap, a stubbed body): re-exporting the draft must not trash it.
+pub fn set_partial(conn: &Connection, message_id: &str, partial: bool) -> DbResult<()> {
+    if partial {
+        conn.execute(
+            "INSERT OR REPLACE INTO app_kv (key, value) VALUES (?1, '1')",
+            params![partial_key(message_id)],
+        )?;
+    } else {
+        conn.execute(
+            "DELETE FROM app_kv WHERE key = ?1",
+            params![partial_key(message_id)],
+        )?;
+    }
+    Ok(())
+}
+
+fn is_partial(conn: &Connection, message_id: &str) -> DbResult<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM app_kv WHERE key = ?1)",
+        params![partial_key(message_id)],
+        |r| r.get(0),
+    )?)
+}
+
 /// The imported Gmail draft with this Message-ID: `(key, gm_msgid of the imported copy)`.
 pub fn imported_copy(conn: &Connection, message_id: &str) -> DbResult<Option<(String, i64)>> {
     Ok(conn
@@ -249,7 +278,10 @@ pub fn appended(conn: &Connection, key: &str, rev: i64, new_message_id: &str) ->
         )
         .optional()?
         .flatten();
-    if let Some(old) = old.filter(|o| o != new_message_id) {
+    // A partial import's Gmail original keeps its files / full text: it stays in Gmail.
+    if let Some(old) = old.filter(|o| o != new_message_id)
+        && !is_partial(conn, &old)?
+    {
         conn.execute(
             "INSERT OR IGNORE INTO gmail_drafts_trash (message_id) VALUES (?1)",
             params![old],

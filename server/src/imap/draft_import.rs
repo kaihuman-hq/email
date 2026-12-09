@@ -3,7 +3,8 @@
 //! `new`. It never replaces local edits, and it counts as mirrored (`gmail_drafts`), so it is
 //! not exported again until it is edited here. Files of such drafts become held uploads of the
 //! draft (`outbox_attachments.draft_key`), within the sending cap of its identity.
-//! A draft with no thread takes the `new` slot when that is free, else its own key `new:<id>`.
+//! A draft with no thread takes the `new` slot when that is free, else its own key `new:<id>`;
+//! a thread whose slot holds another draft gets `<thrid>:<id>`.
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::json;
@@ -42,13 +43,20 @@ fn thread_of(conn: &Connection, p: &parse::ParsedMessage, gm_thrid: u64) -> DbRe
 
 /// Store the files of `raw` as pending uploads, in order, within `limit` bytes in total. A file
 /// that would pass the cap is skipped (logged). Returns the upload ids.
-fn store_files(conn: &Connection, raw: &[u8], limit: u64, now: i64) -> DbResult<Vec<String>> {
+fn store_files(
+    conn: &Connection,
+    raw: &[u8],
+    limit: u64,
+    now: i64,
+) -> DbResult<(Vec<String>, bool)> {
     let mut ids = Vec::new();
+    let mut skipped = false;
     let mut total = 0u64;
     for (meta, data) in parse::attachments(raw) {
         let size = data.len() as u64;
         if total + size > limit {
             tracing::warn!(file = %meta.filename, size, limit, "Gmail draft file over the cap; skipped");
+            skipped = true;
             continue;
         }
         total += size;
@@ -61,7 +69,7 @@ fn store_files(conn: &Connection, raw: &[u8], limit: u64, now: i64) -> DbResult<
         )?;
         ids.push(m.id);
     }
-    Ok(ids)
+    Ok((ids, skipped))
 }
 
 /// Import `f` (a Gmail `\Draft` message). Returns the draft key written, `None` when the
@@ -95,16 +103,15 @@ pub fn import(
         .map(|(k, _)| k)
         .unwrap_or_else(|| thread.map_or("new".to_string(), |t| t.to_string()));
     let mut old = drafts::get(conn, &key)?;
-    // The `new` slot keeps another draft (Gmail's or ours) unless it is empty and unedited
-    // here: a further draft with no thread gets a key of its own.
-    if key == "new"
-        && !was_resave
+    // A slot (`new` or a thread) that holds another draft (ours or from another Gmail draft) with
+    // text, or edits not mirrored yet, is kept: this Gmail draft gets a key of its own.
+    if !was_resave
         && old.as_ref().is_some_and(|o| {
             gmail_drafts::synced_rev(conn, &key).ok().flatten() != Some(o.rev)
                 || !gmail_drafts::is_empty(&o.body, &o.fields)
         })
     {
-        key = format!("new:{}", f.gm_msgid);
+        key = format!("{key}:{}", f.gm_msgid);
         old = drafts::get(conn, &key)?;
     }
     if let Some(old) = &old
@@ -134,7 +141,9 @@ pub fn import(
     let from = p.from_addr.clone();
     let limit = draft_mime::limit_for(cfg, &from);
     let now = now_unix();
-    let files = store_files(conn, raw, limit, now)?;
+    let (files, skipped) = store_files(conn, raw, limit, now)?;
+    // Files left out or a stubbed body: Gmail's copy holds more than this draft does.
+    let partial = skipped || super::client::is_stub(raw);
     if !files.is_empty() {
         fields["atts"] = files.join(",").into();
     }
@@ -156,9 +165,13 @@ pub fn import(
     let base = old.map(|o| o.rev);
     match drafts::put(conn, &d, base, &files, now)? {
         Put::Saved(rev) => {
-            for id in &previous {
-                outbox_attachments::delete_pending(conn, id)?;
+            // Only files of an earlier import of this same Gmail draft are replaced.
+            if was_resave {
+                for id in &previous {
+                    outbox_attachments::delete_pending(conn, id)?;
+                }
             }
+            gmail_drafts::set_partial(conn, &p.message_id, partial)?;
             gmail_drafts::imported(conn, &key, rev, &p.message_id, f.gm_msgid)?;
             Ok(Some(key))
         }
@@ -219,6 +232,114 @@ Content-Type: text/plain\r\n\r\nhello\r\n{}{}{}--B--\r\n",
         assert_eq!(names, ["a.bin", "c.bin"]);
         let d = crate::db::drafts::get(&c, "new").unwrap().unwrap();
         assert_eq!(d.body, "hello");
+    }
+
+    fn setup() -> (rusqlite::Connection, crate::config::Config) {
+        let cfg = crate::config::Config::from_toml_str(
+            "[server]\nauth_token_env = \"PATH\"\n[gmail]\nusername = \"me@gmail.com\"\n",
+        )
+        .unwrap();
+        let mut c = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::migrate(&mut c).unwrap();
+        c.execute(
+            "INSERT INTO threads (gm_thrid, subject, snippet, last_message_at) VALUES (9, 's', '', 1)",
+            [],
+        )
+        .unwrap();
+        (c, cfg)
+    }
+
+    fn fetched(gm_msgid: u64, mid: &str, body: &str) -> crate::imap::client::FetchedMessage {
+        crate::imap::client::FetchedMessage {
+            gm_msgid,
+            gm_thrid: 9,
+            raw: Some(
+                format!(
+                    "From: me@gmail.com\r\nTo: b@x.example\r\nSubject: S\r\nMessage-ID: <{mid}>\r\n\r\n{body}\r\n"
+                )
+                .into_bytes(),
+            ),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn another_gmail_draft_on_a_mirrored_thread_draft_gets_its_own_key() {
+        use crate::db::{drafts, gmail_drafts, outbox_attachments};
+        let (mut c, cfg) = setup();
+        let up = outbox_attachments::insert_pending(&c, "mine.txt", "text/plain", b"x", 1).unwrap();
+        let d = drafts::Draft {
+            key: "9".into(),
+            body: "my own text".into(),
+            fields: "{}".into(),
+            updated_at: 1,
+            rev: 0,
+        };
+        let drafts::Put::Saved(rev) =
+            drafts::put(&mut c, &d, None, std::slice::from_ref(&up.id), 1).unwrap()
+        else {
+            panic!()
+        };
+        gmail_drafts::appended(&c, "9", rev, "<ours@x>").unwrap();
+        let k = super::import(&mut c, &cfg, &fetched(5, "g1@x", "gmail text"), 2).unwrap();
+        assert_eq!(k.as_deref(), Some("9:5"));
+        assert_eq!(drafts::get(&c, "9").unwrap().unwrap().body, "my own text");
+        let n: i64 = c
+            .query_row(
+                "SELECT COUNT(*) FROM outbox_attachments WHERE draft_key = '9'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(n, 1, "the user's upload stays");
+        let trashed: i64 = c
+            .query_row("SELECT COUNT(*) FROM gmail_drafts_trash", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(trashed, 0, "our mirror copy stays in Gmail");
+        assert_eq!(drafts::get(&c, "9:5").unwrap().unwrap().body, "gmail text");
+    }
+
+    #[test]
+    fn partial_import_original_is_not_trashed_on_reexport() {
+        use crate::db::{drafts, gmail_drafts};
+        let (mut c, cfg) = setup();
+        let big = |id: &str| {
+            let mut f = fetched(5, id, "x");
+            let file = |n: usize, name: &str| {
+                format!(
+                    "--B\r\nContent-Type: text/plain; name=\"{name}\"\r\nContent-Disposition: attachment; filename=\"{name}\"\r\n\r\n{}\r\n",
+                    "x".repeat(n)
+                )
+            };
+            f.raw = Some(
+                format!(
+                    "From: me@gmail.com\r\nTo: b@x.example\r\nSubject: S\r\nMessage-ID: <{id}>\r\n\
+MIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"B\"\r\n\r\n--B\r\n\
+Content-Type: text/plain\r\n\r\nhi\r\n{}{}--B--\r\n",
+                    file(20 << 20, "a.bin"),
+                    file(10 << 20, "b.bin")
+                )
+                .into_bytes(),
+            );
+            f
+        };
+        assert!(
+            super::import(&mut c, &cfg, &big("p1@x"), 1)
+                .unwrap()
+                .is_some()
+        );
+        let rev = drafts::get(&c, "9").unwrap().unwrap().rev;
+        gmail_drafts::appended(&c, "9", rev + 1, "<new@x>").unwrap();
+        let n: i64 = c
+            .query_row("SELECT COUNT(*) FROM gmail_drafts_trash", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 0, "the Gmail original with the skipped file stays");
+        // Control: a full import is trashed when replaced.
+        gmail_drafts::appended(&c, "9", rev + 2, "<newer@x>").unwrap();
+        let n: i64 = c
+            .query_row("SELECT COUNT(*) FROM gmail_drafts_trash", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 1);
     }
 
     #[test]

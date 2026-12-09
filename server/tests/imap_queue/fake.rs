@@ -53,6 +53,8 @@ struct State {
     /// Connections with an id below this stop answering.
     silent_below: usize,
     reject_store: Option<String>,
+    /// A `UID FETCH <set> ...` with exactly this set answers `NO` while set.
+    reject_fetch_set: Option<String>,
     /// Upper-case text: the next command containing it gets no answer, and every current
     /// connection goes silent (one-shot).
     silent_on: Option<String>,
@@ -176,6 +178,11 @@ impl Fake {
     /// A UID STORE whose line contains `text` gets `NO [CANNOT] rejected`; `None` clears.
     pub fn reject_store_matching(&self, text: Option<String>) {
         self.lock().reject_store = text;
+    }
+
+    /// A `UID FETCH <set> ...` for exactly `set` gets `NO [CANNOT] rejected`; `None` clears.
+    pub fn reject_fetch_matching(&self, set: Option<String>) {
+        self.lock().reject_fetch_set = set;
     }
 
     /// Current connections stop answering (socket stays open, no FIN).
@@ -540,8 +547,8 @@ impl Conn {
     }
 
     async fn search(&mut self, tag: &str, args: &str) -> std::io::Result<()> {
-        let msgs = self.visible();
         let upper = args.to_ascii_uppercase();
+        let msgs = self.visible();
         let hits: Vec<u32> = if let Some(set) = upper.strip_prefix("UID ") {
             let max = msgs.iter().map(|m| m.uid).max().unwrap_or(0);
             let set = set.split_whitespace().next().unwrap_or("");
@@ -586,6 +593,9 @@ impl Conn {
 
     async fn fetch(&mut self, tag: &str, args: &str) -> std::io::Result<()> {
         let (set, items) = args.split_once(' ').unwrap_or((args, ""));
+        if self.fake.lock().reject_fetch_set.as_deref() == Some(set) {
+            return self.send(&format!("{tag} NO [CANNOT] rejected\r\n")).await;
+        }
         let up = items.to_ascii_uppercase();
         let changed_since: Option<u64> = up
             .split("CHANGEDSINCE ")

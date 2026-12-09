@@ -762,3 +762,51 @@ async fn a_mirrored_copy_gone_from_gmail_drops_unchanged_drafts_and_reexports_ed
     assert!(raw.contains("edited"));
     worker.abort();
 }
+
+#[tokio::test]
+async fn a_refused_drafts_scan_does_not_block_sync_and_is_retried() {
+    let srv = fake::Fake::start().await;
+    srv.reject_fetch_matching(Some("2".into()));
+    let (state, rx) = state();
+    srv.add_message(1, 1, 77, &["\\Inbox"], RAW_PLAIN);
+    srv.add_message(
+        2,
+        2,
+        77,
+        &["\\Draft"],
+        &gmail_draft("o1", true, "Re", "old reply"),
+    );
+    let client = ImapClient::plain("127.0.0.1", srv.addr().port(), "me@gmail.com");
+    let worker = tokio::spawn(run_sync_with(state.clone(), rx, client, fast()));
+    wait_for("first message", || {
+        state
+            .db
+            .with_conn(|c| {
+                Ok(c.query_row("SELECT COUNT(*) FROM messages", [], |r| r.get::<_, i64>(0))? == 1)
+            })
+            .unwrap()
+    })
+    .await;
+    // Sync goes on: a new mail arrives although the scan was refused.
+    srv.add_message(3, 3, 78, &["\\Inbox"], RAW_PLAIN);
+    srv.push_exists();
+    wait_for("later mail synced", || {
+        state
+            .db
+            .with_conn(|c| {
+                Ok(c.query_row(
+                    "SELECT COUNT(*) FROM messages WHERE gm_thrid = 78",
+                    [],
+                    |r| r.get::<_, i64>(0),
+                )? == 1)
+            })
+            .unwrap()
+    })
+    .await;
+    assert!(stored(&state, "77").is_none());
+    // The next connection scans again, and the marker is set only once it worked.
+    srv.reject_fetch_matching(None);
+    srv.drop_all();
+    wait_for("draft imported on retry", || stored(&state, "77").is_some()).await;
+    worker.abort();
+}

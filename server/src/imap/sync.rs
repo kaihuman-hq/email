@@ -432,7 +432,14 @@ async fn session_loop(
         drafts_checked: now_unix(),
     };
     sync.initial(&mut s, mailbox_modseq).await?;
-    sync.scan_drafts(&mut s).await?;
+    // Only a lost connection ends the session here; a refused command is counted and logged.
+    if let Err(e) = sync.scan_drafts(&mut s).await {
+        if is_connection_error(&e) {
+            return Err(e);
+        }
+        tracing::warn!(error = %e, "Gmail drafts scan failed; sync continues");
+        sync.scan_failed().await?;
+    }
 
     loop {
         // 1. Run queued commands (before refresh, so Gmail reflects local moves).
@@ -556,6 +563,8 @@ pub fn sent_copy_query(message_id: &str) -> Option<String> {
 const DRAFT_CHECK_SECS: i64 = 300;
 /// `app_kv` key set once the one-time scan for old Gmail drafts has run.
 const DRAFTS_SCAN_KEY: &str = "drafts_scan_v1";
+/// Unfinished scans before the marker is set anyway.
+const DRAFTS_SCAN_TRIES: i64 = 3;
 /// Newest drafts the one-time scan imports.
 const DRAFTS_SCAN_MAX: usize = 100;
 /// Mirrored copies looked up per check.
@@ -1246,6 +1255,7 @@ impl Syncer<'_> {
         let from = uids.len().saturating_sub(DRAFTS_SCAN_MAX);
         let items = self.items(FETCH_FULL);
         let mut n = 0;
+        let mut failed = 0;
         for chunk in uids[from..].chunks(FETCH_CHUNK) {
             let fetched = client::uid_fetch_capped_each(
                 s,
@@ -1255,11 +1265,18 @@ impl Syncer<'_> {
             )
             .await?;
             for f in fetched.into_iter().filter(is_draft) {
-                self.import_draft(f).await;
+                if !self.import_draft(f).await {
+                    failed += 1;
+                }
                 n += 1;
             }
         }
-        tracing::info!(found = n, "Gmail drafts scanned");
+        tracing::info!(found = n, failed, "Gmail drafts scanned");
+        if failed > 0 {
+            // Marker stays unset: the next connection scans again (see `scan_failed`).
+            self.scan_failed().await?;
+            return Ok(());
+        }
         self.state
             .db
             .call(|c| {
@@ -1273,8 +1290,37 @@ impl Syncer<'_> {
         Ok(())
     }
 
+    /// A scan that did not finish: counted in `app_kv`; after `DRAFTS_SCAN_TRIES` tries the
+    /// marker is set anyway so a lasting refusal does not repeat on every connection.
+    async fn scan_failed(&mut self) -> anyhow::Result<()> {
+        self.state
+            .db
+            .call(|c| {
+                let seen: i64 = c.query_row(
+                    "SELECT COALESCE((SELECT CAST(value AS INTEGER) FROM app_kv WHERE key = 'drafts_scan_tries'), 0)",
+                    [],
+                    |r| r.get(0),
+                )?;
+                let tries = seen + 1;
+                c.execute(
+                    "INSERT OR REPLACE INTO app_kv (key, value) VALUES ('drafts_scan_tries', ?1)",
+                    [tries.to_string()],
+                )?;
+                if tries >= DRAFTS_SCAN_TRIES {
+                    c.execute(
+                        "INSERT OR REPLACE INTO app_kv (key, value) VALUES (?1, '1')",
+                        [DRAFTS_SCAN_KEY],
+                    )?;
+                }
+                Ok(())
+            })
+            .await?;
+        Ok(())
+    }
+
     /// Import a Gmail-written draft (`draft_import`); a failure is logged, never fatal.
-    async fn import_draft(&mut self, f: FetchedMessage) {
+    /// Returns false when it failed (a draft skipped on purpose counts as done).
+    async fn import_draft(&mut self, f: FetchedMessage) -> bool {
         let cfg = Arc::clone(&self.state.cfg);
         let r = self
             .state
@@ -1288,9 +1334,13 @@ impl Syncer<'_> {
                     key,
                     kind: "imported".into(),
                 });
+                true
             }
-            Ok(Ok(None)) => {}
-            Ok(Err(e)) | Err(e) => tracing::warn!(error = %e, "Gmail draft import failed"),
+            Ok(Ok(None)) => true,
+            Ok(Err(e)) | Err(e) => {
+                tracing::warn!(error = %e, "Gmail draft import failed");
+                false
+            }
         }
     }
 
