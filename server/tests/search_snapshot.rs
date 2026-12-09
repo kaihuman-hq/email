@@ -141,15 +141,134 @@ async fn unknown_snapshot_falls_back_to_a_fresh_ranking() {
     fill(&state);
     let (_, all) = get(&app, "/search?q=walrus&limit=1000").await;
     let all = thrids(&all);
-    let (st, p) = get(&app, "/search?q=walrus&snap=00ff&n=100").await;
+    // Unknown key on page 1 (n = 0) ranks anew.
+    let (st, p) = get(&app, "/search?q=walrus&snap=00ff&n=0").await;
     assert_eq!(st, StatusCode::OK);
-    assert_eq!(thrids(&p), all[100..200]);
-    assert!(tail(&p).unwrap().contains("n=200"));
+    assert_eq!(thrids(&p), all[..100]);
     // A snapshot of another query is not reused.
     let (_, p1) = get(&app, "/search?q=walrus").await;
     let t = tail(&p1).unwrap().replace("q=walrus", "q=subject");
     let (_, p) = get(&app, &t).await;
-    assert_eq!(thrids(&p).len(), 100);
+    assert!(thrids(&p).is_empty(), "stale tail: no rows");
+}
+
+async fn get_full(app: &Router, uri: &str) -> (StatusCode, Option<String>, String) {
+    let req = Request::get(uri)
+        .header(header::COOKIE, common::cookie())
+        .header("hx-request", "true")
+        .body(Body::empty())
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    let st = res.status();
+    let h = res
+        .headers()
+        .get("hx-trigger")
+        .map(|v| v.to_str().unwrap().to_string());
+    let body = res.into_body().collect().await.unwrap().to_bytes();
+    (st, h, String::from_utf8_lossy(&body).into_owned())
+}
+
+#[tokio::test]
+async fn unknown_or_expired_tail_is_stale() {
+    let (app, state) = ctx();
+    fill(&state);
+    let (st, h, b) = get_full(&app, "/search?q=walrus&snap=00ff&n=100").await;
+    assert_eq!(
+        (st, h.as_deref(), b.as_str()),
+        (StatusCode::OK, Some("list-stale"), "")
+    );
+    // Expired: last use older than 24 h.
+    let (_, p1) = get(&app, "/search?q=walrus").await;
+    let t1 = tail(&p1).unwrap();
+    state
+        .db
+        .with_conn(|c| {
+            c.execute("UPDATE search_snaps SET at = at - 90000", [])?;
+            Ok(())
+        })
+        .unwrap();
+    let (_, h, b) = get_full(&app, &t1).await;
+    assert_eq!((h.as_deref(), b.as_str()), (Some("list-stale"), ""));
+}
+
+#[test]
+fn snapshot_survives_reopening_the_database() {
+    use email_server::db::{search_query, search_snap};
+    let path = std::env::temp_dir().join(format!("snap-{}.db", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let q = search_query::parse("walrus");
+    let me: Vec<String> = Vec::new();
+    let now = 1_800_000_000;
+    let (key, first) = {
+        let db = Db::open(&path).unwrap();
+        for i in 1..=250i64 {
+            let body = "walrus ".repeat((i % 7 + 1) as usize);
+            db.with_conn(|c| {
+                let m = NewMessage {
+                    gm_msgid: i,
+                    gm_thrid: i,
+                    imap_uid: i as u32,
+                    message_id_header: format!("<m{i}@x>"),
+                    from_addr: format!("s{i}@x.com"),
+                    subject: format!("subject {i}"),
+                    body_text: body.clone(),
+                    received_at: 1_700_000_000 + i * 60,
+                    ..Default::default()
+                };
+                upsert_message(c, &m, Container::Done)?;
+                Ok(())
+            })
+            .unwrap();
+        }
+        db.with_conn(|c| {
+            let p = search_snap::page(c, "walrus", &q, &me, now, "", 0, 100)?;
+            let ids: Vec<i64> = p.hits.iter().map(|h| h.thread.gm_thrid).collect();
+            Ok((p.key, ids))
+        })
+        .unwrap()
+    };
+    let db = Db::open(&path).unwrap();
+    let rest = db
+        .with_conn(|c| {
+            // New top-ranked mail after the "restart" must not shift the tail.
+            let m = NewMessage {
+                gm_msgid: 900,
+                gm_thrid: 900,
+                imap_uid: 900,
+                message_id_header: "<m900@x>".into(),
+                from_addr: "s900@x.com".into(),
+                subject: "subject 900".into(),
+                body_text: "walrus ".repeat(30),
+                received_at: 1_800_000_000,
+                ..Default::default()
+            };
+            upsert_message(c, &m, Container::Done)?;
+            let p = search_snap::page(c, "walrus", &q, &me, now + 5, &key, 100, 100)?;
+            assert!(!p.stale);
+            Ok(p.hits
+                .iter()
+                .map(|h| h.thread.gm_thrid)
+                .collect::<Vec<i64>>())
+        })
+        .unwrap();
+    let all = {
+        let (_, p) = (
+            0,
+            db.with_conn(|c| {
+                let k = search_snap::page(c, "walrus", &q, &me, now, &key, 0, 1000)?;
+                Ok(k.hits
+                    .iter()
+                    .map(|h| h.thread.gm_thrid)
+                    .collect::<Vec<i64>>())
+            })
+            .unwrap(),
+        );
+        p
+    };
+    assert_eq!(first, all[..100]);
+    assert_eq!(rest, all[100..200]);
+    assert!(!rest.contains(&900) || all.contains(&900));
+    let _ = std::fs::remove_file(&path);
 }
 
 #[tokio::test]

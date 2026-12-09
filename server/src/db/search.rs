@@ -521,8 +521,10 @@ fn relevance(r: &str, now: &str) -> String {
     format!("{r} * (1.0 + 1.0 / (1.0 + max({now} - t.last_message_at, 0) / 2592000.0))")
 }
 
-/// Newest matches per word that ladder step 2 ranks (relevance of a looser step).
-const RANK_CAP: i64 = 10_000;
+/// fix3: messages [`top_bound`] reads first (best `bm25`), at least; grown 4x per round.
+const TOP_L: i64 = if cfg!(test) { 4 } else { 2000 };
+/// Largest [`top_bound`] read before ranking everything.
+const TOP_MAX: i64 = if cfg!(test) { 256 } else { 32_000 };
 
 /// Matches above which `best` looks for a cutoff ([`since_bound`]); below, all are ranked.
 /// (Unit tests prune from 3 matches, so every `best` query there takes the pruned path.)
@@ -636,6 +638,79 @@ fn since_bound(
     }))
 }
 
+/// fix3: exact `best` when [`since_bound`] finds no date cutoff (all matching mail is old, so
+/// recency barely separates threads). The `L` best messages by `bm25` come straight from the
+/// index (no join for the rest); `r_L` = the worst of them. A thread with no message among
+/// them has every matching message at `r >= r_L`, so its score is at least `r_L * f_max`
+/// (`f_max` = recency factor of the newest thread). When the `limit`-th thread found scores
+/// strictly better, no unseen thread can reach the page: the result is exact. A thread that is
+/// seen has its best (qualifying) message among the `L`, so its score is exact too. `None`:
+/// not decided up to [`TOP_MAX`] (rank everything).
+#[allow(clippy::too_many_arguments)]
+fn top_bound(
+    conn: &Connection,
+    base: &Sql,
+    q: &Query,
+    me: &[String],
+    now: i64,
+    limit: i64,
+    words: &str,
+) -> DbResult<Option<Vec<i64>>> {
+    let newest: Option<i64> =
+        conn.query_row("SELECT max(last_message_at) FROM threads", [], |r| r.get(0))?;
+    let Some(newest) = newest else {
+        return Ok(Some(Vec::new()));
+    };
+    let f_max = 1.0 + 1.0 / (1.0 + (now - newest).max(0) as f64 / 2_592_000.0);
+    let mut l = TOP_L.max(limit * if cfg!(test) { 2 } else { 20 });
+    while l <= TOP_MAX {
+        let mut s = base.fresh();
+        let p = s.parts(q, me, now);
+        let (tw, mw) = (all(&p.thread), all(&p.msg));
+        let w = s.p(words.to_string());
+        let n = s.p(now);
+        let rank = relevance("h.r", &n);
+        let sql = format!(
+            "WITH f AS MATERIALIZED (
+                SELECT rowid AS id, {BM25} AS r FROM messages_fts
+                WHERE messages_fts MATCH {w} ORDER BY {BM25} LIMIT {l}
+            ), lo AS (SELECT max(r) AS r, count(*) AS c FROM f),
+            h AS (
+                SELECT m.gm_thrid AS thr, MIN(f.r) AS r FROM f CROSS JOIN messages m INDEXED BY idx_messages_fts_cover ON m.id = f.id
+                WHERE {mw} GROUP BY m.gm_thrid
+            )
+            SELECT t.gm_thrid, {rank}, lo.r, lo.c FROM h JOIN threads t ON t.gm_thrid = h.thr, lo
+            WHERE {tw}
+            ORDER BY {rank}, t.last_message_at DESC, t.gm_thrid DESC LIMIT {lim}",
+            lim = s.p(limit)
+        );
+        let rows: Vec<(i64, f64, f64, i64)> = conn
+            .prepare(&sql)?
+            .query_map(params_from_iter(s.vals), |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+            })?
+            .collect::<Result<_, _>>()?;
+        let ids = rows.iter().map(|r| r.0).collect();
+        match rows.last() {
+            // Every match was read: nothing is unseen.
+            Some(&(_, _, _, c)) if c < l => return Ok(Some(ids)),
+            Some(&(_, score, r_l, _)) if rows.len() as i64 == limit && score < r_l * f_max => {
+                return Ok(Some(ids));
+            }
+            None if !over(conn, words, l)? => return Ok(Some(ids)),
+            _ => l *= 4,
+        }
+    }
+    Ok(None)
+}
+
+/// Whether `words` match more than `n` messages.
+fn over(conn: &Connection, words: &str, n: i64) -> DbResult<bool> {
+    Ok(conn
+        .prepare_cached("SELECT 1 FROM messages_fts WHERE messages_fts MATCH ?1 LIMIT 1 OFFSET ?2")?
+        .exists(rusqlite::params![words, n])?)
+}
+
 /// Phrases with at most this many matches are ranked in full by [`since_bound`].
 const RARE: i64 = if cfg!(test) { 2 } else { 1000 };
 
@@ -646,9 +721,6 @@ struct Cutoff {
     since: i64,
     rare: String,
 }
-
-/// Newest messages per word that ladder step 4 looks at.
-const ANY_WORD_CAP: i64 = 3000;
 
 /// Thread ids (ladder steps 2 and 4): `terms` are `MATCH` expressions, one per word.
 /// `all_terms`: every term somewhere in the thread; else any term, ranked by how many
@@ -695,7 +767,8 @@ fn phase1_terms(
             .map(|(k, t)| {
                 let w = s.p(t.clone());
                 format!(
-                    "SELECT {k} AS k, f.r AS r, m.gm_thrid AS thr FROM (SELECT rowid AS id, {BM25} AS r FROM messages_fts WHERE messages_fts MATCH {w} AND +rowid IN (SELECT m2.id FROM cand CROSS JOIN messages m2 ON m2.gm_thrid = cand.thr)) f CROSS JOIN messages m INDEXED BY idx_messages_fts_cover ON m.id = f.id"
+                    // A materialized CTE per word: `bm25` may not sit under the aggregate.
+                    "f{k} AS MATERIALIZED (SELECT rowid AS id, {BM25} AS r FROM messages_fts WHERE messages_fts MATCH {w} AND +rowid IN (SELECT m2.id FROM cand CROSS JOIN messages m2 ON m2.gm_thrid = cand.thr))"
                 )
             })
             .collect();
@@ -705,35 +778,38 @@ fn phase1_terms(
         };
         format!(
             "WITH cand AS MATERIALIZED (SELECT t.gm_thrid AS thr FROM threads t WHERE {tw}{ins}{msg}),
+             {ctes},
              u AS MATERIALIZED (SELECT k, thr, MIN(r) AS r FROM ({arms}) GROUP BY k, thr),
              sc AS (SELECT thr, COUNT(*) AS n, SUM(r) AS r FROM u GROUP BY thr)
              SELECT t.gm_thrid FROM cand JOIN threads t ON t.gm_thrid = cand.thr LEFT JOIN sc ON sc.thr = t.gm_thrid
              ORDER BY {order} LIMIT {lim}",
             ins = ins.concat(),
-            arms = arms.join(" UNION ALL "),
+            ctes = arms.join(",\n"),
+            arms = arm_sel(terms.len()),
             lim = s.p(limit)
         )
     } else {
-    // Relevance per thread: per word the best `bm25` among its newest matches, summed over
-        // the words (threads without a ranked match score 0, the worst).
-        let cap = if all_terms { RANK_CAP } else { ANY_WORD_CAP };
+        // Relevance per thread: per word the best `bm25` in the thread, summed over the words.
+        // fix3: every match is ranked (no newest-n cap). One word without message conditions
+        // goes through `phase1` instead (`rank_step`), where cutoffs keep it fast.
         let arms: Vec<String> = terms
             .iter()
             .enumerate()
             .map(|(k, t)| {
                 let w = s.p(t.clone());
                 format!(
-                    "SELECT {k} AS k, f.r AS r, m.gm_thrid AS thr FROM (SELECT rowid AS id, {BM25} AS r FROM messages_fts WHERE messages_fts MATCH {w} ORDER BY rowid DESC LIMIT {cap}) f CROSS JOIN messages m INDEXED BY idx_messages_fts_cover ON m.id = f.id"
+                    // A materialized CTE per word: `bm25` may not sit under the aggregate.
+                    "f{k} AS MATERIALIZED (SELECT rowid AS id, {BM25} AS r FROM messages_fts WHERE messages_fts MATCH {w})"
                 )
             })
             .collect();
         let scored = format!(
-            "WITH u AS MATERIALIZED (SELECT k, thr, MIN(r) AS r FROM ({arms}) GROUP BY k, thr),
+            "WITH {ctes}, u AS MATERIALIZED (SELECT k, thr, MIN(r) AS r FROM ({arms}) GROUP BY k, thr),
              sc AS (SELECT thr, COUNT(*) AS n, SUM(r) AS r FROM u GROUP BY thr)",
-            arms = arms.join(" UNION ALL ")
+            ctes = arms.join(",\n"),
+            arms = arm_sel(terms.len())
         );
-        // Any-word: only each word's newest `ANY_WORD_CAP` messages are considered (a word in
-        // most of the mailbox would otherwise join every message). More words first.
+        // Any-word: more words first.
         let order = match q.sort {
             Sort::Best => format!("sc.n DESC, {rank}, t.last_message_at DESC, t.gm_thrid DESC"),
             other => format!("sc.n DESC, {}", date_order(other)),
@@ -745,6 +821,18 @@ fn phase1_terms(
         )
     };
     (sql, s.vals)
+}
+
+/// `UNION ALL` of the per-word CTEs `f0 .. f{n-1}` of [`phase1_terms`]: (word, thread, `bm25`).
+fn arm_sel(n: usize) -> String {
+    (0..n)
+        .map(|k| {
+            format!(
+                "SELECT {k} AS k, f{k}.r AS r, m.gm_thrid AS thr FROM f{k} CROSS JOIN messages m INDEXED BY idx_messages_fts_cover ON m.id = f{k}.id"
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(" UNION ALL ")
 }
 
 /// Best matching message of a thread: (rank, received_at, gm_msgid, message rowid).
@@ -871,11 +959,41 @@ enum Plan {
 
 /// Whether `words` match more than [`PRUNE_FROM`] messages.
 fn over_cap(conn: &Connection, words: &str) -> DbResult<bool> {
-    Ok(conn
-        .prepare_cached(&format!(
-            "SELECT 1 FROM messages_fts WHERE messages_fts MATCH ?1 LIMIT 1 OFFSET {PRUNE_FROM}"
-        ))?
-        .exists([words])?)
+    over(conn, words, PRUNE_FROM)
+}
+
+/// Phase 1 ids for one `MATCH` expression. Very common words (`best`): only the messages that
+/// can reach the first `limit` get `bm25` ([`since_bound`]), else the best `bm25` first
+/// ([`top_bound`]); exact either way.
+#[allow(clippy::too_many_arguments)]
+fn best_ids(
+    conn: &Connection,
+    base: &Sql,
+    q: &Query,
+    me: &[String],
+    now: i64,
+    limit: i64,
+    words: &str,
+    ids_of: &dyn Fn((String, Vec<Value>)) -> DbResult<Vec<i64>>,
+) -> DbResult<Vec<i64>> {
+    let mut since = None;
+    if q.sort == Sort::Best && !words.is_empty() && over_cap(conn, words)? {
+        since = since_bound(conn, base, q, me, now, limit, words)?;
+        if since.is_none()
+            && let Some(ids) = top_bound(conn, base, q, me, now, limit, words)?
+        {
+            return Ok(ids);
+        }
+    }
+    ids_of(phase1(
+        base.fresh(),
+        q,
+        me,
+        now,
+        limit,
+        words,
+        since.as_ref(),
+    ))
 }
 
 /// One step's thread ids (phase 1), with the words and message rule for [`hydrate`].
@@ -902,21 +1020,7 @@ fn rank_step(
                 Plan::Expr(e) => e.clone(),
                 _ => query_expr(conn, q)?,
             };
-            // Very common words: rank only the messages that can reach the first `limit`.
-            let since = if q.sort == Sort::Best && !words.is_empty() && over_cap(conn, &words)? {
-                since_bound(conn, base, q, me, now, limit, &words)?
-            } else {
-                None
-            };
-            let ids = ids_of(phase1(
-                base.fresh(),
-                q,
-                me,
-                now,
-                limit,
-                &words,
-                since.as_ref(),
-            ))?;
+            let ids = best_ids(conn, base, q, me, now, limit, &words, &ids_of)?;
             (ids, words, true)
         }
         Plan::Terms(terms, all_terms) => {
@@ -936,6 +1040,19 @@ fn rank_step(
             }
             if live.is_empty() {
                 return Ok(Ranked::none());
+            }
+            // fix3: any-of with one live word and no message conditions = that word's `best`
+            // ranking (thread score = its best message), so the step-1 cutoffs apply.
+            if !*all_terms && live.len() == 1 && base.fresh().parts(q, me, now).msg.is_empty() {
+                let words = format!("({})", live[0]);
+                let ids = best_ids(conn, base, q, me, now, limit, &words, &ids_of)?;
+                return Ok(Ranked {
+                    ids,
+                    step,
+                    words,
+                    use_msg: false,
+                    fixed: Vec::new(),
+                });
             }
             let ids = ids_of(phase1_terms(
                 base.fresh(),
@@ -1070,7 +1187,9 @@ fn corrected_query(q: &Query, pairs: &[(String, String)]) -> Query {
     let mut q = q.clone();
     for c in &mut q.clauses {
         if let Cond::Text { text, .. } = &mut c.cond
-            && let Some((_, to)) = pairs.iter().find(|(from, _)| text.eq_ignore_ascii_case(from))
+            && let Some((_, to)) = pairs
+                .iter()
+                .find(|(from, _)| text.eq_ignore_ascii_case(from))
         {
             *text = to.clone();
         }
@@ -1821,6 +1940,119 @@ mod tests {
     fn pruned_best_equals_full_ranking() {
         let db = Db::open_in_memory().unwrap();
         db.with_conn(|c| {
+            random_corpus(c)?;
+            let me = ["me@home.org".to_string()];
+            let mut cut = false;
+            for q in [
+                "walrus",
+                "walrus from:a@x.org",
+                "walrus is:unread",
+                "alpha walrus",
+                "alpha",
+                "walrus OR narwhal",
+            ] {
+                let pq = parse(q);
+                let w = match_expr(&pq);
+                let base = Sql::new(c, &pq, &me)?;
+                for limit in [1, 3, 10, 40, 200] {
+                    let run = |since: Option<&Cutoff>| -> DbResult<Vec<i64>> {
+                        let (sql, vals) = phase1(base.fresh(), &pq, &me, NOW, limit, &w, since);
+                        Ok(c.prepare(&sql)?
+                            .query_map(params_from_iter(vals), |r| r.get(0))?
+                            .collect::<Result<_, _>>()?)
+                    };
+                    let since = since_bound(c, &base, &pq, &me, NOW, limit, &w)?;
+                    assert_eq!(
+                        run(since.as_ref())?,
+                        run(None)?,
+                        "{q} limit {limit} since {since:?}"
+                    );
+                    cut |= since.is_some();
+                }
+            }
+            assert!(cut, "some query takes the cutoff path");
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    /// fix3: with all mail old (no date cutoff), [`top_bound`] and the one-word step 4 return
+    /// exactly the threads and order of a full ranking.
+    #[test]
+    fn top_bound_and_step_four_equal_full_ranking() {
+        let db = Db::open_in_memory().unwrap();
+        db.with_conn(|c| {
+            random_corpus(c)?;
+            let me = ["me@home.org".to_string()];
+            let late = NOW + 3 * 365 * 86_400;
+            let mut decided = 0;
+            for q in [
+                "walrus",
+                "walrus from:a@x.org",
+                "walrus is:unread",
+                "alpha walrus",
+                "alpha",
+                "walrus OR narwhal",
+            ] {
+                let pq = parse(q);
+                let w = match_expr(&pq);
+                let base = Sql::new(c, &pq, &me)?;
+                for now in [NOW, late] {
+                    for limit in [1, 3, 10, 40, 200] {
+                        let (sql, vals) = phase1(base.fresh(), &pq, &me, now, limit, &w, None);
+                        let full: Vec<i64> = c
+                            .prepare(&sql)?
+                            .query_map(params_from_iter(vals), |r| r.get(0))?
+                            .collect::<Result<_, _>>()?;
+                        if let Some(ids) = top_bound(c, &base, &pq, &me, now, limit, &w)? {
+                            assert_eq!(ids, full, "{q} limit {limit} now {now}");
+                            decided += 1;
+                        }
+                    }
+                }
+            }
+            assert!(decided > 20, "top_bound decides most cases ({decided})");
+            // Step 4, one live word: the `best` path equals the any-word ranking of all matches.
+            for (q, now) in [
+                ("walrus zzzq", NOW),
+                ("walrus zzzq", late),
+                ("alpha zzzq is:unread", late),
+            ] {
+                let pq = parse(q);
+                let base = Sql::new(c, &pq, &me)?;
+                let t = vec![fts_text("walrus", true)];
+                let t = if q.starts_with("alpha") {
+                    vec![fts_text("alpha", true)]
+                } else {
+                    t
+                };
+                for limit in [1, 10, 200] {
+                    let (sql, vals) = phase1_terms(base.fresh(), &pq, &me, now, limit, &t, false);
+                    let full: Vec<i64> = c
+                        .prepare(&sql)?
+                        .query_map(params_from_iter(vals), |r| r.get(0))?
+                        .collect::<Result<_, _>>()?;
+                    let terms = vec![t[0].clone(), fts_text("zzzq", true)];
+                    let r = rank_step(
+                        c,
+                        &base,
+                        &pq,
+                        &me,
+                        now,
+                        limit,
+                        &Plan::Terms(terms, false),
+                        4,
+                    )?;
+                    assert_eq!(r.ids, full, "{q} limit {limit}");
+                }
+            }
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    fn random_corpus(c: &mut Connection) -> DbResult<()> {
+        {
             let mut x: u64 = 7;
             let mut rnd = |n: u64| {
                 x ^= x << 13;
@@ -1859,39 +2091,8 @@ mod tests {
                 upsert_message(c, &msg, Container::Feed)?;
             }
             crate::db::trash::trash(c, 5)?;
-            let me = ["me@home.org".to_string()];
-            let mut cut = false;
-            for q in [
-                "walrus",
-                "walrus from:a@x.org",
-                "walrus is:unread",
-                "alpha walrus",
-                "alpha",
-                "walrus OR narwhal",
-            ] {
-                let pq = parse(q);
-                let w = match_expr(&pq);
-                let base = Sql::new(c, &pq, &me)?;
-                for limit in [1, 3, 10, 40, 200] {
-                    let run = |since: Option<&Cutoff>| -> DbResult<Vec<i64>> {
-                        let (sql, vals) = phase1(base.fresh(), &pq, &me, NOW, limit, &w, since);
-                        Ok(c.prepare(&sql)?
-                            .query_map(params_from_iter(vals), |r| r.get(0))?
-                            .collect::<Result<_, _>>()?)
-                    };
-                    let since = since_bound(c, &base, &pq, &me, NOW, limit, &w)?;
-                    assert_eq!(
-                        run(since.as_ref())?,
-                        run(None)?,
-                        "{q} limit {limit} since {since:?}"
-                    );
-                    cut |= since.is_some();
-                }
-            }
-            assert!(cut, "some query takes the cutoff path");
-            Ok(())
-        })
-        .unwrap();
+        }
+        Ok(())
     }
 
     /// Unix day → (y, m, d) for building date operators in tests.

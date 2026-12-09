@@ -10,8 +10,8 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use super::DbResult;
 
-/// Shortest stored word: a 4-letter tail behind a 4-letter head.
-const MIN_LEN: usize = 8;
+/// Shortest stored word: a 4-letter tail behind a 3-letter head (`rathaus` -> `haus`).
+const MIN_LEN: usize = MIN_HEAD + MIN_TAIL;
 const MAX_LEN: usize = 48;
 /// Distinct words taken from one message.
 const MAX_PER_MESSAGE: usize = 1000;
@@ -131,9 +131,9 @@ mod tests {
     fn words_are_long_letter_only_and_distinct() {
         let w = words([
             "Kundennummer: 12345678 kundennummer",
-            "kurz Straßenbahn abc12345678",
+            "kurz Straßenbahn abc12345678 Rathaus sechs",
         ]);
-        assert_eq!(w, vec!["kundennummer", "straßenbahn"]);
+        assert_eq!(w, vec!["kundennummer", "straßenbahn", "rathaus"]);
     }
 
     #[test]
@@ -153,6 +153,8 @@ mod tests {
             assert_eq!(ending_in(c, "nummer", 1)?, vec!["hausnummer"]);
             assert!(ending_in(c, "mer", 10)?.is_empty(), "short tail");
             assert!(ending_in(c, "hausnummer", 10)?.is_empty(), "head too short");
+            add(c, "Rathaus", "")?;
+            assert_eq!(ending_in(c, "haus", 10)?, vec!["rathaus"]);
             Ok(())
         })
         .unwrap();

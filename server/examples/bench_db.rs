@@ -271,6 +271,16 @@ fn main() -> anyhow::Result<()> {
         let key = email_server::db::search_snap::page(c, "invoice", &p, &me2, now_real, "", 0, 100)?.key;
         time("search snapshot page 1 (200 ids ranked)", 10, || email_server::db::search_snap::page(c, "invoice", &p, &me2, now_real, "", 0, 100))?;
         time("search snapshot tail (n=100)", 10, || email_server::db::search_snap::page(c, "invoice", &p, &me2, now_real, &key, 100, 100))?;
+        // fix3: exact `best` when all matching mail is old (no date cutoff: `top_bound`).
+        for (label, q) in [
+            ("search best, word in ~80% of mail, all mail old (exact, target < 80)", "invoice"),
+            ("search best, 2 common words, all mail old (exact, target < 80)", "invoice meeting"),
+        ] {
+            let p = search_query::parse(q);
+            time(label, 10, || email_server::db::search::search(c, &p, &me2, 1_800_000_000, 100))?;
+        }
+        let t5 = search_query::parse("invocie meeting");
+        time("search ladder typo step (`invocie meeting`)", 10, || email_server::db::search::search_ladder(c, &t5, &me2, now_real, 100))?;
         let s2 = search_query::parse("zebrafish 59999");
         time("search ladder step 2 (ranked)", 10, || email_server::db::search::search_ladder(c, &s2, &me2, 1_800_000_000, 100))?;
         time("contacts::suggest (\"sen\")", 50, || contacts::suggest(c, "sen", &me, 8))?;

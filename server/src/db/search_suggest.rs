@@ -155,7 +155,8 @@ fn suggest(conn: &Connection, q: &Query, cap: usize) -> DbResult<Vec<(String, St
         }
         if let Some(stem) = nearest_stem(conn, &w, cap)? {
             let s = surface(conn, &stem, &w)?;
-            if s != w {
+            // One edit means one edit of the word as written (not a cut-off stem suffix).
+            if s != w && (cap > 1 || distance(&w, &s) <= cap) {
                 out.push((text.clone(), s));
             }
         }

@@ -99,13 +99,13 @@ export function initMore(): void {
     d.shouldSwap = false;
     if (el.isConnected) { seen.delete(el); watchTails(io); }
   });
-  // Offset tails and search snapshot tails: drop rows already on screen or removed by own actions
-  // (fix WP-1). A snapshot tail repeats nothing while its snapshot lives; after a restart or the
-  // 30 min expiry the server ranks again, and this keeps that from showing a row twice (fix2).
+  // Offset tails: drop rows already on screen or removed by own actions (fix WP-1). Search
+  // snapshot tails (`snap=`) need no guard: snapshots are stored in the database (fix3), and a
+  // tail whose snapshot is gone answers empty with `HX-Trigger: list-stale` (a full refresh).
   document.body.addEventListener('htmx:beforeSwap', (e) => {
     const d = (e as CustomEvent).detail as { elt?: Element; shouldSwap: boolean; serverResponse?: string; requestConfig?: { path?: string } };
     const path = d.requestConfig?.path ?? '';
-    const dedup = /[?&]snap=/.test(path) || (!keyset(path) && offsetOf(path) !== null);
+    const dedup = !keyset(path) && offsetOf(path) !== null;
     if (!d.shouldSwap || !tailUrl(d.elt) || !dedup || typeof d.serverResponse !== 'string') return;
     const tpl = document.createElement('template');
     tpl.innerHTML = d.serverResponse;
