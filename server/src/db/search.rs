@@ -521,10 +521,12 @@ fn relevance(r: &str, now: &str) -> String {
     format!("{r} * (1.0 + 1.0 / (1.0 + max({now} - t.last_message_at, 0) / 2592000.0))")
 }
 
-/// fix3: messages [`top_bound`] reads first (best `bm25`), at least; grown 4x per round.
+/// fix3: messages [`top_bound`] reads (best `bm25`), at least; grown 4x per round.
 const TOP_L: i64 = if cfg!(test) { 4 } else { 2000 };
-/// Largest [`top_bound`] read before ranking everything.
-const TOP_MAX: i64 = if cfg!(test) { 256 } else { 32_000 };
+/// Largest [`top_bound`] read before ranking everything. One round in production: every round
+/// computes `bm25` for every match again, and when scores are flat (the `l`-th as good as the
+/// page) a larger read rarely decides.
+const TOP_MAX: i64 = if cfg!(test) { 256 } else { 2000 };
 
 /// Matches above which `best` looks for a cutoff ([`since_bound`]); below, all are ranked.
 /// (Unit tests prune from 3 matches, so every `best` query there takes the pruned path.)
@@ -638,6 +640,9 @@ fn since_bound(
     }))
 }
 
+/// Phase-1 thread ids and, when known, each thread's best message rowid.
+type Found = (Vec<i64>, HashMap<i64, i64>);
+
 /// fix3: exact `best` when [`since_bound`] finds no date cutoff (all matching mail is old, so
 /// recency barely separates threads). The `L` best messages by `bm25` come straight from the
 /// index (no join for the rest); `r_L` = the worst of them. A thread with no message among
@@ -655,10 +660,11 @@ fn top_bound(
     now: i64,
     limit: i64,
     words: &str,
-) -> DbResult<Option<(Vec<i64>, HashMap<i64, i64>)>> {
+) -> DbResult<Option<Found>> {
     let f_max = newest_factor(conn, now)?;
     let mut l = TOP_L.max(limit * if cfg!(test) { 2 } else { 20 });
-    while l <= TOP_MAX {
+    let max = TOP_MAX.max(l);
+    while l <= max {
         // The `l` best messages straight from the index (own statement: as a CTE of the query
         // below, SQLite spent ~45 ms more on the same rows).
         let top: Vec<(i64, f64)> = conn
@@ -1016,7 +1022,7 @@ fn best_ids(
     limit: i64,
     words: &str,
     ids_of: &dyn Fn((String, Vec<Value>)) -> DbResult<Vec<i64>>,
-) -> DbResult<(Vec<i64>, HashMap<i64, i64>)> {
+) -> DbResult<Found> {
     let mut since = None;
     if q.sort == Sort::Best && !words.is_empty() && over_cap(conn, words)? {
         let f_max = newest_factor(conn, now)?;

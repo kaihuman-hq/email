@@ -206,9 +206,9 @@ app.js size, `g f` measure.
 
 Still open:
 
-- Search: snapshots are per process (a restart re-ranks once); ladder steps 2 / 4 rank each word's
-  newest 10000 / 3000 matches; exact `best` falls back to full ranking (~170 ms) when all matches are old;
-  inner words only for stored words of 8+ letters, no typo tolerance.
+- Search (fix3 closed the fix2 list): all-old one-word `best` ~80-90 ms (bm25 floor); flat scores fall
+  back to full ranking; multi-word step 4 with mid-frequency words ranks every match; typo step only for
+  words that match nothing.
 - Drafts: drafts from before the first sync and attachments of Gmail-written drafts are not imported;
   one `new` slot; no UI event on import or on a vanished-draft drop (the open composer keeps its text);
   the vanished check runs only through the DB tests (no fake-IMAP test of `check_vanished`).
