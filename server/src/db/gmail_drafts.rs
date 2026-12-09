@@ -263,6 +263,82 @@ pub fn appended(conn: &Connection, key: &str, rev: i64, new_message_id: &str) ->
     Ok(())
 }
 
+/// What [`vanished`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+    /// Unchanged here since the mirror: the local draft (and its held uploads) was dropped.
+    Dropped,
+    /// Edited here since the mirror: kept, and exported again as a new copy.
+    Reappend,
+    /// The row no longer names that Message-ID (re-mirrored meanwhile): nothing done.
+    Stale,
+}
+
+/// Mirrored copies worth looking for in Gmail: `(key, message_id)`, at most `limit`. Copies on
+/// the trash list and drafts with a queued job (an APPEND may be in flight) are left out.
+/// Seconds since the draft's last save before its copy is checked: a copy APPENDed moments ago
+/// may not be searchable yet, and must not read as gone.
+pub const CHECK_MIN_AGE: i64 = 600;
+
+pub fn check_candidates(
+    conn: &Connection,
+    now: i64,
+    limit: usize,
+) -> DbResult<Vec<(String, String)>> {
+    let mut st = conn.prepare(
+        "SELECT g.key, g.message_id FROM gmail_drafts g
+         WHERE g.message_id IS NOT NULL
+           AND NOT EXISTS (SELECT 1 FROM gmail_drafts_trash t WHERE t.message_id = g.message_id)
+           AND NOT EXISTS (SELECT 1 FROM imap_jobs j WHERE j.key = 'draft:' || g.key)
+           AND COALESCE((SELECT d.saved_at FROM drafts d WHERE d.key = g.key), 0) <= ?2
+         ORDER BY g.key LIMIT ?1",
+    )?;
+    let rows = st.query_map(params![limit as i64, now - CHECK_MIN_AGE], |r| {
+        Ok((r.get(0)?, r.get(1)?))
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// The Gmail copy `message_id` of draft `key` is gone without our doing (sent or deleted in
+/// Gmail). Unchanged here: drop the draft like a discard does, but queue no trash (nothing is
+/// left to trash). Edited here: keep it and forget the copy, so the newer text is appended.
+pub fn vanished(conn: &mut Connection, key: &str, message_id: &str) -> DbResult<Outcome> {
+    let tx = conn.transaction()?;
+    let row: Option<i64> = tx
+        .query_row(
+            "SELECT synced_rev FROM gmail_drafts WHERE key = ?1 AND message_id = ?2",
+            params![key, message_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(synced) = row else {
+        return Ok(Outcome::Stale);
+    };
+    let rev: Option<i64> = tx
+        .query_row("SELECT rev FROM drafts WHERE key = ?1", params![key], |r| {
+            r.get(0)
+        })
+        .optional()?;
+    let out = if rev.is_some_and(|r| r != synced) {
+        tx.execute(
+            "UPDATE gmail_drafts SET message_id = NULL, synced_rev = -1, tries = 0, next_at = 0,
+                 error = NULL, origin = 'ours', gm_msgid = NULL WHERE key = ?1",
+            params![key],
+        )?;
+        Outcome::Reappend
+    } else {
+        tx.execute(
+            "DELETE FROM outbox_attachments WHERE draft_key = ?1 AND outbox_id IS NULL",
+            params![key],
+        )?;
+        tx.execute("DELETE FROM drafts WHERE key = ?1", params![key])?;
+        tx.execute("DELETE FROM gmail_drafts WHERE key = ?1", params![key])?;
+        Outcome::Dropped
+    };
+    tx.commit()?;
+    Ok(out)
+}
+
 /// The Gmail copy `message_id` is gone (trashed or not found).
 pub fn trashed(conn: &Connection, message_id: &str) -> DbResult<()> {
     conn.execute(
@@ -502,5 +578,70 @@ mod tests {
         failed_trash(&c, "<t@x>", 100).unwrap();
         assert!(due(&c, 129, 30).unwrap().is_empty());
         assert_eq!(due(&c, 130, 30).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn vanished_copies_drop_or_reappend() {
+        use crate::db::imap_jobs;
+        let mut c = db();
+        draft(&c, "a", 2, 0);
+        appended(&c, "a", 2, "<a@x>").unwrap();
+        c.execute(
+            "INSERT INTO outbox_attachments (id, filename, content_type, size, data, created_at, draft_key)
+             VALUES ('u1', 'f', 'text/plain', 1, x'00', 1, 'a')",
+            [],
+        )
+        .unwrap();
+        assert_eq!(
+            check_candidates(&c, 1000, 10).unwrap(),
+            [("a".to_string(), "<a@x>".to_string())]
+        );
+        // Stale message id: untouched.
+        // A copy saved moments ago is not checked yet (search may lag).
+        assert!(check_candidates(&c, 100, 10).unwrap().is_empty());
+        assert_eq!(vanished(&mut c, "a", "<old@x>").unwrap(), Outcome::Stale);
+        assert!(synced_rev(&c, "a").unwrap().is_some());
+        // Unchanged: dropped, uploads gone, nothing queued for the trash.
+        assert_eq!(vanished(&mut c, "a", "<a@x>").unwrap(), Outcome::Dropped);
+        fn n(c: &Connection, t: &str) -> i64 {
+            c.query_row(&format!("SELECT COUNT(*) FROM {t}"), [], |r| r.get(0))
+                .unwrap()
+        }
+        assert_eq!(
+            n(&c, "drafts") + n(&c, "gmail_drafts") + n(&c, "gmail_drafts_trash"),
+            0
+        );
+        assert_eq!(n(&c, "outbox_attachments"), 0);
+
+        // Edited since the mirror: kept and due again.
+        draft(&c, "b", 1, 0);
+        appended(&c, "b", 1, "<b@x>").unwrap();
+        draft(&c, "b", 2, 0);
+        assert_eq!(vanished(&mut c, "b", "<b@x>").unwrap(), Outcome::Reappend);
+        assert_eq!(n(&c, "drafts"), 1);
+        assert_eq!(n(&c, "gmail_drafts_trash"), 0);
+        assert!(check_candidates(&c, 1000, 10).unwrap().is_empty());
+        assert!(matches!(
+            &due(&c, 1000, 30).unwrap()[..],
+            [Job::Append { rev: 2, .. }]
+        ));
+
+        // Not candidates: copy on the trash list, draft with a queued job.
+        draft(&c, "c", 1, 0);
+        appended(&c, "c", 1, "<c@x>").unwrap();
+        draft(&c, "d", 1, 0);
+        appended(&c, "d", 1, "<d@x>").unwrap();
+        c.execute(
+            "INSERT INTO gmail_drafts_trash (message_id) VALUES ('<c@x>')",
+            [],
+        )
+        .unwrap();
+        let job = imap_jobs::Job::AppendDraft {
+            key: "d".into(),
+            rev: 1,
+            message_id: "<d2@x>".into(),
+        };
+        imap_jobs::put(&c, &job, Some(b"RAW"), 1).unwrap();
+        assert!(check_candidates(&c, 1000, 10).unwrap().is_empty());
     }
 }

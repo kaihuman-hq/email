@@ -55,6 +55,8 @@ pub struct Timing {
     pub fetch: Duration,
     /// Seconds a draft sits unchanged before its Gmail copy is written.
     pub draft_quiet: i64,
+    /// Seconds between looks for mirrored drafts that vanished from Gmail.
+    pub draft_check: i64,
 }
 
 impl Default for Timing {
@@ -67,6 +69,7 @@ impl Default for Timing {
             command: Duration::from_secs(60),
             fetch: Duration::from_secs(300),
             draft_quiet: gmail_drafts::QUIET_SECS,
+            draft_check: DRAFT_CHECK_SECS,
         }
     }
 }
@@ -425,6 +428,7 @@ async fn session_loop(
         junk_validity: 0,
         refresh_pending: false,
         timing,
+        drafts_checked: 0,
     };
     sync.initial(&mut s, mailbox_modseq).await?;
 
@@ -546,6 +550,17 @@ pub fn sent_copy_query(message_id: &str) -> Option<String> {
     ))
 }
 
+/// Default for [`Timing::draft_check`].
+const DRAFT_CHECK_SECS: i64 = 300;
+/// Mirrored copies looked up per check.
+const DRAFT_CHECK_MAX: usize = 20;
+
+/// `UID SEARCH` key for a mirrored draft that must still be a draft in Gmail; `None` when the
+/// id is unsafe.
+pub fn draft_alive_query(message_id: &str) -> Option<String> {
+    draft_copy_query(message_id).map(|q| format!("{q} DRAFT"))
+}
+
 /// `UID SEARCH` key for the Gmail copy of a mirrored draft; `None` when the id is unsafe.
 pub fn draft_copy_query(message_id: &str) -> Option<String> {
     let id = message_id.trim();
@@ -632,6 +647,8 @@ struct Syncer<'a> {
     refresh_pending: bool,
     /// Bounds of each IMAP step ([`bounded`]).
     timing: Timing,
+    /// Unix time of the last look for vanished Gmail drafts (0 = none yet).
+    drafts_checked: i64,
 }
 
 /// What a request / reply command's ack gets for a failure: [`super::IMAP_OFFLINE`] when the
@@ -749,6 +766,40 @@ impl Syncer<'_> {
                         }
                     }
                 }
+            }
+        }
+        self.check_vanished(s).await
+    }
+
+    /// At most every `draft_check` seconds: a mirrored copy no longer in Gmail as a draft (sent
+    /// or deleted there) takes the local draft with it unless it was edited here since.
+    async fn check_vanished(&mut self, s: &mut ImapSession) -> anyhow::Result<()> {
+        let now = now_unix();
+        if self.drafts_checked != 0 && now - self.drafts_checked < self.timing.draft_check {
+            return Ok(());
+        }
+        let cands = self
+            .state
+            .db
+            .call(move |c| gmail_drafts::check_candidates(c, now, DRAFT_CHECK_MAX))
+            .await?;
+        self.drafts_checked = now;
+        for (key, message_id) in cands {
+            let Some(q) = draft_alive_query(&message_id) else {
+                continue;
+            };
+            match bounded(self.timing, Bound::Command, client::uid_search(s, &q)).await {
+                Ok(uids) if uids.is_empty() => {
+                    let out = self
+                        .state
+                        .db
+                        .call(move |c| gmail_drafts::vanished(c, &key, &message_id))
+                        .await?;
+                    tracing::info!(?out, "Gmail draft copy is gone");
+                }
+                Ok(_) => {}
+                Err(e) if is_connection_error(&e) => return Err(e),
+                Err(e) => tracing::warn!(error = %e, "draft copy check refused"),
             }
         }
         Ok(())
@@ -2248,6 +2299,16 @@ fn queued_star_uids(conn: &Connection) -> DbResult<std::collections::HashSet<u32
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn draft_alive_query_is_quoted_and_safe() {
+        assert_eq!(
+            super::draft_alive_query("<a@x>").as_deref(),
+            Some("HEADER Message-ID \"<a@x>\" DRAFT")
+        );
+        assert_eq!(super::draft_alive_query("<a\r\nb>"), None);
+        assert_eq!(super::draft_alive_query(" "), None);
+    }
+
     use super::*;
     use crate::db::Db;
     use crate::db::rules::{RuleAction, upsert_rule};

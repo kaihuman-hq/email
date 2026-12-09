@@ -1077,6 +1077,10 @@ its Undo button, `undoLastSend` in `islands/undo-toast.tsx`); afterwards `z` is 
     attachments; over the provider's sending cap (25 MB Gmail) none are mirrored, the text is.
   - Emptied draft (no text, recipients, subject or files; `gmail_drafts::retire_emptied`, after
     the quiet period): not exported, its copy is trashed, the `drafts` row stays.
+  - Gone in Gmail (sent or deleted there): at most every `Timing::draft_check` (300 s) the worker
+    looks up up to 20 mirrored copies (`HEADER Message-ID <id> DRAFT`; skipped: trash list, queued
+    `draft:` job). None found: `gmail_drafts::vanished` drops the local draft and its held uploads
+    when `rev == synced_rev` (no trash queued), else keeps it and exports it again as a new copy.
   - Wake: `PUT` / `DELETE /drafts/{key}` send `ImapCommand::Wake` (`try_send`); IDLE ends and the
     worker waits for `gmail_drafts::next_due_at` (no polling). `Timing::draft_quiet` = 30 s.
   - Import (Gmail -> app, live mail only, `imap/draft_import.rs`): every copy starts with
