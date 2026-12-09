@@ -78,7 +78,7 @@ pub fn shell() -> Markup {
             body {
                 div #app {
                     aside #sidebar hx-get="/sidebar" hx-trigger="load, mail-changed from:body" hx-swap="morph" hx-disinherit="hx-swap" {}
-                    section #list hx-get="/containers/needs-answer" hx-trigger="load" {}
+                    section #list aria-label="Conversations" hx-get="/containers/needs-answer" hx-trigger="load" {}
                     main #pane {}
                 }
                 div #toast-root {}

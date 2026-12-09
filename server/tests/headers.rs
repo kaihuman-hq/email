@@ -82,8 +82,17 @@ async fn static_assets_are_not_no_store() {
     }
 }
 
+/// Fixed-name entry files are revalidated (served only with a web build; the policy itself is
+/// checked without one).
 #[tokio::test]
 async fn app_bundle_is_revalidated() {
+    assert_eq!(
+        email_server::web::asset_cache_control("assets/app.js"),
+        "no-cache"
+    );
+    if email_server::web::Assets::get("assets/app.js").is_none() {
+        return;
+    }
     let m = get("https://mail.test", "/assets/app.js", true).await;
     assert_eq!(h(&m, "cache-control"), Some("no-cache"));
 }
