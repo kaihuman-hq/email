@@ -179,7 +179,8 @@ for (const net of [false, true]) {
   });
   console.log(JSON.stringify(sizes));
   // v22 (inline reply, server drafts, view prefetch) adds ~4 KB: budget 280 KB, was 270.
-  assert.ok(sizes.app < 280_000, `app.js ${sizes.app} B under 280 KB`);
+  // Fix round (key remap + keymap.json, draft rev conflict / uploads, keyset tails) ~10 KB: 300 KB.
+  assert.ok(sizes.app < 300_000, `app.js ${sizes.app} B under 300 KB`);
   assert.ok(sizes.perRow < 1500, `list HTML ${sizes.perRow} B per row under 1.5 KB`);
   // `g k` loads the calendar chunk once and the calendar mounts.
   const cal = [];
