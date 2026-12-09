@@ -486,6 +486,23 @@ mod web_layer {
     }
 
     #[tokio::test]
+    async fn typo_step_names_the_corrected_word() {
+        let app = corpus_app();
+        let (_, h) = get(&app, "/search?q=invocie").await;
+        assert!(h.contains(r#"data-step="5""#), "{h}");
+        assert!(h.contains(r#"<s class="typed">invocie</s>"#), "{h}");
+        assert!(h.contains(r#"data-fixed="invoice""#), "{h}");
+        assert!(
+            h.contains("<mark>Invoice</mark>"),
+            "highlights the corrected word: {h}"
+        );
+        assert!(
+            !h.contains("search-suggest"),
+            "no Did you mean when rows show: {h}"
+        );
+    }
+
+    #[tokio::test]
     async fn recent_searches_roundtrip_and_protection() {
         let (st, _rx) = state();
         let app = common::router(st);
@@ -589,8 +606,8 @@ mod web_layer {
 fn did_you_mean_offers_the_nearest_word() {
     use email_server::db::search_suggest::{corrected, did_you_mean};
     with_corpus(|c| {
-        let l = search_ladder(c, &parse("invocie"), &[ME.into()], NOW, 50).unwrap();
-        assert!(l.hits.is_empty());
+        // fix3: the ladder's typo step finds `invoice` itself (see `typo_step_corrects_one_edit`);
+        // "Did you mean" stays for words two edits away.
         let p = did_you_mean(c, &parse("invocie")).unwrap();
         assert_eq!(p, vec![("invocie".to_string(), "invoice".to_string())]);
         assert_eq!(corrected("invocie from:pat", &p), "invoice from:pat");
@@ -766,5 +783,30 @@ fn long_queries_still_join_adjacent_words() {
             ladder_ids(c, "bitte die Kunden Nummer heute senden"),
             (1, vec![232])
         );
+    });
+}
+
+// fix3: typo step (5): a word that matches nothing, one edit from an index word, is searched
+// corrected (steps 1-3) before "any of the words" (step 4).
+#[test]
+fn typo_step_corrects_one_edit() {
+    with_corpus(|c| {
+        let l = search_ladder(c, &parse("invocie"), &[ME.into()], NOW, 50).unwrap();
+        let mut ids: Vec<i64> = l.hits.iter().map(|h| h.thread.gm_thrid).collect();
+        ids.sort();
+        assert_eq!((l.step, ids), (5, vec![13, 14]));
+        assert_eq!(
+            l.fixed,
+            vec![("invocie".to_string(), "invoice".to_string())]
+        );
+        // Two words, one misspelt: the corrected pair wins over step 4 (any word).
+        let l = search_ladder(c, &parse("Quarterly invocie"), &[ME.into()], NOW, 50).unwrap();
+        let ids: Vec<i64> = l.hits.iter().map(|h| h.thread.gm_thrid).collect();
+        assert_eq!((l.step, ids), (5, vec![14]));
+        // Two edits away: nothing (`did_you_mean` may still offer it).
+        let l = search_ladder(c, &parse("imvocie"), &[ME.into()], NOW, 50).unwrap();
+        assert!(l.hits.is_empty(), "{:?}", l.step);
+        // Known words keep their step.
+        assert_eq!(ladder_ids(c, "invoice").0, 1);
     });
 }

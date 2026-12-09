@@ -206,9 +206,9 @@ app.js size, `g f` measure.
 
 Still open:
 
-- Search: snapshots are per process (a restart re-ranks once); ladder steps 2 / 4 rank each word's
-  newest 10000 / 3000 matches; exact `best` falls back to full ranking (~170 ms) when all matches are old;
-  inner words only for stored words of 8+ letters, no typo tolerance.
+- Search (fix3 closed the fix2 list): all-old one-word `best` ~80-90 ms (bm25 floor); flat scores fall
+  back to full ranking; multi-word step 4 with mid-frequency words ranks every match; typo step only for
+  words that match nothing.
 - Drafts (after fix3): a refused `SEARCH DRAFT` reads as "no drafts" (async_imap) and ends the one-time
   scan; the scan takes the newest 100 drafts; the draft list is in the palette only.
 - Keys (after fix3): category digits / Enter, calendar dialog Cancel / Esc and the help column's `g k`

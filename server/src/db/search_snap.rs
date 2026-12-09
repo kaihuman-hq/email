@@ -1,27 +1,26 @@
 //! Search result snapshots (fix2): page 1 ranks the results once and keeps the ordered thread ids
-//! in process memory; tails (`/search?q=&snap=<key>&n=<position>`) read the next ids from it, so
+//! in the database; tails (`/search?q=&snap=<key>&n=<position>`) read the next ids from it, so
 //! new mail and own removals never shift a page (`best` rank depends on the time and on corpus
-//! statistics, so re-ranking per page could repeat or skip rows). A missing snapshot (restart,
-//! evicted, other query) is ranked again. A snapshot that was cut at its size grows on demand;
+//! statistics, so re-ranking per page could repeat or skip rows). Snapshots live in the table
+//! `search_snaps` (migration 034): they survive a restart, last 24 h after their last use, at
+//! most 64 are kept. A tail whose snapshot is gone answers `stale` (the client refreshes the
+//! list); page 1 with an unknown key ranks anew. A snapshot that was cut at its size grows on demand;
 //! threads ranked anew then are appended when they are not in it yet.
 
-use std::sync::Mutex;
-use std::time::{Duration, Instant};
-
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension, params};
 
 use super::DbResult;
 use super::search::{self, Ranked};
 use super::search_query::Query;
 use super::threads::SearchHit;
 
-/// Snapshots kept (oldest dropped first).
-const KEEP: usize = 16;
-const TTL: Duration = Duration::from_secs(30 * 60);
+/// Snapshots kept (oldest use dropped first).
+const KEEP: i64 = 64;
+/// Seconds a snapshot stays after its last use.
+const TTL: i64 = 24 * 3600;
 /// Thread ids ranked for a new snapshot (at least the first page and one more).
 pub const FIRST: i64 = 200;
 
-#[derive(Clone)]
 struct Snap {
     key: String,
     q: String,
@@ -29,10 +28,7 @@ struct Snap {
     ranked: Ranked,
     /// The ranking stopped at its limit: more threads may follow.
     cut: bool,
-    at: Instant,
 }
-
-static SNAPS: Mutex<Vec<Snap>> = Mutex::new(Vec::new());
 
 fn new_key() -> String {
     use ring::rand::{SecureRandom, SystemRandom};
@@ -48,23 +44,50 @@ fn new_key() -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
-fn lock() -> std::sync::MutexGuard<'static, Vec<Snap>> {
-    SNAPS.lock().unwrap_or_else(|e| e.into_inner())
-}
-
-fn find(key: &str, q: &str) -> Option<Snap> {
-    let mut v = lock();
-    v.retain(|s| s.at.elapsed() < TTL);
-    v.iter().find(|s| s.key == key && s.q == q).cloned()
-}
-
-fn store(s: Snap) {
-    let mut v = lock();
-    v.retain(|x| x.key != s.key && x.at.elapsed() < TTL);
-    if v.len() >= KEEP {
-        v.remove(0);
+fn find(conn: &Connection, key: &str, q: &str) -> DbResult<Option<Snap>> {
+    if key.is_empty() {
+        return Ok(None);
     }
-    v.push(s);
+    let min_at = super::now_unix() - TTL;
+    let row = conn
+        .query_row(
+            "SELECT now, ranked, cut FROM search_snaps WHERE key = ?1 AND q = ?2 AND at >= ?3",
+            params![key, q, min_at],
+            |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, i64>(2)?,
+                ))
+            },
+        )
+        .optional()?;
+    // An unreadable row counts as missing.
+    Ok(row.and_then(|(now, json, cut)| {
+        let ranked: Ranked = serde_json::from_str(&json).ok()?;
+        Some(Snap {
+            key: key.to_string(),
+            q: q.to_string(),
+            now,
+            ranked,
+            cut: cut != 0,
+        })
+    }))
+}
+
+fn store(conn: &Connection, s: &Snap) -> DbResult<()> {
+    let json = serde_json::to_string(&s.ranked).unwrap_or_default();
+    let at = super::now_unix();
+    conn.execute(
+        "INSERT OR REPLACE INTO search_snaps (key, q, now, ranked, cut, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![s.key, s.q, s.now, json, s.cut as i64, at],
+    )?;
+    conn.execute(
+        "DELETE FROM search_snaps WHERE at < ?1 OR key IN
+           (SELECT key FROM search_snaps ORDER BY at DESC, rowid DESC LIMIT -1 OFFSET ?2)",
+        params![at - TTL, KEEP],
+    )?;
+    Ok(())
 }
 
 /// One page of results.
@@ -75,6 +98,11 @@ pub struct Page {
     pub key: String,
     /// More ids follow position `n + size`.
     pub more: bool,
+    /// A tail asked for a snapshot that is gone (expired, other query): no rows; the client
+    /// refreshes the whole list instead of mixing a new ranking into the old one.
+    pub stale: bool,
+    /// Ladder step 5 (fix3): (typed word, word searched instead).
+    pub fixed: Vec<(String, String)>,
 }
 
 /// Results at positions `n .. n + size` of the snapshot `key` (or of a new one when `key` is
@@ -93,8 +121,18 @@ pub fn page(
 ) -> DbResult<Page> {
     let n = n.max(0);
     let end = n + size;
-    let mut snap = match find(key, raw) {
+    let mut snap = match find(conn, key, raw)? {
         Some(s) => s,
+        None if n > 0 && !key.is_empty() => {
+            return Ok(Page {
+                hits: Vec::new(),
+                step: 1,
+                key: key.to_string(),
+                more: false,
+                stale: true,
+                fixed: Vec::new(),
+            });
+        }
         None => {
             let limit = FIRST.max(end + 1);
             let ranked = search::rank(conn, q, me, now, limit)?;
@@ -104,7 +142,6 @@ pub fn page(
                 now,
                 cut: ranked.ids.len() as i64 >= limit,
                 ranked,
-                at: Instant::now(),
             }
         }
     };
@@ -141,8 +178,9 @@ pub fn page(
         step: snap.ranked.step,
         key: snap.key.clone(),
         more: len > end || snap.cut,
+        stale: false,
+        fixed: snap.ranked.fixed.clone(),
     };
-    snap.at = Instant::now();
-    store(snap);
+    store(conn, &snap)?;
     Ok(out)
 }

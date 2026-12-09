@@ -798,10 +798,16 @@ pub struct SearchQuery {
     n: i64,
 }
 
-pub async fn search(State(s): State<AppState>, Query(p): Query<SearchQuery>) -> AppResult<Markup> {
+pub async fn search(
+    State(s): State<AppState>,
+    Query(p): Query<SearchQuery>,
+) -> AppResult<axum::response::Response> {
     use crate::db::search_query;
+    use axum::response::IntoResponse;
     if !p.gmail.is_empty() {
-        return super::search_extra::gmail(&s, p.q.trim()).await;
+        return Ok(super::search_extra::gmail(&s, p.q.trim())
+            .await?
+            .into_response());
     }
     // Old `?f=` links (v8 quick filters) become operators: the query is the only state.
     let q = if p.f.is_empty() {
@@ -811,7 +817,7 @@ pub async fn search(State(s): State<AppState>, Query(p): Query<SearchQuery>) -> 
     };
     let parsed = search_query::parse(&q);
     if parsed.is_empty() {
-        return Ok(templates::search_prompt());
+        return Ok(templates::search_prompt().into_response());
     }
     let me = my_addrs(&s);
     let (offset, size) = PagedQuery {
@@ -821,7 +827,7 @@ pub async fn search(State(s): State<AppState>, Query(p): Query<SearchQuery>) -> 
         ..Default::default()
     }
     .window();
-    let (hits, has_more, step, suggest, key) = {
+    let (hits, has_more, step, suggest, key, stale, fixed) = {
         let parsed = parsed.clone();
         let raw = q.clone();
         let snap = p.snap.clone();
@@ -853,10 +859,14 @@ pub async fn search(State(s): State<AppState>, Query(p): Query<SearchQuery>) -> 
             } else {
                 None
             };
-            Ok((rows, pg.more, step, suggest, pg.key))
+            Ok((rows, pg.more, step, suggest, pg.key, pg.stale, pg.fixed))
         })
         .await?
     };
+    if stale {
+        // The tail's snapshot is gone: no rows; the client refreshes the whole list.
+        return Ok(([("HX-Trigger", "list-stale")], "").into_response());
+    }
     // The tail reads on from the snapshot: `n` = position after this window.
     let more = templates::more_tail_url(
         &format!(
@@ -869,16 +879,22 @@ pub async fn search(State(s): State<AppState>, Query(p): Query<SearchQuery>) -> 
     );
     let ctx = super::search_templates::Ctx {
         step,
-        words: search_query::highlight_words(&parsed),
+        // Step 5 highlights the words searched instead of the typed ones.
+        words: if fixed.is_empty() {
+            search_query::highlight_words(&parsed)
+        } else {
+            search_query::highlight_words(&search_query::parse(
+                &crate::db::search_suggest::corrected(&q, &fixed),
+            ))
+        },
         gmail: None,
         suggest,
+        fixed,
     };
     if offset > 0 {
-        return Ok(templates::search_page(&hits, more, &ctx.words));
+        return Ok(templates::search_page(&hits, more, &ctx.words).into_response());
     }
-    Ok(templates::search_results_paged(
-        &q, &parsed, &hits, more, &ctx,
-    ))
+    Ok(templates::search_results_paged(&q, &parsed, &hits, more, &ctx).into_response())
 }
 
 /// Queue a Gmail mutation without waiting: the row goes to `imap_queue` (durable, v20 WP-B),
