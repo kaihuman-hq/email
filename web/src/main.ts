@@ -1,7 +1,6 @@
 // Package notes: cascivo docs (using-htmx-solid.md) name `@cascivo/css` for markup; per the brief we
-// use @cascivo/themes (light-dark.css) + @cascivo/elements (elements.css, htmx glue) only.
+// use @cascivo/themes (light-dark.css) + @cascivo/elements (htmx glue only; elements.css dropped in v24, no cv-* element is used) only.
 import '@cascivo/themes/light-dark.css';
-import '@cascivo/elements/elements.css';
 import './app.css';
 import './motion.css';
 import './brand.css';
@@ -27,6 +26,7 @@ import './v21-e.css';
 import './v21-b.css';
 import './v21-d.css';
 import './v21-a.css';
+import './forced-colors.css';
 import htmx from 'htmx.org';
 import { install as installCascivoHtmx } from '@cascivo/elements/htmx';
 import { mountIslands } from './islands/mount';

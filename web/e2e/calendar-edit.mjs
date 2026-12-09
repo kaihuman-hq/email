@@ -8,10 +8,20 @@ import assert from 'node:assert/strict';
 const base = process.argv[2] ?? 'http://127.0.0.1:8099';
 const out = process.argv[3] ?? new URL('../../docs/design/v18/', import.meta.url).pathname;
 mkdirSync(out, { recursive: true });
-const NOW = new Date('2026-12-08T10:00:00Z');
+// Dates are relative to the demo's "today" (Berlin day, like `now_day()` in examples/demo/calendar.rs), so
+// the script no longer depends on the calendar day it runs on: seed ids are `weekly_<today + 7k days>`.
+const DAY0 = Math.floor((Date.now() + 3600e3) / 86400e3);
+const dstr = (n) => new Date((DAY0 + n) * 86400e3).toISOString().slice(0, 10);
+const dcmp = (n) => dstr(n).replaceAll('-', '');
+const dts = (n, h = 0) => (DAY0 + n) * 86400 + h * 3600;
+const NOW = new Date(`${dstr(0)}T10:00:00Z`);
+const hintDay = (n) => {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' }).formatToParts(new Date((DAY0 + n) * 86400e3)).map((x) => [x.type, x.value]));
+  return `${p.weekday} ${p.day} ${p.month}`;
+};
 
 const browser = await chromium.launch({ channel: 'chromium' }).catch(() => chromium.launch());
-async function open({ width = 1440, height = 900, dark = false, hash = '#calendar?v=week&d=2026-12-08' } = {}) {
+async function open({ width = 1440, height = 900, dark = false, hash = `#calendar?v=week&d=${dstr(0)}` } = {}) {
   const ctx = await browser.newContext({
     viewport: { width, height }, deviceScaleFactor: 2, locale: 'en-GB', timezoneId: 'Europe/Berlin',
     colorScheme: dark ? 'dark' : 'light',
@@ -28,7 +38,7 @@ async function open({ width = 1440, height = 900, dark = false, hash = '#calenda
 }
 const shot = (page, name, opts = {}) => page.screenshot({ path: `${out}${name}`, ...opts });
 const api = async (page, from, to) => (await (await page.request.get(`${base}/calendar/events?from=${from}&to=${to}&fresh=1`)).json()).events;
-const DEC = [Date.UTC(2026, 11, 1) / 1000, Date.UTC(2026, 11, 31) / 1000];
+const DEC = [dts(-30), dts(30)];
 const find = async (page, pred) => (await api(page, ...DEC)).filter(pred);
 const blockBox = async (page, id) => page.locator(`.cal-col [data-ev="${id}"]`).first().boundingBox();
 const colBox = async (page, day) => page.locator(`.cal-col[data-day="${day}"]`).boundingBox();
@@ -55,15 +65,15 @@ await step('quick add: preview, ghost, Enter saves with one attendee', async () 
   await page.keyboard.type('Lunch with ana@x.example tomorrow 12:30 at Luna');
   await page.waitForSelector('.cal-quick-hint:not([hidden])');
   const hint = await page.textContent('.cal-quick-hint');
-  assert.match(hint, /Lunch · Wed 9 Dec, 12:30-13:30 · Luna · 1 guest/);
-  assert.equal(await page.locator('.cal-col[data-day="2026-12-09"] .cal-ev.ghost').count(), 1);
+  assert.match(hint, new RegExp(`Lunch · ${hintDay(1)}, 12:30-13:30 · Luna · 1 guest`));
+  assert.equal(await page.locator(`.cal-col[data-day="${dstr(1)}"] .cal-ev.ghost`).count(), 1);
   await shot(page, 'quick-add-preview.png');
   await page.keyboard.press('Enter');
   await page.waitForSelector('dialog.cal-choice.notify');
   await shot(page, 'notify-choice.png');
   await page.keyboard.press('d');
   await waitToast(page, /Saved/);
-  await page.waitForFunction(() => [...document.querySelectorAll('.cal-col[data-day="2026-12-09"] [data-ev]')].some((e) => e.textContent.includes('Lunch')));
+  await page.waitForFunction((d) => [...document.querySelectorAll(`.cal-col[data-day="${d}"] [data-ev]`)].some((e) => e.textContent.includes('Lunch')), dstr(1));
   const ev = await find(page, (e) => e.summary === 'Lunch');
   assert.equal(ev.length, 1);
   assert.equal(ev[0].location, 'Luna');
@@ -78,11 +88,11 @@ await step('z undoes the quick add', async () => {
 
 await step('drag on empty creates (popover, Enter)', async () => {
   if (process.env.DBG) await page.evaluate(() => { for (const t of ['pointerdown','pointerup','click','toggle']) document.addEventListener(t, (e) => console.log(t, e.target.className, e.newState ?? ''), true); });
-  const col = await colBox(page, '2026-12-10');
+  const col = await colBox(page, `${dstr(2)}`);
   await page.mouse.move(col.x + col.width / 2, yAt(col, 18 * 60 + 5));
   await page.mouse.down();
   await page.mouse.move(col.x + col.width / 2, yAt(col, 19 * 60), { steps: 6 });
-  await page.waitForSelector('.cal-col[data-day="2026-12-10"] .cal-ev.ghost');
+  await page.waitForSelector(`.cal-col[data-day="${dstr(2)}"] .cal-ev.ghost`);
   await shot(page, 'drag-create.png');
   await page.mouse.up();
   await page.waitForSelector('.cal-create:popover-open');
@@ -93,22 +103,22 @@ await step('drag on empty creates (popover, Enter)', async () => {
   await waitToast(page, /Saved/);
   const ev = await find(page, (e) => e.summary === 'Dentist');
   assert.equal(ev.length, 1);
-  assert.equal(ev[0].start_ts, Date.UTC(2026, 11, 10, 17) / 1000);
+  assert.equal(ev[0].start_ts, dts(2, 17));
 });
 
 await step('drag-move and resize persist after reload; z undoes each', async () => {
   const id = (await find(page, (e) => e.summary === 'Dentist'))[0].id;
   let b = await blockBox(page, id);
-  const col11 = await colBox(page, '2026-12-11');
+  const col11 = await colBox(page, `${dstr(3)}`);
   await page.mouse.move(b.x + b.width / 2, b.y + 10);
   await page.mouse.down();
   await page.mouse.move(col11.x + col11.width / 2, b.y + 10 + (col11.height * 60) / 1440, { steps: 8 });
   await page.mouse.up();
   await waitToast(page, /Saved/);
   let ev = (await find(page, (e) => e.id === id))[0];
-  assert.equal(ev.start_ts, Date.UTC(2026, 11, 11, 18) / 1000);
+  assert.equal(ev.start_ts, dts(3, 18));
   await page.reload();
-  await page.waitForSelector(`.cal-col[data-day="2026-12-11"] [data-ev="${id}"]`);
+  await page.waitForSelector(`.cal-col[data-day="${dstr(3)}"] [data-ev="${id}"]`);
   await page.keyboard.press('z');
   // Undo is per tab session: after a reload there is nothing to undo, so check the toast says so.
   await waitToast(page, /Nothing to undo/);
@@ -132,10 +142,10 @@ await step('drag-move and resize persist after reload; z undoes each', async () 
   await page.mouse.move(b.x + b.width / 2, b.y + 10 + (col11.height * 120) / 1440, { steps: 6 });
   await page.mouse.up();
   await waitToast(page, /Saved/);
-  assert.equal((await find(page, (e) => e.id === id))[0].start_ts, Date.UTC(2026, 11, 11, 20) / 1000);
+  assert.equal((await find(page, (e) => e.id === id))[0].start_ts, dts(3, 20));
   await page.keyboard.press('z');
   await waitToast(page, /Undone/);
-  assert.equal((await find(page, (e) => e.id === id))[0].start_ts, Date.UTC(2026, 11, 11, 18) / 1000);
+  assert.equal((await find(page, (e) => e.id === id))[0].start_ts, dts(3, 18));
 });
 
 await step('Esc cancels a drag', async () => {
@@ -147,7 +157,7 @@ await step('Esc cancels a drag', async () => {
   await page.keyboard.press('Escape');
   await page.mouse.up();
   await page.waitForTimeout(300);
-  assert.equal((await find(page, (e) => e.id === id))[0].start_ts, Date.UTC(2026, 11, 11, 18) / 1000);
+  assert.equal((await find(page, (e) => e.id === id))[0].start_ts, dts(3, 18));
   assert.equal(await page.locator('.cal-ev.ghost').count(), 0);
 });
 
@@ -178,10 +188,10 @@ const weekly = async () => (await find(page, (e) => e.recurring_id === 'weekly')
 
 await step('series: "This event" leaves the others', async () => {
   const before = await weekly();
-  const target = before.find((e) => e.id === 'weekly_20261215');
-  await page.goto(`${base}/#calendar?v=week&d=2026-12-15`);
-  await page.waitForSelector('[data-ev="weekly_20261215"]');
-  await page.locator('.cal-col [data-ev="weekly_20261215"]').click();
+  const target = before.find((e) => e.id === `weekly_${dcmp(7)}`);
+  await page.goto(`${base}/#calendar?v=week&d=${dstr(7)}`);
+  await page.waitForSelector(`[data-ev="weekly_${dcmp(7)}"]`);
+  await page.locator(`.cal-col [data-ev="weekly_${dcmp(7)}"]`).click();
   await page.waitForSelector('#cal-pop:popover-open');
   await page.keyboard.press('e');
   await page.waitForSelector('dialog.cal-editor[open]');
@@ -193,16 +203,16 @@ await step('series: "This event" leaves the others', async () => {
   await waitToast(page, /Saved/);
   const after = await until(async () => {
     const a = await weekly();
-    return a.find((e) => e.id === 'weekly_20261215')?.summary === 'Weekly sync (just this)' ? a : null;
+    return a.find((e) => e.id === `weekly_${dcmp(7)}`)?.summary === 'Weekly sync (just this)' ? a : null;
   });
-  assert.equal(after.find((e) => e.id === 'weekly_20261215').summary, 'Weekly sync (just this)');
-  assert.equal(after.find((e) => e.id === 'weekly_20261222').summary, target.summary);
+  assert.equal(after.find((e) => e.id === `weekly_${dcmp(7)}`).summary, 'Weekly sync (just this)');
+  assert.equal(after.find((e) => e.id === `weekly_${dcmp(14)}`).summary, target.summary);
 });
 
 await step('series: "All events" moves all', async () => {
   const before = await weekly();
-  const b = await blockBox(page, 'weekly_20261215');
-  const col = await colBox(page, '2026-12-15');
+  const b = await blockBox(page, `weekly_${dcmp(7)}`);
+  const col = await colBox(page, `${dstr(7)}`);
   await page.mouse.move(b.x + b.width / 2, b.y + 8);
   await page.mouse.down();
   await page.mouse.move(b.x + b.width / 2, b.y + 8 + (col.height * 60) / 1440, { steps: 6 });
@@ -210,18 +220,18 @@ await step('series: "All events" moves all', async () => {
   await page.waitForSelector('dialog.cal-choice.scope');
   await page.keyboard.press('3');
   await waitToast(page, /Saved/);
-  const w29b = before.find((e) => e.id === 'weekly_20261229');
+  const w29b = before.find((e) => e.id === `weekly_${dcmp(21)}`);
   const w29a = await until(async () => {
-    const e = (await weekly()).find((x) => x.id === 'weekly_20261229');
+    const e = (await weekly()).find((x) => x.id === `weekly_${dcmp(21)}`);
     return e && e.start_ts !== w29b.start_ts ? e : null;
   });
   assert.equal(w29a.start_ts - w29b.start_ts, 3600);
 });
 
 await step('series: "This and following" splits', async () => {
-  await page.goto(`${base}/#calendar?v=week&d=2026-12-22`);
-  await page.waitForSelector('.cal-col [data-ev="weekly_20261222"]');
-  await page.locator('.cal-col [data-ev="weekly_20261222"]').click();
+  await page.goto(`${base}/#calendar?v=week&d=${dstr(14)}`);
+  await page.waitForSelector(`.cal-col [data-ev="weekly_${dcmp(14)}"]`);
+  await page.locator(`.cal-col [data-ev="weekly_${dcmp(14)}"]`).click();
   await page.keyboard.press('e');
   await page.waitForSelector('dialog.cal-editor[open]');
   await page.fill('dialog.cal-editor .ce-title', 'Weekly sync v2');
@@ -233,14 +243,14 @@ await step('series: "This and following" splits', async () => {
     const a = await find(page, (e) => /^Weekly sync/.test(e.summary));
     return a.some((e) => e.summary === 'Weekly sync v2') ? a : null;
   });
-  const early = all.filter((e) => e.start_ts < Date.UTC(2026, 11, 20) / 1000 && e.recurring_id === 'weekly');
-  const late = all.filter((e) => e.start_ts >= Date.UTC(2026, 11, 22) / 1000);
+  const early = all.filter((e) => e.start_ts < dts(12) && e.recurring_id === 'weekly');
+  const late = all.filter((e) => e.start_ts >= dts(14));
   assert.ok(early.length >= 1);
   assert.ok(late.length >= 1 && late.every((e) => e.summary === 'Weekly sync v2' && e.recurring_id !== 'weekly'));
 });
 
 await step('delete with guests asks send / don\'t send; mock gets sendUpdates', async () => {
-  await page.goto(`${base}/#calendar?v=week&d=2026-12-08`);
+  await page.goto(`${base}/#calendar?v=week&d=${dstr(0)}`);
   await page.waitForSelector('.cal-col [data-ev="offsite"]');
   await page.locator('.cal-col [data-ev="offsite"]').click();
   await page.keyboard.press('#');
@@ -303,14 +313,14 @@ await step('read-only mode shows no edit affordances', async () => {
     const j = await res.json();
     r.fulfill({ json: { ...j, writable: false, connected: false } });
   });
-  await p.goto(`${base}/#calendar?v=week&d=2026-12-08`);
+  await p.goto(`${base}/#calendar?v=week&d=${dstr(0)}`);
   await p.waitForSelector('.cal-col [data-ev="coffee"]');
   await p.waitForTimeout(300);
   assert.ok(await p.locator('button.cal-new').isHidden());
   await p.locator('.cal-col [data-ev="coffee"]').click();
   assert.equal(await p.locator('#cal-pop [data-pop=edit]').count(), 0);
   await p.keyboard.press('Escape');
-  const col = await p.locator('.cal-col[data-day="2026-12-10"]').boundingBox();
+  const col = await p.locator(`.cal-col[data-day="${dstr(2)}"]`).boundingBox();
   await p.mouse.move(col.x + 20, yAt(col, 600));
   await p.mouse.down();
   await p.mouse.move(col.x + 20, yAt(col, 700), { steps: 4 });
@@ -323,7 +333,7 @@ await step('editor at 390 px', async () => {
   const c = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, locale: 'en-GB', timezoneId: 'Europe/Berlin' });
   const p = await c.newPage();
   await p.clock.setFixedTime(NOW);
-  await p.goto(`${base}/#calendar?v=day&d=2026-12-08`);
+  await p.goto(`${base}/#calendar?v=day&d=${dstr(0)}`);
   await p.waitForSelector('.cal-col [data-ev="coffee"]');
   await p.locator('.cal-col [data-ev="coffee"]').click();
   await p.keyboard.press('e');
