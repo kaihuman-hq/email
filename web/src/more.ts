@@ -68,6 +68,8 @@ export function initMore(): void {
     if (off !== null) {
       // A tail: rows removed by own actions since the refresh are gone on the server too (C3).
       if (!tailUrl(d.elt)) return;
+      // `/zen` tails page each group on its own; one page-wide count would shift them (review).
+      if (d.path.startsWith('/zen')) return;
       const n = removedSinceRefresh();
       if (n) { d.path = withOffset(d.path, nextOffset(off, n)); resetRemoved(); }
       return;

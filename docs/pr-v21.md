@@ -1,9 +1,9 @@
-# v20 + v21 + v22: scale, sync, speed, Today, search, phone, flow edges, reply under the thread, server drafts
+# v20 + v21 + v22 + v23: scale, sync, speed, Today, search, phone, flow edges, reply under the thread, server drafts, paging and loose ends
 
-Three rounds on one branch (`claude/eloquent-curie-njh0jh`). Each round: study (r1), evaluation (r2),
+Four rounds on one branch (`claude/eloquent-curie-njh0jh`). Each round: study (r1), evaluation (r2),
 design (r3), plan, five work packages (WPs) on their own branches, then a merge with fixes, a review and a
-re-measure (v22: three WPs). Plans: `docs/plans/v20-plan.md`, `v21-plan.md`, `v22-plan.md`. Numbers:
-`docs/plans/v20-r1.md` "v20 result", `v21-r1.md` "v21 result", `v22-r1.md` "v22 result". Per-WP notes: `docs/agents/project.md`.
+re-measure (v22: three WPs, v23: two). Plans: `docs/plans/v20-plan.md`, `v21-plan.md`, `v22-plan.md`, `v23-plan.md`. Numbers:
+`docs/plans/v20-r1.md` "v20 result", `v21-r1.md` "v21 result", `v22-r1.md` "v22 result", `v23-r1.md` "v23 result". Per-WP notes: `docs/agents/project.md`.
 
 ## v20
 
@@ -76,6 +76,21 @@ re-measure (v22: three WPs). Plans: `docs/plans/v20-plan.md`, `v21-plan.md`, `v2
   within 2 s still syncs; "Full editor" / forward after an inline form go back to the right thread;
   `DEMO_BULK=<n>` fills the overview quads for measuring.
 
+## v23 (last round)
+
+- **WP-A browser**: list paging sends one `limit` (a refresh after paging was a 400 + error block), one
+  request per tail, tail offset minus own removals (no row twice); one `draft-restored` listener per form
+  (was a window listener per open); `GET /drafts` 204 = no draft; explicit Reply all / Forward wins over a
+  draft's mode; inline / phone reply layout (body first, phone hides extras); phone Screener bulk bar only
+  with a selection; 44 px attachment chips on touch; leaving search empties the box; palette keys checked
+  against `keymap.ts`.
+- **WP-B server**: `/drafts/{key}` 204; `/settings` without inline handler (CSP); `/zen` 60 rows per group
+  and `/categories` 100 senders, both with a "more" tail; Retry of "not filed" runs the APPEND at once;
+  Discard of a failed send moves the thread back; `is:todo`; undo of a completed To do keeps `todo_prev`;
+  a Gmail star pins (Set aside).
+- **Merge fixes**: `g k` after `g c` opens the calendar (Categories took `k` as cursor up; C9); `/zen`
+  tails page each group on its own (review finding: one page-wide removal count shifted them).
+
 ## Numbers (mock demo, cloud box, release build, 1280x800, median of 5)
 
 | Metric (1x / 4x CPU) | v19 | v20 | v21 (merged) | v22 (merged) |
@@ -104,27 +119,37 @@ re-measure (v22: three WPs). Plans: `docs/plans/v20-plan.md`, `v21-plan.md`, `v2
 | Reply, then next mail | `r`, text, Ctrl+Enter, +3 keys | `r`, text, Ctrl+Enter |
 | Undo a send | click the toast | `z` (v22) |
 
-## Tests (after the v22 merge)
+## Tests (after the v23 merge)
 
 - `cargo fmt --check` and `cargo clippy --workspace --all-targets --locked -D warnings` are clean.
-- `cargo test --workspace --locked`: 851 passed, 0 failed, 2 ignored, also with `web/dist` moved away
-  (CI has no web build). `cargo-nextest` / `cargo-deny` are not installed in the cloud box, so plain
-  `cargo test`; `scripts/deny.mjs` not run (no dependency changed in v22). Doc tests pass.
-- `node --test web/src/*.test.ts`: 136 passed. `pnpm build` clean. `scripts/agents-index.mjs` clean.
-- Playwright on a fresh mock demo per script, all pass: `v22-measure.mjs` (all targets PASS), `v22-b.mjs`,
-  `v22-c.mjs`, `v21-a.mjs` (T5 cursor check flaked once in 4 runs), `v21-measure.mjs` (app.js < 280 KB).
-  Earlier rounds: `v21-d-phone.mjs`, `v21-d-hover.mjs`, `v21-c-shots.mjs`, `v20-measure.mjs`, `wp-e.mjs`.
+- `cargo test --workspace --locked`: 860 passed, 0 failed, 2 ignored (859 with `web/dist` moved away; CI
+  has no web build). `cargo-nextest` / `cargo-deny` are not installed in the cloud box, so plain
+  `cargo test`; `scripts/deny.mjs` not run (no dependency changed in v22 or v23). Doc tests pass.
+- `node --test web/src/*.test.ts`: 145 passed. `pnpm build` clean. `scripts/agents-index.mjs` clean.
+- Playwright, fresh mock demo per script (debug build): all 14 scripts pass except `v23-b` `g z` 533 ms
+  (target 500, release-build target) and `calendar-edit` (hardcoded date, pre-existing). Table:
+  `docs/plans/v23-r1.md`, "v23 result".
+
+## Owner steps
+
+- None new. Migrations 023-027 run at start (v23 adds none; next free 028); first start after deploy
+  rebuilds `sender_stats` / `contacts` once. Deploy as usual (`docs/deploy.md`); merge with auto-merge
+  after review.
 
 ## Gaps
 
-- Drafts: no attachments, no Gmail Drafts sync, two devices at once = last writer wins. Reply all reload
-  shows Reply when a Reply draft exists; an SSE resync drops an open inline form (draft kept).
+- Drafts: no attachments, no Gmail Drafts sync, two devices at once = last writer wins; an SSE resync
+  drops an open inline form (draft kept); undo after send-and-Done does not reopen the full editor (R1).
 - Search: "Did you mean" only for words of letters; no compound words. Ladder steps 2 and 4 order by recency, not bm25. Two
   common words take about 160-190 ms.
-- Keymap: palette `key:` hints and `help.rs` do not read `keymap.ts` yet. No remap, no long-press menu.
-- Discarding a failed send does not move its thread back.
-  Resent files cannot be removed in the form. Retry of "not filed" waits for the next worker pass (about
-  30 s).
+- Keymap: `help.rs` does not read `keymap.ts` (palette hints are checked by a test). No remap.
+- Paging: an optimistic removal that keeps the thread in the list (To do / snooze from Done) or an undo
+  still lowers the next tail offset by one (one row repeats); zen tails are not loaded by `Shift G`;
+  keyset paging left for later.
+- Gmail star: unpins only when one sync batch covers every message; a STORE finishing during a
+  CHANGEDSINCE fetch can echo a stale unpin. Retry of "not filed" may overlap the worker's own pass.
+- Boot flake C8: on a boot-painted Done list about 1 load in 6-10 ends without cursor (`main.ts` boot
+  paint); `calendar-edit.mjs` hardcodes 2026-12-15. Resent files cannot be removed in the form.
 - Speed: no Chrome profile taken; startup modules still evaluated eagerly. Prefetched views can be up to
   the last refresh old (painted, then morphed).
 - No `forced-colors` support. Unused `@cascivo/elements` CSS is not removed. Web Push cannot be verified

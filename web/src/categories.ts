@@ -74,10 +74,15 @@ function setCategory(category: string, domain: boolean): void {
   } else void assign(addrs(rs), category);
 }
 
+let gAt = 0; // time of the last bare `g`
+
 function onKey(e: KeyboardEvent): void {
   if (!page() || e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
   if (document.querySelector('dialog[open], .palette')) return;
   if (typing(e.target) || (e.target as Element | null)?.closest?.('button, a[href], summary') && e.key === 'Enter') return;
+  // `g` starts a go-to chord (`islands/keys.ts`); its second key (`g k` = calendar) is not ours (C9).
+  if (e.key === 'g') { gAt = Date.now(); return; }
+  if (Date.now() - gAt < 1500) { gAt = 0; return; }
   const a = keyAction(e);
   if (!a) return;
   e.preventDefault();
