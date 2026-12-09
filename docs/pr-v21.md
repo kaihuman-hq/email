@@ -189,7 +189,12 @@ re-measure (v22: three WPs, v23: two). Plans: `docs/plans/v20-plan.md`, `v21-pla
   pass; `node scripts/deny.mjs` ok (cargo-deny 0.20.2).
 - `node --test web/src/*.test.ts`: 186 passed; `pnpm build` clean (app.js 243 KB, budget 250);
   `scripts/agents-index.mjs` regenerated.
-- Playwright (fresh release mock demo per script): results follow in the next commit.
+- Playwright, fresh release mock demo per script: all 21 scripts in `web/e2e/` pass (incl. `push-mock`,
+  `fix3-early`, `fix-wp1` / `fix2-search` with `DEMO_BULK=200`, `v23-b --only=retry` with
+  `DEMO_SEND_FAILED=1`); `v22-measure` soft misses: `g f` second 88 ms (target 80), first row warm
+  1032 ms (target 900). app.js 242,989 B. `g z` / `g c` at 4x (`fix-swap-profile`, median of 3): rows in
+  the DOM 241 / 114 ms, painted frame 401 / 255 ms (fix3-speed measured 162-199 for `g c` on its box, no
+  A/B on this one); `v23-b`: 125 / 72 ms (target 500).
 
 ## Tests (after the fix2 round)
 
