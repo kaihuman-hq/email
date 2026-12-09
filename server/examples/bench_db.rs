@@ -240,6 +240,11 @@ fn main() -> anyhow::Result<()> {
         })?;
         let two = search_query::parse("review budget");
         time("search ladder (2 common words)", 10, || email_server::db::search::search_ladder(c, &two, &me2, 1_800_000_000, 100))?;
+        // Fix WP-3: a compound of two common words (ladder step 3 split) and a step-2 hit.
+        let comp = search_query::parse("reportbudget");
+        time("search ladder compound split (step 3)", 10, || email_server::db::search::search_ladder(c, &comp, &me2, 1_800_000_000, 100))?;
+        let s2 = search_query::parse("zebrafish 59999");
+        time("search ladder step 2 (ranked)", 10, || email_server::db::search::search_ladder(c, &s2, &me2, 1_800_000_000, 100))?;
         time("contacts::suggest (\"sen\")", 50, || contacts::suggest(c, "sen", &me, 8))?;
         time("contacts::suggest (\"peer\")", 50, || contacts::suggest(c, "peer", &me, 8))?;
         time("categories::list_senders", 5, || {

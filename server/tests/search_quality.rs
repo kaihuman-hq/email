@@ -599,3 +599,101 @@ fn did_you_mean_offers_the_nearest_word() {
         assert_eq!(did_you_mean(c, &parse("zzqxv")).unwrap(), vec![]);
     });
 }
+
+// Fix WP-3: compounds, digits in "did you mean", relevance in ladder steps 2 and 4.
+#[rustfmt::skip]
+const WP3: &[Mail] = &[
+    // Compound parts in separate words / one compound word.
+    Mail { thr: 200, days: 20, name: "Ida", addr: "ida@n.example", subject: "Ihre Abrechnung", body: "die Belegnummer steht oben, Zahlung bitte" },
+    Mail { thr: 201, days: 21, name: "Jo", addr: "jo@o.example", subject: "Kundennummer", body: "Lieferadresse folgt" },
+    Mail { thr: 202, days: 22, name: "Kai", addr: "kai@p.example", subject: "order12345 shipped", body: "tracking soon" },
+    Mail { thr: 203, days: 23, name: "Lu", addr: "lu@q.example", subject: "Steuer", body: "der Bescheid und die Erklaerung" },
+    // Step 4: strong old hit vs weak newer hit.
+    Mail { thr: 210, days: 31, name: "Mo", addr: "mo@r.example", subject: "Walrus walrus", body: "walrus count" },
+    Mail { thr: 211, days: 30, name: "Ned", addr: "ned@s.example", subject: "Notes", body: "a long text where the walrus shows up once among many other words of no interest at all" },
+    // Step 2: words in two messages of a thread, strong (subject) vs weak (body), weak newer.
+    Mail { thr: 212, days: 41, name: "Ola", addr: "ola@t.example", subject: "Narwhal", body: "narwhal narwhal" },
+    Mail { thr: 212, days: 40, name: "Ola", addr: "ola@t.example", subject: "Lagoon", body: "lagoon lagoon" },
+    Mail { thr: 213, days: 39, name: "Pia", addr: "pia@u.example", subject: "Misc", body: "long words about many things and a narwhal somewhere in the middle of it all" },
+    Mail { thr: 213, days: 38, name: "Pia", addr: "pia@u.example", subject: "Misc", body: "long words about many things and a lagoon somewhere in the middle of it all" },
+];
+
+fn with_wp3(f: impl FnOnce(&Connection)) {
+    let db = Db::open_in_memory().unwrap();
+    db.with_conn(|c| {
+        corpus(c);
+        for (i, m) in WP3.iter().enumerate() {
+            put(c, 900 + i as i64, m);
+        }
+        f(c);
+        Ok(())
+    })
+    .unwrap();
+}
+
+fn ladder_ids(c: &Connection, q: &str) -> (u8, Vec<i64>) {
+    let l = search_ladder(c, &parse(q), &[ME.into()], NOW, 50).unwrap();
+    (l.step, l.hits.iter().map(|h| h.thread.gm_thrid).collect())
+}
+
+#[test]
+fn compound_word_finds_its_parts() {
+    with_wp3(|c| {
+        // A compound nobody wrote is split into two indexed words (ladder step 3).
+        let (step, ids) = ladder_ids(c, "Steuerbescheid");
+        assert_eq!(step, 3, "{ids:?}");
+        assert_eq!(ids, vec![203]);
+        let (step, ids) = ladder_ids(c, "Steuererklaerung");
+        assert_eq!((step, ids), (3, vec![203]));
+        // A joining `s`: `Abrechnungszahlung` = `Abrechnung` + `Zahlung`.
+        let (step, ids) = ladder_ids(c, "Abrechnungszahlung");
+        assert_eq!((step, ids), (3, vec![200]));
+        // Short words are not split.
+        assert!(ladder_ids(c, "steuerzz").1.is_empty());
+    });
+}
+
+#[test]
+fn separate_words_find_the_compound() {
+    with_wp3(|c| {
+        // Step 1 already: `Kunden Nummer` and `Kunde Nummer` match `Kundennummer`.
+        assert_eq!(ladder_ids(c, "Kunden Nummer"), (1, vec![201]));
+        assert_eq!(ladder_ids(c, "kunden nummer"), (1, vec![201]));
+        // Compound and the plain words together still need all words.
+        assert!(
+            ladder_ids(c, "Kunden Nummer zzz")
+                .1
+                .iter()
+                .all(|t| *t == 201)
+        );
+    });
+}
+
+#[test]
+fn did_you_mean_handles_digits() {
+    use email_server::db::search_suggest::did_you_mean;
+    with_wp3(|c| {
+        let p = did_you_mean(c, &parse("inv0ice")).unwrap();
+        assert_eq!(p, vec![("inv0ice".to_string(), "invoice".to_string())]);
+        let p = did_you_mean(c, &parse("order12354")).unwrap();
+        assert_eq!(
+            p,
+            vec![("order12354".to_string(), "order12345".to_string())]
+        );
+        // Pure numbers and short mixed tokens get nothing.
+        assert!(did_you_mean(c, &parse("12354")).unwrap().is_empty());
+        assert!(did_you_mean(c, &parse("a1b")).unwrap().is_empty());
+    });
+}
+
+#[test]
+fn ladder_steps_two_and_four_rank_by_relevance() {
+    with_wp3(|c| {
+        let (step, ids) = ladder_ids(c, "walrus qqqzzz");
+        assert_eq!(step, 4);
+        assert!(pos(&ids, 210) < pos(&ids, 211), "strong hit first: {ids:?}");
+        let (step, ids) = ladder_ids(c, "narwhal lagoon");
+        assert_eq!(step, 2);
+        assert_eq!(ids, vec![212, 213]);
+    });
+}

@@ -2,7 +2,7 @@
 //! word that matches no message is compared with index terms of the same first letter (porter
 //! stems, from `messages_vocab`); edit distance <= 2 (<= 1 for words up to 4 letters), nearest
 //! first, then the term in most messages. The stem is turned back into a word as it appears in a
-//! message that contains it.
+//! message that contains it. Words with digits (fix WP-3) take one edit at most.
 
 use rusqlite::{Connection, OptionalExtension};
 
@@ -59,13 +59,30 @@ fn matches(conn: &Connection, word: &str) -> DbResult<bool> {
         .is_some())
 }
 
-/// Nearest index term for `word`, or None.
+/// Words that get a suggestion: letters (3 or more), or letters and digits mixed (`inv0ice`,
+/// `order12354`; 5 or more, at least 2 letters). Pure numbers, phrases and symbols do not.
+fn suggestable(w: &str) -> bool {
+    let n = w.chars().count();
+    let letters = w.chars().filter(|c| c.is_alphabetic()).count();
+    if !w.chars().all(char::is_alphanumeric) {
+        return false;
+    }
+    if letters == n {
+        n >= 3
+    } else {
+        n >= 5 && letters >= 2
+    }
+}
+
+/// Nearest index term for `word`, or None. A word with digits is allowed one edit only (a
+/// second changed digit is another order number, not a typo).
 fn nearest_stem(conn: &Connection, word: &str) -> DbResult<Option<String>> {
     let Some(first) = word.chars().next() else {
         return Ok(None);
     };
     let n = word.chars().count() as i64;
-    let max = if n <= 4 { 1 } else { 2 };
+    let digits = word.chars().any(|c| c.is_ascii_digit());
+    let max = if n <= 4 || digits { 1 } else { 2 };
     let next = char::from_u32(first as u32 + 1)
         .map(String::from)
         .unwrap_or_default();
@@ -124,7 +141,7 @@ pub fn did_you_mean(conn: &Connection, q: &Query) -> DbResult<Vec<(String, Strin
             continue;
         };
         let w = text.to_lowercase();
-        if w.chars().count() < 3 || !w.chars().all(char::is_alphabetic) || matches(conn, &w)? {
+        if !suggestable(&w) || matches(conn, &w)? {
             continue;
         }
         if let Some(stem) = nearest_stem(conn, &w)? {
@@ -160,6 +177,13 @@ mod tests {
         assert_eq!(distance("kitten", "sitting"), 3);
         assert_eq!(stem_distance("invocie", "invoic"), 1);
         assert_eq!(stem_distance("invoice", "invoic"), 0);
+    }
+
+    #[test]
+    fn digit_words_are_suggestable_when_mixed() {
+        assert!(suggestable("inv0ice") && suggestable("order12354") && suggestable("abc"));
+        assert!(!suggestable("12354") && !suggestable("a1b") && !suggestable("x12345"));
+        assert!(!suggestable("ab") && !suggestable("foo-bar"));
     }
 
     #[test]
