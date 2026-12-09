@@ -13,6 +13,10 @@ export class Gate {
   private last = -Infinity;
   private ms: number;
   constructor(ms: number) { this.ms = ms; }
+  /** ms until [`ok`] would pass (0 = now). */
+  wait(now: number): number {
+    return Math.max(0, this.last + this.ms - now);
+  }
   ok(now: number): boolean {
     if (now - this.last < this.ms) return false;
     this.last = now;

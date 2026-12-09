@@ -128,7 +128,10 @@ async fn zen_pages_60_rows_per_group_with_a_tail() {
         1,
         "only feed has more"
     );
-    assert!(h.contains(r#"hx-get="/zen?c=feed&amp;offset=60""#), "{h}");
+    assert!(
+        h.contains(r#"hx-get="/zen?c=feed&amp;after="#) && h.contains("&amp;n=60\""),
+        "{h}"
+    );
     // The tail page: the remaining 10 rows, no group head, no further tail.
     let (st, p) = get(&app, "/zen?c=feed&offset=60").await;
     assert_eq!(st, StatusCode::OK);

@@ -7,12 +7,24 @@ import { Gate, targets } from './view-prefetch-core';
 
 const gate = new Gate(10_000);
 let busy = false;
+/** fix WP-1: a change came while the gate was shut or a run was busy; the copies are stale
+ * until the trailing run (at most 10 s later) fetches them again. */
+let stale = false;
+let trailing = 0;
 
 const idle = (f: () => void) =>
   ('requestIdleCallback' in window ? requestIdleCallback(() => f(), { timeout: 2000 }) : setTimeout(f, 300));
 
+function later(): void {
+  stale = true;
+  if (trailing) return;
+  trailing = window.setTimeout(() => { trailing = 0; idle(() => void run()); }, gate.wait(Date.now()) + 50);
+}
+
 async function run(): Promise<void> {
-  if (busy || document.visibilityState !== 'visible' || !gate.ok(Date.now())) return;
+  if (document.visibilityState !== 'visible') { stale = true; return; }
+  if (busy || !gate.ok(Date.now())) { later(); return; }
+  stale = false;
   busy = true;
   try {
     // One at a time: the list on screen and its own refreshes keep the connection first.
@@ -24,6 +36,7 @@ async function run(): Promise<void> {
     }
   } finally {
     busy = false;
+    if (stale) later();
   }
 }
 
@@ -32,4 +45,5 @@ export function initViewPrefetch(): void {
   const again = () => idle(() => void run());
   document.body.addEventListener('mail-changed', again);
   document.body.addEventListener('list-stale', again);
+  document.addEventListener('visibilitychange', () => { if (stale && document.visibilityState === 'visible') again(); });
 }

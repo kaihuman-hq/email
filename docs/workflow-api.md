@@ -847,7 +847,8 @@ list, sidebar and open thread.
 ## List paging, fold, Parked (v20 WP-D)
 
 - `GET /containers/{c}`, `GET /view/needs-action`, `GET /view/label?label=`, `GET /search?q=`: `?offset=n` (n > 0) returns rows only (`li` items) plus, while more exist, a tail `li.more[hx-get][hx-trigger=revealed][hx-swap=outerHTML]` with `data-next`. Page size 100. `?limit=n` (offset 0, 100..1000) renders the first page with n raw rows (list refresh). `f` quick filters carry over into the tail URL. Head: `100 of 2,431` while more rows remain; `ul#threads[data-loaded]` = raw rows loaded.
-- Container pages never split a stack: a stack sits on the page of its newest thread; older members beyond the window are pulled in, and rows whose stack key appeared on an earlier page are dropped. Needs-action, label and search lists are unstacked.
+- Keyset tails (fix WP-1): containers, needs-action and label lists order by `last_message_at DESC, gm_thrid DESC`; their tail is `?after=<last_message_at>.<gm_thrid>&n=<rows loaded>` (cursor = last raw row of the page; `n` only feeds `data-next`). The next page starts strictly after the cursor, so own removals (also those that keep the thread, e.g. To do / snooze from Done), undo and new mail never skip or repeat a row. A malformed `after` is `400`. `?offset=n` still works (old clients; `after` + `offset` = offset from the cursor). Search keeps `offset` (rank depends on time and ladder step): the client steps back by the rows removed since the refresh and drops rows of the answer already on screen or removed (`more-core.ts::freshRows`).
+- Container pages never split a stack: a stack sits on the page of its newest thread; older members beyond the window are pulled in, and rows whose stack key appeared on an earlier page (keyset: any thread at or before the cursor) are dropped. Needs-action, label and search lists are unstacked.
 - `GET /threads/{id}`: threads of 4+ messages render read messages except the last as `li.message.folded` (`data-i`, header line, `button.fold-line`, frame in `template.fold-tpl` with `data-srcdoc`, no `srcdoc`). Unread messages and the last one are never folded. The unread state is read before the thread is marked read.
 - `GET /sidebar`: group `div.parked` (`a[data-parked=aside|snoozed|scheduled]`, plus `failed` / `sync` only when their counts are non-zero). Counts: `thread_state::parked_counts`.
 - Roles: `ul#threads[role=listbox][tabindex=0]`, rows `li[role=option][id][aria-selected]`.
@@ -1037,8 +1038,9 @@ the corrected search).
 
 - `GET /drafts/{key}` without a draft: 204, no body (was 404).
 - `GET /zen`: 60 rows per container (was 200); a group with more ends in `li.more`
-  (`hx-trigger="intersect once"`, inside the group's `ul`) -> `GET /zen?c=<container>&offset=n` =
-  rows + next tail only (`400` for `done` or an unknown container). `Shift G` does not load zen tails.
+  (`hx-trigger="intersect once"`, inside the group's `ul`) -> `GET /zen?c=<container>&after=<cursor>&n=<loaded>`
+  (keyset since fix WP-1; old `&offset=n` still works) = rows + next tail only (`400` for `done`, an
+  unknown container or a bad cursor). `Shift G` loads every group's tails (fix WP-1).
 - `DELETE /outbox/{id}/failed` (Discard) also undoes the after-send move (`app_kv`
   `after_send:<id>`, `compose::undo_after_send`, same guard as undo send: only while the thread is
   still where the send put it).

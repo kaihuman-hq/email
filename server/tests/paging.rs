@@ -91,7 +91,7 @@ async fn first_page_has_more_tail_and_full_total() {
     let (_, h) = get(&app, "/containers/done").await;
     assert_eq!(thrids(&h).len(), 100, "{}", &h[..300.min(h.len())]);
     assert!(
-        h.contains(r#"hx-get="/containers/done?offset=100""#)
+        h.contains(r#"hx-get="/containers/done?after=1700000151.151&amp;n=100""#)
             && h.contains(r#"hx-trigger="revealed""#)
             && h.contains(r#"hx-swap="outerHTML""#),
         "more tail"
@@ -113,10 +113,8 @@ async fn pages_have_no_overlap_and_last_has_no_tail() {
     all.dedup();
     assert_eq!(all.len(), 250, "no duplicates");
     // Rows only: no list head, a tail only while more exist.
-    assert!(!p2.contains("list-head") && p2.contains("offset=200"));
-    assert!(
-        !p3.contains("li.more") && !p3.contains("class=\"more\"") && !p3.contains("offset=300")
-    );
+    assert!(!p2.contains("list-head") && p2.contains("n=200"));
+    assert!(!p3.contains("li.more") && !p3.contains("class=\"more\"") && !p3.contains("n=300"));
     assert_eq!(b[0], 150, "newest first: page 2 starts at row 101");
 }
 
@@ -178,7 +176,7 @@ async fn needs_action_and_label_pages() {
     let (_, p1) = get(&app, "/view/needs-action").await;
     let (_, p2) = get(&app, "/view/needs-action?offset=100").await;
     assert_eq!((thrids(&p1).len(), thrids(&p2).len()), (100, 30));
-    assert!(p1.contains("offset=100") && !p2.contains("offset=200"));
+    assert!(p1.contains("n=100") && !p2.contains("n=200"));
 }
 
 #[tokio::test]

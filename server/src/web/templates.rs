@@ -1180,15 +1180,19 @@ pub struct Page {
     pub offset: i64,
     pub size: i64,
     pub more: bool,
+    /// Keyset cursor of the page's last raw row (fix WP-1): the tail asks `after=` it, with
+    /// `n` = rows loaded so far; `None` = an `offset=` tail (search).
+    pub next: Option<crate::db::keyset::Cursor>,
 }
 
 /// `li.more`: the tail that loads the next page when it scrolls into view.
 pub fn more_tail(base: &str, f: &str, page: Page) -> Markup {
     let next = page.offset + page.size;
-    let mut url = format!(
-        "{base}{}offset={next}",
-        if base.contains('?') { '&' } else { '?' }
-    );
+    let sep = if base.contains('?') { '&' } else { '?' };
+    let mut url = match page.next {
+        Some(c) => format!("{base}{sep}after={}&n={next}", c.param()),
+        None => format!("{base}{sep}offset={next}"),
+    };
     if !f.is_empty() {
         url.push_str("&f=");
         url.push_str(&url_escape(f));
