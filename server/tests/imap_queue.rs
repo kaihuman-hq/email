@@ -432,3 +432,50 @@ fn accepted_seen_row_drops_parked_seen_rows_on_a_subset_only() {
     })
     .unwrap();
 }
+
+/// fix WP-4 item 5: a MoveOut and an APPEND requested while the worker was down (only the
+/// write-ahead rows exist, the channel copies are gone) run on connect; Gmail's answer drops
+/// the rows.
+#[tokio::test]
+async fn move_out_and_append_rows_run_after_a_restart() {
+    use email_server::db::imap_jobs::{self, Job};
+    use email_server::imap::MoveDest;
+    let srv = fake::Fake::start().await;
+    let (state, rx) = state_with(Db::open_in_memory().unwrap(), 8, 8);
+    add(&state, 1001, Container::Done);
+    srv.add_message(1, 1, 1001, &["c/done"], RAW);
+    synced(&state, 1);
+    state
+        .db
+        .with_conn(|c| {
+            imap_jobs::put(
+                c,
+                &Job::MoveOut {
+                    gm_thrid: 1001,
+                    uids: vec![1],
+                    dest: MoveDest::Trash,
+                },
+                None,
+                0,
+            )?;
+            imap_jobs::put(
+                c,
+                &Job::AppendSent {
+                    outbox_id: "o1".into(),
+                    message_id: "<sent-1@x>".into(),
+                },
+                Some(b"Message-ID: <sent-1@x>\r\nSubject: s\r\n\r\nhi\r\n"),
+                0,
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    let client = ImapClient::plain("127.0.0.1", srv.addr().port(), "me@gmail.com");
+    let worker = tokio::spawn(run_sync_with(state.clone(), rx, client, fast()));
+    let jobs = || state.db.with_conn(|c| imap_jobs::count(c)).unwrap();
+    wait_for("jobs drained", || jobs() == 0).await;
+    let cmds = srv.commands();
+    assert!(cmds.iter().any(|c| c.contains("UID MOVE")), "{cmds:#?}");
+    assert!(cmds.iter().any(|c| c.starts_with("APPEND")), "{cmds:#?}");
+    worker.abort();
+}

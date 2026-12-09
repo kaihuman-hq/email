@@ -12,6 +12,7 @@ use serde_json::{Map, Value};
 use super::AppState;
 use super::error::{AppError, AppResult};
 use crate::db::prefs::{self, Prefs};
+use crate::keymap;
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -147,6 +148,36 @@ pub fn view(p: &Prefs) -> Markup {
                         }
                     }
                 }
+            }
+            (keyboard(p))
+        }
+    }
+}
+
+/// "Keyboard" section: one input per remappable key (single characters only). Save / Reset are
+/// handled by `settings.ts`; the server validates (`keymap::validate`) and the message shows here.
+fn keyboard(p: &Prefs) -> Markup {
+    html! {
+        section.set-keys data-keymap {
+            h2 { "Keyboard" }
+            p.muted.small {
+                "Move a single-key shortcut to another key: one character each, not g, f or * "
+                "(they start sequences) and not a key another action uses. The old key then does "
+                "nothing. Calendar and composer keys stay."
+            }
+            @for r in keymap::rows().iter().filter(|r| r.remap) {
+                @let def = r.keys.split(" / ").next().unwrap_or("");
+                div.set-row {
+                    label.set-label for={"key-" (r.id)} { strong { (r.label) } }
+                    input.set-input id={"key-" (r.id)} data-key-id=(r.id) data-default=(def)
+                        value=(p.keymap.get(&r.id).map_or(def, String::as_str))
+                        maxlength="1" size="2" autocomplete="off" spellcheck="false";
+                }
+            }
+            div.set-row {
+                button.btn.btn-primary type="button" data-keymap-save { "Save keys" }
+                button.btn type="button" data-keymap-reset { "Reset keys" }
+                span.muted.small data-keymap-msg role="status" {}
             }
         }
     }

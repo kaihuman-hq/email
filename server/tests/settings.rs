@@ -132,3 +132,36 @@ async fn settings_page_shows_current_values() {
         assert!(!b.contains(h), "inline handler {h}");
     }
 }
+
+#[tokio::test]
+async fn key_remap_is_validated_stored_and_shown() {
+    let a = app();
+    // Rejected: chord prefix, a key another action uses; nothing is saved.
+    for bad in [r#"{"keymap":{"done":"g"}}"#, r#"{"keymap":{"done":"r"}}"#] {
+        let (st, b) = call(&a, post(bad), true).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "{b}");
+        assert!(b.contains("class=\"error\""), "{b}");
+    }
+    let get = || Request::get("/prefs.json").body(Body::empty()).unwrap();
+    let (_, b) = call(&a, get(), true).await;
+    assert!(b.contains(r#""keymap":{}"#), "{b}");
+    let (st, b) = call(&a, post(r#"{"keymap":{"done":"d"}}"#), true).await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    let (_, b) = call(&a, get(), true).await;
+    assert!(b.contains(r#""keymap":{"done":"d"}"#), "{b}");
+    let (_, page) = call(
+        &a,
+        Request::get("/settings").body(Body::empty()).unwrap(),
+        true,
+    )
+    .await;
+    assert!(
+        page.contains("Reset keys") && page.contains("data-key-id=\"done\""),
+        "{page}"
+    );
+    assert!(page.contains(r#"value="d""#), "{page}");
+    // Reset: an empty object.
+    call(&a, post(r#"{"keymap":{}}"#), true).await;
+    let (_, b) = call(&a, get(), true).await;
+    assert!(b.contains(r#""keymap":{}"#), "{b}");
+}

@@ -110,6 +110,19 @@ async fn move_out(
     uids: Vec<u32>,
     dest: MoveDest,
 ) -> Result<(), CommitError> {
+    // Write-ahead row (fix WP-4): the move survives a full channel, offline time and a
+    // restart; the worker drops it once Gmail answered.
+    let job = crate::db::imap_jobs::Job::MoveOut {
+        gm_thrid,
+        uids: uids.clone(),
+        dest,
+    };
+    if let Err(e) =
+        s.db.call(move |c| crate::db::imap_jobs::put(c, &job, None, now_unix()))
+            .await
+    {
+        tracing::warn!(gm_thrid, error = %e, "MoveOut row not stored; channel only");
+    }
     let (ack, rx) = oneshot::channel();
     s.imap_tx
         .send(ImapCommand::MoveOut {

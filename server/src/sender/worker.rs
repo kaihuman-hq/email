@@ -69,9 +69,24 @@ async fn append_sent(
     outbox_id: &str,
     timeout: Duration,
 ) -> Result<(), String> {
+    let raw = build_mime(email);
+    // Write-ahead row (fix WP-4): the APPEND survives a full channel, offline time and a
+    // restart; the worker drops the row once Gmail answered.
+    let job = crate::db::imap_jobs::Job::AppendSent {
+        outbox_id: outbox_id.to_string(),
+        message_id: email.message_id.clone(),
+    };
+    let row = raw.clone();
+    if let Err(e) = state
+        .db
+        .call(move |c| crate::db::imap_jobs::put(c, &job, Some(&row), db::now_unix()))
+        .await
+    {
+        tracing::warn!(%outbox_id, error = %e, "APPEND row not stored; channel only");
+    }
     let (tx, rx) = oneshot::channel();
     let cmd = ImapCommand::AppendSent {
-        raw: build_mime(email),
+        raw,
         outbox_id: outbox_id.to_string(),
         message_id: email.message_id.clone(),
         ack: Some(tx),
@@ -211,6 +226,29 @@ async fn process(state: &AppState, row: OutboxRow, now: i64, append_timeout: Dur
     }
 }
 
+/// Outbox rows whose Sent-Mail APPEND is in flight (worker pass or the Retry button).
+static APPENDING: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// Holds an outbox row's APPEND slot; dropping it frees the slot.
+pub(crate) struct AppendClaim(String);
+
+impl Drop for AppendClaim {
+    fn drop(&mut self) {
+        let mut v = APPENDING.lock().unwrap_or_else(|e| e.into_inner());
+        v.retain(|x| x != &self.0);
+    }
+}
+
+/// Single flight per row: `None` while another pass is filing `id`.
+pub(crate) fn append_claim(id: &str) -> Option<AppendClaim> {
+    let mut v = APPENDING.lock().unwrap_or_else(|e| e.into_inner());
+    if v.iter().any(|x| x == id) {
+        return None;
+    }
+    v.push(id.to_string());
+    Some(AppendClaim(id.to_string()))
+}
+
 /// Retry the Sent-Mail APPEND (never the provider send) for due `sent_unarchived` rows with
 /// tries left; a failure backs the row off ([`outbox::mark_append_failed`]).
 pub async fn retry_unarchived(
@@ -224,6 +262,19 @@ pub async fn retry_unarchived(
         .await?;
     let mut done = 0;
     for row in rows {
+        // Another pass is filing this row: skip it (no second APPEND, no double backoff).
+        let Some(_claim) = append_claim(&row.id) else {
+            continue;
+        };
+        // The row may have been filed between the listing and the claim.
+        let id = row.id.clone();
+        let still_due = state
+            .db
+            .call(move |c| Ok(outbox::list_append_due(c, now)?.iter().any(|r| r.id == id)))
+            .await?;
+        if !still_due {
+            continue;
+        }
         let mut email: OutgoingEmail = match serde_json::from_str(&row.payload_json) {
             Ok(e) => e,
             Err(e) => {
@@ -537,6 +588,59 @@ mod tests {
         assert_eq!(row(&h).status, OutboxStatus::Sent);
         assert_eq!(tick(&h.state, i64::MAX, T).await.unwrap(), 0);
         assert_eq!(h.calls.load(Ordering::SeqCst), 1, "sent once");
+    }
+
+    /// Two concurrent passes (worker + Retry button) APPEND a row once: single flight per row.
+    #[tokio::test]
+    async fn concurrent_retries_append_a_row_once() {
+        let mut h = harness(ok, Some(Ok(())));
+        h.state
+            .db
+            .with_conn(|c| {
+                outbox::claim_due(c, 10, 1)?;
+                outbox::mark_sent_unarchived(c, &h.id, "earlier")
+            })
+            .unwrap();
+        // Slow fake IMAP: holds each APPEND 100 ms before the ack.
+        let (tx, mut rx) = mpsc::channel(8);
+        h.state.imap_tx = tx;
+        let n = Arc::new(AtomicUsize::new(0));
+        let n2 = n.clone();
+        tokio::spawn(async move {
+            while let Some(cmd) = rx.recv().await {
+                if let ImapCommand::AppendSent { ack: Some(ack), .. } = cmd {
+                    n2.fetch_add(1, Ordering::SeqCst);
+                    tokio::spawn(async move {
+                        tokio::time::sleep(Duration::from_millis(100)).await;
+                        let _ = ack.send(Ok(()));
+                    });
+                }
+            }
+        });
+        let (a, b) = tokio::join!(
+            retry_unarchived(&h.state, i64::MAX, T),
+            retry_unarchived(&h.state, i64::MAX, T)
+        );
+        assert_eq!(a.unwrap() + b.unwrap(), 1);
+        assert_eq!(n.load(Ordering::SeqCst), 1, "one APPEND");
+        assert_eq!(row(&h).status, OutboxStatus::Sent);
+        // The lock is released: a later pass may APPEND again (nothing due now).
+        assert!(append_claim(&h.id).is_some());
+    }
+
+    /// fix WP-4 item 5: the APPEND is stored before it goes on the channel.
+    #[tokio::test]
+    async fn append_leaves_a_write_ahead_row() {
+        let h = harness(ok, None);
+        tick(&h.state, 10, T).await.unwrap();
+        let jobs = h
+            .state
+            .db
+            .with_conn(|c| crate::db::imap_jobs::list(c, 10))
+            .unwrap();
+        assert_eq!(jobs.len(), 1);
+        assert_eq!(jobs[0].key, format!("append:{}", h.id));
+        assert!(jobs[0].raw.as_ref().is_some_and(|r| !r.is_empty()));
     }
 
     #[tokio::test]

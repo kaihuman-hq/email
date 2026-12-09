@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { HINTS, KEYMAP, alternatives } from './keymap.ts';
+import { HINTS, KEYMAP, alternatives, keyOf } from './keymap.ts';
 
 const src = (f: string): string => readFileSync(new URL(`./${f}`, import.meta.url), 'utf8');
 const strip = (s: string): string => s.replace(/\/\/[^\n]*/g, '');
@@ -106,4 +106,16 @@ test('palette key hints are alternatives in the table (no ⇧, no bare capitals,
   const bad = hints.filter((h) => !all.has(h));
   assert.deepEqual(bad, []);
   assert.doesNotMatch(pal, /Sort results[^\n]*key: 'f s'/); // `f s` cycles the sort; no single entry owns it
+});
+
+test('palette ids are table ids and their hint is the table row', () => {
+  const pal = strip(src('islands/palette.tsx'));
+  const ids = [...pal.matchAll(/\bid: '([^']+)'/g)].map((m) => m[1]!);
+  assert.ok(ids.length >= 10);
+  assert.equal(new Set(KEYMAP.map((r) => r.id)).size, KEYMAP.length, 'ids are unique');
+  for (const id of ids) {
+    const row = KEYMAP.find((r) => r.id === id);
+    assert.ok(row, `palette id ${id} not in keymap.json`);
+    assert.equal(keyOf(id), row.keys);
+  }
 });

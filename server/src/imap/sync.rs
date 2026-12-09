@@ -14,16 +14,16 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use rusqlite::Connection;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 
 use super::client::{self, FETCH_FLAGS, FETCH_FULL, FetchedMessage, ImapClient, ImapSession};
 use super::labels::{INBOX, is_inbox};
 use super::{ImapCommand, Mailboxes, MoveDest, SpamAction, parse};
 use crate::config::Config;
-use crate::db::imap_queue;
 use crate::db::threads::{self, NewMessage, SyncState};
 use crate::db::workflow::{self as wf, GmailOp};
 use crate::db::{Container, DbResult, now_unix, smart_rules, thread_state};
+use crate::db::{imap_jobs, imap_queue};
 use crate::triage::rules::decide;
 use crate::web::{AppState, UiEvent};
 use crate::workflow::Facts;
@@ -542,6 +542,45 @@ pub fn is_abandoned(cmd: &ImapCommand) -> bool {
 
 type CmdError = (anyhow::Error, Option<ImapCommand>);
 
+/// `imap_jobs` rows run per pass.
+const JOBS_BATCH: usize = 16;
+
+/// The write-ahead key of a channel request ([`imap_jobs::Job::key`]).
+fn job_key(cmd: &ImapCommand) -> Option<String> {
+    match cmd {
+        ImapCommand::MoveOut { gm_thrid, .. } => Some(format!("move:{gm_thrid}")),
+        ImapCommand::AppendSent { outbox_id, .. } => Some(format!("append:{outbox_id}")),
+        _ => None,
+    }
+}
+
+/// The channel command for a stored job, with an ack whose receiver the caller keeps.
+fn job_command(row: imap_jobs::Stored) -> (ImapCommand, oneshot::Receiver<Result<(), String>>) {
+    let (tx, rx) = oneshot::channel();
+    let cmd = match row.job {
+        imap_jobs::Job::MoveOut {
+            gm_thrid,
+            uids,
+            dest,
+        } => ImapCommand::MoveOut {
+            gm_thrid,
+            uids,
+            dest,
+            ack: tx,
+        },
+        imap_jobs::Job::AppendSent {
+            outbox_id,
+            message_id,
+        } => ImapCommand::AppendSent {
+            raw: row.raw.unwrap_or_default(),
+            outbox_id,
+            message_id,
+            ack: Some(tx),
+        },
+    };
+    (cmd, rx)
+}
+
 struct Syncer<'a> {
     state: &'a AppState,
     condstore: bool,
@@ -574,6 +613,7 @@ impl Syncer<'_> {
         let cmds = drain(self.rx);
         absorb(self.state, cmds, self.pending).await?;
         self.run_queue(s).await?;
+        self.run_jobs(s).await?;
         while let Some(cmd) = self.pending.pop_front() {
             if let Err((e, retry)) = self.execute(s, cmd).await {
                 if let Some(cmd) = retry {
@@ -661,6 +701,43 @@ impl Syncer<'_> {
                 // Held rows run on the next pass, after their refused row is due again.
                 return Ok(());
             }
+        }
+    }
+
+    /// Run `imap_jobs` rows left by a full channel, offline time or a restart (fix WP-4). Rows
+    /// whose request is also waiting on the channel run from there. Gmail's answer deletes the
+    /// row (in [`Self::execute`]); a connection error keeps it.
+    async fn run_jobs(&mut self, s: &mut ImapSession) -> anyhow::Result<()> {
+        let rows = self
+            .state
+            .db
+            .call(|c| imap_jobs::list(c, JOBS_BATCH))
+            .await?;
+        let waiting: Vec<String> = self.pending.iter().filter_map(job_key).collect();
+        for row in rows {
+            if waiting.contains(&row.key) {
+                continue;
+            }
+            // Nobody waits for this answer; the receiver lives until the command ran so the
+            // command does not count as abandoned.
+            let (cmd, _rx) = job_command(row);
+            if let Err((e, _)) = self.execute(s, cmd).await {
+                return Err(e);
+            }
+        }
+        Ok(())
+    }
+
+    /// Gmail answered a request with a write-ahead row: drop the row.
+    async fn job_answered(&self, key: Option<String>) {
+        let Some(key) = key else { return };
+        if let Err(e) = self
+            .state
+            .db
+            .call(move |c| imap_jobs::remove(c, &key))
+            .await
+        {
+            tracing::warn!(error = %e, "imap_jobs row not removed (runs again; idempotent)");
         }
     }
 
@@ -766,6 +843,7 @@ impl Syncer<'_> {
             return Ok(());
         };
         if self.condstore && st.highest_modseq > 0 && st.last_uid > 0 {
+            let since = imap_queue::now_ms();
             let set = format!("1:{}", st.last_uid);
             let items = format!(
                 "{} (CHANGEDSINCE {})",
@@ -793,7 +871,7 @@ impl Syncer<'_> {
                 .db
                 .call(move |c| {
                     let skip = imap_queue::queued_label_threads(c)?;
-                    apply_flag_changes(c, &changed, &skip)
+                    apply_flag_changes_since(c, &changed, &skip, since)
                 })
                 .await?;
             for gm_thrid in thrids {
@@ -1021,6 +1099,12 @@ impl Syncer<'_> {
                     }
                 }
                 let _ = ack.send(res.as_ref().map(|_| ()).map_err(ack_text));
+                if res
+                    .as_ref()
+                    .map_or_else(|e| !is_connection_error(e), |_| true)
+                {
+                    self.job_answered(Some(format!("move:{gm_thrid}"))).await;
+                }
                 match res {
                     Ok(_) => Ok(()),
                     Err(e) => fatal(e, None),
@@ -1078,6 +1162,12 @@ impl Syncer<'_> {
                 }
                 if let Some(ack) = ack {
                     let _ = ack.send(res.as_ref().map(|_| ()).map_err(ack_text));
+                }
+                if res
+                    .as_ref()
+                    .map_or_else(|e| !is_connection_error(e), |_| true)
+                {
+                    self.job_answered(Some(format!("append:{outbox_id}"))).await;
                 }
                 match res {
                     Ok(_) => Ok(()),
@@ -1643,6 +1733,13 @@ fn ingest_parsed(
         headers: parsed.headers,
     };
     let inserted = threads::upsert_message(conn, &nm, container)?;
+    if f.flags.iter().any(|x| x.eq_ignore_ascii_case("\\Flagged")) {
+        // Per-message star (fix WP-4); the pin follows on the next star change.
+        conn.execute(
+            "UPDATE messages SET flagged = 1 WHERE gm_msgid = ?1",
+            [gm_msgid],
+        )?;
+    }
     // New mail from someone else on a deleted thread brings it back, as in Gmail (a
     // reported-spam thread stays hidden; see `trash::revive`).
     if inserted && !own && !backfill {
@@ -1813,6 +1910,17 @@ pub fn apply_flag_changes(
     changed: &[FetchedMessage],
     skip: &std::collections::HashSet<i64>,
 ) -> DbResult<Vec<i64>> {
+    apply_flag_changes_since(conn, changed, skip, i64::MAX)
+}
+
+/// [`apply_flag_changes`] for a fetch started at `since` (unix ms): a message whose own star
+/// STORE was accepted at or after `since` keeps its stored star (the answer may predate it).
+pub fn apply_flag_changes_since(
+    conn: &mut Connection,
+    changed: &[FetchedMessage],
+    skip: &std::collections::HashSet<i64>,
+    since: i64,
+) -> DbResult<Vec<i64>> {
     let tx = conn.transaction()?;
     let mut out: Vec<i64> = Vec::new();
     for f in changed {
@@ -1837,44 +1945,33 @@ pub fn apply_flag_changes(
             out.push(thrid);
         }
     }
-    // A star set or cleared in Gmail pins / unpins the thread (any changed message flagged).
-    // Threads with a queued `\Flagged` row keep their local state: Gmail's answer is stale.
+    // A star set or cleared in Gmail pins / unpins the thread: `messages.flagged` keeps each
+    // message's star, the thread is pinned while any message is starred. Messages with a
+    // queued `\Flagged` row, or whose star STORE was accepted after this fetch started, keep
+    // their stored star: Gmail's answer is stale for them.
     let queued = queued_star_uids(&tx)?;
-    let mut stars: Vec<(i64, bool)> = Vec::new();
+    let mut dirty: Vec<i64> = Vec::new();
     for f in changed {
         let thrid = f.gm_thrid as i64;
-        if !out.contains(&thrid) || stars.iter().any(|(t, s)| *t == thrid && *s) {
+        if !out.contains(&thrid) || queued.contains(&f.uid) {
             continue;
         }
         let star = f.flags.iter().any(|x| x.eq_ignore_ascii_case("\\Flagged"));
-        stars.retain(|(t, _)| *t != thrid);
-        stars.push((thrid, star));
-    }
-    let skipped: std::collections::HashSet<i64> = changed
-        .iter()
-        .filter(|f| queued.contains(&f.uid))
-        .map(|f| f.gm_thrid as i64)
-        .collect();
-    for (thrid, star) in stars {
-        // `messages` keeps no flag column: unpin only when this batch saw every message of
-        // the thread unstarred (a read of one unstarred message must not drop a pin).
-        let seen = changed
-            .iter()
-            .filter(|f| f.gm_thrid as i64 == thrid)
-            .map(|f| f.gm_msgid)
-            .collect::<std::collections::HashSet<_>>()
-            .len() as i64;
-        let all: i64 = tx.query_row(
-            "SELECT COUNT(*) FROM messages WHERE gm_thrid = ?1",
-            [thrid],
-            |r| r.get(0),
+        let n = tx.execute(
+            "UPDATE messages SET flagged = ?2 WHERE gm_msgid = ?1 AND flagged != ?2 AND star_at < ?3",
+            rusqlite::params![f.gm_msgid as i64, star, since],
         )?;
-        if !skipped.contains(&thrid) && (star || seen >= all) {
-            tx.execute(
-                "UPDATE threads SET pinned = ?2 WHERE gm_thrid = ?1 AND pinned != ?2",
-                rusqlite::params![thrid, star],
-            )?;
+        if n > 0 && !dirty.contains(&thrid) {
+            dirty.push(thrid);
         }
+    }
+    for thrid in dirty {
+        tx.execute(
+            "UPDATE threads SET pinned = EXISTS
+               (SELECT 1 FROM messages WHERE gm_thrid = ?1 AND flagged = 1)
+             WHERE gm_thrid = ?1",
+            [thrid],
+        )?;
     }
     tx.commit()?;
     Ok(out)
@@ -2787,6 +2884,77 @@ mod tests {
             newer.raw = None;
             apply_flag_changes(c, &[newer], &Default::default())?;
             assert!(pinned(c)?, "an unstarred newer message does not unpin");
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    fn star_of(uid: u32, msgid: u64, on: bool) -> FetchedMessage {
+        let mut f = fetched(uid, msgid, 100, "x@a.com", &["\\Inbox"]);
+        f.flags = if on { vec!["\\Flagged".into()] } else { vec![] };
+        f.raw = None;
+        f
+    }
+
+    fn is_pinned(c: &Connection) -> DbResult<bool> {
+        Ok(
+            c.query_row("SELECT pinned FROM threads WHERE gm_thrid = 100", [], |r| {
+                r.get(0)
+            })?,
+        )
+    }
+
+    /// Per-message `\Flagged`: an unstar seen in a batch that does not cover the whole
+    /// thread still unpins once no message is starred.
+    #[test]
+    fn gmail_unstar_in_a_partial_batch_unpins() {
+        let db = Db::open_in_memory().unwrap();
+        let cfg = cfg();
+        db.with_conn(|c| {
+            ingest(c, &cfg, &fetched(1, 11, 100, "x@a.com", &["\\Inbox"]), true)?;
+            ingest(c, &cfg, &fetched(2, 12, 100, "x@a.com", &["\\Inbox"]), true)?;
+            apply_flag_changes(c, &[star_of(1, 11, true)], &Default::default())?;
+            assert!(is_pinned(c)?);
+            // A read of the unstarred newer message alone keeps the pin.
+            apply_flag_changes(c, &[star_of(2, 12, false)], &Default::default())?;
+            assert!(is_pinned(c)?);
+            // Unstar of the older message alone: no message is starred now.
+            apply_flag_changes(c, &[star_of(1, 11, false)], &Default::default())?;
+            assert!(
+                !is_pinned(c)?,
+                "unpinned without the whole thread in one batch"
+            );
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    /// A star STORE accepted after the CHANGEDSINCE fetch started: the fetch's flags may
+    /// predate it, so they must not undo it.
+    #[test]
+    fn star_store_during_fetch_is_not_echoed_back() {
+        let db = Db::open_in_memory().unwrap();
+        let cfg = cfg();
+        db.with_conn(|c| {
+            ingest(c, &cfg, &fetched(1, 11, 100, "x@a.com", &["\\Inbox"]), true)?;
+            let since = imap_queue::now_ms();
+            // Local set aside, STORE accepted while the fetch was in flight.
+            let op = crate::db::thread_state::set_pinned(c, 100, true)?.unwrap();
+            for o in op {
+                imap_queue::push_gmail_op(c, o, 0)?;
+            }
+            let ids: Vec<i64> = c
+                .prepare("SELECT id FROM imap_queue")?
+                .query_map([], |r| r.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            imap_queue::done(c, &ids)?;
+            // The fetch answer (taken before the STORE) shows no star.
+            apply_flag_changes_since(c, &[star_of(1, 11, false)], &Default::default(), since)?;
+            assert!(is_pinned(c)?, "stale unstar is ignored");
+            // A later fetch sees Gmail's own unstar and unpins.
+            let later = imap_queue::now_ms() + 1;
+            apply_flag_changes_since(c, &[star_of(1, 11, false)], &Default::default(), later)?;
+            assert!(!is_pinned(c)?);
             Ok(())
         })
         .unwrap();

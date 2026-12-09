@@ -242,7 +242,39 @@ pub fn done(conn: &Connection, ids: &[i64]) -> DbResult<()> {
                 }
             });
         }
+        if let Some(a) = acc.first() {
+            note_star_store(conn, &a.op)?;
+        }
         st.execute([id])?;
+    }
+    Ok(())
+}
+
+/// Unix time in milliseconds (star STORE stamps, flag-fetch start).
+pub fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+/// An accepted `\Flagged` STORE: Gmail now has that star state on those messages. Recorded
+/// per message with the time, so a flag fetch started earlier cannot undo it.
+fn note_star_store(conn: &Connection, op: &Op) -> DbResult<()> {
+    let Op::Flags { uids, add, remove } = op else {
+        return Ok(());
+    };
+    let star = |v: &[String]| v.iter().any(|f| f.eq_ignore_ascii_case("\\Flagged"));
+    let on = match (star(add), star(remove)) {
+        (true, _) => true,
+        (false, true) => false,
+        _ => return Ok(()),
+    };
+    let mut st =
+        conn.prepare_cached("UPDATE messages SET flagged = ?2, star_at = ?3 WHERE imap_uid = ?1")?;
+    let now = now_ms();
+    for u in uids {
+        st.execute(rusqlite::params![u, on, now])?;
     }
     Ok(())
 }

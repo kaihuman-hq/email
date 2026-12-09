@@ -1,0 +1,136 @@
+//! Write-ahead rows for IMAP requests that are not label / flag STOREs (migration 029, fix
+//! WP-4): `UID MOVE` out of All Mail and the Sent-Mail APPEND. A caller [`put`]s the row, then
+//! sends the request over the channel as before (its ack still answers the caller). The worker
+//! deletes the row once Gmail answered (OK or NO); a full channel, offline time or a restart
+//! leaves the row, and the worker runs it on the next connect ([`list`]). Every job is
+//! idempotent (a move skips messages already gone, APPEND searches for the copy first), so a
+//! row that also ran from the channel is harmless.
+//!
+//! Reusable: a new kind (e.g. a Gmail Drafts APPEND) adds a [`Job`] variant with its own
+//! [`Job::key`] and a case in the worker's `job_command` (`imap/sync.rs`).
+
+use rusqlite::{Connection, params};
+use serde::{Deserialize, Serialize};
+
+use super::DbResult;
+use crate::imap::MoveDest;
+
+/// One durable request (`imap_jobs.job`, serde JSON). Large payloads go in `raw`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Job {
+    /// `UID MOVE` of a thread's messages into Trash / Spam.
+    MoveOut {
+        gm_thrid: i64,
+        uids: Vec<u32>,
+        dest: MoveDest,
+    },
+    /// APPEND of `raw` to Sent Mail (skipped when a copy with `message_id` exists).
+    AppendSent {
+        outbox_id: String,
+        message_id: String,
+    },
+}
+
+impl Job {
+    /// One row per key: a newer request for the same thread / outbox row replaces the old one.
+    pub fn key(&self) -> String {
+        match self {
+            Job::MoveOut { gm_thrid, .. } => format!("move:{gm_thrid}"),
+            Job::AppendSent { outbox_id, .. } => format!("append:{outbox_id}"),
+        }
+    }
+}
+
+/// A stored job.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Stored {
+    pub key: String,
+    pub job: Job,
+    pub raw: Option<Vec<u8>>,
+}
+
+/// Store (or replace) `job`. Returns its key.
+pub fn put(conn: &Connection, job: &Job, raw: Option<&[u8]>, now: i64) -> DbResult<String> {
+    let key = job.key();
+    conn.execute(
+        "INSERT INTO imap_jobs (key, job, raw, created_at) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT(key) DO UPDATE SET job = excluded.job, raw = excluded.raw",
+        params![key, serde_json::to_string(job)?, raw, now],
+    )?;
+    Ok(key)
+}
+
+/// Gmail answered the request: drop its row.
+pub fn remove(conn: &Connection, key: &str) -> DbResult<()> {
+    conn.execute("DELETE FROM imap_jobs WHERE key = ?1", [key])?;
+    Ok(())
+}
+
+/// Rows left over (oldest first, at most `limit`). Unreadable rows are skipped (logged).
+pub fn list(conn: &Connection, limit: usize) -> DbResult<Vec<Stored>> {
+    let mut st = conn.prepare("SELECT key, job, raw FROM imap_jobs ORDER BY id LIMIT ?1")?;
+    let rows = st
+        .query_map([limit as i64], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, Option<Vec<u8>>>(2)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|(key, job, raw)| match serde_json::from_str(&job) {
+            Ok(job) => Some(Stored { key, job, raw }),
+            Err(e) => {
+                tracing::warn!(%key, error = %e, "imap_jobs row unreadable; skipped");
+                None
+            }
+        })
+        .collect())
+}
+
+/// Rows waiting.
+pub fn count(conn: &Connection) -> DbResult<i64> {
+    Ok(conn.query_row("SELECT COUNT(*) FROM imap_jobs", [], |r| r.get(0))?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::Db;
+
+    #[test]
+    fn put_replaces_by_key_and_remove_drops() {
+        let db = Db::open_in_memory().unwrap();
+        db.with_conn(|c| {
+            let a = Job::MoveOut {
+                gm_thrid: 7,
+                uids: vec![1],
+                dest: MoveDest::Trash,
+            };
+            let b = Job::MoveOut {
+                gm_thrid: 7,
+                uids: vec![1, 2],
+                dest: MoveDest::Trash,
+            };
+            let s = Job::AppendSent {
+                outbox_id: "o1".into(),
+                message_id: "<m@x>".into(),
+            };
+            put(c, &a, None, 1)?;
+            put(c, &s, Some(b"RAW"), 1)?;
+            put(c, &b, None, 2)?;
+            let l = list(c, 10)?;
+            assert_eq!(l.len(), 2);
+            assert_eq!(l[0].job, b, "newer request for the thread wins, order kept");
+            assert_eq!(l[1].raw.as_deref(), Some(&b"RAW"[..]));
+            // A released trash claim (caller timed out / undo) drops the pending move.
+            crate::db::trash::release(c, 7)?;
+            assert_eq!(count(c)?, 1);
+            Ok(())
+        })
+        .unwrap();
+    }
+}
