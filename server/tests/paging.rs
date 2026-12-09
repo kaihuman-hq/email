@@ -91,7 +91,7 @@ async fn first_page_has_more_tail_and_full_total() {
     let (_, h) = get(&app, "/containers/done").await;
     assert_eq!(thrids(&h).len(), 100, "{}", &h[..300.min(h.len())]);
     assert!(
-        h.contains(r#"hx-get="/containers/done?after=1700000151.151&amp;n=100""#)
+        h.contains(r#"hx-get="/containers/done?after=1700000151.151&amp;n=100&amp;asof=250""#)
             && h.contains(r#"hx-trigger="revealed""#)
             && h.contains(r#"hx-swap="outerHTML""#),
         "more tail"
