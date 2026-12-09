@@ -30,7 +30,8 @@ pub fn insert_pending(
     now: i64,
 ) -> DbResult<Meta> {
     conn.execute(
-        "DELETE FROM outbox_attachments WHERE outbox_id IS NULL AND created_at < ?1",
+        "DELETE FROM outbox_attachments WHERE outbox_id IS NULL AND created_at < ?1
+           AND (draft_key IS NULL OR draft_key NOT IN (SELECT key FROM drafts))",
         [now - PENDING_MAX_AGE_SECS],
     )?;
     let id = uuid::Uuid::new_v4().to_string();

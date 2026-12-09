@@ -17,13 +17,14 @@ use rusqlite::Connection;
 use tokio::sync::mpsc;
 
 use super::client::{self, FETCH_FLAGS, FETCH_FULL, FetchedMessage, ImapClient, ImapSession};
+use super::draft_mime;
 use super::labels::{INBOX, is_inbox};
 use super::{ImapCommand, Mailboxes, MoveDest, SpamAction, parse};
 use crate::config::Config;
-use crate::db::imap_queue;
 use crate::db::threads::{self, NewMessage, SyncState};
 use crate::db::workflow::{self as wf, GmailOp};
 use crate::db::{Container, DbResult, now_unix, smart_rules, thread_state};
+use crate::db::{gmail_drafts, imap_queue};
 use crate::triage::rules::decide;
 use crate::web::{AppState, UiEvent};
 use crate::workflow::Facts;
@@ -433,7 +434,23 @@ async fn session_loop(
 
         // 2. IDLE until the server reports something, a queued row falls due, the
         //    re-issue timer hits, or a command arrives.
-        let next_due = sync.state.db.call(|c| imap_queue::next_due_at(c)).await?;
+        let next_due = sync
+            .state
+            .db
+            .call(|c| {
+                let q = imap_queue::next_due_at(c)?;
+                let mut d = gmail_drafts::next_due_at(c, gmail_drafts::QUIET_SECS)?;
+                // A draft written during IDLE sends no Wake: look again within a minute.
+                if gmail_drafts::any_draft(c)? {
+                    let soon = now_unix() + gmail_drafts::WATCH_SECS;
+                    d = Some(d.map_or(soon, |d| d.min(soon)));
+                }
+                Ok(match (q, d) {
+                    (Some(a), Some(b)) => Some(a.min(b)),
+                    (a, b) => a.or(b),
+                })
+            })
+            .await?;
         let wait = idle_wait(timing.idle, next_due, now_unix());
         let mut idle = s.idle();
         bounded(timing, Bound::Command, async { Ok(idle.init().await?) }).await?;
@@ -528,6 +545,15 @@ pub fn sent_copy_query(message_id: &str) -> Option<String> {
     ))
 }
 
+/// `UID SEARCH` key for the Gmail copy of a mirrored draft; `None` when the id is unsafe.
+pub fn draft_copy_query(message_id: &str) -> Option<String> {
+    let id = message_id.trim();
+    if id.is_empty() || !id.is_ascii() || id.contains(['\r', '\n']) {
+        return None;
+    }
+    Some(format!("HEADER Message-ID {}", client::quote(id)))
+}
+
 /// An APPEND whose caller stopped waiting (ack timed out): running it later
 /// would race the outbox's own APPEND retry and archive a duplicate copy.
 /// The same holds for a thread move: the caller already released it for a later retry.
@@ -574,6 +600,7 @@ impl Syncer<'_> {
         let cmds = drain(self.rx);
         absorb(self.state, cmds, self.pending).await?;
         self.run_queue(s).await?;
+        self.run_drafts(s).await?;
         while let Some(cmd) = self.pending.pop_front() {
             if let Err((e, retry)) = self.execute(s, cmd).await {
                 if let Some(cmd) = retry {
@@ -583,6 +610,93 @@ impl Syncer<'_> {
             }
         }
         Ok(())
+    }
+
+    /// Mirror due server drafts to Gmail Drafts (APPEND) and trash replaced copies. Small cap
+    /// per pass, never part of sending. NO / BAD back off per job; connection errors propagate.
+    async fn run_drafts(&mut self, s: &mut ImapSession) -> anyhow::Result<()> {
+        let jobs = self
+            .state
+            .db
+            .call(|c| gmail_drafts::due(c, now_unix(), gmail_drafts::QUIET_SECS))
+            .await?;
+        for job in jobs {
+            match job {
+                gmail_drafts::Job::Append {
+                    key,
+                    rev,
+                    body,
+                    fields,
+                } => {
+                    let cfg = std::sync::Arc::clone(&self.state.cfg);
+                    let k = key.clone();
+                    let (mid, raw) = self
+                        .state
+                        .db
+                        .call(move |c| draft_mime::build(c, &cfg, &k, &body, &fields))
+                        .await?;
+                    let mailbox = self.boxes.drafts.clone();
+                    let r = bounded(
+                        self.timing,
+                        Bound::Fetch,
+                        client::append_draft(s, &mailbox, &raw),
+                    )
+                    .await;
+                    match r {
+                        Ok(()) => {
+                            self.state
+                                .db
+                                .call(move |c| gmail_drafts::appended(c, &key, rev, &mid))
+                                .await?;
+                        }
+                        Err(e) if is_connection_error(&e) => return Err(e),
+                        Err(e) => {
+                            tracing::warn!(error = %e, "draft APPEND refused");
+                            let err = format!("{e:#}");
+                            self.state
+                                .db
+                                .call(move |c| {
+                                    gmail_drafts::failed_append(c, &key, now_unix(), &err)
+                                })
+                                .await?;
+                        }
+                    }
+                }
+                gmail_drafts::Job::Trash { message_id } => {
+                    let r =
+                        bounded(self.timing, Bound::Command, self.trash_copy(s, &message_id)).await;
+                    match r {
+                        Ok(()) => {
+                            self.state
+                                .db
+                                .call(move |c| gmail_drafts::trashed(c, &message_id))
+                                .await?;
+                        }
+                        Err(e) if is_connection_error(&e) => return Err(e),
+                        Err(e) => {
+                            tracing::warn!(error = %e, "draft trash refused");
+                            self.state
+                                .db
+                                .call(move |c| {
+                                    gmail_drafts::failed_trash(c, &message_id, now_unix())
+                                })
+                                .await?;
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Label the All Mail copies with this Message-ID `\Trash` (Gmail moves them to the Trash).
+    /// None found = already gone.
+    async fn trash_copy(&mut self, s: &mut ImapSession, message_id: &str) -> anyhow::Result<()> {
+        let Some(q) = draft_copy_query(message_id) else {
+            return Ok(());
+        };
+        let uids = client::uid_search(s, &q).await?;
+        client::store_labels(s, &uids, &["\\Trash".to_string()], &[]).await
     }
 
     /// Run due queue rows: merged batches first; a batch answered NO / BAD is split and each
@@ -892,6 +1006,10 @@ impl Syncer<'_> {
         backfill: bool,
         rules: Option<Arc<Vec<CompiledRule>>>,
     ) -> anyhow::Result<()> {
+        // Gmail drafts (ours mirrored by `run_drafts`, or written elsewhere) are not mail.
+        if is_draft(&f) {
+            return Ok(());
+        }
         let cfg = std::sync::Arc::clone(&self.state.cfg);
         let (f, parsed) = tokio::task::spawn_blocking(move || {
             let p = parse_fetched(&f);
@@ -1495,6 +1613,14 @@ pub fn ingest(
 ) -> DbResult<Ingested> {
     let parsed = parse_fetched(f);
     in_savepoint(conn, |c| ingest_parsed(c, cfg, f, parsed, backfill, None))
+}
+
+/// A Gmail draft: `\Draft` flag or label (fix WP-2: the mirrored drafts live in All Mail too).
+pub fn is_draft(f: &FetchedMessage) -> bool {
+    f.flags
+        .iter()
+        .chain(&f.labels)
+        .any(|x| x.eq_ignore_ascii_case("\\Draft"))
 }
 
 /// Parse a fetched message (CPU only; run before taking the database lock).
@@ -2677,6 +2803,16 @@ mod tests {
             Ok(())
         })
         .unwrap();
+    }
+
+    #[test]
+    fn drafts_are_recognised() {
+        let mut f = fetched(1, 11, 100, "me@gmail.com", &["\\Draft"]);
+        assert!(is_draft(&f));
+        f.labels.clear();
+        assert!(!is_draft(&f));
+        f.flags.push("\\Draft".into());
+        assert!(is_draft(&f));
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! Gmail IMAP: TLS client, sync/IDLE worker, MIME parsing.
 
 pub mod client;
+pub mod draft_mime;
 pub mod labels;
 pub mod parse;
 pub mod sync;
@@ -17,6 +18,8 @@ pub const SENT_MAIL: &str = "[Gmail]/Sent Mail";
 pub const SPAM: &str = "[Gmail]/Spam";
 /// Fallback name of the trash mailbox (English UI).
 pub const TRASH: &str = "[Gmail]/Trash";
+/// Fallback name of the drafts mailbox (English UI).
+pub const DRAFTS: &str = "[Gmail]/Drafts";
 
 /// Resolved (possibly localized) special-use mailbox names.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,6 +32,8 @@ pub struct Mailboxes {
     pub junk: String,
     /// Trash mailbox (`\Trash`): target of "delete" for spam.
     pub trash: String,
+    /// Drafts mailbox (`\Drafts`): target of the draft mirror's APPEND.
+    pub drafts: String,
 }
 
 impl Default for Mailboxes {
@@ -38,6 +43,7 @@ impl Default for Mailboxes {
             sent: SENT_MAIL.into(),
             junk: SPAM.into(),
             trash: TRASH.into(),
+            drafts: DRAFTS.into(),
         }
     }
 }
@@ -56,6 +62,7 @@ pub fn resolve_mailboxes(list: &[(String, Vec<String>)]) -> Mailboxes {
         sent: find("\\Sent").unwrap_or(d.sent),
         junk: find("\\Junk").unwrap_or(d.junk),
         trash: find("\\Trash").unwrap_or(d.trash),
+        drafts: find("\\Drafts").unwrap_or(d.drafts),
     }
 }
 
@@ -81,6 +88,9 @@ mod tests {
         assert_eq!(m.trash, "[Gmail]/Papierkorb");
         assert_eq!(m.all, "[Gmail]/Alle Nachrichten");
         assert_eq!(m.sent, "[Gmail]/Gesendet");
+        assert_eq!(m.drafts, DRAFTS);
+        let l = vec![e("[Gmail]/Entw\u{fc}rfe", &["\\Drafts"])];
+        assert_eq!(resolve_mailboxes(&l).drafts, "[Gmail]/Entw\u{fc}rfe");
     }
 
     #[test]

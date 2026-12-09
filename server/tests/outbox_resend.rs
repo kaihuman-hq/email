@@ -498,3 +498,66 @@ async fn discarding_a_failed_send_leaves_a_thread_that_moved_on() {
     assert_eq!(st, StatusCode::OK);
     assert_eq!(container_of(&c), "feed");
 }
+
+/// fix WP-2: a file of the failed mail can be removed in the resend form (`resend_drop`); an
+/// undo of the resend gives it back to the failed row.
+#[tokio::test]
+async fn resend_can_drop_a_file_and_undo_gives_it_back() {
+    let c = ctx();
+    let id = failed_send(&c).await;
+    let (_, page) = call(&c.app, get(&format!("/outbox/{id}/resend"))).await;
+    let fid = c
+        .state
+        .db
+        .with_conn({
+            let id = id.clone();
+            move |x| email_server::db::outbox_attachments::list(x, &id)
+        })
+        .unwrap()[0]
+        .id
+        .clone();
+    assert!(page.contains("name=\"resend_drop\""), "{page}");
+    assert!(
+        page.contains(&format!("data-resend-file=\"{fid}\"")),
+        "{page}"
+    );
+    let body = format!(
+        "from=me%40b.com&to=ann%40y.example&subject=Plan&body=fixed&atts=&resend={id}&resend_drop={fid}"
+    );
+    let (st, toast) = call(&c.app, form("POST", "/send", &body)).await;
+    assert_eq!(st, StatusCode::OK, "{toast}");
+    let at = toast.find("data-outbox-id=\"").unwrap() + 16;
+    let new_id = toast[at..].split('"').next().unwrap().to_string();
+    assert_eq!(file_count(&c, &new_id), 0, "the removed file is not sent");
+    let (st, _) = call(&c.app, form("DELETE", &format!("/outbox/{new_id}"), "")).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(
+        file_count(&c, &id),
+        1,
+        "undo: the file is back on the failed row"
+    );
+    // Resend again without the file and let it stay queued; the next send drops the left-over.
+    let (_, toast) = call(&c.app, form("POST", "/send", &body)).await;
+    let at = toast.find("data-outbox-id=\"").unwrap() + 16;
+    let new_id = toast[at..].split('"').next().unwrap().to_string();
+    let n2 = new_id.clone();
+    c.state
+        .db
+        .with_conn(move |x| {
+            x.execute("UPDATE outbox SET status = 'sent' WHERE id = ?1", [&n2])?;
+            x.execute(
+                "INSERT INTO outbox (id, from_identity, payload_json, send_at, status)
+                 VALUES ('f2', 'me@b.com', '{}', 0, 'failed')",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    let body2 = "from=me%40b.com&to=ann%40y.example&subject=Plan&body=x&atts=&resend=f2";
+    call(&c.app, form("POST", "/send", body2)).await;
+    assert_eq!(
+        file_count(&c, &id),
+        0,
+        "left-over of a finished resend is deleted"
+    );
+}

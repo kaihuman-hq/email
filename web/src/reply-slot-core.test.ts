@@ -49,3 +49,11 @@ test('scroll: Send in view, but the mail above keeps its share of the screen', (
   // Nothing to scroll.
   assert.equal(replyScroll(100, 200, 700, 200), 0);
 });
+
+import { reloadKeeps } from './reply-slot-core.ts';
+test('a live reload of the open thread keeps an inline reply of that thread (fix WP-2)', () => {
+  assert.equal(reloadKeeps(null, '7'), 'reload');
+  assert.equal(reloadKeeps({ inline: true, thread: '7' }, '7'), 'carry');
+  assert.equal(reloadKeeps({ inline: true, thread: '8' }, '7'), 'skip');
+  assert.equal(reloadKeeps({ inline: false, thread: '7' }, '7'), 'skip');
+});

@@ -72,7 +72,7 @@ async fn round_trip_conflict_and_delete() {
     assert_eq!(call(&a, get("42"), true).await.0, StatusCode::NO_CONTENT);
     assert_eq!(
         call(&a, put("42", "Hello", 2000), true).await.0,
-        StatusCode::NO_CONTENT
+        StatusCode::OK
     );
     let (st, b) = call(&a, get("42"), true).await;
     assert_eq!(st, StatusCode::OK);
@@ -92,11 +92,11 @@ async fn round_trip_conflict_and_delete() {
     // Newer wins; resend slots have their own key.
     assert_eq!(
         call(&a, put("42", "Newer", 3000), true).await.0,
-        StatusCode::NO_CONTENT
+        StatusCode::OK
     );
     assert_eq!(
         call(&a, put("resend:ob1", "R", 1), true).await.0,
-        StatusCode::NO_CONTENT
+        StatusCode::OK
     );
     assert!(call(&a, get("42"), true).await.1.contains("Newer"));
 
@@ -135,4 +135,61 @@ async fn needs_login_and_same_origin() {
         .insert("sec-fetch-site", "cross-site".parse().unwrap());
     assert_eq!(call(&a, req, true).await.0, StatusCode::FORBIDDEN);
     assert_eq!(call(&a, get("new"), true).await.0, StatusCode::NO_CONTENT);
+}
+
+fn put_rev(key: &str, body: &str, rev: i64, atts: &str) -> Request<Body> {
+    let j =
+        serde_json::json!({"body": body, "fields": {"atts": atts}, "updated_at": 1, "rev": rev});
+    Request::put(format!("/drafts/{key}"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(j.to_string()))
+        .unwrap()
+}
+
+/// fix WP-2: two devices on the same rev; the second write gets 409 with the first one's copy,
+/// then wins when based on the rev it was shown. Uploads named in `atts` come back on GET.
+#[tokio::test]
+async fn rev_conflict_and_held_files() {
+    let a = app();
+    let up = Request::post("/uploads?name=plan.pdf")
+        .header(header::CONTENT_TYPE, "application/pdf")
+        .body(Body::from("PDF"))
+        .unwrap();
+    let (st, b) = call(&a, up, true).await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    let id = serde_json::from_str::<Value>(&b).unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let (st, b) = call(&a, put_rev("9", "A1", 0, &id), true).await;
+    assert_eq!((st, b.as_str()), (StatusCode::OK, r#"{"rev":1}"#));
+    // Device B (based on rev 1) saves; device A (also on rev 1) is told.
+    assert_eq!(
+        call(&a, put_rev("9", "B", 1, &id), true).await.0,
+        StatusCode::OK
+    );
+    let (st, b) = call(&a, put_rev("9", "A2", 1, &id), true).await;
+    assert_eq!(st, StatusCode::CONFLICT);
+    let v: Value = serde_json::from_str(&b).unwrap();
+    assert_eq!(
+        (v["body"].as_str(), v["rev"].as_i64()),
+        (Some("B"), Some(2))
+    );
+    // "Keep mine".
+    let (st, b) = call(&a, put_rev("9", "A2", 2, &id), true).await;
+    assert_eq!((st, b.as_str()), (StatusCode::OK, r#"{"rev":3}"#));
+
+    let v: Value = serde_json::from_str(&call(&a, get("9"), true).await.1).unwrap();
+    assert_eq!(v["rev"], 3);
+    assert_eq!(v["atts"][0]["id"], id.as_str());
+    assert_eq!(v["atts"][0]["name"], "plan.pdf");
+    assert_eq!(v["atts"][0]["size"], 3);
+
+    // Discard: the held upload goes too.
+    assert_eq!(call(&a, del("9"), true).await.0, StatusCode::NO_CONTENT);
+    let gone = Request::delete(format!("/uploads/{id}"))
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(call(&a, gone, true).await.0, StatusCode::NOT_FOUND);
 }

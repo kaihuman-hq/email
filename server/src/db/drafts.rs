@@ -1,6 +1,9 @@
 //! Drafts on the server (v22 WP-C, migration 026). One row per compose slot; the browser keeps
-//! its localStorage copy as the first write and syncs here. An older `updated_at` than the stored
-//! one loses (the caller answers 409 with the stored row).
+//! its localStorage copy as the first write and syncs here.
+//! fix WP-2 (migration 028): every accepted write bumps `rev`; a write names the `rev` it was
+//! based on and loses (409 with the stored row) when another device wrote meanwhile. A write
+//! without a base falls back to "an older `updated_at` loses". Uploads listed in a draft are held
+//! (`outbox_attachments.draft_key`) and deleted with it.
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
@@ -19,12 +22,15 @@ pub struct Draft {
     /// JSON object text (to, cc, bcc, subject, mode, ...).
     pub fields: String,
     pub updated_at: i64,
+    /// Server revision (0 = never stored).
+    pub rev: i64,
 }
 
 /// Outcome of a write.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Put {
-    Saved,
+    /// Stored; the new revision.
+    Saved(i64),
     /// The stored copy is newer; it is returned unchanged.
     Stale(Draft),
 }
@@ -39,7 +45,7 @@ pub fn valid_key(k: &str) -> bool {
 pub fn get(conn: &Connection, key: &str) -> DbResult<Option<Draft>> {
     Ok(conn
         .query_row(
-            "SELECT key, body, fields, updated_at FROM drafts WHERE key = ?1",
+            "SELECT key, body, fields, updated_at, rev FROM drafts WHERE key = ?1",
             [key],
             |r| {
                 Ok(Draft {
@@ -47,37 +53,126 @@ pub fn get(conn: &Connection, key: &str) -> DbResult<Option<Draft>> {
                     body: r.get(1)?,
                     fields: r.get(2)?,
                     updated_at: r.get(3)?,
+                    rev: r.get(4)?,
                 })
             },
         )
         .optional()?)
 }
 
-/// Stores `d` unless the stored copy is newer. Keeps at most [`MAX_ROWS`] rows.
-pub fn put(conn: &mut Connection, d: &Draft) -> DbResult<Put> {
+/// Stores `d` unless another write came first: with `base` (the rev the writer started from) a
+/// different stored rev loses; without it an older `updated_at` loses. `atts` = ids of pending
+/// uploads the draft lists (held while the draft lives). Keeps at most [`MAX_ROWS`] rows.
+pub fn put(
+    conn: &mut Connection,
+    d: &Draft,
+    base: Option<i64>,
+    atts: &[String],
+    now: i64,
+) -> DbResult<Put> {
     let tx = conn.transaction()?;
-    if let Some(old) = get(&tx, &d.key)?
-        && old.updated_at > d.updated_at
-    {
-        return Ok(Put::Stale(old));
+    let old = get(&tx, &d.key)?;
+    if let Some(old) = old.as_ref() {
+        let stale = match base {
+            Some(b) => b != old.rev,
+            None => old.updated_at > d.updated_at,
+        };
+        if stale {
+            return Ok(Put::Stale(old.clone()));
+        }
     }
+    let rev = old.map_or(0, |o| o.rev) + 1;
     tx.execute(
-        "INSERT INTO drafts (key, body, fields, updated_at) VALUES (?1, ?2, ?3, ?4)
-         ON CONFLICT(key) DO UPDATE SET body = ?2, fields = ?3, updated_at = ?4",
-        params![d.key, d.body, d.fields, d.updated_at],
+        "INSERT INTO drafts (key, body, fields, updated_at, rev, saved_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT(key) DO UPDATE SET body = ?2, fields = ?3, updated_at = ?4, rev = ?5,
+           saved_at = ?6",
+        params![d.key, d.body, d.fields, d.updated_at, rev, now],
     )?;
+    // Uploads: the listed pending ones are held by this draft, the others it held are let go
+    // (the 2-day purge takes them).
     tx.execute(
-        "DELETE FROM drafts WHERE key IN (
-           SELECT key FROM drafts ORDER BY updated_at DESC, key LIMIT -1 OFFSET ?1)",
-        [MAX_ROWS],
+        "UPDATE outbox_attachments SET draft_key = NULL
+         WHERE draft_key = ?1 AND outbox_id IS NULL",
+        [&d.key],
     )?;
+    for id in atts {
+        tx.execute(
+            "UPDATE outbox_attachments SET draft_key = ?1 WHERE id = ?2 AND outbox_id IS NULL",
+            params![d.key, id],
+        )?;
+    }
+    let dropped: Vec<String> = {
+        let mut st =
+            tx.prepare("SELECT key FROM drafts ORDER BY updated_at DESC, key LIMIT -1 OFFSET ?1")?;
+        st.query_map([MAX_ROWS], |r| r.get(0))?
+            .collect::<Result<_, _>>()?
+    };
+    for k in &dropped {
+        remove(&tx, k)?;
+    }
     tx.commit()?;
-    Ok(Put::Saved)
+    Ok(Put::Saved(rev))
 }
 
-/// True when a row was removed.
-pub fn delete(conn: &Connection, key: &str) -> DbResult<bool> {
+/// Row, held pending uploads and the Gmail copy (to the trash list) of `key`.
+fn remove(conn: &Connection, key: &str) -> DbResult<bool> {
+    conn.execute(
+        "DELETE FROM outbox_attachments WHERE draft_key = ?1 AND outbox_id IS NULL",
+        [key],
+    )?;
+    super::gmail_drafts::forget(conn, key)?;
     Ok(conn.execute("DELETE FROM drafts WHERE key = ?1", [key])? > 0)
+}
+
+/// True when a row was removed. Pending uploads the draft held go with it; files already
+/// attached to a queued mail stay there.
+pub fn delete(conn: &mut Connection, key: &str) -> DbResult<bool> {
+    let tx = conn.transaction()?;
+    let gone = remove(&tx, key)?;
+    tx.commit()?;
+    Ok(gone)
+}
+
+/// Comma-separated upload ids in a draft's `fields.atts` (absent or not a string: none).
+pub fn att_ids(fields: &serde_json::Value) -> Vec<String> {
+    fields["atts"]
+        .as_str()
+        .unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .collect()
+}
+
+/// Metadata of the uploads `ids` the draft `key` still holds, in that order (unknown, sent or
+/// purged ones are left out).
+pub fn files(
+    conn: &Connection,
+    key: &str,
+    ids: &[String],
+) -> DbResult<Vec<super::outbox_attachments::Meta>> {
+    let mut out = Vec::new();
+    for id in ids {
+        let m = conn
+            .query_row(
+                "SELECT id, filename, content_type, size FROM outbox_attachments
+                 WHERE id = ?1 AND draft_key = ?2 AND outbox_id IS NULL",
+                params![id, key],
+                |r| {
+                    Ok(super::outbox_attachments::Meta {
+                        id: r.get(0)?,
+                        filename: r.get(1)?,
+                        content_type: r.get(2)?,
+                        size: r.get::<_, i64>(3)? as u64,
+                    })
+                },
+            )
+            .optional()?;
+        out.extend(m);
+    }
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -95,23 +190,29 @@ mod tests {
             body: format!("b{at}"),
             fields: "{}".into(),
             updated_at: at,
+            rev: 0,
         }
+    }
+    fn at_rev(mut x: Draft, rev: i64) -> Draft {
+        x.rev = rev;
+        x
     }
 
     #[test]
     fn older_write_loses() {
         let mut c = conn();
-        assert_eq!(put(&mut c, &d("new", 10)).unwrap(), Put::Saved);
-        assert_eq!(put(&mut c, &d("new", 5)).unwrap(), Put::Stale(d("new", 10)));
-        assert_eq!(put(&mut c, &d("new", 10)).unwrap(), Put::Saved);
-        assert_eq!(get(&c, "new").unwrap(), Some(d("new", 10)));
+        let p = |c: &mut Connection, x: &Draft| put(c, x, None, &[], 1).unwrap();
+        assert_eq!(p(&mut c, &d("new", 10)), Put::Saved(1));
+        assert_eq!(p(&mut c, &d("new", 5)), Put::Stale(at_rev(d("new", 10), 1)));
+        assert_eq!(p(&mut c, &d("new", 10)), Put::Saved(2));
+        assert_eq!(get(&c, "new").unwrap(), Some(at_rev(d("new", 10), 2)));
     }
 
     #[test]
     fn keeps_newest_rows() {
         let mut c = conn();
         for i in 0..(MAX_ROWS + 3) {
-            put(&mut c, &d(&format!("k{i}"), i)).unwrap();
+            put(&mut c, &d(&format!("k{i}"), i), None, &[], 1).unwrap();
         }
         let n: i64 = c
             .query_row("SELECT COUNT(*) FROM drafts", [], |r| r.get(0))
@@ -119,6 +220,79 @@ mod tests {
         assert_eq!(n, MAX_ROWS);
         assert!(get(&c, "k0").unwrap().is_none());
         assert!(get(&c, &format!("k{}", MAX_ROWS + 2)).unwrap().is_some());
+    }
+
+    #[test]
+    fn rev_conflict_beats_clock() {
+        let mut c = conn();
+        assert_eq!(
+            put(&mut c, &d("7", 10), Some(0), &[], 1).unwrap(),
+            Put::Saved(1)
+        );
+        // Device B based on rev 1 writes; device A (also on rev 1, later clock) loses.
+        assert_eq!(
+            put(&mut c, &d("7", 5), Some(1), &[], 2).unwrap(),
+            Put::Saved(2)
+        );
+        let got = put(&mut c, &d("7", 99), Some(1), &[], 3).unwrap();
+        assert_eq!(got, Put::Stale(at_rev(d("7", 5), 2)));
+        // "Keep mine": based on the rev it was shown.
+        assert_eq!(
+            put(&mut c, &d("7", 99), Some(2), &[], 4).unwrap(),
+            Put::Saved(3)
+        );
+        // Gone elsewhere (sent): a write starts again.
+        delete(&mut c, "7").unwrap();
+        assert_eq!(
+            put(&mut c, &d("7", 100), Some(3), &[], 5).unwrap(),
+            Put::Saved(1)
+        );
+    }
+
+    #[test]
+    fn held_uploads_survive_purge_and_go_with_the_draft() {
+        use crate::db::outbox_attachments as oa;
+        let mut c = conn();
+        let a = oa::insert_pending(&c, "a.txt", "text/plain", b"A", 100).unwrap();
+        let b = oa::insert_pending(&c, "b.txt", "text/plain", b"B", 100).unwrap();
+        let ids = vec![b.id.clone(), a.id.clone()];
+        put(&mut c, &d("new", 1), Some(0), &ids, 100).unwrap();
+        let f = files(&c, "new", &ids).unwrap();
+        assert_eq!(
+            f.iter().map(|m| m.filename.as_str()).collect::<Vec<_>>(),
+            ["b.txt", "a.txt"]
+        );
+        // Days later another upload purges stale pending files, not held ones.
+        oa::insert_pending(&c, "z", "x/y", b"Z", 100 + oa::PENDING_MAX_AGE_SECS + 1).unwrap();
+        assert_eq!(files(&c, "new", &ids).unwrap().len(), 2);
+        // Dropping one from the draft lets it go; discarding the draft deletes the rest.
+        put(
+            &mut c,
+            &d("new", 2),
+            Some(1),
+            std::slice::from_ref(&a.id),
+            101,
+        )
+        .unwrap();
+        assert_eq!(files(&c, "new", &ids).unwrap().len(), 1);
+        delete(&mut c, "new").unwrap();
+        assert!(
+            oa::pending_meta(&c, std::slice::from_ref(&a.id))
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            oa::pending_meta(&c, std::slice::from_ref(&b.id))
+                .unwrap()
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn att_ids_parse() {
+        let v = serde_json::json!({"atts": " a, ,b"});
+        assert_eq!(att_ids(&v), ["a", "b"]);
+        assert!(att_ids(&serde_json::json!({})).is_empty());
     }
 
     #[test]

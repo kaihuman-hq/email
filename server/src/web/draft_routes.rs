@@ -1,4 +1,4 @@
-//! Drafts API (v22 WP-C): `GET|PUT|DELETE /drafts/{key}`. JSON in and out; auth and the request
+//! Drafts API (v22 WP-C, fix WP-2: `rev`, held uploads): `GET|PUT|DELETE /drafts/{key}`. JSON in and out; auth and the request
 //! guard apply as on every route. See `docs/workflow-api.md`, "Drafts".
 
 use axum::extract::{Path, State};
@@ -23,6 +23,9 @@ struct Body {
     #[serde(default)]
     fields: Option<Value>,
     updated_at: i64,
+    /// Revision the edit started from (fix WP-2); absent = compare `updated_at`.
+    #[serde(default)]
+    rev: Option<i64>,
 }
 
 fn key_ok(k: &str) -> AppResult<()> {
@@ -35,9 +38,25 @@ fn key_ok(k: &str) -> AppResult<()> {
 
 async fn read(State(s): State<AppState>, Path(key): Path<String>) -> AppResult<Response> {
     key_ok(&key)?;
-    let d = s.db.call(move |c| drafts::get(c, &key)).await?;
+    let d =
+        s.db.call(move |c| {
+            let Some(d) = drafts::get(c, &key)? else {
+                return Ok(None);
+            };
+            let ids = drafts::att_ids(&serde_json::from_str(&d.fields).unwrap_or(Value::Null));
+            let files = drafts::files(c, &key, &ids)?;
+            Ok(Some((d, files)))
+        })
+        .await?;
     match d {
-        Some(d) => Ok(Json(out(&d)).into_response()),
+        Some((d, files)) => {
+            let mut v = out(&d);
+            v["atts"] = files
+                .iter()
+                .map(|m| serde_json::json!({"id": m.id, "name": m.filename, "size": m.size, "type": m.content_type}))
+                .collect();
+            Ok(Json(v).into_response())
+        }
         // No draft is an ordinary answer, not an error (v23 C6: a 404 logged a console error on
         // every thread and composer open).
         None => Ok(StatusCode::NO_CONTENT.into_response()),
@@ -61,15 +80,20 @@ async fn write(
             "draft too large".into(),
         ));
     }
+    let atts = drafts::att_ids(&serde_json::from_str(&fields).unwrap_or(Value::Null));
     let d = Draft {
         key,
         body: b.body,
         fields,
         updated_at: b.updated_at,
+        rev: 0,
     };
-    let r = s.db.call(move |c| drafts::put(c, &d)).await?;
+    let base = b.rev;
+    let r =
+        s.db.call(move |c| drafts::put(c, &d, base, &atts, crate::db::now_unix()))
+            .await?;
     Ok(match r {
-        Put::Saved => StatusCode::NO_CONTENT.into_response(),
+        Put::Saved(rev) => Json(serde_json::json!({ "rev": rev })).into_response(),
         Put::Stale(old) => (StatusCode::CONFLICT, Json(out(&old))).into_response(),
     })
 }
@@ -86,5 +110,6 @@ fn out(d: &Draft) -> Value {
         "body": d.body,
         "fields": serde_json::from_str::<Value>(&d.fields).unwrap_or(Value::Null),
         "updated_at": d.updated_at,
+        "rev": d.rev,
     })
 }

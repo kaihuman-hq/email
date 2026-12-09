@@ -84,3 +84,47 @@ test('draftMode: explicit Reply all / Forward wins over the saved mode (v23 C5)'
   assert.equal(draftMode('reply', ''), 'reply');
   assert.equal(draftMode('', ''), '');
 });
+
+// fix WP-2: revisions and attachments.
+const sr = (rev: number, body = 'srv', at = 1) => ({ body, fields: { to: 'a@x.example' }, updated_at: at, rev });
+
+test('rev: equal revs push unsynced edits or keep; a newer server rev is taken or is a conflict', () => {
+  assert.equal(reconcile(d({ at: 9, sv: 9, rev: 2 }), sr(2), false), 'keep');
+  assert.equal(reconcile(d({ at: 10, sv: 9, rev: 2 }), sr(2), false), 'push');
+  // Another device wrote (rev 3); nothing unsynced here: take it, unless typing started.
+  assert.equal(reconcile(d({ at: 9, sv: 9, rev: 2 }), sr(3, 'srv', 1), false), 'take');
+  assert.equal(reconcile(d({ at: 9, sv: 9, rev: 2 }), sr(3), true), 'conflict');
+  // Unsynced edits here and a newer rev there, whatever the clocks say: ask.
+  assert.equal(reconcile(d({ at: 10, sv: 9, rev: 2 }), sr(3, 'srv', 1), false), 'conflict');
+  // Same text: nothing to ask.
+  assert.equal(reconcile(d({ at: 10, sv: 9, rev: 2, body: 'srv' }), sr(3), false), 'take');
+});
+
+test('toServer sends the base rev and the upload ids; fromServer keeps rev and files', () => {
+  const att = { id: 'u1', name: 'a.pdf', size: 3, type: 'application/pdf' };
+  const x = d({ body: 'B', at: 7, rev: 4, atts: [att], from: 'me@x.example' });
+  const s2 = toServer(x);
+  assert.equal(s2.rev, 4);
+  assert.equal(s2.fields?.atts, 'u1');
+  assert.equal(s2.fields?.from, 'me@x.example');
+  const back = fromServer({ ...s2, rev: 5, atts: [att] });
+  assert.equal(back.rev, 5);
+  assert.deepEqual(back.atts, [att]);
+  assert.equal(back.from, 'me@x.example');
+});
+
+test('a draft with only files is worth saving', () => {
+  const att = { id: 'u1', name: 'a.pdf', size: 3, type: 'application/pdf' };
+  assert.equal(worthSaving(d({ atts: [att] }), { body: '', subject: '' }), true);
+  assert.equal(worthSaving(d({ atts: [] }), { body: '', subject: '' }), false);
+});
+
+import { sameDraft } from './draft-core.ts';
+test('sameDraft ignores clocks and revs, sees text, From and files', () => {
+  const att = { id: 'u1', name: 'a', size: 1, type: 'x/y' };
+  assert.equal(sameDraft(d({ body: 'x', at: 1, sv: 1, rev: 2 }), d({ body: 'x', at: 9 })), true);
+  assert.equal(sameDraft(d({ body: 'x' }), d({ body: 'y' })), false);
+  assert.equal(sameDraft(d({ from: 'a' }), d({ from: 'b' })), false);
+  assert.equal(sameDraft(d({ atts: [att] }), d({})), false);
+  assert.equal(sameDraft(d({ atts: [] }), d({})), true);
+});

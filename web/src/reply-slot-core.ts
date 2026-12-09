@@ -37,3 +37,8 @@ export function replyScroll(slotTop: number, slotHeight: number, view: number, k
   const end = slotTop + slotHeight - view;
   return Math.max(0, Math.min(end, slotTop - Math.min(keep, view / 3)));
 }
+
+/** Live reload of the open thread (SSE `resync` / update, fix WP-2): no form = reload; an inline
+ * reply of that thread is carried into the new `#reply-slot`; a pane composer blocks it. */
+export const reloadKeeps = (form: { inline: boolean; thread: string } | null, open: string): 'reload' | 'carry' | 'skip' =>
+  !form ? 'reload' : form.inline && form.thread === open ? 'carry' : 'skip';
