@@ -1069,3 +1069,11 @@ One key table: `web/src/keymap.json` (rows `{id, keys, label, group, when, remap
   `worker::retry_unarchived`, which takes a single-flight claim per outbox row
   (`append_claim`) and rechecks that the row is still due: a row is APPENDed once even when both
   run at the same moment.
+- MoveOut / APPEND write-ahead (`db/imap_jobs.rs`, table `imap_jobs` in migration 029): the
+  caller (`trash::move_out`, `worker::append_sent`) stores the job (one row per key:
+  `move:<thrid>`, `append:<outbox id>`; raw MIME in `raw`), then sends the request on the
+  channel as before (its ack still answers). The worker drops the row once Gmail answered (OK or
+  NO); a connection error keeps it, and `run_jobs` runs leftover rows on (re)connect (restart,
+  offline time). Both jobs are idempotent (move skips messages already gone; APPEND searches for
+  the copy). A released trash claim and a trash undo drop the thread's move row. New kinds (e.g.
+  a Gmail Drafts APPEND): a `Job` variant + key + a case in `sync::job_command`.

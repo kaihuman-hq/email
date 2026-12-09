@@ -64,6 +64,8 @@ pub fn untrash(conn: &Connection, gm_thrid: i64) -> DbResult<Untrash> {
                 "UPDATE threads SET trashed_at = NULL, trash_dest = NULL WHERE gm_thrid = ?1",
                 [gm_thrid],
             )?;
+            // A leftover write-ahead move must not run after the undo.
+            super::imap_jobs::remove(conn, &move_key(gm_thrid))?;
             Untrash::Restored
         }
     })
@@ -122,7 +124,20 @@ pub fn release(conn: &Connection, gm_thrid: i64) -> DbResult<()> {
         "DELETE FROM trash_committed WHERE gm_thrid = ?1",
         [gm_thrid],
     )?;
+    // The caller stopped waiting: the move must not run later behind an undo (the sweep
+    // retries with a fresh row).
+    super::imap_jobs::remove(conn, &move_key(gm_thrid))?;
     Ok(())
+}
+
+/// `imap_jobs` key of a thread's MoveOut.
+fn move_key(gm_thrid: i64) -> String {
+    super::imap_jobs::Job::MoveOut {
+        gm_thrid,
+        uids: Vec::new(),
+        dest: MoveDest::Trash,
+    }
+    .key()
 }
 
 /// New mail from someone else arrived on a deleted thread: bring it back, like Gmail puts

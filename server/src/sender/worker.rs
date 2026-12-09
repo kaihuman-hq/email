@@ -69,9 +69,24 @@ async fn append_sent(
     outbox_id: &str,
     timeout: Duration,
 ) -> Result<(), String> {
+    let raw = build_mime(email);
+    // Write-ahead row (fix WP-4): the APPEND survives a full channel, offline time and a
+    // restart; the worker drops the row once Gmail answered.
+    let job = crate::db::imap_jobs::Job::AppendSent {
+        outbox_id: outbox_id.to_string(),
+        message_id: email.message_id.clone(),
+    };
+    let row = raw.clone();
+    if let Err(e) = state
+        .db
+        .call(move |c| crate::db::imap_jobs::put(c, &job, Some(&row), db::now_unix()))
+        .await
+    {
+        tracing::warn!(%outbox_id, error = %e, "APPEND row not stored; channel only");
+    }
     let (tx, rx) = oneshot::channel();
     let cmd = ImapCommand::AppendSent {
-        raw: build_mime(email),
+        raw,
         outbox_id: outbox_id.to_string(),
         message_id: email.message_id.clone(),
         ack: Some(tx),
@@ -611,6 +626,21 @@ mod tests {
         assert_eq!(row(&h).status, OutboxStatus::Sent);
         // The lock is released: a later pass may APPEND again (nothing due now).
         assert!(append_claim(&h.id).is_some());
+    }
+
+    /// fix WP-4 item 5: the APPEND is stored before it goes on the channel.
+    #[tokio::test]
+    async fn append_leaves_a_write_ahead_row() {
+        let h = harness(ok, None);
+        tick(&h.state, 10, T).await.unwrap();
+        let jobs = h
+            .state
+            .db
+            .with_conn(|c| crate::db::imap_jobs::list(c, 10))
+            .unwrap();
+        assert_eq!(jobs.len(), 1);
+        assert_eq!(jobs[0].key, format!("append:{}", h.id));
+        assert!(jobs[0].raw.as_ref().is_some_and(|r| !r.is_empty()));
     }
 
     #[tokio::test]

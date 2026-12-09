@@ -12,6 +12,7 @@ pub mod contacts;
 pub mod delete_log;
 pub mod drafts;
 pub mod filters;
+pub mod imap_jobs;
 pub mod imap_queue;
 pub mod outbox;
 pub mod outbox_attachments;

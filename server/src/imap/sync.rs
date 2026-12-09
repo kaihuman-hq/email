@@ -14,16 +14,16 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use rusqlite::Connection;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 
 use super::client::{self, FETCH_FLAGS, FETCH_FULL, FetchedMessage, ImapClient, ImapSession};
 use super::labels::{INBOX, is_inbox};
 use super::{ImapCommand, Mailboxes, MoveDest, SpamAction, parse};
 use crate::config::Config;
-use crate::db::imap_queue;
 use crate::db::threads::{self, NewMessage, SyncState};
 use crate::db::workflow::{self as wf, GmailOp};
 use crate::db::{Container, DbResult, now_unix, smart_rules, thread_state};
+use crate::db::{imap_jobs, imap_queue};
 use crate::triage::rules::decide;
 use crate::web::{AppState, UiEvent};
 use crate::workflow::Facts;
@@ -542,6 +542,45 @@ pub fn is_abandoned(cmd: &ImapCommand) -> bool {
 
 type CmdError = (anyhow::Error, Option<ImapCommand>);
 
+/// `imap_jobs` rows run per pass.
+const JOBS_BATCH: usize = 16;
+
+/// The write-ahead key of a channel request ([`imap_jobs::Job::key`]).
+fn job_key(cmd: &ImapCommand) -> Option<String> {
+    match cmd {
+        ImapCommand::MoveOut { gm_thrid, .. } => Some(format!("move:{gm_thrid}")),
+        ImapCommand::AppendSent { outbox_id, .. } => Some(format!("append:{outbox_id}")),
+        _ => None,
+    }
+}
+
+/// The channel command for a stored job, with an ack whose receiver the caller keeps.
+fn job_command(row: imap_jobs::Stored) -> (ImapCommand, oneshot::Receiver<Result<(), String>>) {
+    let (tx, rx) = oneshot::channel();
+    let cmd = match row.job {
+        imap_jobs::Job::MoveOut {
+            gm_thrid,
+            uids,
+            dest,
+        } => ImapCommand::MoveOut {
+            gm_thrid,
+            uids,
+            dest,
+            ack: tx,
+        },
+        imap_jobs::Job::AppendSent {
+            outbox_id,
+            message_id,
+        } => ImapCommand::AppendSent {
+            raw: row.raw.unwrap_or_default(),
+            outbox_id,
+            message_id,
+            ack: Some(tx),
+        },
+    };
+    (cmd, rx)
+}
+
 struct Syncer<'a> {
     state: &'a AppState,
     condstore: bool,
@@ -574,6 +613,7 @@ impl Syncer<'_> {
         let cmds = drain(self.rx);
         absorb(self.state, cmds, self.pending).await?;
         self.run_queue(s).await?;
+        self.run_jobs(s).await?;
         while let Some(cmd) = self.pending.pop_front() {
             if let Err((e, retry)) = self.execute(s, cmd).await {
                 if let Some(cmd) = retry {
@@ -661,6 +701,43 @@ impl Syncer<'_> {
                 // Held rows run on the next pass, after their refused row is due again.
                 return Ok(());
             }
+        }
+    }
+
+    /// Run `imap_jobs` rows left by a full channel, offline time or a restart (fix WP-4). Rows
+    /// whose request is also waiting on the channel run from there. Gmail's answer deletes the
+    /// row (in [`Self::execute`]); a connection error keeps it.
+    async fn run_jobs(&mut self, s: &mut ImapSession) -> anyhow::Result<()> {
+        let rows = self
+            .state
+            .db
+            .call(|c| imap_jobs::list(c, JOBS_BATCH))
+            .await?;
+        let waiting: Vec<String> = self.pending.iter().filter_map(job_key).collect();
+        for row in rows {
+            if waiting.contains(&row.key) {
+                continue;
+            }
+            // Nobody waits for this answer; the receiver lives until the command ran so the
+            // command does not count as abandoned.
+            let (cmd, _rx) = job_command(row);
+            if let Err((e, _)) = self.execute(s, cmd).await {
+                return Err(e);
+            }
+        }
+        Ok(())
+    }
+
+    /// Gmail answered a request with a write-ahead row: drop the row.
+    async fn job_answered(&self, key: Option<String>) {
+        let Some(key) = key else { return };
+        if let Err(e) = self
+            .state
+            .db
+            .call(move |c| imap_jobs::remove(c, &key))
+            .await
+        {
+            tracing::warn!(error = %e, "imap_jobs row not removed (runs again; idempotent)");
         }
     }
 
@@ -1022,6 +1099,12 @@ impl Syncer<'_> {
                     }
                 }
                 let _ = ack.send(res.as_ref().map(|_| ()).map_err(ack_text));
+                if res
+                    .as_ref()
+                    .map_or_else(|e| !is_connection_error(e), |_| true)
+                {
+                    self.job_answered(Some(format!("move:{gm_thrid}"))).await;
+                }
                 match res {
                     Ok(_) => Ok(()),
                     Err(e) => fatal(e, None),
@@ -1079,6 +1162,12 @@ impl Syncer<'_> {
                 }
                 if let Some(ack) = ack {
                     let _ = ack.send(res.as_ref().map(|_| ()).map_err(ack_text));
+                }
+                if res
+                    .as_ref()
+                    .map_or_else(|e| !is_connection_error(e), |_| true)
+                {
+                    self.job_answered(Some(format!("append:{outbox_id}"))).await;
                 }
                 match res {
                     Ok(_) => Ok(()),
