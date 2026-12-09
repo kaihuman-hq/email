@@ -2,6 +2,7 @@
 // page is in the DOM. Capture phase, so these keys win over the list shortcuts.
 import htmx from 'htmx.org';
 import { toast } from './toast';
+import { lists } from './list-cache.ts';
 import { clampIndex, keyAction, searchHash, setBody, toastText } from './categories-core';
 
 const page = () => document.getElementById('categories');
@@ -52,6 +53,8 @@ async function assign(patterns: string[], category: string): Promise<void> {
   htmx.process(target);
   paint();
   toast(toastText(category, patterns));
+  // fix2: the cached copy of `/categories` (list cache) is stale now; the next `g c` fetches.
+  lists.drop('/categories');
   htmx.trigger(document.body, 'mail-changed');
 }
 
@@ -140,10 +143,32 @@ function onClick(e: MouseEvent): void {
 export function initCategories(): void {
   document.addEventListener('keydown', onKey, true);
   document.addEventListener('click', onClick);
+  // fix2: `/categories` paints a cached copy first, then the answer morphs in. A swap into a list that
+  // already showed this page keeps the cursor row and picks (by address); a new visit starts at row 1.
+  let keep: { addr?: string; picked: Set<string> } | null = null;
+  document.body.addEventListener('htmx:beforeSwap', (e) => {
+    const t = (e as CustomEvent).detail?.target as Element | undefined;
+    if (t?.id !== 'list' || !page()) return;
+    const r = rows();
+    keep = { addr: r[idx]?.dataset.addr, picked: new Set(r.filter((x) => x.classList.contains('picked')).map((x) => x.dataset.addr!)) };
+  });
   document.body.addEventListener('htmx:afterSwap', (e) => {
     const t = (e as CustomEvent).detail?.target as Element | undefined;
+    const k = t?.id === 'list' ? keep : null;
+    if (t?.id === 'list') keep = null;
     if (!page() || !t) return;
-    if (t.id === 'list') { idx = 0; paint(false); }
+    if (t.id === 'list') {
+      const r = rows();
+      const at = k?.addr ? r.findIndex((x) => x.dataset.addr === k.addr) : -1;
+      idx = at >= 0 ? at : 0;
+      for (const x of r) {
+        const on = !!k?.picked.has(x.dataset.addr!);
+        x.classList.toggle('picked', on);
+        const box = x.querySelector<HTMLInputElement>('input[type=checkbox]');
+        if (box) box.checked = on;
+      }
+      paint(false);
+    }
     else if (t.id === 'cat-body') { idx = 0; paint(false); }
   });
   // Page already present (reload with `#categories`) once htmx has swapped it in.

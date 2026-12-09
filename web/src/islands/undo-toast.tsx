@@ -1,18 +1,8 @@
 import { Show, createSignal, onCleanup, onMount } from 'solid-js';
 import { defineIsland } from '@cascivo/solid';
+import { live } from './undo-live';
 
 type Props = { id: string; seconds: number; root: HTMLElement };
-
-/** Undo of each toast still counting down, newest last (v22 WP-C: `z` right after a send). */
-const live: Array<() => void> = [];
-/** Cancels the newest send whose countdown still runs; false when there is none (then `z` is the
- * list undo). */
-export function undoLastSend(): boolean {
-  const u = live.pop();
-  if (!u) return false;
-  u();
-  return true;
-}
 
 function UndoToast(p: Props) {
   const [left, setLeft] = createSignal(p.seconds);

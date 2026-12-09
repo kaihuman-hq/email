@@ -262,11 +262,6 @@ export async function unsubscribe(id?: string): Promise<void> {
   htmx.trigger(document.body, 'mail-changed');
 }
 
-document.addEventListener('click', (e) => {
-  const b = (e.target as Element).closest<HTMLElement>('[data-unsub]');
-  if (b) void unsubscribe(b.dataset.unsub);
-});
-
 /** Palette: Actions → Snippets. */
 export const openSnippets = (): void => void htmx.ajax('get', '/snippets', '#pane');
 

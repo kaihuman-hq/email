@@ -6,7 +6,9 @@ import { chromium } from 'playwright';
 
 const base = process.argv[2] ?? 'http://127.0.0.1:8097';
 const b = await chromium.launch();
-const med = (a) => (a.length ? [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)] : -1);
+// fix2: a sample that timed out (-1) is counted in `misses`, not sorted in: two of five made `g f` read -1.
+const med = (a) => { const ok = a.filter((x) => x >= 0); return ok.length ? [...ok].sort((x, y) => x - y)[Math.floor(ok.length / 2)] : -1; };
+const misses = {};
 const out = {};
 
 async function page(cpu) {
@@ -26,8 +28,9 @@ const timed = (p, key, cond, arg) => p.evaluate(async ([key, cond, arg]) => {
   const f = new Function('arg', `return (${cond})(arg)`);
   const t0 = performance.now();
   const parts = key.split('+');
-  const ev = (type, k) => document.activeElement?.dispatchEvent?.(new KeyboardEvent(type, { key: k, bubbles: true, shiftKey: parts.includes('Shift') }))
-    ?? document.dispatchEvent(new KeyboardEvent(type, { key: k, bubbles: true }));
+  // fix2: a focused element that left the document (the closed reader's body) swallowed the key.
+  const at = () => (document.activeElement?.isConnected ? document.activeElement : document.body);
+  const ev = (type, k) => at().dispatchEvent(new KeyboardEvent(type, { key: k, bubbles: true, shiftKey: parts.includes('Shift') }));
   for (const k of parts.filter((x) => x !== 'Shift')) { ev('keydown', k); ev('keyup', k); }
   for (;;) {
     if (f(arg)) return performance.now() - t0;
@@ -66,8 +69,8 @@ for (const cpu of [1, 4]) {
     await p.keyboard.press('Escape');
     await p.waitForTimeout(300);
     for (const [k, key, sel] of [['gf', 'f', 'feed'], ['ga', 'a', 'needs-answer'], ['go', 'o', 'quad'], ['gh', 'h', 'today'], ['ga2', 'a', 'needs-answer']]) {
-      await p.keyboard.press('g');
-      const ms = await timed(p, key, (s) => s === 'quad' ? !!document.querySelector('#list .quad') : s === 'today' ? !!document.querySelector('#list .today-head') : !!document.querySelector(`#list ul#threads[data-container="${s}"] .thread-row`), sel);
+      // fix2: `g` and the second key take the same path (both synthetic, same target), as one chord.
+      const ms = await timed(p, `g+${key}`, (s) => s === 'quad' ? !!document.querySelector('#list .quad') : s === 'today' ? !!document.querySelector('#list .today-head') : !!document.querySelector(`#list ul#threads[data-container="${s}"] .thread-row`), sel);
       r[k].push(ms);
       if (k === 'go' && cpu === 4) {
         // Settled (the network answer replaced or confirmed a cached copy); the fragment's nodes, as /overview in v22-r1.
@@ -77,8 +80,7 @@ for (const cpu of [1, 4]) {
       await p.waitForTimeout(500);
     }
     // second visit of feed (cache)
-    await p.keyboard.press('g');
-    r.gf2.push(await timed(p, 'f', () => !!document.querySelector('#list ul#threads[data-container="feed"] .thread-row')));
+    r.gf2.push(await timed(p, 'g+f', () => !!document.querySelector('#list ul#threads[data-container="feed"] .thread-row')));
     await p.waitForTimeout(600);
     const before = await p.locator('#list .thread-row').count();
     r.e.push(await timed(p, 'e', (n) => document.querySelectorAll('#list .thread-row:not(.leaving)').length < n, before));
@@ -87,6 +89,8 @@ for (const cpu of [1, 4]) {
   for (const [k, v] of Object.entries(r)) {
     const key = k === 'overviewNodes' ? k : `${k}@${cpu}x`;
     out[key] = Math.round(med(v));
+    const miss = v.filter((x) => x < 0).length;
+    if (miss) misses[key] = miss;
   }
 }
 
@@ -102,6 +106,7 @@ for (const cpu of [1, 4]) {
 }
 await b.close();
 console.log(JSON.stringify(out));
+if (Object.keys(misses).length) console.log('timed out samples (not in the median):', JSON.stringify(misses));
 
 // Soft checks (4x): never asserts, so the numbers are always reported.
 const targets = [

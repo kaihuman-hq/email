@@ -115,25 +115,25 @@ async fn zen_skips_empty_groups() {
 }
 
 #[tokio::test]
-async fn zen_pages_60_rows_per_group_with_a_tail() {
+async fn zen_pages_30_rows_per_group_with_a_tail() {
     let (app, state) = ctx();
-    for id in 1..=70 {
+    for id in 1..=40 {
         add(&state, id, Container::Feed);
     }
     add(&state, 100, Container::Waiting);
     let (_, h) = get(&app, "/zen").await;
-    assert_eq!(h.matches("data-thrid=").count(), 61, "60 feed + 1 waiting");
+    assert_eq!(h.matches("data-thrid=").count(), 31, "30 feed + 1 waiting");
     assert_eq!(
         h.matches("li class=\"more").count(),
         1,
         "only feed has more"
     );
     assert!(
-        h.contains(r#"hx-get="/zen?c=feed&amp;after="#) && h.contains("&amp;n=60\""),
+        h.contains(r#"hx-get="/zen?c=feed&amp;after="#) && h.contains("&amp;n=30\""),
         "{h}"
     );
     // The tail page: the remaining 10 rows, no group head, no further tail.
-    let (st, p) = get(&app, "/zen?c=feed&offset=60").await;
+    let (st, p) = get(&app, "/zen?c=feed&offset=30").await;
     assert_eq!(st, StatusCode::OK);
     assert_eq!(p.matches("data-thrid=").count(), 10);
     assert!(!p.contains("zen-group") && !p.contains("class=\"more"));

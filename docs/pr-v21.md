@@ -179,8 +179,8 @@ Still open:
   the text back without its file chips.
 - Keymap: remap not applied in `calendar.ts`, the composer and `f` chords. Gmail star: a newly starred
   message does not pin until the next star change.
-- Speed: `g z` / `g c` ~150-250 ms at 4x is the fixed view swap; app.js 290 KB (Settings "Keyboard" could
-  be a lazy chunk); `v22-measure` `g f` reads -1 (script condition). Web Push: real FCM delivery
-  unverified headless; iOS needs the home-screen app.
+- Speed (fix2 closed: `g z` / `g c` 204 / 312 -> 124 / 122 ms median at 4x, app.js 290 -> 243 KB, `g f`
+  measures, Web Push fake-service test): `g c` painted frame still ~300 ms; real FCM / Apple delivery is a
+  manual check (`docs/deploy.md`); iOS needs the home-screen app.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)

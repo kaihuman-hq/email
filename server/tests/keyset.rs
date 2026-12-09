@@ -220,8 +220,8 @@ async fn keyset_needs_action_label_and_zen() {
     let want: Vec<i64> = (1..=130).rev().collect();
     for first in ["/view/needs-action", "/view/label?label=L", "/zen"] {
         let (ids, urls) = walk(&app, first).await;
-        // 100 rows per list page, 60 per zen group.
-        assert_eq!(urls.len(), if first == "/zen" { 2 } else { 1 }, "{first}");
+        // 100 rows per list page, 30 per zen group (fix2).
+        assert_eq!(urls.len(), if first == "/zen" { 4 } else { 1 }, "{first}");
         assert!(
             urls.iter().all(|u| u.contains("after=1700000")),
             "{first}: {urls:?}"

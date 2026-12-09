@@ -190,8 +190,9 @@ document.body.addEventListener('htmx:beforeRequest', (e) => {
     const copy = change && cacheable(url) ? lists.get(url) : undefined;
     painted = '';
     if (copy && list) {
-      // Emptied first: htmx's per-node cleanup of the old rows costs more than the paint.
-      list.replaceChildren();
+      // Emptied first: htmx's per-node cleanup of the old rows costs more than the paint. fix2: at
+      // scroll 0 while layout is clean (`dropRows`), so `restore` does not force a layout of the copy.
+      dropRows(list);
       htmx.swap(list, copy, { swapStyle: 'innerHTML' } as never, { eventInfo: { target: list, elt: list } } as never);
       painted = url;
       paintedHtml = copy;
@@ -233,9 +234,11 @@ document.body.addEventListener('htmx:beforeSwap', (e) => {
 
 function dropRows(el: Element): void {
   el.querySelectorAll('[data-island]').forEach((i) => i.dispatchEvent(new CustomEvent('htmx:beforeCleanupElement')));
-  el.scrollTop = 0; // layout is still clean here (cheap); `restore` then skips it
-  atTop();
+  // fix2: emptied first, then scrolled: the forced layout is of an empty list (zen's class toggle made
+  // the old rows dirty, so scrolling them first laid them all out); `restore` then skips the scroll.
   el.replaceChildren();
+  el.scrollTop = 0;
+  atTop();
 }
 
 // Any thread load into the pane (also plain `hx-get` links, e.g. on Sync problems) is the one wanted.

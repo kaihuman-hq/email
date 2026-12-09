@@ -1,6 +1,7 @@
 // fix WP-6: where the time of a view switch (`g z`, `g c`, ...) goes at 4x CPU. Traces from the key
 // press until the target rows are there (+300 ms), sums trace events (Layout, style, script, ...)
-// and the top self-time JS functions.
+// and the top self-time JS functions. `wall` = rows in the DOM; `to painted frame` = until the frame
+// that shows them (fix2).
 //   node web/e2e/fix-swap-profile.mjs [base] [keys=gz] [runs=3]
 import { chromium } from 'playwright';
 const base = process.argv[2] ?? 'http://127.0.0.1:8097';
@@ -8,7 +9,7 @@ const keys = (process.argv[3] ?? 'gz').split('');
 const runs = Number(process.argv[4] ?? 3);
 const done = { z: '#list [data-zen-all] .thread-row', c: '#categories li.cat-row', o: '#list .quad .thread-row', h: '#list .today, #list [data-view=today]' }[keys[1]] ?? '#list .thread-row';
 const b = await chromium.launch();
-const ev = new Map(); const fn = new Map(); let wall = 0;
+const ev = new Map(); const fn = new Map(); let wall = 0; const walls = []; const frames = [];
 for (let i = 0; i < runs; i++) {
   const ctx = await b.newContext({ viewport: { width: 1400, height: 900 }, deviceScaleFactor: 1 });
   const p = await ctx.newPage();
@@ -24,12 +25,16 @@ for (let i = 0; i < runs; i++) {
   cdp.on('Tracing.dataCollected', (d) => events.push(...d.value));
   const end = new Promise((r) => cdp.once('Tracing.tracingComplete', r));
   await cdp.send('Tracing.start', { categories: 'devtools.timeline,disabled-by-default-devtools.timeline,disabled-by-default-v8.cpu_profiler', transferMode: 'ReportEvents' });
-  wall += await p.evaluate(async ([keys, sel]) => {
+  const w = await p.evaluate(async ([keys, sel]) => {
     const t0 = performance.now();
     for (const k of keys) { const t = document.activeElement ?? document.body; t.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true })); t.dispatchEvent(new KeyboardEvent('keyup', { key: k, bubbles: true })); }
-    while (!document.querySelector(sel)) { await new Promise((r) => requestAnimationFrame(r)); if (performance.now() - t0 > 8000) return -1; }
-    return performance.now() - t0;
+    while (!document.querySelector(sel)) { await new Promise((r) => requestAnimationFrame(r)); if (performance.now() - t0 > 8000) return [-1, -1]; }
+    const dom = performance.now() - t0;
+    // fix2: also until the frame with the rows is painted (rAF, then a task after it).
+    await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+    return [dom, performance.now() - t0];
   }, [keys, done]);
+  wall += w[0]; walls.push(w[0]); frames.push(w[1]);
   await p.waitForTimeout(300);
   await cdp.send('Tracing.end'); await end;
   for (const e of events) {
@@ -45,7 +50,7 @@ for (let i = 0; i < runs; i++) {
   }
   await ctx.close();
 }
-console.log(`${keys.join(' ')} wall ms avg: ${(wall / runs).toFixed(0)}`);
+console.log(`${keys.join(' ')} wall ms avg: ${(wall / runs).toFixed(0)}, median: ${[...walls].sort((a, c) => a - c)[Math.floor(runs / 2)].toFixed(0)}, to painted frame median: ${[...frames].sort((a, c) => a - c)[Math.floor(runs / 2)].toFixed(0)}`);
 for (const [k, v] of [...ev].sort((a, c) => c[1] - a[1]).slice(0, 14)) console.log(`${(v / runs).toFixed(1).padStart(7)} ms  ${k}`);
 console.log('-- top JS self time');
 for (const [k, v] of [...fn].filter(([, v]) => typeof v === 'number').sort((a, c) => c[1] - a[1]).slice(0, 14)) console.log(`${(v / runs).toFixed(1).padStart(7)} ms  ${k}`);

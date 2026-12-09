@@ -33,7 +33,8 @@
   .container-link[aria-current=true] { outline: 1px solid Highlight; }
   /* Mask icons paint with a background colour, which forced colours turns into Canvas: invisible. */
   .avatar.svc[data-svc]::before, .stack .src::before, .pick-box::after,
-  .thread-row.swiping::after { forced-color-adjust: none; background: CanvasText; }
+  .thread-row.swiping::after,
+  .cat-btn[data-set]::before { forced-color-adjust: none; background: CanvasText; }
   .pick-box { border: 1.5px solid CanvasText; background: Canvas; }
   .thread-row.picked .pick-box { background: Highlight; }
   .thread-row.picked .pick-box::after { background: HighlightText; }

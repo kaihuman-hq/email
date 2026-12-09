@@ -7,7 +7,10 @@ test('today is cached under its full URL', () => {
   assert.equal(cacheable('/today'), true);
   assert.equal(cacheable('/overview'), true);
   assert.equal(cacheable('/search?q=x'), false);
-  assert.equal(cacheable('/categories'), false);
+  assert.equal(cacheable('/categories'), true);
+  assert.equal(cacheable('/zen'), true);
+  assert.equal(cacheable('/zen?c=feed&offset=60'), false);
+  assert.equal(cacheable('/categories?offset=100'), false);
 });
 
 test('ten list views fit', () => {

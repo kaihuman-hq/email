@@ -6,7 +6,6 @@ import { advanceTarget } from './advance-core';
 import { listItems } from './prefetch';
 import { removeRows, setCursor } from './list';
 import { toast } from './toast';
-import { fullEditor } from './islands/composer';
 import { afterSend, restorePlace } from './reply-slot-core';
 import './v22-b.css';
 
@@ -82,7 +81,7 @@ export function initSent(): void {
     // An inline reply whose thread is no longer open (send and Done advanced): the full editor
     // with its context card, what was typed carried over (fix WP-2, R1).
     if (form.classList.contains('inline')) {
-      void fullEditor(form).then((next) => next?.dispatchEvent(new Event('draft-restored')));
+      void import('./islands/composer').then((m) => m.fullEditor(form)).then((next) => next?.dispatchEvent(new Event('draft-restored')));
       return;
     }
     p.replaceChildren(form);

@@ -220,3 +220,28 @@ async fn view_pages_100_senders_with_a_tail() {
         "{b}"
     );
 }
+
+#[tokio::test]
+async fn rows_carry_no_inline_svg_in_the_button_group() {
+    let (app, st) = ctx();
+    for n in 1..=100 {
+        add(&st, n, &format!("p{n:03}@corp{n}.example"), Container::Feed);
+    }
+    let (_, _, h) = call(&app, "GET", "/categories", "", None).await;
+    let rows = h.matches("class=\"cat-row").count();
+    assert_eq!(rows, 100);
+    let mut rest = h.as_str();
+    while let Some(i) = rest.find("class=\"cat-set\"") {
+        rest = &rest[i..];
+        let end = rest.find("</span>").unwrap();
+        assert!(!rest[..end].contains("<svg"), "svg in cat-set");
+        rest = &rest[end..];
+    }
+    let list = &h[h.find("<ul class=\"cat-list\"").unwrap()..];
+    let list = &list[..list.find("</ul>").unwrap()];
+    assert!(
+        list.len() / rows < 2000,
+        "{} bytes per row",
+        list.len() / rows
+    );
+}

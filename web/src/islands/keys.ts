@@ -1,4 +1,4 @@
-import { undoLastSend } from './undo-toast';
+import { undoLastSend } from './undo-live';
 import { escStep } from '../reply-slot-core';
 
 /** Open reply form under the thread (v22 WP-B); Esc closes it before the reader, draft kept. */
@@ -6,7 +6,6 @@ const inlineReply = () => document.querySelector<HTMLElement>('#reply-slot > #co
 import { GOTO, archive, armAdvance, closeReader, compose, disarmAdvance, goDev, goList, kaihuman, markStackRead, openCursor, pref, reply, toggleNeeds, trash, undo, waiting } from './actions';
 import { clearPicks, cursor, extendPick, isHead, move, moveQuad, pickAll, pickRead, quads, rows, setCursor, stackOf, stepQuad, toggleStack, togglePick } from '../list';
 import { remindPicker, snoozePicker, toggleMute, togglePin, toggleTodo } from './state';
-import { unsubscribe } from './compose-extra';
 import { bulkAll, markRead, reportSpam } from './bulk';
 import { loadVisibleImages } from '../images';
 import { toggleHelp, togglePreview } from '../view';
@@ -35,6 +34,12 @@ const typing = (t: EventTarget | null): boolean => {
 };
 const control = (t: EventTarget | null): boolean => !!(t as Element | null)?.closest?.('a[href], button, summary, [role=menuitem]');
 const reading = () => !!document.getElementById('app')?.classList.contains('has-pane');
+// The thread's Unsubscribe button: here, not in the compose-extra chunk (fix2), so it works before
+// that chunk has loaded.
+document.addEventListener('click', (e) => {
+  const b = (e.target as Element).closest<HTMLElement>('[data-unsub]');
+  if (b) void import('./compose-extra').then((m) => m.unsubscribe(b.dataset.unsub));
+});
 const palette = (mode?: string) => window.dispatchEvent(new CustomEvent('open-palette', { detail: { mode } }));
 
 /** Reader keys whose action takes the open thread away: the next row opens instead (v20 auto-advance). */
@@ -206,7 +211,7 @@ export function keys(): void {
       case ' ': if (!zenOn() || reading() || control(e.target)) return; e.preventDefault(); togglePeek(); break;
       case 'Z': if (!e.shiftKey) return; toggleZen(); break;
       case 'c': compose(); break;
-      case 'O': if (!e.shiftKey) return; void unsubscribe(); break;
+      case 'O': if (!e.shiftKey) return; void import('./compose-extra').then((m) => m.unsubscribe()); break;
       case 'D': if (!e.shiftKey || reading()) return; e.preventDefault(); void deleteAllProposed(); break;
       case 'y': if (reading()) return; keepCursor(); break;
       // v18: answer the calendar invite of the cursor row.

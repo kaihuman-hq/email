@@ -150,9 +150,12 @@ if (!only || only === 'z') {
   await settle(p, 900);
   await p.evaluate(() => (document.activeElement instanceof HTMLElement) && document.activeElement.blur());
   await p.keyboard.press('z');
-  await settle(p, 1500);
-  const form = await p.locator('#pane #compose').count();
+  // fix2: read the toast while it shows: it removes itself 1.5 s after "Cancelled" (the old 1.5 s
+  // settle raced that removal).
+  await p.waitForFunction(() => /Cancelled|Too late/.test(document.querySelector('[data-outbox-id]')?.textContent ?? ''), null, { timeout: 3000 }).catch(() => {});
   const toast = (await p.locator('[data-outbox-id]').textContent().catch(() => '')) ?? '';
+  await settle(p, 1200);
+  const form = await p.locator('#pane #compose').count();
   const outbox = await p.evaluate(async () => (await fetch('/outbox/scheduled', { headers: { 'HX-Request': 'true' } })).text());
   check('z within the toast time undoes the send', form === 1 && /Cancelled/.test(toast) && !outbox.includes('undo me'), JSON.stringify({ form, toast }));
   // Later: send again, wait the countdown out, then `z` is the list undo.

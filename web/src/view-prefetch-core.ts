@@ -1,10 +1,11 @@
 // v22 WP-A: which list views to fetch ahead into the list cache, and how often (pure).
 
-/** Views reached by `g o` / `g h` / `g f` / `g a` and the tab bar. `/today` carries the time zone. */
+/** Views reached by `g o` / `g h` / `g f` / `g a` and the tab bar, then `g z` / `g c` (fix2: their
+ *  first visit paints a copy too). `/today` carries the time zone. */
 export function targets(current: string, tzo: number): string[] {
   const path = (u: string) => u.split('?')[0]!;
   const cur = path(current);
-  return ['/overview', `/today?tzo=${Math.round(tzo)}`, '/containers/feed', '/containers/needs-answer']
+  return ['/overview', `/today?tzo=${Math.round(tzo)}`, '/containers/feed', '/containers/needs-answer', '/zen', '/categories']
     .filter((u) => path(u) !== cur);
 }
 

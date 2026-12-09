@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import { Gate, targets } from './view-prefetch-core.ts';
 
 test('the current view is not fetched', () => {
-  assert.deepEqual(targets('/containers/needs-answer', -60), ['/overview', '/today?tzo=-60', '/containers/feed']);
-  assert.deepEqual(targets('/today?tzo=-60', -60), ['/overview', '/containers/feed', '/containers/needs-answer']);
-  assert.deepEqual(targets('/containers/feed?f=unread', 0), ['/overview', '/today?tzo=0', '/containers/needs-answer']);
-  assert.equal(targets('/containers/done', 120).length, 4);
+  assert.deepEqual(targets('/containers/needs-answer', -60), ['/overview', '/today?tzo=-60', '/containers/feed', '/zen', '/categories']);
+  assert.deepEqual(targets('/today?tzo=-60', -60), ['/overview', '/containers/feed', '/containers/needs-answer', '/zen', '/categories']);
+  assert.deepEqual(targets('/containers/feed?f=unread', 0), ['/overview', '/today?tzo=0', '/containers/needs-answer', '/zen', '/categories']);
+  assert.equal(targets('/containers/done', 120).length, 6);
 });
 
 test('gate: once per window', () => {

@@ -102,7 +102,7 @@ fn row(r: &SenderRow) -> Markup {
             span.cat-set role="group" aria-label="Set category" {
                 @for c in Category::ALL {
                     button.cat-btn type="button" data-set=(c.id()) title={(c.label()) " (" (c.key()) ")"}
-                        aria-label=(c.label()) aria-pressed=(manual.is_some_and(|m| m.category == c)) { (icon(c.icon())) }
+                        aria-pressed=(manual.is_some_and(|m| m.category == c)) {}
                 }
             }
             @if !free {

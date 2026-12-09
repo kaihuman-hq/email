@@ -25,7 +25,8 @@ pub const GROUPS: [Container; 5] = [
     Container::PaperTrail,
 ];
 /// Rows per container and page (v23 S1: was 200 at once; the rest loads from a `li.more` tail).
-const ROWS: i64 = 60;
+/// fix2: 30 (was 60): the `g z` paint from the list cache scales with rows; 30 fill two screens.
+const ROWS: i64 = 30;
 
 pub fn router() -> Router<AppState> {
     Router::new().route("/zen", get(zen))
