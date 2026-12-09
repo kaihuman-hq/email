@@ -997,3 +997,38 @@ else the previous, else none; a refresh that dropped the cursor row uses the ord
 = row 1; `z` puts the cursor on the restored row. Keys: `keymap.ts` is the table the help dialog and
 hint bar are rendered from (`help.ts`); `keymap.test.ts` fails on a key in `keys.ts`, `fold.ts`,
 `filters.ts`, `more.ts`, `zen.ts`, `composer.ts` or `GOTO` that the table lacks.
+
+## Drafts (v22 WP-C)
+
+Drafts follow the user to other devices. The browser keeps writing localStorage first
+(`draft:new`, `draft:<thrid>`, `draft:resend:<id>`; works offline) and syncs a copy to the server.
+Table `drafts` (migration 026): `key` = the localStorage key without `draft:`, `body`, `fields`
+(JSON: `to`, `cc`, `bcc`, `subject`, `mode`), `updated_at` (the writer's clock, ms). Cap 256 KB
+(body + fields) per draft, 200 rows (oldest `updated_at` dropped). Auth and the request guard as
+on every route.
+
+- `GET /drafts/{key}`: `{key, body, fields, updated_at}`; 404 when none.
+- `PUT /drafts/{key}` with JSON `{body, fields, updated_at}`: 204. An `updated_at` older than the
+  stored one: 409 with the stored draft (nothing written). 413 over the cap, 400 for a bad key
+  (`[A-Za-z0-9:_-]{1,80}`) or non-object `fields`.
+- `DELETE /drafts/{key}`: 204 (also when none).
+
+Client (`islands/drafts.ts`, pure rules in `draft-core.ts`): local save after 400 ms, server `PUT`
+2 s after the last edit and at once (`keepalive`) when the page is hidden with an unsent edit. On
+open the local copy fills the form at once, then `GET` decides (`reconcile`): a newer server copy
+replaces the text only when nothing was typed since the open ("Draft from another device ·
+Use mine · Discard"); a local copy that the server accepted once (`sv`) but that is gone there
+(sent or discarded elsewhere) is dropped; a newer or never-synced local copy is pushed. A
+successful `/send` and Discard send `DELETE`; an undone send saves the form again. `send` in
+`compose.rs` does not touch drafts.
+
+Undo send with `z`: while a "Sending… n s" toast counts down, `z` cancels the newest send (same as
+its Undo button, `undoLastSend` in `islands/undo-toast.tsx`); afterwards `z` is the list undo.
+
+"Did you mean" (migration 027, `messages_vocab` = `fts5vocab(messages_fts, 'row')`,
+`db/search_suggest.rs`): when the search ladder finds nothing, each plain word that matches no
+message is compared with index terms (porter stems) of the same first letter: edit distance <= 2
+(<= 1 up to 4 letters; a stem may drop up to 3 trailing letters, more than one costs an edit),
+nearest first, then most messages. The stem is shown as the word found in a message holding it.
+The results head shows `p.search-suggest` "Did you mean <query>?" (`a[data-suggest]`, `hx-get`
+the corrected search).

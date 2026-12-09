@@ -91,7 +91,7 @@ export const KEYMAP: Key[] = [
   act('any', 'Shift I', 'Mark read'),
   act('any', 'Shift U', 'Mark unread'),
   act('any', '!', 'Report spam (undo with z)'),
-  act('any', 'z', 'Undo the last move, label, read, delete or spam'),
+  act('any', 'z', 'Undo send while “Sending…” counts down, else the last move, label, read, delete or spam'),
   act('list', 'x', 'Select / deselect'),
   act('list', 'Shift ↓ / Shift ↑ / Shift J / Shift K', 'Extend selection'),
   act('list', '* a / * n / Ctrl/⌘ A', 'Select all / none in the list'),

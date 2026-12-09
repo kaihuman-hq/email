@@ -584,3 +584,18 @@ mod web_layer {
         worker.abort();
     }
 }
+
+#[test]
+fn did_you_mean_offers_the_nearest_word() {
+    use email_server::db::search_suggest::{corrected, did_you_mean};
+    with_corpus(|c| {
+        let l = search_ladder(c, &parse("invocie"), &[ME.into()], NOW, 50).unwrap();
+        assert!(l.hits.is_empty());
+        let p = did_you_mean(c, &parse("invocie")).unwrap();
+        assert_eq!(p, vec![("invocie".to_string(), "invoice".to_string())]);
+        assert_eq!(corrected("invocie from:pat", &p), "invoice from:pat");
+        // Known words and gibberish get nothing.
+        assert!(did_you_mean(c, &parse("invoice")).unwrap().is_empty());
+        assert_eq!(did_you_mean(c, &parse("zzqxv")).unwrap(), vec![]);
+    });
+}

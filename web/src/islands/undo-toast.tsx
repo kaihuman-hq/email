@@ -3,6 +3,17 @@ import { defineIsland } from '@cascivo/solid';
 
 type Props = { id: string; seconds: number; root: HTMLElement };
 
+/** Undo of each toast still counting down, newest last (v22 WP-C: `z` right after a send). */
+const live: Array<() => void> = [];
+/** Cancels the newest send whose countdown still runs; false when there is none (then `z` is the
+ * list undo). */
+export function undoLastSend(): boolean {
+  const u = live.pop();
+  if (!u) return false;
+  u();
+  return true;
+}
+
 function UndoToast(p: Props) {
   const [left, setLeft] = createSignal(p.seconds);
   const [msg, setMsg] = createSignal<string | null>(null);
@@ -30,12 +41,15 @@ function UndoToast(p: Props) {
     apply(d.status);
   };
   const endCountdown = () => {
+    forget();
     clearInterval(timer);
     counting = false;
     if (!msg()) setMsg('Sending…');
     safety = setTimeout(() => p.root.remove(), 120_000);
   };
+  const forget = () => { const i = live.indexOf(undo); if (i >= 0) live.splice(i, 1); };
   onMount(() => {
+    live.push(undo);
     window.addEventListener('outbox-status', onStatus);
     timer = setInterval(() => {
       setLeft((n) => n - 1);
@@ -43,12 +57,14 @@ function UndoToast(p: Props) {
     }, 1000);
   });
   onCleanup(() => {
+    forget();
     clearInterval(timer);
     clearTimeout(safety);
     clearTimeout(removal);
     window.removeEventListener('outbox-status', onStatus);
   });
   const undo = async () => {
+    forget();
     clearInterval(timer);
     counting = false;
     try {

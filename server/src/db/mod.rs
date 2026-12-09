@@ -10,6 +10,7 @@ pub mod calendar;
 pub mod categories;
 pub mod contacts;
 pub mod delete_log;
+pub mod drafts;
 pub mod filters;
 pub mod imap_queue;
 pub mod outbox;
@@ -20,6 +21,7 @@ pub mod read_state;
 pub mod rules;
 pub mod search;
 pub mod search_query;
+pub mod search_suggest;
 pub mod sender_counts;
 pub mod signatures;
 pub mod smart_rules;
@@ -79,6 +81,8 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (23, include_str!("../../migrations/023_scale.sql")),
     (24, include_str!("../../migrations/024_imap_queue.sql")),
     (25, include_str!("../../migrations/025_outbox_append.sql")),
+    (26, include_str!("../../migrations/026_drafts.sql")),
+    (27, include_str!("../../migrations/027_vocab.sql")),
 ];
 
 #[derive(Debug, thiserror::Error)]

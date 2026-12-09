@@ -695,8 +695,9 @@ pub async fn search(State(s): State<AppState>, Query(p): Query<SearchQuery>) -> 
         limit: p.limit,
     }
     .window();
-    let (hits, has_more, step) = {
+    let (hits, has_more, step, suggest) = {
         let parsed = parsed.clone();
+        let raw = q.clone();
         s.db.call(move |c| {
             // One extra hit tells whether a next page exists.
             let ladder = crate::db::search::search_ladder(
@@ -719,7 +720,14 @@ pub async fn search(State(s): State<AppState>, Query(p): Query<SearchQuery>) -> 
                 })
                 .collect::<crate::db::DbResult<Vec<_>>>()?;
             fill_sender_counts(c, &me, &mut rows)?;
-            Ok((rows, has_more, step))
+            // v22 WP-C: nothing at all found: offer the nearest index words.
+            let suggest = if rows.is_empty() && offset == 0 {
+                let pairs = crate::db::search_suggest::did_you_mean(c, &parsed)?;
+                (!pairs.is_empty()).then(|| crate::db::search_suggest::corrected(&raw, &pairs))
+            } else {
+                None
+            };
+            Ok((rows, has_more, step, suggest))
         })
         .await?
     };
@@ -737,6 +745,7 @@ pub async fn search(State(s): State<AppState>, Query(p): Query<SearchQuery>) -> 
         step,
         words: search_query::highlight_words(&parsed),
         gmail: None,
+        suggest,
     };
     if offset > 0 {
         return Ok(templates::search_page(&hits, more, &ctx.words));

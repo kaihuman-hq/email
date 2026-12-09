@@ -233,6 +233,11 @@ fn main() -> anyhow::Result<()> {
         // Ladder miss: steps 1-4 all run (`invoice` is in ~3/4 of the messages, `zzz` in none).
         let miss = search_query::parse("invoice zzz");
         time("search ladder miss (4 steps, target < 60)", 10, || email_server::db::search::search_ladder(c, &miss, &me2, 1_800_000_000, 100))?;
+        let typo = search_query::parse("invocie");
+        time("did you mean (miss, target < 80)", 10, || {
+            email_server::db::search::search_ladder(c, &typo, &me2, 1_800_000_000, 100)?;
+            email_server::db::search_suggest::did_you_mean(c, &typo)
+        })?;
         let two = search_query::parse("review budget");
         time("search ladder (2 common words)", 10, || email_server::db::search::search_ladder(c, &two, &me2, 1_800_000_000, 100))?;
         time("contacts::suggest (\"sen\")", 50, || contacts::suggest(c, "sen", &me, 8))?;

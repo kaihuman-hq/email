@@ -27,3 +27,52 @@ test('old drafts are dropped', () => {
   assert.equal(fresh(d({ at: 1000 }), 1000 + MAX_AGE + 1), false);
   assert.equal(fresh(null, 0), false);
 });
+
+import { debounce, fromServer, reconcile, serverKey, toServer } from './draft-core.ts';
+
+const s = (at: number, body = 'srv') => ({ body, fields: { to: 'a@x.example' }, updated_at: at });
+
+test('server key drops the prefix', () => {
+  assert.equal(serverKey('draft:42'), '42');
+  assert.equal(serverKey('draft:resend:ob1'), 'resend:ob1');
+});
+
+test('server shape round trip', () => {
+  const x = d({ to: 'a', subject: 'S', body: 'B', mode: 'all', at: 7 });
+  assert.deepEqual(fromServer(toServer(x)), { ...x, sv: 7 });
+});
+
+test('a newer server copy replaces the text only when nothing was typed since the open', () => {
+  assert.equal(reconcile(d({ at: 10 }), s(20), false), 'take');
+  assert.equal(reconcile(d({ at: 10 }), s(20), true), 'keep');
+  assert.equal(reconcile(null, s(20), false), 'take');
+});
+
+test('older or equal server copies: push the local one, or do nothing', () => {
+  assert.equal(reconcile(d({ at: 30 }), s(20), false), 'push');
+  assert.equal(reconcile(d({ at: 20, sv: 20 }), s(20), false), 'keep');
+});
+
+test('gone on the server: dropped when it was synced, pushed when it never was (offline)', () => {
+  assert.equal(reconcile(d({ at: 20, sv: 20 }), null, false), 'drop');
+  assert.equal(reconcile(d({ at: 20, sv: 20 }), null, true), 'keep');
+  assert.equal(reconcile(d({ at: 25, sv: 20 }), null, false), 'push');
+  assert.equal(reconcile(d({ at: 20 }), null, false), 'push');
+  assert.equal(reconcile(null, null, false), 'keep');
+});
+
+test('debounce: one call after the quiet time, flush runs a pending call at once', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let n = 0;
+  const b = debounce(() => { n++; }, 2000);
+  b.call(); t.mock.timers.tick(1500); b.call(); t.mock.timers.tick(1500);
+  assert.equal(n, 0);
+  t.mock.timers.tick(500);
+  assert.equal(n, 1);
+  b.flush();
+  assert.equal(n, 1, 'nothing pending');
+  b.call(); b.flush();
+  assert.equal(n, 2);
+  t.mock.timers.tick(5000);
+  assert.equal(n, 2);
+});

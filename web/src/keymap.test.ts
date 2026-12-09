@@ -85,3 +85,10 @@ test('filter chords are `f <k>` entries', () => {
   assert.ok(keys.length >= 10);
   for (const key of keys) assert.ok(all.has(`f ${key}`), `f ${key} missing from KEYMAP`);
 });
+
+test('z undoes a send while its toast counts down, else the list undo; f g is listed', () => {
+  const z = KEYMAP.find((x) => x.keys === 'z' && x.when === 'any');
+  assert.ok(z && /undo send/i.test(z.label) && /move/.test(z.label));
+  assert.match(src('islands/keys.ts'), /case 'z': if \(!undoLastSend\(\)\) undo\(\)/);
+  assert.ok(KEYMAP.some((x) => x.keys === 'f g' && x.when === 'search'));
+});

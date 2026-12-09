@@ -16,6 +16,7 @@ pub mod compose;
 pub mod compose_extra;
 pub mod compose_extra_templates;
 pub mod dev_routes;
+pub mod draft_routes;
 pub mod empty;
 pub mod error;
 pub mod export_routes;
@@ -223,6 +224,7 @@ fn limited_routes() -> Router<AppState> {
         .merge(auth_routes::router())
         .merge(security_routes::router())
         .merge(settings_routes::router())
+        .merge(draft_routes::router())
         .merge(workflow_routes::router())
         .merge(export_routes::router())
         .merge(github_routes::router())

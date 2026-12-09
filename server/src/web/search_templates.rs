@@ -164,6 +164,8 @@ pub struct Ctx {
     pub step: u8,
     pub words: Vec<String>,
     pub gmail: Option<Gmail>,
+    /// v22 WP-C: the corrected query when nothing was found ("Did you mean …?").
+    pub suggest: Option<String>,
 }
 
 /// A Gmail search outcome: threads not stored here, or the reason it failed.
@@ -189,6 +191,20 @@ pub fn notice(step: u8) -> Markup {
             p.search-notice.muted data-step=(step) {
                 "No exact match. Showing looser matches."
                 " Matched: " span.search-step { (step_name(step)) } "."
+            }
+        }
+    }
+}
+
+/// The ladder notice plus, when nothing was found, "Did you mean <query>?" (v22 WP-C).
+pub fn notices(ctx: &Ctx) -> Markup {
+    html! {
+        (notice(ctx.step))
+        @if let Some(s) = &ctx.suggest {
+            p.search-suggest {
+                "Did you mean "
+                a href=(format!("#search?q={}", super::templates::url_escape(s))) hx-get=(url(s)) hx-target="#list" data-suggest=(s) { (s) }
+                "?"
             }
         }
     }

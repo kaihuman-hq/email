@@ -1524,7 +1524,7 @@ fn search_results_in(
             }
         }
         @if gmail.is_none() {
-            (st::notice(ctx.step))
+            (st::notices(ctx))
             (st::bar(q, parsed))
         }
         @if let Some(g) = gmail {

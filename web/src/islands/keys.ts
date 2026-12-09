@@ -1,3 +1,4 @@
+import { undoLastSend } from './undo-toast';
 import { GOTO, archive, armAdvance, closeReader, compose, disarmAdvance, goDev, goList, kaihuman, markStackRead, openCursor, pref, reply, toggleNeeds, trash, undo, waiting } from './actions';
 import { clearPicks, cursor, extendPick, isHead, move, moveQuad, pickAll, pickRead, quads, rows, setCursor, stackOf, stepQuad, toggleStack, togglePick } from '../list';
 import { remindPicker, snoozePicker, toggleMute, togglePin, toggleTodo } from './state';
@@ -169,7 +170,7 @@ export function keys(): void {
       case 'U': markRead(false); break;
       case '!': e.preventDefault(); reportSpam(); break;
       case '*': if (!reading()) { e.preventDefault(); star = Date.now(); } break;
-      case 'z': undo(); break;
+      case 'z': if (!undoLastSend()) undo(); break;
       case 'r': reply(); break;
       case 'a': reply('all'); break;
       case 'F': if (!e.shiftKey) return; reply('forward'); break;
