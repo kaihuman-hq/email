@@ -13,8 +13,9 @@ use super::routes::my_addrs;
 use super::{AppState, category_templates as tpl};
 use crate::db::categories::{self, Category, Filter, is_free_mail};
 
-/// Rows shown at most.
-const LIMIT: usize = 300;
+/// Rows per page (v23 S1: was 300 at once; the rest loads from a `li.cat-more` tail, which a tall
+/// screen reaches at once). fix3: 30 (was 100), about one screen: style work on `g c` scales with it.
+const LIMIT: usize = 30;
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -30,6 +31,9 @@ pub struct ViewQuery {
     pub cat: String,
     #[serde(default)]
     pub q: String,
+    /// Rows already shown: a tail request (`li.cat-more`) answers the next rows only.
+    #[serde(default)]
+    pub offset: usize,
 }
 
 impl ViewQuery {
@@ -50,13 +54,17 @@ async fn render(s: &AppState, q: ViewQuery, body_only: bool, oob: bool) -> AppRe
         cat: q.cat.clone(),
         q: q.q.clone(),
     };
-    let list =
-        s.db.call(move |c| categories::list_senders(c, &me, &f, LIMIT))
+    let offset = if body_only || oob { 0 } else { q.offset };
+    let (list, more) =
+        s.db.call(move |c| categories::list_senders_page(c, &me, &f, offset, LIMIT))
             .await?;
-    let m = if body_only {
-        tpl::body(&q, &list, oob)
+    let next = more.then_some(offset + LIMIT);
+    let m = if q.offset > 0 && !body_only {
+        tpl::rows(&q, &list, next)
+    } else if body_only {
+        tpl::body(&q, &list, next, oob)
     } else {
-        tpl::page(&q, &list)
+        tpl::page(&q, &list, next)
     };
     Ok(Html(m.into_string()))
 }
@@ -115,6 +123,7 @@ pub async fn set(
     let mut q = ViewQuery {
         cat: field("cat").into(),
         q: field("q").into(),
+        offset: 0,
     };
     q.check()?;
     let mut r = render(&s, q, true, true).await?.into_response();

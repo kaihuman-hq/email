@@ -62,3 +62,29 @@ export function iconKind(name: string, type: string): string {
   if (t.includes('word') || t.startsWith('text/')) return 'doc';
   return 'file';
 }
+
+/** The file list a form reports in `input[name=atts]` `data-meta` (bad or missing = none). */
+export function parseMeta(raw: string | undefined): Att[] {
+  try {
+    const v: unknown = JSON.parse(raw ?? '[]');
+    return Array.isArray(v) ? (v as Att[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Files of sends that can still be undone, by outbox id (the form clears its chips on success). */
+export class SentFiles {
+  private m = new Map<string, Att[]>();
+  remember(id: string, files: Att[]): void {
+    if (files.length) this.m.set(id, files);
+  }
+  take(id: string): Att[] {
+    const f = this.m.get(id) ?? [];
+    this.m.delete(id);
+    return f;
+  }
+  forget(id: string): void {
+    this.m.delete(id);
+  }
+}

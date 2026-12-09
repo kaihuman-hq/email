@@ -213,3 +213,18 @@ async fn overview_quad_stacks_like_the_container_view() {
     let (_, c) = get(&app, "/containers/needs-answer").await;
     assert!(c.contains(r#"<li class="stack" id="s-github:o/r""#));
 }
+
+#[tokio::test]
+async fn overview_quad_shows_12_items() {
+    let (app, state) = ctx();
+    for n in 1..=30 {
+        add(&state, n, Container::Feed);
+    }
+    let (_, h) = get(&app, "/overview").await;
+    let q = h.split(r#"data-quad="feed""#).nth(1).unwrap();
+    let q = q.split("</section>").next().unwrap();
+    assert_eq!(q.matches("<li ").count(), 12, "{q}");
+    // Newest first; "All N" still counts every thread.
+    assert!(q.contains("zebra subject 30") && !q.contains("zebra subject 18<"));
+    assert!(q.contains("All 30 in"), "total stays");
+}

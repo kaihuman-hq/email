@@ -4,13 +4,17 @@ use axum::Form;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use maud::Markup;
+use rusqlite::{Connection, OptionalExtension};
 use serde::Deserialize;
 
 use super::error::{AppError, AppResult};
-use super::{AppState, templates};
-use crate::db::threads::{self, MessageRow};
-use crate::db::{attachments, contacts, thread_state};
+use super::{AppState, UiEvent, templates};
+use crate::db::push::{kv_get, kv_set};
+use crate::db::threads::{self, Container, MessageRow};
+use crate::db::workflow::GmailOp;
+use crate::db::{DbResult, attachments, contacts, imap_queue, thread_state};
 use crate::db::{now_unix, outbox, outbox_attachments};
+use crate::imap::ImapCommand;
 use crate::imap::parse;
 use crate::sender::quote::{self, Mode, Original, Quote};
 use crate::sender::{Attachment, OutgoingEmail, generate_message_id, render_markdown};
@@ -72,6 +76,13 @@ pub struct ComposeQuery {
     /// `reply` (default), `all` or `forward`.
     #[serde(default)]
     mode: String,
+    /// `1`: the form goes under the open thread (`#reply-slot`, v22 WP-B): class `inline`, no
+    /// pane head, no context card (the mail is above it). Replies only.
+    #[serde(default)]
+    inline: Option<u8>,
+    /// New mail only: open the server draft `new:<id>` (browser keys the form by it).
+    #[serde(default)]
+    draft: String,
 }
 
 /// Recipients per reply mode: (reply To, reply-all To, reply-all Cc).
@@ -112,6 +123,14 @@ fn prefixed(prefix: &str, subject: &str) -> String {
     }
 }
 
+/// `new:<digits>` only; anything else opens the plain `new` draft.
+fn draft_key(d: &str) -> &str {
+    match d.strip_prefix("new:") {
+        Some(r) if !r.is_empty() && r.len() <= 20 && r.bytes().all(|b| b.is_ascii_digit()) => d,
+        _ => "",
+    }
+}
+
 pub async fn compose_form(
     State(s): State<AppState>,
     Query(q): Query<ComposeQuery>,
@@ -130,6 +149,8 @@ pub async fn compose_form(
             thread: None,
             reply: None,
             fwd_files: &[],
+            inline: false,
+            draft: draft_key(&q.draft),
         };
         return Ok(templates::compose(
             &s.cfg.identities,
@@ -183,6 +204,8 @@ pub async fn compose_form(
         thread: Some(id),
         reply: Some(&ctx),
         fwd_files: &fwd_files,
+        inline: q.inline == Some(1),
+        draft: "",
     };
     Ok(templates::compose(
         &s.cfg.identities,
@@ -247,6 +270,59 @@ pub struct SendForm {
     /// Comma-separated indices of the forwarded original's attachments the user removed.
     #[serde(default)]
     fwd_drop: String,
+    /// "Edit and resend" (`resend_routes`): failed row whose files move onto the new mail and
+    /// which is dropped once that is queued.
+    #[serde(default)]
+    resend: String,
+    /// Comma-separated file ids of the failed row removed in the resend form (fix WP-2).
+    #[serde(default)]
+    resend_drop: String,
+    /// `stay` (default) / `done` / `waiting`: where a replied-to thread goes with the send.
+    #[serde(default)]
+    after: String,
+}
+
+/// Where a sent reply puts its thread (`after` field of `POST /send`).
+fn parse_after(s: &str) -> AppResult<Option<Container>> {
+    match s {
+        "" | "stay" => Ok(None),
+        "done" => Ok(Some(Container::Done)),
+        "waiting" => Ok(Some(Container::Waiting)),
+        _ => Err(AppError::bad("invalid value for after")),
+    }
+}
+
+fn after_key(outbox_id: &str) -> String {
+    format!("after_send:{outbox_id}")
+}
+
+/// Move a thread and queue the Gmail label mirror inside the caller's transaction. Returns the
+/// previous container when something moved (`None`: unknown thread or already there).
+fn move_in_txn(c: &Connection, gm_thrid: i64, target: Container) -> DbResult<Option<Container>> {
+    let todo_ops = thread_state::clear_todo_for_move(c, gm_thrid)?;
+    let Some(prev) = threads::set_container(c, gm_thrid, target)? else {
+        return Ok(None);
+    };
+    let now = now_unix();
+    for op in crate::db::workflow::merge_ops(todo_ops) {
+        imap_queue::push_gmail_op(c, op, now)?;
+    }
+    if prev == target {
+        return Ok(None);
+    }
+    let (add, remove) = crate::imap::sync::thread_move_delta(Some(prev), target);
+    let op = GmailOp::Labels {
+        gm_thrid: Some(gm_thrid),
+        uids: threads::thread_uids(c, gm_thrid)?,
+        add,
+        remove,
+    };
+    imap_queue::push_gmail_op(c, op, now)?;
+    Ok(Some(prev))
+}
+
+fn wake(s: &AppState) {
+    let _ = s.imap_tx.try_send(ImapCommand::Wake);
 }
 
 const MB: u64 = 1024 * 1024;
@@ -329,6 +405,7 @@ fn reply_body(f: &SendForm, last: Option<&MessageRow>) -> (String, String) {
 }
 
 pub async fn send(State(s): State<AppState>, Form(f): Form<SendForm>) -> AppResult<Markup> {
+    let after = parse_after(&f.after)?;
     let to = split_addrs(&f.to);
     let (cc, bcc) = (split_addrs(&f.cc), split_addrs(&f.bcc));
     if to.is_empty() || to.iter().chain(&cc).chain(&bcc).any(|a| !valid_addr(a)) {
@@ -351,17 +428,14 @@ pub async fn send(State(s): State<AppState>, Form(f): Form<SendForm>) -> AppResu
         }
     }
     let ids = split_ids(&f.atts);
+    let resend_drop = split_ids(&f.resend_drop);
     let uploads = if ids.is_empty() {
         Vec::new()
     } else {
         let ids2 = ids.clone();
         s.db.call(move |c| outbox_attachments::pending_meta(c, &ids2))
             .await?
-            .ok_or_else(|| {
-                AppError::bad(
-                    "An attached file is no longer available. Remove it and attach it again.",
-                )
-            })?
+            .ok_or_else(gone_file)?
     };
     let drop: Vec<usize> = f
         .fwd_drop
@@ -372,8 +446,28 @@ pub async fn send(State(s): State<AppState>, Form(f): Form<SendForm>) -> AppResu
         Some(m) if Mode::parse(&f.mode) == Mode::Forward => forwarded_files(&s, m, &drop).await?,
         _ => Vec::new(),
     };
+    let resent = if f.resend.is_empty() {
+        Vec::new()
+    } else {
+        let r = f.resend.clone();
+        s.db.call(move |c| {
+            Ok(match outbox::get(c, &r)? {
+                Some(row) if row.status == outbox::OutboxStatus::Failed => {
+                    Some(outbox_attachments::list(c, &r)?)
+                }
+                _ => None,
+            })
+        })
+        .await?
+        .ok_or_else(resend_gone)?
+    };
     let total: u64 = uploads.iter().map(|m| m.size).sum::<u64>()
-        + forwarded.iter().map(|a| a.data.len() as u64).sum::<u64>();
+        + forwarded.iter().map(|a| a.data.len() as u64).sum::<u64>()
+        + resent
+            .iter()
+            .filter(|m| !resend_drop.contains(&m.id))
+            .map(|m| m.size)
+            .sum::<u64>();
     let (label, limit) = s
         .cfg
         .providers
@@ -409,24 +503,64 @@ pub async fn send(State(s): State<AppState>, Form(f): Form<SendForm>) -> AppResu
     let payload = serde_json::to_string(&email).map_err(|e| AppError::bad(e.to_string()))?;
     let now = now_unix();
     let (send_at, later) = super::compose_extra::plan_send_at(f.send_at, now)?;
-    let from = ident.email;
-    let id =
+    let (from, resend) = (ident.email, f.resend);
+    let thread = f.thread;
+    let (id, moved) =
         s.db.call(move |c| {
+            // One transaction: the new row, its files, the failed row's removal and the
+            // after-send move land together.
+            let tx = c.transaction()?;
             // Checked again under the same connection: a file can only join one mail.
-            if !ids.is_empty() && outbox_attachments::pending_meta(c, &ids)?.is_none() {
-                return Ok(None);
+            if !ids.is_empty() && outbox_attachments::pending_meta(&tx, &ids)?.is_none() {
+                return Ok(Err(gone_file()));
             }
-            let id = outbox::enqueue(c, &from, &payload, send_at)?;
-            outbox_attachments::attach(c, &id, &ids)?;
+            let id = outbox::enqueue(&tx, &from, &payload, send_at)?;
+            outbox_attachments::attach(&tx, &id, &ids)?;
             for (i, a) in forwarded.iter().enumerate() {
-                outbox_attachments::add_forwarded(c, &id, ids.len() + i, a, now)?;
+                outbox_attachments::add_forwarded(&tx, &id, ids.len() + i, a, now)?;
             }
-            Ok(Some(id))
+            if !resend.is_empty() {
+                // Still failed (not resent or discarded meanwhile): its files move onto the
+                // new row, then the row goes
+                // (kept aside so an undo of the new mail puts both back).
+                if !outbox::take_for_resend(
+                    &tx,
+                    &resend,
+                    &id,
+                    ids.len() + forwarded.len(),
+                    &resend_drop,
+                )? {
+                    return Ok(Err(resend_gone()));
+                }
+            }
+            // Keys of sends that are no longer queued (sent, failed, cancelled) are dropped here.
+            tx.execute(
+                "DELETE FROM app_kv WHERE key LIKE 'after_send:%'
+                   AND substr(key, 12) NOT IN (SELECT id FROM outbox WHERE status = 'queued')",
+                [],
+            )?;
+            let mut moved = None;
+            // A To do stays a To do when answered: `after` only moves ordinary threads.
+            let todo = match thread {
+                Some(t) => thread_state::get(&tx, t)?.is_some_and(|st| st.todo),
+                None => false,
+            };
+            if let (Some(t), Some(target), false) = (thread, after, todo)
+                && let Some(prev) = move_in_txn(&tx, t, target)?
+            {
+                let v =
+                    serde_json::json!({"thrid": t, "prev": prev.as_str(), "to": target.as_str()});
+                kv_set(&tx, &after_key(&id), &v.to_string())?;
+                moved = Some(t);
+            }
+            tx.commit()?;
+            Ok(Ok((id, moved)))
         })
-        .await?
-        .ok_or_else(|| {
-            AppError::bad("An attached file is no longer available. Remove it and attach it again.")
-        })?;
+        .await??;
+    if let Some(t) = moved {
+        wake(&s);
+        let _ = s.ui_tx.send(UiEvent::ThreadUpdated { gm_thrid: t });
+    }
     if let (Some(t), Ok(days @ 1..=365)) = (f.thread, f.remind_days.trim().parse::<i64>()) {
         // Counted from the scheduled send time when the mail goes out later.
         let base = if later { send_at } else { now };
@@ -442,13 +576,66 @@ pub async fn send(State(s): State<AppState>, Form(f): Form<SendForm>) -> AppResu
     Ok(templates::toast(&id, outbox::UNDO_DELAY_SECS))
 }
 
+fn gone_file() -> AppError {
+    AppError::bad("An attached file is no longer available. Remove it and attach it again.")
+}
+
+fn resend_gone() -> AppError {
+    AppError(
+        StatusCode::CONFLICT,
+        "The failed message was already resent or discarded.".into(),
+    )
+}
+
+/// Undo the after-send move recorded for outbox row `id` (key `after_send:<id>`, always
+/// deleted): the thread goes back only while it is still where the send put it. Returns the
+/// thread when it moved. Runs inside the caller's transaction; the caller wakes the worker.
+pub(crate) fn undo_after_send(tx: &Connection, id: &str) -> DbResult<Option<i64>> {
+    let key = after_key(id);
+    let Some(raw) = kv_get(tx, &key)? else {
+        return Ok(None);
+    };
+    tx.execute("DELETE FROM app_kv WHERE key = ?1", [&key])?;
+    let v: serde_json::Value = serde_json::from_str(&raw).unwrap_or_default();
+    let (Some(t), Some(prev), Some(to)) = (
+        v["thrid"].as_i64(),
+        v["prev"].as_str().and_then(|p| p.parse::<Container>().ok()),
+        v["to"].as_str(),
+    ) else {
+        return Ok(None);
+    };
+    let now_in: Option<String> = tx
+        .query_row(
+            "SELECT container FROM threads WHERE gm_thrid = ?1",
+            [t],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if now_in.as_deref() == Some(to) && move_in_txn(tx, t, prev)?.is_some() {
+        return Ok(Some(t));
+    }
+    Ok(None)
+}
+
 pub async fn cancel(State(s): State<AppState>, Path(id): Path<String>) -> AppResult<Markup> {
     let id2 = id.clone();
-    let ok =
-        s.db.call(move |c| outbox::cancel(c, &id2, now_unix()))
-            .await?;
-    if !ok {
+    let restored =
+        s.db.call(move |c| {
+            let tx = c.transaction()?;
+            if !outbox::cancel(&tx, &id2, now_unix())? {
+                return Ok(None);
+            }
+            let restored = Some(undo_after_send(&tx, &id2)?);
+            tx.commit()?;
+            Ok(restored)
+        })
+        .await?;
+    let Some(restored) = restored else {
         return Err(AppError(StatusCode::CONFLICT, "too late to undo".into()));
+    };
+    if let Some(t) = restored {
+        wake(&s);
+        let _ = s.ui_tx.send(UiEvent::ThreadUpdated { gm_thrid: t });
     }
     Ok(templates::note("Send cancelled"))
 }

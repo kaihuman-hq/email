@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { clampIndex, digitCategory, keyAction, searchHash, setBody, toastText } from './categories-core.ts';
+import { clampIndex, digitCategory, keyAction, pressedIn, searchHash, setBody, toastText } from './categories-core.ts';
 
 test('digits map to categories, 0 is other', () => {
   assert.equal(digitCategory('Digit1'), 'finance');
@@ -26,4 +26,11 @@ test('clamp, toast, body, hash', () => {
   assert.equal(toastText('clear', ['a', 'b']), 'Cleared · 2 senders');
   assert.equal(setBody(['a@x.example', '@y.example'], 'news', 'none', ''), 'pattern=a%40x.example&pattern=%40y.example&category=news&cat=none&q=');
   assert.equal(searchHash('a@x.example'), '#search?q=from%3Aa%40x.example');
+});
+
+test('fix3: a button copy is pressed only for a manual category', () => {
+  assert.equal(pressedIn('finance', { cat: 'finance', source: 'manual' }), true);
+  assert.equal(pressedIn('finance', { cat: 'finance', source: 'auto' }), false);
+  assert.equal(pressedIn('news', { cat: 'finance', source: 'manual' }), false);
+  assert.equal(pressedIn('news', {}), false);
 });

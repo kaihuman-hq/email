@@ -38,10 +38,10 @@ pub async fn healthz(State(state): State<AppState>) -> Response {
 }
 
 /// App shell HTML: embedded `index.html` (web build) or the maud fallback.
-fn shell_html() -> String {
+fn shell_html(remap: &std::collections::BTreeMap<String, String>) -> String {
     match Assets::get("index.html") {
         Some(f) => super::version_shell_assets(
-            &super::help::inject_calendar_keys(&String::from_utf8_lossy(&f.data)),
+            &super::help::inject_calendar_keys(&String::from_utf8_lossy(&f.data), remap),
             super::asset_url,
         ),
         None => templates::shell().into_string(),
@@ -59,13 +59,45 @@ fn vary_hx(mut r: Response) -> Response {
     r
 }
 
+/// The shell depends on the session (key remap): browsers and proxies must not share it.
+fn private_shell(mut r: Response) -> Response {
+    let h = r.headers_mut();
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    h.append(header::VARY, HeaderValue::from_static("Cookie"));
+    r
+}
+
 /// `GET /`: the app shell. Identical whatever the mailbox holds (no state oracle).
-pub async fn index() -> Response {
-    html_response(shell_html())
+pub async fn index(State(s): State<AppState>, headers: HeaderMap) -> Response {
+    private_shell(html_response(shell_html(&key_remap(&s, &headers).await)))
+}
+
+/// The signed-in user's key remap (pref `keymap`) for the help dialog's calendar column. `/` is
+/// public, so the shell shows it only to a request with a valid full session; others get defaults.
+async fn key_remap(
+    s: &AppState,
+    headers: &HeaderMap,
+) -> std::collections::BTreeMap<String, String> {
+    let Some(raw) =
+        super::session::from_headers(headers, &s.cfg.server.base_url).map(str::to_owned)
+    else {
+        return Default::default();
+    };
+    s.db.call(move |c| {
+        let full = super::session::lookup(c, &raw, crate::db::now_unix())?
+            .is_some_and(|cur| cur.scope == "full");
+        Ok(if full {
+            crate::db::prefs::load(c)?.keymap
+        } else {
+            Default::default()
+        })
+    })
+    .await
+    .unwrap_or_default()
 }
 
 /// Embedded asset, else the index (client-side fallback, direct navigation only).
-pub async fn static_asset(uri: Uri, headers: HeaderMap) -> Response {
+pub async fn static_asset(State(s): State<AppState>, uri: Uri, headers: HeaderMap) -> Response {
     let path = uri.path().trim_start_matches('/');
     // A fragment request (htmx) for an unknown path must not get the shell: it would be
     // swapped into the page and nest a second app inside it.
@@ -73,13 +105,38 @@ pub async fn static_asset(uri: Uri, headers: HeaderMap) -> Response {
         return vary_hx(StatusCode::NOT_FOUND.into_response());
     }
     match Assets::get(path) {
-        Some(file) => (
-            [(header::CONTENT_TYPE, file.metadata.mimetype().to_string())],
-            file.data.into_owned(),
-        )
-            .into_response(),
+        Some(file) => {
+            // Content-hash ETag: a `no-cache` revalidation of an unchanged file is a 304, not the body.
+            let tag: String = file.metadata.sha256_hash()[..12]
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect();
+            let tag = format!("\"{tag}\"");
+            let common = [
+                (header::ETAG, tag.clone()),
+                (
+                    header::CACHE_CONTROL,
+                    super::asset_cache_control(path).to_string(),
+                ),
+            ];
+            let matched = headers
+                .get(header::IF_NONE_MATCH)
+                .and_then(|v| v.to_str().ok())
+                .is_some_and(|v| v.split(',').any(|t| t.trim() == tag || t.trim() == "*"));
+            if matched {
+                return (StatusCode::NOT_MODIFIED, common).into_response();
+            }
+            (
+                common,
+                [(header::CONTENT_TYPE, file.metadata.mimetype().to_string())],
+                file.data.into_owned(),
+            )
+                .into_response()
+        }
         None if path.contains('.') => StatusCode::NOT_FOUND.into_response(),
-        None => vary_hx(html_response(shell_html())),
+        None => private_shell(vary_hx(html_response(shell_html(
+            &key_remap(&s, &headers).await,
+        )))),
     }
 }
 
@@ -89,28 +146,17 @@ fn parse_container(s: &str) -> AppResult<Container> {
 
 pub async fn sidebar(State(s): State<AppState>) -> AppResult<Markup> {
     let dev_on = s.cfg.dev.enabled;
-    let (counts, needs, labels, dev, todo) =
+    let (counts, needs, labels, dev, todo, parked) =
         s.db.call(move |c| {
             let mut out = Vec::new();
-            for (container, total) in threads::container_counts(c)? {
-                let unread: i64 = c.query_row(
-                    "SELECT COUNT(*) FROM threads
-                     WHERE container = ?1 AND unread_count > 0 AND trashed_at IS NULL",
-                    [container.as_str()],
-                    |r| r.get(0),
-                )?;
+            for (container, total, unread) in threads::container_counts_unread(c)? {
                 out.push(templates::SidebarCount {
                     container,
                     unread,
                     total,
                 });
             }
-            let needs: i64 = c.query_row(
-                "SELECT COUNT(*) FROM threads
-                 WHERE needs_action = 1 AND container != 'done' AND trashed_at IS NULL",
-                [],
-                |r| r.get(0),
-            )?;
+            let needs: i64 = threads::needs_action_count(c)?;
             let dev = if dev_on {
                 Some(wf::dev_attention(c)?)
             } else {
@@ -122,10 +168,13 @@ pub async fn sidebar(State(s): State<AppState>) -> AppResult<Markup> {
                 wf::list_labels(c)?,
                 dev,
                 crate::db::thread_state::todo_counts(c)?,
+                crate::db::thread_state::parked_counts(c, crate::db::now_unix())?,
             ))
         })
         .await?;
-    Ok(templates::sidebar(&counts, None, needs, &labels, dev, todo))
+    Ok(templates::sidebar(
+        &counts, None, needs, &labels, dev, todo, &parked,
+    ))
 }
 
 /// List-row extras: stack, flag and labels from the workflow tables; the latest sender who is not one of my identities (else
@@ -263,6 +312,100 @@ pub struct FilterQuery {
     pub(super) f: String,
 }
 
+/// `?offset=` / `?limit=` of a paged list (v20 D4). `offset` > 0 asks for rows only;
+/// `limit` (refresh of a list that grew by scrolling) is the first page's size, at most `MAX_LIMIT`.
+/// fix WP-1: `?after=<last_message_at>.<gm_thrid>&n=<rows loaded>` is a keyset tail (rows
+/// only, never skips or repeats after own removals or new mail); `?offset=` still works.
+#[derive(Deserialize, Default)]
+pub struct PagedQuery {
+    #[serde(default)]
+    pub(super) f: String,
+    #[serde(default)]
+    offset: i64,
+    #[serde(default)]
+    limit: i64,
+    #[serde(default)]
+    after: String,
+    #[serde(default)]
+    n: i64,
+    /// Container tails: `messages.id` the first page was read at (`thread_state::container_page_at`).
+    #[serde(default)]
+    asof: Option<i64>,
+}
+
+const MAX_LIMIT: i64 = 1000;
+
+/// Where a page starts: `before` = rows loaded ahead of it (for the next tail's `n`),
+/// `offset` / `after` = the query start, `tail` = rows only.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Win {
+    pub before: i64,
+    pub offset: i64,
+    pub size: i64,
+    pub after: Option<crate::db::keyset::Cursor>,
+    pub asof: Option<i64>,
+    pub tail: bool,
+}
+
+impl PagedQuery {
+    fn win(&self) -> AppResult<Win> {
+        let after = if self.after.is_empty() {
+            None
+        } else {
+            Some(
+                crate::db::keyset::Cursor::parse(&self.after)
+                    .ok_or_else(|| AppError::bad("bad after cursor"))?,
+            )
+        };
+        let offset = self.offset.max(0);
+        let tail = offset > 0 || after.is_some();
+        let size = if tail {
+            PAGE
+        } else {
+            self.limit.clamp(PAGE, MAX_LIMIT)
+        };
+        let before = if after.is_some() {
+            self.n.max(0) + offset
+        } else {
+            offset
+        };
+        Ok(Win {
+            before,
+            offset,
+            size,
+            after,
+            asof: self.asof,
+            tail,
+        })
+    }
+
+    /// (offset, window size) of an offset-only list (search).
+    fn window(&self) -> (i64, i64) {
+        let offset = self.offset.max(0);
+        let size = if offset == 0 {
+            self.limit.clamp(PAGE, MAX_LIMIT)
+        } else {
+            PAGE
+        };
+        (offset, size)
+    }
+}
+
+/// Drop rows before `w.offset` and past the page from a list read with one extra row:
+/// (more follow, keyset cursor of the last row kept).
+fn keyset_window(
+    list: &mut Vec<crate::db::workflow::ThreadInfo>,
+    w: Win,
+) -> (bool, Option<crate::db::keyset::Cursor>) {
+    list.drain(..(w.offset as usize).min(list.len()));
+    let more = list.len() as i64 > w.size;
+    list.truncate(w.size as usize);
+    let next = list
+        .last()
+        .map(|i| crate::db::keyset::Cursor::of(&i.thread));
+    (more, next)
+}
+
 /// Load the filter context (known senders only when needed) inside a db call.
 pub(super) fn list_filter(
     c: &rusqlite::Connection,
@@ -284,9 +427,10 @@ fn bar(base: String, lf: &ListFilter, shown: i64, total: i64) -> FilterBar {
 pub async fn container(
     State(s): State<AppState>,
     Path(name): Path<String>,
-    Query(fq): Query<FilterQuery>,
+    Query(fq): Query<PagedQuery>,
 ) -> AppResult<Markup> {
     let c = parse_container(&name)?;
+    let w = fq.win()?;
     let total: i64 =
         s.db.call(move |c0| {
             Ok(c0.query_row(
@@ -314,7 +458,8 @@ pub async fn container(
         return Ok(templates::screener_list(&rows, total));
     }
     let me = my_addrs(&s);
-    let (rows, proposed, lf, shown) =
+    let fparam = fq.f.clone();
+    let (rows, proposed, lf, shown, more, next, asof) =
         s.db.call(move |c0| {
             let lf = list_filter(c0, &fq.f, &me)?;
             let shown = if lf.is_empty() {
@@ -322,7 +467,12 @@ pub async fn container(
             } else {
                 threads::count_container_filtered(c0, c, &lf)?
             };
-            let rows = threads::list_container_filtered(c0, c, &lf, PAGE, 0)?
+            let pg = crate::db::thread_state::container_page_at(
+                c0, c, &lf, w.size, w.offset, w.after, w.asof,
+            )?;
+            let (more, next, asof) = (pg.more, pg.next, pg.asof);
+            let rows = pg
+                .rows
                 .into_iter()
                 .map(|t| {
                     let m = row_meta(c0, &me, t.gm_thrid)?;
@@ -333,23 +483,47 @@ pub async fn container(
                     fill_sender_counts(c0, &me, &mut rows)?;
                     Ok(rows)
                 })?;
-            // v16: proposals leave the list for the "To be deleted" section.
-            let (rows, proposed) = super::proposal_routes::split(c0, &me, c.as_str(), rows)?;
-            Ok((rows, proposed, lf, shown))
+            // v16: proposals leave the list for the "To be deleted" section (first page only).
+            let (rows, proposed) = if !w.tail {
+                super::proposal_routes::split(c0, &me, c.as_str(), rows)?
+            } else {
+                (rows, Vec::new())
+            };
+            Ok((rows, proposed, lf, shown, more, next, asof))
         })
         .await?;
-    let b = bar(format!("/containers/{}", c.as_str()), &lf, shown, total);
+    let base = format!("/containers/{}", c.as_str());
+    let page = templates::Page {
+        offset: w.before,
+        size: w.size,
+        more,
+        next,
+        asof: Some(asof),
+    };
+    let more = templates::more_tail(&base, &fparam, page);
+    if w.tail {
+        return Ok(templates::list_page(&rows, c.as_str(), true, more));
+    }
+    let b = bar(base, &lf, shown, total);
     let tail = super::proposal_routes::section(c.as_str(), &proposed);
-    Ok(templates::thread_list_with(c, &rows, &b, tail))
+    Ok(templates::thread_list_paged(
+        c,
+        &rows,
+        &b,
+        tail,
+        Some((page, more)),
+    ))
 }
 
 /// `GET /view/needs-action`: flagged threads across containers.
 pub async fn needs_action_view(
     State(s): State<AppState>,
-    Query(fq): Query<FilterQuery>,
+    Query(fq): Query<PagedQuery>,
 ) -> AppResult<Markup> {
+    let w = fq.win()?;
+    let fparam = fq.f.clone();
     let me = my_addrs(&s);
-    let (rows, lf, shown, total) =
+    let (rows, lf, shown, total, more, next) =
         s.db.call(move |c| {
             let lf = list_filter(c, &fq.f, &me)?;
             let total = wf::count_needs_action(c, &ListFilter::none())?;
@@ -358,7 +532,9 @@ pub async fn needs_action_view(
             } else {
                 wf::count_needs_action(c, &lf)?
             };
-            let rows = wf::needs_action_threads_filtered(c, &lf, PAGE)?
+            let mut list = wf::needs_action_threads_after(c, &lf, w.offset + w.size + 1, w.after)?;
+            let (more, next) = keyset_window(&mut list, w);
+            let rows = list
                 .into_iter()
                 .map(|i| {
                     let m = row_meta(c, &me, i.thread.gm_thrid)?;
@@ -369,11 +545,22 @@ pub async fn needs_action_view(
                     fill_sender_counts(c, &me, &mut rows)?;
                     Ok(rows)
                 })?;
-            Ok((rows, lf, shown, total))
+            Ok((rows, lf, shown, total, more, next))
         })
         .await?;
+    let page = templates::Page {
+        offset: w.before,
+        size: w.size,
+        more,
+        next,
+        asof: None,
+    };
+    let more = templates::more_tail("/view/needs-action", &fparam, page);
+    if w.tail {
+        return Ok(templates::list_page(&rows, "", false, more));
+    }
     let b = bar("/view/needs-action".into(), &lf, shown, total);
-    Ok(templates::needs_action_list_filtered(&rows, &b))
+    Ok(templates::needs_action_list_paged(&rows, &b, (page, more)))
 }
 
 #[derive(Deserialize)]
@@ -381,6 +568,14 @@ pub struct LabelViewQuery {
     label: String,
     #[serde(default)]
     f: String,
+    #[serde(default)]
+    offset: i64,
+    #[serde(default)]
+    limit: i64,
+    #[serde(default)]
+    after: String,
+    #[serde(default)]
+    n: i64,
 }
 
 /// `GET /view/label?label=X`: threads carrying a label.
@@ -388,10 +583,19 @@ pub async fn label_view(
     State(s): State<AppState>,
     Query(q): Query<LabelViewQuery>,
 ) -> AppResult<Markup> {
+    let w = PagedQuery {
+        f: String::new(),
+        offset: q.offset,
+        limit: q.limit,
+        after: q.after.clone(),
+        n: q.n,
+        asof: None,
+    }
+    .win()?;
     let me = my_addrs(&s);
     let name = q.label.clone();
     let f = q.f.clone();
-    let (rows, lf, shown, total) =
+    let (rows, lf, shown, total, more, next) =
         s.db.call(move |c| {
             let lf = list_filter(c, &f, &me)?;
             let total = wf::count_label_threads(c, &name, &ListFilter::none())?;
@@ -400,7 +604,9 @@ pub async fn label_view(
             } else {
                 wf::count_label_threads(c, &name, &lf)?
             };
-            let rows = wf::label_threads_filtered(c, &name, &lf, PAGE)?
+            let mut list = wf::label_threads_after(c, &name, &lf, w.offset + w.size + 1, w.after)?;
+            let (more, next) = keyset_window(&mut list, w);
+            let rows = list
                 .into_iter()
                 .map(|i| {
                     let m = row_meta(c, &me, i.thread.gm_thrid)?;
@@ -411,12 +617,28 @@ pub async fn label_view(
                     fill_sender_counts(c, &me, &mut rows)?;
                     Ok(rows)
                 })?;
-            Ok((rows, lf, shown, total))
+            Ok((rows, lf, shown, total, more, next))
         })
         .await?;
     let base = format!("/view/label?label={}", templates::url_escape(&q.label));
+    let page = templates::Page {
+        offset: w.before,
+        size: w.size,
+        more,
+        next,
+        asof: None,
+    };
+    let more = templates::more_tail(&base, &q.f, page);
+    if w.tail {
+        return Ok(templates::list_page(&rows, "", false, more));
+    }
     let b = bar(base, &lf, shown, total);
-    Ok(templates::label_list_filtered(&q.label, &rows, &b))
+    Ok(templates::label_list_paged(
+        &q.label,
+        &rows,
+        &b,
+        (page, more),
+    ))
 }
 
 /// `GET /threads/:id`: HTMX fragment, or (direct navigation, e.g. a kaihuman
@@ -425,6 +647,9 @@ pub async fn label_view(
 pub struct ThreadQuery {
     #[serde(default)]
     preview: String,
+    /// `1`: render only (hover prefetch), do not mark read.
+    #[serde(default)]
+    prefetch: String,
 }
 
 pub async fn thread(
@@ -439,10 +664,8 @@ pub async fn thread(
                 .await?
                 .ok_or_else(|| AppError::not_found("thread not found"))?;
         let c = parse_container(&t.container).unwrap_or(Container::NeedsAnswer);
-        return Ok(vary_hx(html_response(templates::deep_link_shell(
-            &shell_html(),
-            c,
-            id,
+        return Ok(private_shell(vary_hx(html_response(
+            templates::deep_link_shell(&shell_html(&key_remap(&s, &headers).await), c, id),
         ))));
     }
     if !q.preview.is_empty() && q.preview != "0" {
@@ -460,16 +683,18 @@ pub async fn thread(
         ));
     }
     let me = my_addrs(&s);
+    let prefetch = !q.prefetch.is_empty() && q.prefetch != "0";
     let (t, msgs, read_uids, info, sent, atts) =
         s.db.call(move |c| {
             let t = threads::get_thread(c, id)?;
-            let read_uids = if t.is_some() {
+            // Read before marking read: the fold (v20) keeps unread messages open.
+            let msgs = threads::thread_messages(c, id)?;
+            let read_uids = if t.is_some() && !prefetch {
                 threads::mark_thread_read(c, id)?
             } else {
                 Vec::new()
             };
             let t = threads::get_thread(c, id)?;
-            let msgs = threads::thread_messages(c, id)?;
             let sent = crate::db::thread_state::sent_ids(c, &me, &msgs)?;
             let ids: Vec<i64> = msgs
                 .iter()
@@ -482,7 +707,9 @@ pub async fn thread(
         .await?;
     let t = t.ok_or_else(|| AppError::not_found("thread not found"))?;
     if !read_uids.is_empty() {
-        queue_imap(
+        // The open must not fail: the read mark is already committed, so a failed queue insert
+        // only leaves Gmail unread (logged by `queue_failed`).
+        if let Err(e) = queue_imap(
             &s,
             ImapCommand::SetFlags {
                 uids: read_uids,
@@ -490,23 +717,64 @@ pub async fn thread(
                 remove: Vec::new(),
             },
             id,
-        );
+        ) {
+            tracing::warn!(gm_thrid = id, error = %e.1, "read flag not queued on open");
+        }
     }
     let from = super::compose::reply_identity(&s, &msgs);
-    Ok(vary_hx(
-        templates::thread_view(
-            &t,
-            &msgs,
-            &from,
-            &s.cfg.kaihuman.entity_url,
-            info.as_ref().map_or(&[], |i| i.labels.as_slice()),
-            info.as_ref().is_some_and(|i| i.needs_action),
-            &my_addrs(&s),
-            &sent,
-            &atts,
-        )
-        .into_response(),
-    ))
+    let page = templates::thread_view(
+        &t,
+        &msgs,
+        &from,
+        &s.cfg.kaihuman.entity_url,
+        info.as_ref().map_or(&[], |i| i.labels.as_slice()),
+        info.as_ref().is_some_and(|i| i.needs_action),
+        &my_addrs(&s),
+        &sent,
+        &atts,
+    )
+    .into_string();
+    let (inv, st, un) = tokio::join!(
+        slot_body(
+            super::ai_routes::routes(),
+            &s,
+            format!("/threads/{id}/invites")
+        ),
+        slot_body(
+            super::state_routes::router(),
+            &s,
+            format!("/threads/{id}/state")
+        ),
+        slot_body(
+            super::compose_extra::router(),
+            &s,
+            format!("/threads/{id}/unsubscribe")
+        ),
+    );
+    let page = page
+        .replacen("<!--slot:invites-->", &inv, 1)
+        .replacen("<!--slot:state-->", &st, 1)
+        .replacen("<!--slot:unsub-->", &un, 1);
+    Ok(vary_hx(html_response(page)))
+}
+
+/// Body of a lazy slot route, called in-process; empty on any failure.
+async fn slot_body(r: axum::Router<AppState>, s: &AppState, uri: String) -> String {
+    use tower::ServiceExt;
+    let Ok(req) = axum::http::Request::get(uri)
+        .header("hx-request", "true")
+        .body(axum::body::Body::empty())
+    else {
+        return String::new();
+    };
+    let Ok(res) = r.with_state(s.clone()).oneshot(req).await;
+    if !res.status().is_success() {
+        return String::new();
+    }
+    match axum::body::to_bytes(res.into_body(), 1 << 20).await {
+        Ok(b) => String::from_utf8_lossy(&b).into_owned(),
+        Err(_) => String::new(),
+    }
 }
 
 #[derive(Deserialize)]
@@ -517,12 +785,29 @@ pub struct SearchQuery {
     gmail: String,
     #[serde(default)]
     f: String,
+    /// Old tails (before fix2): a position without a snapshot.
+    #[serde(default)]
+    offset: i64,
+    /// Refresh of a scrolled result list (`more.ts`): first window size, like [`PagedQuery`].
+    #[serde(default)]
+    limit: i64,
+    /// fix2: result snapshot of page 1 (`db::search_snap`) and the position in it.
+    #[serde(default)]
+    snap: String,
+    #[serde(default)]
+    n: i64,
 }
 
-pub async fn search(State(s): State<AppState>, Query(p): Query<SearchQuery>) -> AppResult<Markup> {
+pub async fn search(
+    State(s): State<AppState>,
+    Query(p): Query<SearchQuery>,
+) -> AppResult<axum::response::Response> {
     use crate::db::search_query;
+    use axum::response::IntoResponse;
     if !p.gmail.is_empty() {
-        return Ok(templates::search_results(&p.q, &[], true));
+        return Ok(super::search_extra::gmail(&s, p.q.trim())
+            .await?
+            .into_response());
     }
     // Old `?f=` links (v8 quick filters) become operators: the query is the only state.
     let q = if p.f.is_empty() {
@@ -532,14 +817,34 @@ pub async fn search(State(s): State<AppState>, Query(p): Query<SearchQuery>) -> 
     };
     let parsed = search_query::parse(&q);
     if parsed.is_empty() {
-        return Ok(templates::search_prompt());
+        return Ok(templates::search_prompt().into_response());
     }
     let me = my_addrs(&s);
-    let hits = {
+    let (offset, size) = PagedQuery {
+        f: String::new(),
+        offset: if p.snap.is_empty() { p.offset } else { p.n },
+        limit: p.limit,
+        ..Default::default()
+    }
+    .window();
+    let (hits, has_more, step, suggest, key, stale, fixed) = {
         let parsed = parsed.clone();
+        let raw = q.clone();
+        let snap = p.snap.clone();
         s.db.call(move |c| {
-            let hits = crate::db::search::search(c, &parsed, &me, crate::db::now_unix(), PAGE)?;
-            let mut rows = hits
+            let pg = crate::db::search_snap::page(
+                c,
+                &raw,
+                &parsed,
+                &me,
+                crate::db::now_unix(),
+                &snap,
+                offset,
+                size,
+            )?;
+            let step = if pg.hits.is_empty() { 1 } else { pg.step };
+            let mut rows = pg
+                .hits
                 .into_iter()
                 .map(|h| {
                     let m = row_meta(c, &me, h.thread.gm_thrid)?;
@@ -547,57 +852,111 @@ pub async fn search(State(s): State<AppState>, Query(p): Query<SearchQuery>) -> 
                 })
                 .collect::<crate::db::DbResult<Vec<_>>>()?;
             fill_sender_counts(c, &me, &mut rows)?;
-            Ok(rows)
+            // v22 WP-C: nothing at all found: offer the nearest index words.
+            let suggest = if rows.is_empty() && offset == 0 {
+                let pairs = crate::db::search_suggest::did_you_mean(c, &parsed)?;
+                (!pairs.is_empty()).then(|| crate::db::search_suggest::corrected(&raw, &pairs))
+            } else {
+                None
+            };
+            Ok((rows, pg.more, step, suggest, pg.key, pg.stale, pg.fixed))
         })
         .await?
     };
-    Ok(templates::search_results_bar(&q, &parsed, &hits))
-}
-
-/// Queue a Gmail mutation without waiting: SQLite is the source of truth, so a
-/// full or closed IMAP channel only logs (the change is not synced to Gmail).
-pub(super) fn queue_imap(s: &AppState, cmd: ImapCommand, gm_thrid: i64) {
-    use tokio::sync::mpsc::error::TrySendError;
-    match s.imap_tx.try_send(cmd) {
-        Ok(()) => {}
-        Err(TrySendError::Full(_)) => {
-            tracing::warn!(
-                gm_thrid,
-                "imap command queue full; change not synced to Gmail"
-            )
-        }
-        Err(TrySendError::Closed(_)) => {
-            tracing::warn!(gm_thrid, "imap worker gone; change not synced to Gmail")
-        }
+    if stale {
+        // The tail's snapshot is gone: no rows; the client refreshes the whole list.
+        return Ok(([("HX-Trigger", "list-stale")], "").into_response());
     }
+    // The tail reads on from the snapshot: `n` = position after this window.
+    let more = templates::more_tail_url(
+        &format!(
+            "/search?q={}&snap={key}&n={}",
+            templates::url_escape(&q),
+            offset + size
+        ),
+        offset + size,
+        has_more,
+    );
+    let ctx = super::search_templates::Ctx {
+        step,
+        // Step 5 highlights the words searched instead of the typed ones.
+        words: if fixed.is_empty() {
+            search_query::highlight_words(&parsed)
+        } else {
+            search_query::highlight_words(&search_query::parse(
+                &crate::db::search_suggest::corrected(&q, &fixed),
+            ))
+        },
+        gmail: None,
+        suggest,
+        fixed,
+    };
+    if offset > 0 {
+        return Ok(templates::search_page(&hits, more, &ctx.words).into_response());
+    }
+    Ok(templates::search_results_paged(&q, &parsed, &hits, more, &ctx).into_response())
 }
 
-/// Move a thread, update SQLite, queue the Gmail label change and notify the UI.
+/// Queue a Gmail mutation without waiting: the row goes to `imap_queue` (durable, v20 WP-B),
+/// then the worker is woken. An insert failure is a 503 (no channel fallback); a full channel
+/// only drops the wake-up. Request / reply commands are sent as before.
+pub(super) fn queue_imap(s: &AppState, cmd: ImapCommand, gm_thrid: i64) -> AppResult<()> {
+    let cmd = match cmd.durable() {
+        Some(op) => {
+            s.db.with_conn(|c| crate::db::imap_queue::push_gmail_op(c, op, crate::db::now_unix()))
+                .map_err(super::workflow_routes::queue_failed)?;
+            ImapCommand::Wake
+        }
+        None => cmd,
+    };
+    let wake = matches!(cmd, ImapCommand::Wake);
+    if s.imap_tx.try_send(cmd).is_err() && !wake {
+        tracing::warn!(
+            gm_thrid,
+            "imap command not sent (queue full or worker gone)"
+        );
+    }
+    Ok(())
+}
+
+/// Move a thread, update SQLite, queue the Gmail label change and notify the UI. The queue rows
+/// are stored in the same transaction as the move: a failed insert leaves the thread untouched.
 pub async fn apply_container(
     s: &AppState,
     gm_thrid: i64,
     target: Container,
 ) -> AppResult<Container> {
-    let (prev, uids, todo_ops) =
+    let prev =
         s.db.call(move |c| {
+            let tx = c.transaction()?;
             // An explicit move ends a to-do (label removed).
-            let todo_ops = crate::db::thread_state::clear_todo_for_move(c, gm_thrid)?;
-            let prev = threads::set_container(c, gm_thrid, target)?;
-            Ok((prev, threads::thread_uids(c, gm_thrid)?, todo_ops))
+            let todo_ops = crate::db::thread_state::clear_todo_for_move(&tx, gm_thrid)?;
+            let prev = threads::set_container(&tx, gm_thrid, target)?;
+            let mut ops = crate::db::workflow::merge_ops(todo_ops);
+            if let Some(prev) = prev.filter(|p| *p != target) {
+                let (add, remove) = crate::imap::sync::thread_move_delta(Some(prev), target);
+                let uids = threads::thread_uids(&tx, gm_thrid)?;
+                if let Some(op) = (ImapCommand::SetLabels {
+                    gm_thrid: Some(gm_thrid),
+                    uids,
+                    add,
+                    remove,
+                })
+                .durable()
+                {
+                    ops.push(op);
+                }
+            }
+            if prev.is_some() {
+                super::workflow_routes::push_ops(&tx, ops)?;
+                tx.commit()?;
+            }
+            Ok(prev)
         })
-        .await?;
-    super::workflow_routes::queue_ops(s, crate::db::workflow::merge_ops(todo_ops)).await;
+        .await
+        .map_err(super::workflow_routes::queue_failed)?;
     let prev = prev.ok_or_else(|| AppError::not_found("thread not found"))?;
-    if prev != target {
-        let (add, remove) = crate::imap::sync::thread_move_delta(Some(prev), target);
-        let cmd = ImapCommand::SetLabels {
-            gm_thrid: Some(gm_thrid),
-            uids,
-            add,
-            remove,
-        };
-        queue_imap(s, cmd, gm_thrid);
-    }
+    let _ = s.imap_tx.try_send(ImapCommand::Wake);
     let _ = s.ui_tx.send(UiEvent::ThreadUpdated { gm_thrid });
     Ok(prev)
 }
@@ -754,7 +1113,11 @@ pub async fn events(
                         let ev = Event::default().event(ev.name()).data(data);
                         return Some((Ok(ev), (rx, tick, check)));
                     }
-                    Err(RecvError::Lagged(_)) => continue,
+                    // Events were lost: the client reloads everything (contract with WP-C).
+                    Err(RecvError::Lagged(_)) => {
+                        let ev = Event::default().event("resync").data("{}");
+                        return Some((Ok(ev), (rx, tick, check)));
+                    }
                     Err(RecvError::Closed) => return None,
                 },
                 _ = tick.tick(), if check.is_some() => {

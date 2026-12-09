@@ -1,7 +1,7 @@
 //! Route tests: in-memory DB, `tower::ServiceExt::oneshot`.
 
 mod common;
-use common::{cookie, router};
+use common::{cookie, router, take_mutation};
 use std::sync::Arc;
 
 use axum::Router;
@@ -238,7 +238,7 @@ async fn container_thread_and_search() {
     );
 
     let (_, body, _) = call(&c.app, get("/search?q=pineap"), true).await;
-    assert!(body.contains("Invoice pineapple"), "{body}");
+    assert!(body.contains("Invoice <mark>pineap</mark>ple"), "{body}");
     let (_, body, _) = call(&c.app, get("/search?q=zzzz"), true).await;
     assert!(body.contains("No local results"));
 }
@@ -254,7 +254,7 @@ async fn move_and_screener_decide() {
     .await;
     assert_eq!(st, StatusCode::OK);
     assert_eq!(h["hx-trigger"], "mail-changed");
-    match c.imap_rx.try_recv().unwrap() {
+    match take_mutation(&c.state, &mut c.imap_rx).unwrap() {
         ImapCommand::SetLabels {
             gm_thrid,
             uids,
@@ -278,7 +278,7 @@ async fn move_and_screener_decide() {
         true,
     )
     .await;
-    match c.imap_rx.try_recv().unwrap() {
+    match take_mutation(&c.state, &mut c.imap_rx).unwrap() {
         ImapCommand::SetLabels { add, remove, .. } => {
             assert!(add.is_empty(), "{add:?}");
             assert!(remove.contains(&"\\Inbox".to_string()) && remove.len() == 6);
@@ -292,7 +292,7 @@ async fn move_and_screener_decide() {
         true,
     )
     .await;
-    match c.imap_rx.try_recv().unwrap() {
+    match take_mutation(&c.state, &mut c.imap_rx).unwrap() {
         ImapCommand::SetLabels { add, remove, .. } => {
             assert_eq!(add, vec!["c/waiting", "\\Inbox"]);
             assert_eq!(remove.len(), 4);
@@ -539,7 +539,7 @@ async fn opening_thread_syncs_seen_flag() {
         call(&c.app, hx(get("/threads/100")), true).await.0,
         StatusCode::OK
     );
-    match c.imap_rx.try_recv().unwrap() {
+    match take_mutation(&c.state, &mut c.imap_rx).unwrap() {
         ImapCommand::SetFlags { uids, add, remove } => {
             assert_eq!(uids, vec![7]);
             assert_eq!(add, vec!["\\Seen"]);
@@ -549,7 +549,7 @@ async fn opening_thread_syncs_seen_flag() {
     }
     // Already read: nothing more to sync.
     call(&c.app, get("/threads/100"), true).await;
-    assert!(c.imap_rx.try_recv().is_err());
+    assert!(take_mutation(&c.state, &mut c.imap_rx).is_none());
 }
 
 #[tokio::test]
@@ -755,9 +755,15 @@ async fn rules_view_lists_and_deletes() {
 #[tokio::test]
 async fn default_view_counts_and_row_meta() {
     let c = ctx("");
-    // The shell is the same with Screener mail (no oracle for mailbox state).
-    let (_, body, _) = call(&c.app, get("/"), true).await;
-    assert!(!body.contains("/containers/screener\""), "{body}");
+    // The shell is the same with Screener mail (no oracle for mailbox state): the first list is
+    // always Needs answer (the phone tab bar links every container statically).
+    let (_, shell, _) = call(&c.app, get("/"), true).await;
+    assert!(
+        shell.contains(
+            r#"<section id="list" aria-label="Conversations" hx-get="/containers/needs-answer""#
+        ),
+        "{shell}"
+    );
     // Thread 200: Bob writes (with attachment), then I reply; the row shows Bob.
     c.state
         .db
@@ -803,8 +809,8 @@ async fn default_view_counts_and_row_meta() {
         .db
         .with_conn(|conn| email_server::db::threads::set_container(conn, 100, Container::Done))
         .unwrap();
-    let (_, body, _) = call(&c.app, get("/"), true).await;
-    assert!(!body.contains("/containers/screener\""), "{body}");
+    let (_, body2, _) = call(&c.app, get("/"), true).await;
+    assert_eq!(shell, body2, "shell must not depend on mailbox state");
 }
 
 #[tokio::test]
@@ -828,7 +834,10 @@ async fn preview_does_not_mark_read_or_sync() {
         "{body}"
     );
     assert!(unread(&c) > 0, "preview must not mark read");
-    assert!(c.imap_rx.try_recv().is_err(), "preview must not queue IMAP");
+    assert!(
+        take_mutation(&c.state, &mut c.imap_rx).is_none(),
+        "preview must not queue IMAP"
+    );
     // A normal open still marks it read.
     call(&c.app, hx(get("/threads/100")), true).await;
     assert_eq!(unread(&c), 0);
@@ -880,7 +889,7 @@ async fn workflow_lists_sidebar_and_thread_hooks() {
 
     let (_, body, _) = call(&c.app, hx(get("/containers/needs-answer")), true).await;
     assert!(
-        body.contains(r#"<li class="stack" id="s-github:o/r" data-stack="github:o/r" data-source="github" data-container="needs-answer">"#),
+        body.contains(r#"<li class="stack" id="s-github:o/r" data-stack="github:o/r" data-source="github" data-container="needs-answer" role="none">"#),
         "{body}"
     );
     assert!(
@@ -888,7 +897,7 @@ async fn workflow_lists_sidebar_and_thread_hooks() {
         "{body}"
     );
     assert!(
-        body.contains("chip chip-label") && body.contains(r#"data-act="label""#),
+        body.contains("chip chip-label") && !body.contains("row-actions"),
         "{body}"
     );
 
@@ -941,7 +950,8 @@ async fn workflow_lists_sidebar_and_thread_hooks() {
         "data-labels=\"[&quot;Work&quot;]\"",
         "chip chip-label",
         r#"data-act="label""#,
-        r#"hx-get="/threads/300/invites""#,
+        // v20: the invite slot is inlined (no lazy request); AI stays lazy.
+        r#"class="invites""#,
         r#"hx-get="/threads/300/ai""#,
     ] {
         assert!(body.contains(want), "missing {want}: {body}");
@@ -1011,9 +1021,15 @@ async fn list_rows_carry_stable_ids() {
         "{body}"
     );
     let (_, body, _) = call(&c.app, hx(get("/containers/needs-answer")), true).await;
-    assert!(body.contains(r#"<li id="t-800">"#), "{body}");
+    assert!(
+        body.contains(r#"<li role="option" id="t-800" aria-selected="true">"#),
+        "{body}"
+    );
     let (_, body, _) = call(&c.app, hx(get("/search?q=subject")), true).await;
-    assert!(body.contains(r#"<li id="t-800">"#), "{body}");
+    assert!(
+        body.contains(r#"<li role="option" id="t-800" aria-selected="true">"#),
+        "{body}"
+    );
 }
 
 fn post_form(uri: &str, body: &str) -> Request<Body> {

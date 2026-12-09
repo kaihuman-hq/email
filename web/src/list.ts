@@ -1,11 +1,14 @@
 // List state that must survive fragment swaps: cursor row, picked rows, open stacks.
 import { leave } from './motion';
+import { afterRemoval, restoredCursor } from './cursor-core';
+import { rowShown } from './rows-core';
 
 const list = () => document.getElementById('list');
 
-/** Rows the cursor can land on: visible thread rows and stack heads (not rows on their way out). */
+/** Rows the cursor can land on: visible thread rows and stack heads (not rows on their way out).
+ *  Visibility comes from classes (`rows-core.ts`), not `offsetParent`: no forced layout (fix WP-6). */
 export const rows = (): HTMLElement[] =>
-  [...(focusedQuad() ?? list() ?? document).querySelectorAll<HTMLElement>('.thread-row')].filter((r) => r.offsetParent !== null && !r.closest('.leaving'));
+  [...(focusedQuad() ?? list() ?? document).querySelectorAll<HTMLElement>('.thread-row')].filter(rowShown);
 
 // Overview grid (`/overview`): four lists on one page. The cursor lives in the focused quadrant;
 // each quadrant remembers its own row.
@@ -52,12 +55,25 @@ const picked = new Set<string>();
 const openStacks = new Set<string>();
 let cursorKey = '';
 let cursorIndex = 0;
+let lastOrder: string[] = []; // row keys when the cursor last moved (to find the next row after a refresh)
 let anchor: HTMLElement | null = null;
 // Picks made before the current range started: a range shrinks back to these.
 let base = new Set<string>();
 
+/** ARIA for the listbox (v20 A1): the option of the cursor row is selected and active. */
+function paintAria(row: HTMLElement | null): void {
+  document.querySelectorAll('#list [role=option][aria-selected=true]').forEach((o) => o.setAttribute('aria-selected', 'false'));
+  const opt = row?.matches('[role=option]') ? row : (row?.closest<HTMLElement>('[role=option]') ?? null);
+  opt?.setAttribute('aria-selected', 'true');
+  const box = document.getElementById('threads');
+  if (!box) return;
+  if (opt?.id) box.setAttribute('aria-activedescendant', opt.id);
+  else box.removeAttribute('aria-activedescendant');
+}
+
 export function setCursor(row: HTMLElement | null, scroll = true): void {
   document.querySelectorAll('#list .thread-row.selected').forEach((r) => r.classList.remove('selected'));
+  paintAria(row);
   if (!row) return;
   row.classList.add('selected');
   cursorKey = keyOf(row);
@@ -66,7 +82,9 @@ export function setCursor(row: HTMLElement | null, scroll = true): void {
     if (!quad.classList.contains('focus')) markQuad(quad);
     quadCursor[quadKey] = cursorKey;
   }
-  cursorIndex = Math.max(0, rows().indexOf(row));
+  const all = rows();
+  lastOrder = all.map(keyOf);
+  cursorIndex = Math.max(0, all.indexOf(row));
   if (scroll) row.scrollIntoView({ block: 'nearest' });
   document.dispatchEvent(new CustomEvent('cursor-change', { detail: row }));
 }
@@ -89,12 +107,13 @@ export function toggleStack(li: HTMLElement | null, open?: boolean): void {
   if (on) openStacks.add(key);
   else openStacks.delete(key);
   const head = li.querySelector('.stack-head');
-  head?.setAttribute('aria-expanded', String(on));
+  // In the listbox the head is an option (no aria-expanded there): the state is `data-expanded`.
+  head?.setAttribute(head.getAttribute('role') === 'option' ? 'data-expanded' : 'aria-expanded', String(on));
   const btn = head?.querySelector<HTMLElement>('[data-act=toggle]');
   if (btn) btn.title = on ? 'Collapse (←)' : 'Expand (→)';
   // A cursor on a row that just got hidden moves up to the stack head.
   const c = cursor();
-  if (!on && c && c.offsetParent === null && head) setCursor(head as HTMLElement);
+  if (!on && c && !rowShown(c) && head) setCursor(head as HTMLElement);
 }
 
 const LIVE = '.stack-items li:not(.leaving) .thread-row';
@@ -216,31 +235,54 @@ export function targets(row?: HTMLElement | null): { items: Target[]; rows: HTML
 export function removeRows(rs: HTMLElement[]): void {
   const before = rows();
   const c = cursor();
-  let next: HTMLElement | null = null;
-  if (c && (rs.includes(c) || (isHead(c) && members(c).every((m) => rs.includes(m))))) {
-    const gone = new Set<HTMLElement>([...rs, c]);
-    const i = before.indexOf(c);
-    next = before.slice(i + 1).find((r) => !gone.has(r)) ?? before.slice(0, i).reverse().find((r) => !gone.has(r)) ?? null;
-  }
+  // A stack head goes with its last members; its members go with it.
+  const gone = new Set<HTMLElement>(rs);
+  for (const r of before) if (isHead(r) && members(r).every((m) => gone.has(m))) gone.add(r);
+  for (const r of [...gone]) if (isHead(r)) members(r).forEach((m) => gone.add(m));
+  const nextKey = afterRemoval(before.map(keyOf), c ? keyOf(c) : null, new Set([...gone].map(keyOf)));
+  const next = before.find((r) => keyOf(r) === nextKey) ?? null;
+  if (c && gone.has(c)) lastRemoved = keyOf(c);
+  for (const r of gone) if (r.dataset.thrid && !isHead(r) && !r.closest('.quad')) removedRows.add(r.dataset.thrid);
   for (const r of rs) {
     if (r.dataset.thrid) picked.delete(r.dataset.thrid);
     const st = stackOf(r);
     const li = r.closest('li');
     if (li) leave(li);
-    if (st && !st.querySelector(LIVE)) {
-      if (next && st.contains(next)) next = null;
-      leave(st);
-    } else if (st) {
+    if (st && !st.querySelector(LIVE)) leave(st);
+    else if (st) {
       const n = st.querySelector('.stack-n');
       if (n) n.textContent = String(st.querySelectorAll(LIVE).length);
     }
   }
   paintPicks();
-  if (next?.isConnected) setCursor(next);
-  else if (!cursor() || cursor()?.closest('.leaving')) setCursor(rows()[Math.min(cursorIndex, rows().length - 1)] ?? null);
+  // A surviving cursor stays put (no scroll back to it: the click may have been far below).
+  if (c && next === c && !gone.has(c)) return;
+  setCursor(next?.isConnected && !next.closest('.leaving') ? next : (rows()[0] ?? null));
+}
+
+/** v23: thread rows removed by own actions since the last list swap. An offset tail (search)
+ * subtracts their count and drops the rows it repeats (fix WP-1: a removal that keeps the
+ * thread in the list, or an undo, then repeats nothing); keyset tails ignore them. */
+const removedRows = new Set<string>();
+export const removedSinceRefresh = (): number => removedRows.size;
+export const removedIds = (): ReadonlySet<string> => removedRows;
+export function resetRemoved(): void { removedRows.clear(); }
+
+/** The row the cursor was on when it was removed: undo (`z`) puts the cursor back there. */
+let lastRemoved = '';
+let wanted = '';
+let wantedUntil = 0;
+/** Undo was run: the next list refresh that brings `lastRemoved` back selects it. */
+export function cursorToRestored(): void {
+  wanted = lastRemoved;
+  wantedUntil = Date.now() + 8000;
 }
 
 /** Re-apply state after the list fragment was swapped. `fresh` = another view: start at the top. */
+let topSet = false;
+/** The list was scrolled to the top before a view swap (main.ts `dropRows`): `restore` skips that. */
+export const atTop = (): void => { topSet = true; };
+
 export function restore(fresh: boolean): void {
   const l = list();
   if (!l) return;
@@ -250,8 +292,12 @@ export function restore(fresh: boolean): void {
     anchor = null;
     cursorKey = '';
     cursorIndex = 0;
-    l.scrollTop = 0;
+    lastOrder = [];
+    // fix WP-6: after `atTop()` the old rows were dropped at scroll 0; setting it again here would
+    // force a layout of all new rows.
+    if (!topSet) l.scrollTop = 0;
   }
+  topSet = false;
   // Overview: back in the quadrant that had the cursor, else the first one with mail.
   const q = quads();
   if (q.length && !focusedQuad()) {
@@ -266,6 +312,22 @@ export function restore(fresh: boolean): void {
   for (const id of [...picked]) if (!present.has(id)) picked.delete(id);
   paintPicks();
   const r = rows();
-  const same = cursorKey ? r.find((x) => keyOf(x) === cursorKey) : undefined;
-  setCursor(same ?? r[Math.min(cursorIndex, r.length - 1)] ?? null, false);
+  const keys = r.map(keyOf);
+  if (wanted && Date.now() > wantedUntil) wanted = '';
+  let key = restoredCursor(keys, wanted, cursorKey || null);
+  if (key === wanted && wanted) wanted = '';
+  // The refresh dropped the cursor row (or there was none): next row after it in the old order, else row 1.
+  if (!key || !keys.includes(key)) {
+    const old = lastOrder;
+    const gone = new Set(old.filter((k) => !keys.includes(k)));
+    key = afterRemoval(old, key, gone);
+    if (!key || !keys.includes(key)) key = keys[Math.min(cursorIndex, keys.length - 1)] ?? null;
+  }
+  setCursor(r.find((x) => keyOf(x) === key) ?? null, false);
+  // A new view: the listbox takes focus (unless a field has it), so arrow keys and a screen reader start there.
+  if (fresh) {
+    const box = document.getElementById('threads');
+    const a = document.activeElement;
+    if (box && (!a || a === document.body || a.closest('#sidebar, nav')) && !(a instanceof HTMLInputElement)) box.focus({ preventScroll: true });
+  }
 }

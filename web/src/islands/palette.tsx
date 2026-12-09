@@ -1,3 +1,4 @@
+import { rankLabels } from '../label-core';
 import { For, createMemo, createSignal, onCleanup, onMount, Show } from 'solid-js';
 import { defineIsland } from '@cascivo/solid';
 import htmx from 'htmx.org';
@@ -12,7 +13,8 @@ import { enterZen, toggleZen } from '../zen';
 import { toggleTheme } from '../theme';
 import { toggleNotifications } from '../notify';
 import { exportContacts, exportThreads, exportView } from '../export';
-import { exportToGithub } from '../github-export';
+import { exportToGithub } from '../github-lazy';
+import { draftUrl, newDrafts, rowLabel } from '../drafts-list-core';
 import { openScheduled, openSnippets, unsubscribe } from './compose-extra';
 import { openIdentities, openSignatures } from './signature';
 import { searchFrom, searchOp, searchSort } from '../search';
@@ -21,11 +23,14 @@ import { deleteAllProposed, keepCursor } from '../proposals';
 import { calendarCommand } from '../calendar/view';
 import { answerCursor, toggleSet } from './rsvp-rows';
 import { toast } from '../toast';
+import { keyOf, shown } from '../keymap';
 
 interface Cmd {
   group: string;
   label: string;
   key?: string;
+  /** Id in keymap.json: the hint comes from the table (follows the user's remap). */
+  id?: string;
   /** One-line helper shown after the label (move picker). */
   desc?: string;
   /** Shown but not runnable (the container the conversation is already in). */
@@ -44,13 +49,16 @@ const CONTAINERS: [string, string][] = [
   ['paper-trail', 'Records'],
   ['done', 'Done'],
 ];
+// KEYMAP notation: state.ts still names Shift keys as a bare capital ('M', 'H'); show 'Shift M'.
+const shift = (c: Cmd): Cmd => (c.key && /^[A-Z]$/.test(c.key) ? { ...c, key: `Shift ${c.key}` } : c);
 const GO_KEYS: Record<string, string> = Object.fromEntries(Object.entries(GOTO).map(([k, url]) => [url, `g ${k}`]));
 const commands: Cmd[] = [
-  { group: 'Actions', label: 'Compose new message', key: 'c', run: compose },
+  { group: 'Actions', label: 'Compose new message', id: 'compose', run: compose },
+  { group: 'Actions', label: 'Drafts…', run: () => window.dispatchEvent(new CustomEvent('open-palette', { detail: { mode: 'drafts' } })) },
   { group: 'Actions', label: 'Search mail', key: '/', run: () => document.getElementById('q')?.focus() },
-  { group: 'Search', label: 'Sort results: newest first', key: 'f s', run: () => searchSort('Newest') },
-  { group: 'Search', label: 'Sort results: oldest first', key: 'f s', run: () => searchSort('Oldest') },
-  { group: 'Search', label: 'Sort results: relevance', key: 'f s', run: () => searchSort('Relevance') },
+  { group: 'Search', label: 'Sort results: newest first', run: () => searchSort('Newest') },
+  { group: 'Search', label: 'Sort results: oldest first', run: () => searchSort('Oldest') },
+  { group: 'Search', label: 'Sort results: relevance', run: () => searchSort('Relevance') },
   { group: 'Search', label: 'Filter results: unread (is:unread)', key: 'f u', run: () => searchOp('unread', 'is:unread') },
   { group: 'Search', label: 'Filter results: attachments (has:attachment)', key: 'f a', run: () => searchOp('attach', 'has:attachment') },
   { group: 'Search', label: 'Filter results: from me (from:me)', key: 'f m', run: () => searchOp('me', 'from:me') },
@@ -61,8 +69,10 @@ const commands: Cmd[] = [
   { group: 'Actions', label: 'Snippets', run: openSnippets },
   { group: 'Actions', label: 'Signatures', run: openSignatures },
   { group: 'Actions', label: 'Sending addresses', run: openIdentities },
+  { group: 'Actions', label: 'Settings', key: 'g p', run: () => goList('/settings') },
   { group: 'Actions', label: 'Security', key: 'g ,', run: () => location.assign('/security') },
   { group: 'Actions', label: 'Log out', run: () => void fetch('/logout', { method: 'POST' }).finally(() => location.assign('/login')) },
+  { group: 'Go to', label: 'Today (agenda, due, waiting)', key: 'g h', run: () => goList('/today') },
   { group: 'Go to', label: 'Overview (four lists at once)', key: 'g o', run: () => goList('/overview') },
   { group: 'Go to', label: 'Categories (sender categories)', key: 'g c', run: () => goList('/categories') },
   { group: 'Go to', label: 'Calendar', key: 'g k', run: () => goList('/calendar') },
@@ -80,31 +90,31 @@ const commands: Cmd[] = [
   { group: 'Go to', label: 'Needs you', key: 'g n', run: () => goList('/view/needs-action') },
   { group: 'Go to', label: 'Dev', key: 'g d', dev: true, run: goDev },
   { group: 'Go to', label: 'Spam', run: () => { closeReader(); void htmx.ajax('get', '/spam', '#list'); } },
-  { group: 'Actions', label: 'Undo last move', key: 'z', run: undo },
+  { group: 'Actions', label: 'Undo last move', id: 'undo', run: undo },
   { group: 'Export', label: 'Export current view (Markdown zip)', run: () => exportView('zip') },
   { group: 'Export', label: 'Export current view (Markdown combined)', run: () => exportView('combined') },
   { group: 'Export', label: 'Export senders CSV', run: () => exportContacts('senders') },
   { group: 'Export', label: 'Export recipients CSV', run: () => exportContacts('recipients') },
   { group: 'Export', label: 'Export all contacts CSV', run: () => exportContacts('all') },
   { group: 'Go to', label: 'Scheduled', run: openScheduled },
-  ...stateViews,
+  ...stateViews.map(shift),
   { group: 'Actions', label: 'Select all in list', key: '* a', run: () => pickAll() },
   { group: 'Actions', label: 'Select none', key: '* n', run: () => { clearPicks(); } },
   { group: 'Actions', label: 'Select read', key: '* r', run: () => pickRead(true) },
   { group: 'Actions', label: 'Select unread', key: '* u', run: () => pickRead(false) },
   { group: 'Go to', label: 'Label…', key: 'g l', run: () => window.dispatchEvent(new CustomEvent('open-palette', { detail: { mode: 'goto-label' } })) },
-  { group: 'Actions', label: 'Instant intro (reply all, introducer to Bcc)', key: 'Ctrl/⌘ ⇧I', run: () => { instantIntro(); } },
+  { group: 'Actions', label: 'Instant intro (reply all, introducer to Bcc)', key: 'Ctrl/⌘ Shift I', run: () => { instantIntro(); } },
   { group: 'Actions', label: 'Done all in this list…', run: () => void bulkAll('done') },
   { group: 'Actions', label: 'Delete all in this list…', run: () => void bulkAll('trash') },
   { group: 'Actions', label: 'Delete all proposed…', key: 'Shift D', run: () => void deleteAllProposed() },
-  { group: 'Actions', label: 'Keep this mail (not to be deleted)', key: 'y', run: () => keepCursor() },
+  { group: 'Actions', label: 'Keep this mail (not to be deleted)', id: 'keep', run: () => keepCursor() },
   { group: 'Calendar', label: 'Accept invite', key: 'Shift Y', run: () => { if (!answerCursor('accepted')) toast('No invite on this row'); } },
   { group: 'Calendar', label: 'Maybe (invite)', key: 'Shift T', run: () => { if (!answerCursor('tentative')) toast('No invite on this row'); } },
   { group: 'Calendar', label: 'Decline invite', key: 'Shift N', run: () => { if (!answerCursor('declined')) toast('No invite on this row'); } },
   { group: 'Calendar', label: 'Toggle calendar / mail actions on the row', key: 'Shift C', run: () => { if (!toggleSet(cursor())) toast('No invite on this row'); } },
   { group: 'Go to', label: 'To be deleted (delete proposals)', key: 'g x', run: () => goList('/view/proposed') },
-  { group: 'View', label: 'Load remote images', key: 'i', run: loadVisibleImages },
-  { group: 'View', label: 'Toggle preview pane', key: 'v', run: togglePreview },
+  { group: 'View', label: 'Load remote images', id: 'images', run: loadVisibleImages },
+  { group: 'View', label: 'Toggle preview pane', id: 'preview', run: togglePreview },
   { group: 'View', label: 'Zen mode: this list', key: 'Shift Z', run: toggleZen },
   { group: 'View', label: 'Zen mode: everything but Done', key: 'g z', run: () => enterZen(true) },
   { group: 'View', label: 'Toggle light / dark theme', run: toggleTheme },
@@ -133,29 +143,32 @@ function movePicker(current: string, canAlways: boolean): Cmd[] {
   }));
 }
 // Applies to the same targets as the move commands (open thread, picked rows, cursor, stack).
-const deleteCommand: Cmd = { group: 'Conversation', label: 'Delete', key: '#', run: () => trash() }; // a stack head: the whole stack
+const deleteCommand: Cmd = { group: 'Conversation', label: 'Delete', id: 'delete', run: () => trash() }; // a stack head: the whole stack
 const bulkCommands: Cmd[] = [
   deleteCommand,
-  { group: 'Conversation', label: 'Report spam', key: '!', run: () => reportSpam() },
-  { group: 'Conversation', label: 'Mark read', key: '⇧I', run: () => markRead(true) },
-  { group: 'Conversation', label: 'Mark unread', key: '⇧U', run: () => markRead(false) },
+  { group: 'Conversation', label: 'Report spam', id: 'spam', run: () => reportSpam() },
+  { group: 'Conversation', label: 'Mark read', key: 'Shift I', run: () => markRead(true) },
+  { group: 'Conversation', label: 'Mark unread', key: 'Shift U', run: () => markRead(false) },
   { group: 'Conversation', label: 'Export selected', run: () => exportSelected() },
   { group: 'Conversation', label: 'Export selected to GitHub…', run: () => exportSelectedToGithub() },
 ];
 const threadCommands: Cmd[] = [
-  { group: 'Conversation', label: 'Reply', key: 'r', run: () => reply() },
-  { group: 'Conversation', label: 'Reply all', key: 'a', run: () => reply('all') },
-  { group: 'Conversation', label: 'Forward', key: '⇧F', run: () => reply('forward') },
-  { group: 'Conversation', label: 'Label…', key: 'l', run: () => window.dispatchEvent(new CustomEvent('open-palette', { detail: { mode: 'label' } })) },
-  { group: 'Conversation', label: 'Flag or unflag “needs you”', key: 'n', run: toggleNeeds },
+  { group: 'Conversation', label: 'Reply', id: 'reply', run: () => reply() },
+  { group: 'Conversation', label: 'Reply all', id: 'reply-all', run: () => reply('all') },
+  { group: 'Conversation', label: 'Forward', key: 'Shift F', run: () => reply('forward') },
+  { group: 'Conversation', label: 'Label…', id: 'label', run: () => window.dispatchEvent(new CustomEvent('open-palette', { detail: { mode: 'label' } })) },
+  { group: 'Conversation', label: 'Flag or unflag “needs you”', id: 'needs-you', run: toggleNeeds },
   { group: 'Conversation', label: 'Move to Dev', dev: true, run: moveToDev },
-  { group: 'Conversation', label: 'Send to kaihuman', key: 'p', run: kaihuman },
+  { group: 'Conversation', label: 'Send to kaihuman', id: 'kaihuman', run: kaihuman },
   { group: 'Conversation', label: 'All mail from this sender', run: () => searchFrom(document.querySelector<HTMLElement>('#pane article[data-thrid]')?.dataset.from ?? currentRowFrom()) },
   { group: 'Export', label: 'Export this conversation (Markdown)', run: () => { const t = currentThread(); if (t) exportThreads([t.id], 'combined'); } },
-  { group: 'Export', label: 'Export this conversation to GitHub…', run: () => { const t = currentThread(); if (t) void exportToGithub([t.id]); } },
-  ...stateThreadCommands,
-  { group: 'Conversation', label: 'Unsubscribe', key: 'O', run: () => void unsubscribe() },
+  { group: 'Export', label: 'Export this conversation to GitHub…', run: () => { const t = currentThread(); if (t) exportToGithub([t.id]); } },
+  ...stateThreadCommands.map(shift),
+  { group: 'Conversation', label: 'Unsubscribe', key: 'Shift O', run: () => void unsubscribe() },
 ];
+
+/** Key hint of a command: by id from the table, else the literal (remap applied outside Calendar). */
+const keyHint = (c: Cmd): string | undefined => (c.id ? keyOf(c.id) : c.key && c.group !== 'Calendar' ? shown(c.key) : c.key);
 
 const currentRowFrom = (): string => cursor()?.dataset.from ?? '';
 
@@ -183,16 +196,16 @@ function Palette() {
   const [mode, setMode] = createSignal('');
   const [always, setAlways] = createSignal(false);
   const [alwaysWho, setAlwaysWho] = createSignal('');
+  // Labels arrive async: no "Create" row before they did (Enter would create a stray "Fin").
+  const [labelsReady, setLabelsReady] = createSignal(true);
   const items = createMemo(() => {
     if (mode() === 'snooze' || mode() === 'remind') return whenItems(mode(), q());
     if (mode() !== 'label') return all().filter((c) => fuzzy(q(), `${c.group} ${c.label}`));
-    const name = q().trim();
-    const hits = all().filter((c) => fuzzy(name, c.label));
-    // Typing a name no label has offers to create it (Gmail creates the label on first use).
-    if (name && !all().some((c) => c.label.toLowerCase() === name.toLowerCase())) {
-      hits.push({ group: 'New', label: `Create label “${name}”`, run: () => applyLabel(name, 'add') });
-    }
-    return hits;
+    // Exact > prefix > substring, "Create label" last (first only with no match): `label-core.ts`.
+    const byName = new Map(all().map((c) => [c.label, c]));
+    return rankLabels([...byName.keys()], q()).filter((r) => !r.create || labelsReady()).map((r) => r.create
+      ? { group: 'New', label: `Create label “${r.name}”`, run: () => applyLabel(r.name, 'add') }
+      : byName.get(r.name)!);
   });
   const show = (e: Event) => {
     opener = document.activeElement;
@@ -202,15 +215,23 @@ function Palette() {
       const k = subjectCount();
       if (!k) return;
       setAll([]);
+      setLabelsReady(false);
       setHint(k === 1 ? 'Label conversation…' : `Label ${k} conversations…`);
       void fetchLabels().then((names) => setAll(names.map((name) => {
         const on = hasLabel(name);
         return { group: 'Labels', label: name, desc: on ? 'applied' : undefined, key: on ? '✓' : undefined, run: () => applyLabel(name, on ? 'remove' : 'add') };
-      })));
+      }))).finally(() => { setLabelsReady(true); setSel(0); });
     } else if (m === 'goto-label') {
       setAll([]);
       setHint('Go to label…');
       void fetchLabels().then((names) => setAll(names.map((name) => ({ group: 'Labels', label: name, run: () => goList(`/view/label?label=${encodeURIComponent(name)}`) }))));
+    } else if (m === 'drafts') {
+      setAll([]);
+      setHint('Open a draft…');
+      void fetch('/drafts', { headers: { accept: 'application/json' } })
+        .then((r) => (r.status === 200 ? r.json() : []))
+        .then((rows) => setAll(newDrafts(rows).map((d) => ({ group: 'Drafts', ...rowLabel(d), run: () => void htmx.ajax('get', draftUrl(d.key), '#pane') }))))
+        .catch(() => setAll([]));
     } else if (m === 'snooze' || m === 'remind') {
       if (!stateCount()) return;
       setAll([]);
@@ -299,7 +320,7 @@ function Palette() {
                   >
                     <span>{c.label}<Show when={c.desc}><small class="desc">{c.desc}</small></Show></span>
                     <Show when={always() && c.runAlways && !c.disabled}><small class="always">+ always</small></Show>
-                    <Show when={c.key}><kbd>{c.key}</kbd></Show>
+                    <Show when={keyHint(c)}><kbd>{keyHint(c)}</kbd></Show>
                   </li>
                 </>
               )}

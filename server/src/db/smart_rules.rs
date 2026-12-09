@@ -376,7 +376,8 @@ pub struct ApplyReport {
     pub ops: Vec<super::workflow::GmailOp>,
 }
 
-/// Run `rule` over every stored thread. `dry_run` only counts matches.
+/// Run `rule` over every stored thread. `dry_run` only counts matches; otherwise the merged
+/// Gmail ops (`report.ops`) are stored as `imap_queue` rows in the same transaction.
 pub fn apply_to_existing(
     conn: &mut Connection,
     cfg: &Config,
@@ -405,8 +406,13 @@ pub fn apply_to_existing(
             report.ops.extend(applied.ops);
         }
     }
-    tx.commit()?;
     report.ops = super::workflow::merge_ops(std::mem::take(&mut report.ops));
+    // The Gmail rows go in the same transaction: a failed insert rolls the whole apply back.
+    let now = now_unix();
+    for op in report.ops.iter().cloned() {
+        super::imap_queue::push_gmail_op(&tx, op, now)?;
+    }
+    tx.commit()?;
     Ok(report)
 }
 

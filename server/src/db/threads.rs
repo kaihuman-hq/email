@@ -206,7 +206,8 @@ pub fn upsert_message(
     m: &NewMessage,
     initial_container: Container,
 ) -> DbResult<bool> {
-    let tx = conn.transaction()?;
+    // A savepoint, so ingest can wrap the whole message in one transaction (v20 WP-B).
+    let tx = conn.savepoint()?;
     tx.execute(
         "INSERT INTO threads (gm_thrid, subject, snippet, last_message_at, container)
          VALUES (?1, ?2, ?3, ?4, ?5)
@@ -267,6 +268,9 @@ pub fn upsert_message(
             serde_json::to_string(&m.headers)?
         ],
     )?;
+    if !existed {
+        super::vocab_words::add(&tx, &m.subject, &m.body_text)?;
+    }
     refresh_thread(&tx, m.gm_thrid)?;
     tx.commit()?;
     Ok(!existed)
@@ -360,10 +364,31 @@ pub fn list_container_filtered(
     limit: i64,
     offset: i64,
 ) -> DbResult<Vec<ThreadRow>> {
+    list_container_at(conn, container, f, limit, offset, None)
+}
+
+/// [`list_container_filtered`] that starts after a keyset cursor (fix WP-1; `offset` counts
+/// from there). Order: `last_message_at DESC, gm_thrid DESC`.
+pub fn list_container_at(
+    conn: &Connection,
+    container: Container,
+    f: &ListFilter,
+    limit: i64,
+    offset: i64,
+    after: Option<super::keyset::Cursor>,
+) -> DbResult<Vec<ThreadRow>> {
     let (extra, vals) = f.sql("t", 4);
+    let (ks, kvals) = super::keyset::clause(after, 4 + vals.len());
+    // The partial index already holds only live unread threads in date order; without
+    // statistics the planner would prefer `idx_threads_live` plus a sort.
+    let from = if extra.contains("t.unread_count > 0") {
+        "threads t INDEXED BY idx_threads_unread_date"
+    } else {
+        "threads t"
+    };
     let mut stmt = conn.prepare_cached(&format!(
-        "SELECT {THREAD_COLS} FROM threads t WHERE t.container = ?1 AND t.trashed_at IS NULL{extra}
-         ORDER BY t.last_message_at DESC LIMIT ?2 OFFSET ?3"
+        "SELECT {THREAD_COLS} FROM {from} WHERE t.container = ?1 AND t.trashed_at IS NULL{extra}{ks}
+         ORDER BY t.last_message_at DESC, t.gm_thrid DESC LIMIT ?2 OFFSET ?3"
     ))?;
     let mut p: Vec<Value> = vec![
         container.as_str().to_string().into(),
@@ -371,6 +396,7 @@ pub fn list_container_filtered(
         offset.into(),
     ];
     p.extend(vals);
+    p.extend(kvals);
     let rows = stmt.query_map(params_from_iter(p), ThreadRow::from_row)?;
     Ok(rows.collect::<Result<_, _>>()?)
 }
@@ -438,16 +464,39 @@ pub fn set_suggest_feed(conn: &Connection, gm_thrid: i64, on: bool) -> DbResult<
 
 /// Thread counts per container (sidebar). Includes zero counts.
 pub fn container_counts(conn: &Connection) -> DbResult<Vec<(Container, i64)>> {
-    let mut out = Vec::with_capacity(Container::ALL.len());
-    for c in Container::ALL {
-        let n: i64 = conn.query_row(
-            "SELECT COUNT(*) FROM threads WHERE container = ?1 AND trashed_at IS NULL",
-            [c.as_str()],
-            |r| r.get(0),
-        )?;
-        out.push((c, n));
-    }
-    Ok(out)
+    Ok(container_counts_unread(conn)?
+        .into_iter()
+        .map(|(c, total, _)| (c, total))
+        .collect())
+}
+
+/// Per container: (container, threads, threads with unread mail), one pass over
+/// `idx_threads_live`. Includes zero counts, in `Container::ALL` order.
+pub fn container_counts_unread(conn: &Connection) -> DbResult<Vec<(Container, i64, i64)>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT container, COUNT(*), COALESCE(SUM(unread_count > 0), 0)
+         FROM threads WHERE trashed_at IS NULL GROUP BY container",
+    )?;
+    let found: std::collections::HashMap<String, (i64, i64)> = stmt
+        .query_map([], |r| Ok((r.get::<_, String>(0)?, (r.get(1)?, r.get(2)?))))?
+        .collect::<Result<_, _>>()?;
+    Ok(Container::ALL
+        .into_iter()
+        .map(|c| {
+            let (n, u) = found.get(c.as_str()).copied().unwrap_or((0, 0));
+            (c, n, u)
+        })
+        .collect())
+}
+
+/// Threads flagged "needs action" outside Done (sidebar "Needs you"); walks the partial
+/// index `idx_threads_needs_action` instead of scanning `threads`.
+pub const NEEDS_ACTION_COUNT_SQL: &str =
+    "SELECT COUNT(*) FROM threads INDEXED BY idx_threads_needs_action
+     WHERE needs_action = 1 AND container != 'done' AND trashed_at IS NULL";
+
+pub fn needs_action_count(conn: &Connection) -> DbResult<i64> {
+    Ok(conn.query_row(NEEDS_ACTION_COUNT_SQL, [], |r| r.get(0))?)
 }
 
 /// Messages of a thread, oldest first.
@@ -663,6 +712,143 @@ mod tests {
             received_at: at,
             ..Default::default()
         }
+    }
+
+    fn plan(c: &Connection, sql: &str, args: &[Value]) -> String {
+        let mut stmt = c.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+        let rows = stmt
+            .query_map(params_from_iter(args.iter()), |r| r.get::<_, String>(3))
+            .unwrap();
+        rows.map(|r| r.unwrap()).collect::<Vec<_>>().join(" | ")
+    }
+
+    #[test]
+    fn needs_action_count_uses_partial_index() {
+        let db = seeded();
+        db.with_conn(|c| {
+            let p = plan(c, NEEDS_ACTION_COUNT_SQL, &[]);
+            assert!(p.contains("idx_threads_needs_action"), "{p}");
+            c.execute("UPDATE threads SET needs_action = 1 WHERE rowid % 2 = 0", [])?;
+            let old: i64 = c.query_row(
+                "SELECT COUNT(*) FROM threads WHERE needs_action = 1 AND container != 'done' AND trashed_at IS NULL",
+                [],
+                |r| r.get(0),
+            )?;
+            assert_eq!(needs_action_count(c)?, old);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    fn old_container_counts(conn: &Connection) -> DbResult<Vec<(Container, i64)>> {
+        let mut out = Vec::new();
+        for c in Container::ALL {
+            let n: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM threads WHERE container = ?1 AND trashed_at IS NULL",
+                [c.as_str()],
+                |r| r.get(0),
+            )?;
+            out.push((c, n));
+        }
+        Ok(out)
+    }
+
+    fn seeded() -> Db {
+        let db = Db::open_in_memory().unwrap();
+        db.with_conn(|c| {
+            let cs = [
+                Container::Feed,
+                Container::Feed,
+                Container::Done,
+                Container::Screener,
+            ];
+            for i in 0..12i64 {
+                let mut m = msg(i + 1, 100 + i, 1000 + i, "a@x.com", "S", "b");
+                m.is_read = i % 3 == 0;
+                upsert_message(c, &m, cs[(i % 4) as usize])?;
+            }
+            crate::db::trash::trash(c, 101)?;
+            crate::db::trash::trash(c, 103)?;
+            Ok(())
+        })
+        .unwrap();
+        db
+    }
+
+    #[test]
+    fn container_counts_match_old_and_use_index() {
+        let db = seeded();
+        db.with_conn(|c| {
+            let new = container_counts(c)?;
+            assert_eq!(new, old_container_counts(c)?);
+            assert_eq!(new.len(), Container::ALL.len());
+            assert!(new.iter().map(|x| x.1).sum::<i64>() == 10);
+            for (cont, total, unread) in container_counts_unread(c)? {
+                let u: i64 = c.query_row(
+                    "SELECT COUNT(*) FROM threads
+                     WHERE container = ?1 AND unread_count > 0 AND trashed_at IS NULL",
+                    [cont.as_str()],
+                    |r| r.get(0),
+                )?;
+                assert_eq!(unread, u);
+                assert_eq!(total, new.iter().find(|x| x.0 == cont).unwrap().1);
+            }
+            let p = plan(
+                c,
+                "SELECT container, COUNT(*), COALESCE(SUM(unread_count > 0), 0)
+                 FROM threads WHERE trashed_at IS NULL GROUP BY container",
+                &[],
+            );
+            assert!(p.contains("idx_threads_live"), "{p}");
+            assert!(
+                !p.contains("SCAN threads") || p.contains("INDEX idx_threads_live"),
+                "{p}"
+            );
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn container_list_uses_date_indexes() {
+        let db = seeded();
+        db.with_conn(|c| {
+            let sql = "SELECT t.gm_thrid FROM threads t WHERE t.container = ?1
+                       AND t.trashed_at IS NULL ORDER BY t.last_message_at DESC LIMIT 50";
+            let a = [Value::from("feed".to_string())];
+            let p = plan(c, sql, &a);
+            assert!(
+                p.contains("idx_threads_container_date") || p.contains("idx_threads_unread_date"),
+                "{p}"
+            );
+            assert!(
+                !p.contains("SCAN threads") && !p.contains("TEMP B-TREE"),
+                "{p}"
+            );
+            let f = ListFilter {
+                filters: crate::db::filters::Filters::parse("unread"),
+                ..ListFilter::none()
+            };
+            let (extra, vals) = f.sql("t", 4);
+            assert!(extra.contains("t.unread_count > 0"), "{extra}");
+            let sql = format!(
+                "SELECT t.gm_thrid FROM threads t INDEXED BY idx_threads_unread_date
+                 WHERE t.container = ?1 AND t.trashed_at IS NULL{extra}
+                 ORDER BY t.last_message_at DESC LIMIT ?2 OFFSET ?3"
+            );
+            let mut a = vec![Value::from("feed".to_string()), 50.into(), 0.into()];
+            a.extend(vals);
+            let p = plan(c, &sql, &a);
+            assert!(p.contains("idx_threads_unread_date"), "{p}");
+            assert!(
+                !p.contains("SCAN threads") && !p.contains("TEMP B-TREE"),
+                "{p}"
+            );
+            let rows = list_container_filtered(c, Container::Feed, &f, 50, 0)?;
+            assert!(rows.iter().all(|t| t.unread_count > 0) && !rows.is_empty());
+            Ok(())
+        })
+        .unwrap();
     }
 
     #[test]

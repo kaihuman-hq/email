@@ -1,6 +1,8 @@
 //! Gmail IMAP: TLS client, sync/IDLE worker, MIME parsing.
 
 pub mod client;
+pub mod draft_import;
+pub mod draft_mime;
 pub mod labels;
 pub mod parse;
 pub mod sync;
@@ -17,6 +19,8 @@ pub const SENT_MAIL: &str = "[Gmail]/Sent Mail";
 pub const SPAM: &str = "[Gmail]/Spam";
 /// Fallback name of the trash mailbox (English UI).
 pub const TRASH: &str = "[Gmail]/Trash";
+/// Fallback name of the drafts mailbox (English UI).
+pub const DRAFTS: &str = "[Gmail]/Drafts";
 
 /// Resolved (possibly localized) special-use mailbox names.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,6 +33,8 @@ pub struct Mailboxes {
     pub junk: String,
     /// Trash mailbox (`\Trash`): target of "delete" for spam.
     pub trash: String,
+    /// Drafts mailbox (`\Drafts`): target of the draft mirror's APPEND.
+    pub drafts: String,
 }
 
 impl Default for Mailboxes {
@@ -38,6 +44,7 @@ impl Default for Mailboxes {
             sent: SENT_MAIL.into(),
             junk: SPAM.into(),
             trash: TRASH.into(),
+            drafts: DRAFTS.into(),
         }
     }
 }
@@ -56,6 +63,7 @@ pub fn resolve_mailboxes(list: &[(String, Vec<String>)]) -> Mailboxes {
         sent: find("\\Sent").unwrap_or(d.sent),
         junk: find("\\Junk").unwrap_or(d.junk),
         trash: find("\\Trash").unwrap_or(d.trash),
+        drafts: find("\\Drafts").unwrap_or(d.drafts),
     }
 }
 
@@ -81,6 +89,9 @@ mod tests {
         assert_eq!(m.trash, "[Gmail]/Papierkorb");
         assert_eq!(m.all, "[Gmail]/Alle Nachrichten");
         assert_eq!(m.sent, "[Gmail]/Gesendet");
+        assert_eq!(m.drafts, DRAFTS);
+        let l = vec![e("[Gmail]/Entw\u{fc}rfe", &["\\Drafts"])];
+        assert_eq!(resolve_mailboxes(&l).drafts, "[Gmail]/Entw\u{fc}rfe");
     }
 
     #[test]
@@ -123,6 +134,15 @@ pub enum ImapCommand {
         message_id: String,
         ack: Option<oneshot::Sender<Result<(), String>>>,
     },
+    /// `APPEND` of the mirrored draft `key` (at `rev`) to Gmail Drafts, skipped when a copy
+    /// with `message_id` exists. OK updates `gmail_drafts`, NO / BAD backs the draft off.
+    /// Always backed by a `draft:{key}` write-ahead row; no ack (nobody waits).
+    AppendDraft {
+        raw: Vec<u8>,
+        key: String,
+        rev: i64,
+        message_id: String,
+    },
     /// Deep archive search: `UID SEARCH X-GM-RAW "<query>"` on All Mail; messages not yet
     /// stored are fetched and ingested (no triage). `ack` receives the matching X-GM-THRIDs,
     /// newest first.
@@ -163,6 +183,36 @@ pub enum ImapCommand {
         gm_msgid: i64,
         ack: oneshot::Sender<Result<Vec<u8>, String>>,
     },
+    /// Nothing to run: wakes the worker so it reads `imap_queue` (rows inserted by
+    /// `web::routes::queue_imap`). Dropped when the channel is full (the row stays).
+    Wake,
+}
+
+impl ImapCommand {
+    /// The durable form of a label / flag mutation (stored in `imap_queue`); `None` for
+    /// request / reply commands, which stay on the channel.
+    pub fn durable(&self) -> Option<crate::db::workflow::GmailOp> {
+        use crate::db::workflow::GmailOp;
+        match self {
+            ImapCommand::SetLabels {
+                gm_thrid,
+                uids,
+                add,
+                remove,
+            } => Some(GmailOp::Labels {
+                gm_thrid: *gm_thrid,
+                uids: uids.clone(),
+                add: add.clone(),
+                remove: remove.clone(),
+            }),
+            ImapCommand::SetFlags { uids, add, remove } => Some(GmailOp::Flags {
+                uids: uids.clone(),
+                add: add.clone(),
+                remove: remove.clone(),
+            }),
+            _ => None,
+        }
+    }
 }
 
 /// `FetchRaw` error: the message is not stored or no longer in All Mail.

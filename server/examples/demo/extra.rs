@@ -204,7 +204,7 @@ pub fn seed(db: &Db, cfg: &Config) -> anyhow::Result<()> {
         simple(conn, 362, Feed, me("Sofia Marin", "sofia@marin.example"), "Book recommendations", "The three I mentioned over lunch.", 60 * 60, false)?;
         simple(conn, 363, NeedsAnswer, me("Piet de Vries", "piet@devries.example"), "Re: Bike repair quote", "New quote attached, can you confirm?", 20, true)?;
         for id in [360, 361, 362, 363] {
-            email_server::db::thread_state::set_todo(conn, id, true)?;
+            email_server::db::thread_state::set_todo(conn, id, true, None)?;
         }
 
         // Invites: tomorrow-ish and next week (shown with the RSVP buttons).
@@ -347,6 +347,32 @@ pub fn seed(db: &Db, cfg: &Config) -> anyhow::Result<()> {
         simple(conn, 345, NeedsAnswer, me("ING", "service@ing.de"), "Neue Nachricht im Postfach", "Bitte sehen Sie sich das Dokument an.", 95, false)?;
         simple(conn, 346, NeedsAnswer, me("Consorsbank", "service@consorsbank.de"), "Ihre Depotübersicht", "Bitte sehen Sie sich das Dokument an.", 110, false)?;
         simple(conn, 347, NeedsAnswer, me("N26", "hello@n26.com"), "Your monthly statement", "Bitte sehen Sie sich das Dokument an.", 125, false)?;
+        // v20 WP-D: a 12-message thread (10 fold, last open, one unread near the end stays open) and 250 old threads in Done (paging).
+        for i in 0..12i64 {
+            let (name, addr) = if i % 2 == 0 { ("Dana Example", "dana@acme.example") } else { ("Sam Example", "me@example.com") };
+            let body = format!("Message {} of the launch-plan thread. We agreed on the rollout order, the owner of each step and the date for the next check-in. Details follow in the notes below.", i + 1);
+            let msg = NewMessage {
+                gm_msgid: 6100 + i,
+                gm_thrid: 6000,
+                imap_uid: (6100 + i) as u32,
+                message_id_header: format!("<launch{i}@demo.example>"),
+                from_addr: addr.into(),
+                from_name: name.into(),
+                to_addrs: vec!["Sam Example <me@example.com>".into()],
+                subject: "Launch plan: rollout order".into(),
+                body_html_clean: Some(email_server::imap::parse::sanitize_html(&format!("<p>{body}</p><p>Thanks,<br>{name}</p>"))),
+                body_text: body,
+                labels: if addr == "me@example.com" { vec!["\\Sent".into()] } else { Vec::new() },
+                is_read: i != 10,
+                received_at: now_unix() - (3000 - i * 120) * 60,
+                ..Default::default()
+            };
+            upsert_message(conn, &msg, NeedsAnswer)?;
+        }
+        for i in 0..250i64 {
+            let addr: &'static str = Box::leak(format!("bot{i}@archive{i}.example").into_boxed_str());
+            simple(conn, 7000 + i, Done, ("Archive Bot", addr), &format!("Archived notice #{}", 250 - i), "Old mail kept for the paging demo.", 60_000 + i * 90, true)?;
+        }
         Ok(())
     })?;
     db.with_conn(|conn| {

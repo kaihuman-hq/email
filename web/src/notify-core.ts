@@ -56,3 +56,15 @@ export function collapse(items: { thrid: string; info: NotifyInfo }[]): Note[] {
 
 /** `(3) mail`; no prefix at zero. */
 export const badgeTitle = (base: string, n: number): string => (n > 0 ? `(${n > 99 ? '99+' : n}) ${base}` : base);
+
+/** fix3: answer of `POST /notify/test` (per device: push service host and HTTP status). */
+export type PushTest = { enabled?: boolean; errors?: string[]; devices?: { service: string; status?: number | null; ok: boolean; error?: string | null }[] };
+
+/** Bell diagnostics line after "Send test notification". */
+export function pushTestLine(r: PushTest | null): string {
+  if (!r) return 'push test: no answer';
+  if (r.enabled === false) return 'push test: push is off on the server';
+  const d = r.devices ?? [];
+  if (!d.length) return `push test: ${r.errors?.[0] ?? 'no device subscribed'}`;
+  return 'push test: ' + d.map((x) => (x.status ? `${x.service || '?'} ${x.status} ${x.ok ? 'ok' : 'failed'}` : `${x.service || '?'} no answer (${x.error ?? 'unknown'})`)).join(' · ');
+}

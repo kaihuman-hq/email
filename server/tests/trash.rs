@@ -462,3 +462,57 @@ async fn reply_arriving_during_the_move_survives() {
             .contains("data-thrid=\"10\"")
     );
 }
+
+/// A full IMAP channel must not hold the commit: it returns at once, the write-ahead move row
+/// stays (and the claim, so no undo races it), and the next sweep finishes the move.
+#[tokio::test]
+async fn full_channel_does_not_block_commit_and_keeps_the_job() {
+    use email_server::db::imap_jobs;
+    let mut c = ctx(0);
+    // Same state, but a channel of one slot that is already full and has no consumer.
+    let (tx, mut rx) = mpsc::channel(1);
+    tx.try_send(ImapCommand::Wake).unwrap();
+    let state = AppState {
+        imap_tx: tx,
+        ..c.state.clone()
+    };
+    add(&state, 5, 50, "a@x.com", Container::Feed, &[]);
+    trash_quietly(&state, &[50]);
+
+    let r = tokio::time::timeout(
+        Duration::from_secs(5),
+        email_server::trash::commit(&state, 50),
+    )
+    .await
+    .expect("commit must not wait on a full channel");
+    assert!(
+        matches!(r, Err(email_server::trash::CommitError::Queued(_))),
+        "{r:?}"
+    );
+    let rows = state.db.with_conn(|x| imap_jobs::count(x)).unwrap();
+    assert_eq!(rows, 1, "the move row survives");
+    // Claimed: the undo cannot race the pending move.
+    let u = state
+        .db
+        .with_conn(|x| email_server::db::trash::untrash(x, 50))
+        .unwrap();
+    assert_eq!(u, email_server::db::trash::Untrash::Committed);
+
+    // A consumer drains the channel; the sweep re-claims, re-puts and finishes.
+    assert!(matches!(rx.recv().await, Some(ImapCommand::Wake)));
+    let s2 = state.clone();
+    let sweep = tokio::spawn(async move { email_server::trash::sweep(&s2).await });
+    loop {
+        match rx.recv().await.unwrap() {
+            ImapCommand::MoveOut { ack, .. } => {
+                ack.send(Ok(())).unwrap();
+                break;
+            }
+            ImapCommand::Wake => {}
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+    assert_eq!(sweep.await.unwrap(), 1);
+    assert!(wait_gone(&state, 50).await);
+    let _ = &mut c;
+}

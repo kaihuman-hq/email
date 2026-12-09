@@ -1,7 +1,6 @@
 // Package notes: cascivo docs (using-htmx-solid.md) name `@cascivo/css` for markup; per the brief we
-// use @cascivo/themes (light-dark.css) + @cascivo/elements (elements.css, htmx glue) only.
+// use @cascivo/themes (light-dark.css) + @cascivo/elements (htmx glue only; elements.css dropped in v24, no cv-* element is used) only.
 import '@cascivo/themes/light-dark.css';
-import '@cascivo/elements/elements.css';
 import './app.css';
 import './motion.css';
 import './brand.css';
@@ -19,53 +18,96 @@ import './proposals.css';
 import './attachments.css';
 import './invite-rows.css';
 import './security.css';
-import './calendar/calendar.css';
-import './calendar/editor.css';
+import './v20-d.css';
+import './v20-e.css';
+import './v20-b.css';
+import './v20-c.css';
+import './v21-e.css';
+import './v21-b.css';
+import './v21-d.css';
+import './v21-a.css';
+import './forced-colors.css';
 import htmx from 'htmx.org';
 import { install as installCascivoHtmx } from '@cascivo/elements/htmx';
 import { mountIslands } from './islands/mount';
 import { initRsvpRows } from './islands/rsvp-rows';
+import { initHelp } from './help';
 import { initLiveUpdates } from './live';
 import { initImages, loadVisibleImages } from './images';
 import { initTheme } from './theme';
 import { localizeTimes } from './time';
 import { autoLoadImages, sizeFrames } from './images';
-import { archive, closeReader, markStackRead, moveTo, openThread, trash, waiting } from './islands/actions';
+import { archive, closeReader, disarmAdvance, wantThread, wantedThread, markStackRead, moveTo, openRow, trash, waiting } from './islands/actions';
+import { cacheable, lists, shown } from './list-cache.ts';
+import { threadIdOf, threads } from './thread-cache.ts';
+import { initPrefetch } from './prefetch';
 import { bulkAll, exportSelected, exportSelectedToGithub, markRead, reportSpam } from './islands/bulk';
-import { clearPicks, isHead, pickAll, restore, setCursor, stackOf, toggleStack, togglePick } from './list';
+import { clearPicks, isHead, pickAll, restore, atTop, setCursor, stackOf, toggleStack, togglePick } from './list';
 import { initView } from './view';
 import { initShellGuard } from './guard';
 import { fromHash, initFilters, remember, toHash, withoutF } from './filters';
+import { bootText, sameList, type Boot } from './boot-core';
 
 // No hx-on / hx-vars JS is used; CSP has no 'unsafe-eval', so keep htmx from trying.
 htmx.config.allowEval = false;
 import { initScreener } from './screener';
+import { initSettings } from './settings';
 import { initSent } from './sent';
 import { initMotion, refresh, wasMorph } from './motion';
-import { initLocalAI } from './local-ai';
 import { initExport } from './export';
-import { initGithubExport } from './github-export';
+import { initGithubExport } from './github-lazy';
 import { initRules } from './rules';
-import { initNotify } from './notify';
 import { initOverview, overviewFirst } from './overview';
+import { initToday } from './today';
 import { initZen, zenFromHash, zenHash } from './zen';
 import { initSearch } from './search';
 import { initCategories } from './categories';
-import { initZero } from './zero';
 import { initProposals } from './proposals';
+import { initFold } from './fold';
+import { initRowActions } from './row-actions';
+import { initTouch } from './touch';
+import { initMore } from './more';
 import { initCalendar } from './calendar/view';
-import { initCalendarEdit } from './calendar/actions';
+import { afterFirstList } from './after-paint';
+import { initViewPrefetch } from './view-prefetch';
+import './v22-a.css';
 
 (window as unknown as { htmx: typeof htmx }).htmx = htmx;
+// cascivo moves focus into any settled swap when focus is on <body>; a background fragment
+// (agenda, sidebar, slots) must not take it, or Enter follows its first link (v20 merge fix).
+// Capture runs before cascivo's listener: the list gets the focus back instead.
+document.addEventListener('htmx:afterSettle', (e) => {
+  const a = document.activeElement;
+  if (a && a !== document.body) return;
+  const t = (e as CustomEvent).detail?.target as Element | undefined;
+  if (!t || t.closest('#list, #pane, dialog, .palette, #compose, main.pane-page')) return;
+  document.getElementById('threads')?.focus({ preventScroll: true });
+}, true);
 installCascivoHtmx();
+// A swapped list keeps the keyboard: without this, cascivo's focus fallback (focus lost to <body> after a
+// swap) puts it on the first control in the list, e.g. the Screener's "Allow into" select, where list
+// keys do not work. Capture phase: runs before cascivo's own afterSettle listener.
+document.addEventListener('htmx:afterSettle', (e) => {
+  const t = (e as CustomEvent<{ target?: Element }>).detail?.target;
+  const a = document.activeElement;
+  if (t?.id === 'list' && (!a || a === document.body)) document.getElementById('threads')?.focus({ preventScroll: true });
+}, true);
 initMotion();
+initRowActions();
+initTouch();
 initExport();
 initGithubExport();
 initRules();
-initNotify();
 initSearch();
 initCategories();
-initZero();
+// v22: not needed for the first rows; started once they are painted (`after-paint.ts`).
+// fix3 round: notify and the inbox-zero game start after the first rows anyway, so they are chunks
+// (app.js stays under its 250 KB budget); a tab open across a deploy keeps working without them.
+afterFirstList(() => {
+  void import('./notify').then((m) => m.initNotify(), () => undefined);
+  void import('./zero').then((m) => m.initZero(), () => undefined);
+  initProposals();
+});
 
 document.body.addEventListener('htmx:responseError', (e) => {
   const xhr = (e as CustomEvent).detail?.xhr as XMLHttpRequest | undefined;
@@ -73,6 +115,7 @@ document.body.addEventListener('htmx:responseError', (e) => {
 });
 
 // The address bar names the list view and its filters (`#feed?f=unread`): restore it on load.
+initSettings(); // before the hash is read: the start view may set it
 const hashList = fromHash(zenFromHash(location.hash));
 if (hashList) {
   document.getElementById('list')?.setAttribute('hx-get', hashList);
@@ -85,12 +128,49 @@ const initialList = document.getElementById('list')?.getAttribute('hx-get') ?? '
 // Last list URL (with query) so stale lists can be re-fetched; last container for leaving search.
 const state = { listUrl: initialList, containerUrl: initialList.startsWith('/search') ? '/containers/needs-answer' : initialList };
 
+// v21: theme-init.js already asked for this list and the sidebar (`window.__boot`): paint those answers
+// instead of the two `hx-trigger="load"` requests. A failed or different boot request: normal request.
+const boot = (window as unknown as { __boot?: Boot }).__boot;
+if (boot && !sameList(boot, initialList)) {
+  boot.taken = true;
+  if (boot.filled) document.getElementById('list')?.replaceChildren(); // rows of another view, painted before main.ts ran
+} else if (boot) {
+  const listEl = document.getElementById('list');
+  const side = document.getElementById('sidebar');
+  // Not removed: without `hx-trigger` htmx would fetch the list on every click into it (default `click`).
+  listEl?.setAttribute('hx-trigger', 'boot-painted');
+  boot.taken = true;
+  side?.setAttribute('hx-trigger', 'mail-changed from:body');
+  state.listUrl = boot.url;
+  if (!boot.url.startsWith('/search')) state.containerUrl = boot.url;
+  const paint = (el: HTMLElement, html: string) =>
+    htmx.swap(el, html, { swapStyle: 'innerHTML' } as never, { eventInfo: { target: el, elt: el } } as never);
+  void bootText(boot.list).then((html) => {
+    // Another list was asked for meanwhile (tab bar, sidebar, `g` chord, hash): it wins.
+    if (!listEl || state.listUrl !== boot.url) return;
+    if (html === null) { void htmx.ajax('get', boot.url, '#list'); return; }
+    if (cacheable(boot.url)) lists.put(boot.url, html);
+    // The rows theme-init.js pre-painted are emptied first: htmx matches new elements to old ones by `id`
+    // (stack heads) and re-applies the server's `class` at settle, which dropped the cursor's `selected`
+    // that `restore` had just set (C8, 1 load in 6 to 10: only when the pre-paint won the race).
+    if (boot.filled) listEl.replaceChildren();
+    paint(listEl, html);
+  });
+  void bootText(boot.sidebar).then((html) => {
+    if (!side || side.childElementCount) return; // a `mail-changed` refresh came first
+    if (html === null) void htmx.ajax('get', '/sidebar', { target: '#sidebar', swap: 'innerHTML' });
+    else paint(side, html);
+  });
+}
+
 const app = document.getElementById('app');
 const list = document.getElementById('list');
 const q = document.getElementById('q') as HTMLInputElement | null;
 const backToContainer = () => void htmx.ajax('get', state.containerUrl, '#list');
 let fresh = true; // next list swap shows another view (not a refresh of the same one)
 let top = 0;
+let painted = ''; // list URL painted from the list cache; its response is morphed in
+let paintedHtml = ''; // that copy: an equal answer is not swapped at all (v22)
 
 document.body.addEventListener('htmx:beforeRequest', (e) => {
   const d = (e as CustomEvent).detail as {
@@ -106,11 +186,103 @@ document.body.addEventListener('htmx:beforeRequest', (e) => {
   }
   if (d.target?.id === 'list' && d.pathInfo) {
     const url = d.pathInfo.finalRequestPath ?? d.pathInfo.requestPath;
-    if (url !== state.listUrl) fresh = true;
+    const change = url !== state.listUrl;
+    if (change) fresh = true;
     state.listUrl = url;
     if (!url.startsWith('/search')) state.containerUrl = url;
+    // v20: another view seen before paints its last copy now; the answer morphs into it.
+    const copy = change && cacheable(url) ? lists.get(url) : undefined;
+    painted = '';
+    if (copy && list) {
+      // Emptied first: htmx's per-node cleanup of the old rows costs more than the paint. fix2: at
+      // scroll 0 while layout is clean (`dropRows`), so `restore` does not force a layout of the copy.
+      dropRows(list);
+      htmx.swap(list, copy, { swapStyle: 'innerHTML' } as never, { eventInfo: { target: list, elt: list } } as never);
+      painted = url;
+      paintedHtml = copy;
+    }
   }
 });
+
+// v20: keep the answers for the caches; a list painted from its copy gets the answer morphed in.
+document.body.addEventListener('htmx:beforeSwap', (e) => {
+  const d = (e as CustomEvent).detail as {
+    target?: Element; xhr?: XMLHttpRequest; serverResponse?: string; swapOverride?: string;
+    pathInfo?: { requestPath: string; finalRequestPath?: string };
+  };
+  const url = d.pathInfo?.finalRequestPath ?? d.pathInfo?.requestPath ?? '';
+  if (d.xhr?.status !== 200 || typeof d.serverResponse !== 'string') return;
+  if (d.target?.id === 'list' && cacheable(url)) {
+    lists.put(url, d.serverResponse);
+    if (painted === url) {
+      // v22: the copy on screen is the answer: no morph (it walks every row for nothing).
+      if (d.serverResponse === paintedHtml) (d as { shouldSwap?: boolean }).shouldSwap = false;
+      else d.swapOverride = 'morph';
+      painted = '';
+      paintedHtml = '';
+    }
+  }
+  // fix WP-6: a view change replaces every row. htmx's per-node cleanup of the old rows (removeChild
+  // + cleanup events per node) was ~40% of `g z` at 4x; islands still get their dispose event.
+  if (d.target?.id === 'list' && fresh && d.swapOverride !== 'morph' && (d as { shouldSwap?: boolean }).shouldSwap !== false) dropRows(d.target);
+  const id = threadIdOf(url);
+  if (d.target?.id === 'pane' && id && /^\/threads\/\d+$/.test(url)) {
+    threads.put(id, d.serverResponse);
+    // A late answer for a thread the reader has left (closed, or another one opened from the cache).
+    const w = wantedThread();
+    if (w !== undefined && w !== id) (d as { shouldSwap?: boolean }).shouldSwap = false;
+  }
+  // A reply / forward changes its thread: drop the copies.
+  if (url.startsWith('/send')) threads.clear();
+});
+
+function dropRows(el: Element): void {
+  el.querySelectorAll('[data-island]').forEach((i) => i.dispatchEvent(new CustomEvent('htmx:beforeCleanupElement')));
+  // fix2: emptied first, then scrolled: the forced layout is of an empty list (zen's class toggle made
+  // the old rows dirty, so scrolling them first laid them all out); `restore` then skips the scroll.
+  el.replaceChildren();
+  el.scrollTop = 0;
+  atTop();
+}
+
+// Any thread load into the pane (also plain `hx-get` links, e.g. on Sync problems) is the one wanted.
+document.body.addEventListener('htmx:beforeRequest', (e) => {
+  const d = (e as CustomEvent).detail as { target?: Element; pathInfo?: { requestPath?: string } };
+  const m = /^\/threads\/(\d+)$/.exec(d.pathInfo?.requestPath ?? '');
+  if (d.target?.id === 'pane' && m) wantThread(m[1]!);
+});
+
+// v20: a list or thread that failed to load shows an error block with a focused Retry (Enter);
+// a background refresh of a list on screen fails quietly (the offline banner tells).
+function loadFailed(e: Event): void {
+  const d = (e as CustomEvent).detail as {
+    target?: Element; xhr?: XMLHttpRequest; requestConfig?: { verb?: string };
+    pathInfo?: { requestPath: string; finalRequestPath?: string };
+  };
+  const t = d.target;
+  if (!t || !/^(list|pane)$/.test(t.id) || d.xhr?.status === 401) return;
+  if ((d.requestConfig?.verb ?? 'get') !== 'get') return;
+  const url = d.pathInfo?.finalRequestPath ?? d.pathInfo?.requestPath ?? '';
+  if (!url) return;
+  if (t.id === 'list' && (painted === url || url === shown.url)) { painted = ''; return; }
+  const status = d.xhr?.status ? `The server answered ${d.xhr.status}.` : 'No answer from the server.';
+  const box = document.createElement('div');
+  box.className = 'load-error';
+  box.setAttribute('role', 'alert');
+  box.innerHTML = '<p class="load-error-title"></p><p class="load-error-why"></p><button type="button" class="btn btn-primary" data-retry-load>Retry <kbd>↵</kbd></button>';
+  box.querySelector('.load-error-title')!.textContent = t.id === 'list' ? 'This list could not be loaded.' : 'This conversation could not be loaded.';
+  box.querySelector('.load-error-why')!.textContent = status;
+  const btn = box.querySelector<HTMLButtonElement>('[data-retry-load]')!;
+  btn.addEventListener('click', () => {
+    btn.disabled = true;
+    void htmx.ajax('get', url, `#${t.id}`);
+  });
+  t.replaceChildren(box);
+  if (t.id === 'pane') { app?.classList.add('has-pane'); list?.setAttribute('inert', ''); }
+  btn.focus();
+}
+document.body.addEventListener('htmx:responseError', loadFailed);
+document.body.addEventListener('htmx:sendError', loadFailed);
 
 // A list URL typed or pasted into the address bar (hash only: no reload) opens that view.
 addEventListener('hashchange', () => {
@@ -161,6 +333,7 @@ document.body.addEventListener('htmx:afterSwap', (e) => {
     else a.removeAttribute('aria-current');
   });
   if (target?.id === 'list') {
+    shown.url = state.listUrl;
     remember(state.listUrl);
     const hash = zenHash(toHash(state.listUrl));
     if (hash && hash !== location.hash) history.replaceState(history.state, '', location.pathname + location.search + hash);
@@ -181,6 +354,11 @@ document.body.addEventListener('htmx:afterSwap', (e) => {
   autoLoadImages(target ?? document);
   sizeFrames(target ?? document);
 });
+
+// A click outside a picker cancels a pending auto-advance (`]`, `e` … in the reader).
+document.addEventListener('pointerdown', (e) => {
+  if (!(e.target as Element).closest?.('.palette, dialog')) disarmAdvance();
+}, { capture: true });
 
 const palette = (mode?: string) => window.dispatchEvent(new CustomEvent('open-palette', { detail: { mode } }));
 
@@ -225,10 +403,7 @@ document.addEventListener('click', (e) => {
     } else {
       setCursor(row, false);
       if (isHead(row)) toggleStack(stackOf(row));
-      else if (row.dataset.thrid) {
-        row.classList.remove('unread');
-        openThread(row.dataset.thrid);
-      }
+      else if (row.dataset.thrid) openRow(row);
     }
     return;
   }
@@ -245,18 +420,27 @@ document.addEventListener('click', (e) => {
 initShellGuard();
 initFilters();
 initOverview();
+initToday();
 initZen();
-initProposals();
+initFold();
+initMore();
 initCalendar();
-initCalendarEdit();
 initScreener();
 initSent();
 initTheme();
 initView();
 initLiveUpdates();
+initPrefetch();
+initViewPrefetch();
 initImages();
-initLocalAI();
+// v21: on-device AI is its own chunk, loaded when idle after the first paint and only where the API exists.
+if (['Summarizer', 'LanguageModel', 'Rewriter'].some((k) => k in globalThis)) {
+  const later = (f: () => void) => ('requestIdleCallback' in window ? requestIdleCallback(f, { timeout: 3000 }) : setTimeout(f, 1500));
+  // A tab open across a deploy asks for a chunk that is gone: no AI buttons, nothing else breaks.
+  later(() => void import('./local-ai').then((m) => m.initLocalAI(), () => undefined));
+}
 initRsvpRows();
+initHelp();
 mountIslands();
 localizeTimes(document);
 autoLoadImages(document);

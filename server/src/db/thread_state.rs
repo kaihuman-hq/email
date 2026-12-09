@@ -78,6 +78,8 @@ pub struct ThreadState {
     pub pinned: bool,
     /// Carries the `To do` label.
     pub todo: bool,
+    /// Container a to-do returns to when completed.
+    pub todo_prev: Option<String>,
 }
 
 pub fn get(conn: &Connection, gm_thrid: i64) -> DbResult<Option<ThreadState>> {
@@ -85,7 +87,7 @@ pub fn get(conn: &Connection, gm_thrid: i64) -> DbResult<Option<ThreadState>> {
         .query_row(
             "SELECT snoozed_until, snooze_prev, remind_at, remind_set_at, muted, pinned,
                     EXISTS(SELECT 1 FROM thread_labels l WHERE l.gm_thrid = threads.gm_thrid
-                           AND l.label = ?2)
+                           AND l.label = ?2), todo_prev
              FROM threads WHERE gm_thrid = ?1",
             params![gm_thrid, TODO_LABEL],
             |r| {
@@ -97,6 +99,7 @@ pub fn get(conn: &Connection, gm_thrid: i64) -> DbResult<Option<ThreadState>> {
                     muted: r.get(4)?,
                     pinned: r.get(5)?,
                     todo: r.get(6)?,
+                    todo_prev: r.get(7)?,
                 })
             },
         )
@@ -302,6 +305,14 @@ pub fn set_pinned(conn: &Connection, gm_thrid: i64, on: bool) -> DbResult<Option
     } else {
         threads::thread_uids(conn, gm_thrid)?
     };
+    // Mirror the star locally on exactly those messages, so a Gmail star change on another
+    // message of the thread arriving before the STORE succeeds recomputes the same pin.
+    for u in &uids {
+        conn.execute(
+            "UPDATE messages SET flagged = ?3 WHERE gm_thrid = ?1 AND imap_uid = ?2",
+            params![gm_thrid, u, on],
+        )?;
+    }
     Ok(Some(if uids.is_empty() {
         Vec::new()
     } else {
@@ -335,16 +346,25 @@ fn todo_prev(conn: &Connection, gm_thrid: i64) -> DbResult<Option<String>> {
 /// Mark / put back a to-do. Marking remembers the container (`done` -> `needs-answer`), moves
 /// the thread to `done` and adds the `To do` label. Putting back removes the label and returns
 /// to the remembered container, only while the thread is still in `done`. `None` = no thread.
-pub fn set_todo(conn: &Connection, gm_thrid: i64, on: bool) -> DbResult<Option<Vec<GmailOp>>> {
+/// `prev` (turning on only) is the container to remember instead of the current one, e.g. when
+/// undoing a completion; an already marked to-do keeps its own.
+pub fn set_todo(
+    conn: &Connection,
+    gm_thrid: i64,
+    on: bool,
+    prev: Option<&str>,
+) -> DbResult<Option<Vec<GmailOp>>> {
     let Some(t) = threads::get_thread(conn, gm_thrid)? else {
         return Ok(None);
     };
     let st = get(conn, gm_thrid)?.unwrap_or_default();
+    let prev_arg = prev;
     let prev = todo_prev(conn, gm_thrid)?;
     let eff = if on {
         // Already a to-do keeps its original destination.
         let keep = prev.filter(|_| st.todo);
-        let prev = keep.unwrap_or_else(|| {
+        let given = prev_arg.filter(|p| p.parse::<Container>().is_ok_and(|c| c != Container::Done));
+        let prev = keep.or_else(|| given.map(String::from)).unwrap_or_else(|| {
             if t.container == Container::Done.as_str() {
                 Container::NeedsAnswer.as_str().into()
             } else {
@@ -473,6 +493,189 @@ pub fn on_new_message(conn: &Connection, gm_thrid: i64, own: bool) -> DbResult<N
         }
     }
     Ok(out)
+}
+
+// ---- v20 WP-D: paging and Parked counts ----------------------------------------------
+
+use super::filters::ListFilter;
+use super::keyset::Cursor;
+use rusqlite::params_from_iter;
+use rusqlite::types::Value;
+use std::collections::HashSet;
+
+fn keyed(conn: &Connection, ids: &[i64]) -> DbResult<std::collections::HashMap<i64, String>> {
+    let json = serde_json::to_string(ids).unwrap_or_else(|_| "[]".into());
+    let mut stmt = conn.prepare_cached(
+        "SELECT gm_thrid, group_key FROM threads
+         WHERE gm_thrid IN (SELECT value FROM json_each(?1)) AND group_key IS NOT NULL",
+    )?;
+    let rows = stmt.query_map([json], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// One page of a container list (`limit` rows from `offset`, newest first) that never splits a
+/// stack: a stack belongs to the page of its newest thread, so rows whose stack key already
+/// showed up on an earlier page are left out and the older members of a stack that starts on
+/// this page are pulled in (they follow the window). Returns the rows in list order.
+pub fn container_page(
+    conn: &Connection,
+    container: Container,
+    f: &ListFilter,
+    limit: i64,
+    offset: i64,
+) -> DbResult<Vec<ThreadRow>> {
+    Ok(container_page_at(conn, container, f, limit, offset, None, None)?.rows)
+}
+
+/// A page of [`container_page_at`]: rows in list order, whether more follow and the keyset
+/// cursor of the window's last raw row (the next page starts after it).
+pub struct ContainerPage {
+    pub rows: Vec<ThreadRow>,
+    pub more: bool,
+    pub next: Option<Cursor>,
+    /// Highest `messages.id` the page was read at; the tail URL carries it (`asof=`).
+    pub asof: i64,
+}
+
+/// [`container_page`] from an offset or (fix WP-1) after a keyset cursor: "earlier pages" are
+/// then every thread at or before the cursor in list order, so own removals and new mail never
+/// shift the window.
+///
+/// `asof` (fix2 keys) = the highest `messages.id` when the first page was read. A tail replays
+/// the stacks that page showed: a thread counts for the cursor side by its newest message with
+/// `id <= asof`, so mail that arrived since (a new thread, or new mail on an old member) does not
+/// make a stack look "already shown" while its older members were never paged in. `None` = now.
+pub fn container_page_at(
+    conn: &Connection,
+    container: Container,
+    f: &ListFilter,
+    limit: i64,
+    offset: i64,
+    after: Option<Cursor>,
+    asof: Option<i64>,
+) -> DbResult<ContainerPage> {
+    let asof = match asof {
+        Some(a) => a,
+        None => conn.query_row("SELECT COALESCE(MAX(id), 0) FROM messages", [], |r| {
+            r.get(0)
+        })?,
+    };
+    let mut window = threads::list_container_at(conn, container, f, limit + 1, offset, after)?;
+    let more = window.len() as i64 > limit;
+    window.truncate(limit.max(0) as usize);
+    let next = window.last().map(Cursor::of);
+    let ids: Vec<i64> = window.iter().map(|t| t.gm_thrid).collect();
+    let keys = keyed(conn, &ids)?;
+    let mut earlier: HashSet<String> = match after {
+        Some(cur) => {
+            let (extra, vals) = f.sql("t", 5);
+            let mut stmt = conn.prepare_cached(&format!(
+                "SELECT DISTINCT t.group_key FROM threads t WHERE t.container = ?1
+                 AND t.trashed_at IS NULL AND t.group_key IS NOT NULL
+                 AND ((SELECT MAX(m.received_at) FROM messages m
+                        WHERE m.gm_thrid = t.gm_thrid AND m.id <= ?4), t.gm_thrid) >= (?2, ?3){extra}"
+            ))?;
+            let mut p: Vec<Value> = vec![
+                container.as_str().to_string().into(),
+                cur.at.into(),
+                cur.id.into(),
+                asof.into(),
+            ];
+            p.extend(vals);
+            stmt.query_map(params_from_iter(p), |r| r.get::<_, String>(0))?
+                .collect::<Result<_, _>>()?
+        }
+        None => HashSet::new(),
+    };
+    if offset > 0 {
+        let prev = threads::list_container_at(conn, container, f, offset, 0, after)?;
+        let pids: Vec<i64> = prev.iter().map(|t| t.gm_thrid).collect();
+        earlier.extend(keyed(conn, &pids)?.into_values());
+    }
+    let mut out: Vec<ThreadRow> = window
+        .into_iter()
+        .filter(|t| keys.get(&t.gm_thrid).is_none_or(|k| !earlier.contains(k)))
+        .collect();
+    let mine: Vec<&String> = out
+        .iter()
+        .filter_map(|t| keys.get(&t.gm_thrid))
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect();
+    if !mine.is_empty() {
+        let json = serde_json::to_string(&mine).unwrap_or_else(|_| "[]".into());
+        let (extra, vals) = f.sql("t", 3);
+        let mut stmt = conn.prepare_cached(&format!(
+            "SELECT {THREAD_COLS} FROM threads t WHERE t.container = ?1 AND t.trashed_at IS NULL
+             AND t.group_key IN (SELECT value FROM json_each(?2)){extra}
+             ORDER BY t.last_message_at DESC"
+        ))?;
+        let mut p: Vec<Value> = vec![container.as_str().to_string().into(), json.into()];
+        p.extend(vals);
+        let have: HashSet<i64> = ids.iter().copied().collect();
+        let more = stmt.query_map(params_from_iter(p), ThreadRow::from_row)?;
+        for t in more {
+            let t = t?;
+            if !have.contains(&t.gm_thrid) {
+                out.push(t);
+            }
+        }
+    }
+    // Threads with mail newer than the first page's read belong to page 1 of the next refresh,
+    // not to the end of a tail (they would show a stack's new head there).
+    if after.is_some() && !out.is_empty() {
+        let json = serde_json::to_string(&out.iter().map(|t| t.gm_thrid).collect::<Vec<_>>())
+            .unwrap_or_else(|_| "[]".into());
+        let mut stmt = conn.prepare_cached(
+            "SELECT DISTINCT gm_thrid FROM messages
+             WHERE id > ?1 AND gm_thrid IN (SELECT value FROM json_each(?2))",
+        )?;
+        let newer: HashSet<i64> = stmt
+            .query_map(rusqlite::params![asof, json], |r| r.get(0))?
+            .collect::<Result<_, _>>()?;
+        // Only when the thread now sorts before the cursor (page 1 of the next refresh); an old
+        // thread re-ingested with a new id but an old date still belongs in the tail.
+        let cur_at = after.map_or(i64::MAX, |c| c.at);
+        out.retain(|t| !(newer.contains(&t.gm_thrid) && t.last_message_at > cur_at));
+    }
+    Ok(ContainerPage {
+        rows: out,
+        more,
+        next,
+        asof,
+    })
+}
+
+/// Sidebar "Parked": (set aside, snoozed, next snooze wake, scheduled sends, failed sends).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Parked {
+    pub aside: i64,
+    pub snoozed: i64,
+    pub next_wake: Option<i64>,
+    pub scheduled: i64,
+    pub failed: i64,
+    pub sync_problems: i64,
+}
+
+pub fn parked_counts(conn: &Connection, now: i64) -> DbResult<Parked> {
+    let (aside, snoozed, next_wake) = conn.query_row(
+        "SELECT COALESCE(SUM(pinned = 1), 0), COALESCE(SUM(snoozed_until IS NOT NULL), 0),
+                MIN(snoozed_until)
+         FROM threads WHERE trashed_at IS NULL",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
+    let scheduled = super::outbox::count_scheduled(conn, now)?;
+    let failed = super::outbox::count_failed(conn)?;
+    let sync_problems = super::imap_queue::count_problems(conn)?;
+    Ok(Parked {
+        aside,
+        snoozed,
+        next_wake,
+        scheduled,
+        failed,
+        sync_problems,
+    })
 }
 
 #[cfg(test)]
@@ -786,8 +989,8 @@ mod tests {
         let db = Db::open_in_memory().unwrap();
         db.with_conn(|c| {
             add(c, 1, 10, "a@x.com", Container::Waiting);
-            assert!(set_todo(c, 99, true)?.is_none());
-            let ops = set_todo(c, 10, true)?.unwrap();
+            assert!(set_todo(c, 99, true, None)?.is_none());
+            let ops = set_todo(c, 10, true, None)?.unwrap();
             assert_eq!(container(c, 10), "done");
             assert!(has_label(c, 10, TODO_LABEL));
             let st = get(c, 10)?.unwrap();
@@ -796,18 +999,28 @@ mod tests {
             assert!(ops.iter().any(|o| matches!(o, GmailOp::Labels { add, .. }
                 if add.contains(&TODO_LABEL.to_string()))));
             // Marking again keeps the original destination.
-            set_todo(c, 10, true)?;
+            set_todo(c, 10, true, None)?;
             assert_eq!(todo_prev(c, 10)?.as_deref(), Some("waiting"));
-            set_todo(c, 10, false)?.unwrap();
+            set_todo(c, 10, false, None)?.unwrap();
             assert_eq!(container(c, 10), "waiting");
             assert!(!has_label(c, 10, TODO_LABEL) && todo_prev(c, 10)?.is_none());
             // From done: needs-answer.
             add(c, 2, 11, "a@x.com", Container::Done);
-            set_todo(c, 11, true)?;
+            set_todo(c, 11, true, None)?;
             assert_eq!(todo_prev(c, 11)?.as_deref(), Some("needs-answer"));
+            // Complete then undo: the remembered container comes back with `prev`.
+            add(c, 3, 12, "a@x.com", Container::Feed);
+            set_todo(c, 12, true, None)?;
+            set_todo(c, 12, false, None)?;
+            assert_eq!(container(c, 12), "feed");
+            set_todo(c, 12, true, None)?;
+            set_todo(c, 12, false, None)?;
+            set_todo(c, 12, true, Some("feed"))?;
+            assert_eq!(todo_prev(c, 12)?.as_deref(), Some("feed"));
+            assert_eq!(container(c, 12), "done");
             // Moved away meanwhile: put back only drops the label.
             threads::set_container(c, 11, Container::Feed)?;
-            set_todo(c, 11, false)?;
+            set_todo(c, 11, false, None)?;
             assert_eq!(container(c, 11), "feed");
             Ok(())
         })
@@ -820,7 +1033,7 @@ mod tests {
         db.with_conn(|c| {
             add(c, 1, 10, "a@x.com", Container::Feed);
             assert!(clear_todo_for_move(c, 10)?.is_empty());
-            set_todo(c, 10, true)?;
+            set_todo(c, 10, true, None)?;
             let ops = clear_todo_for_move(c, 10)?;
             assert!(!ops.is_empty());
             assert!(!has_label(c, 10, TODO_LABEL) && todo_prev(c, 10)?.is_none());
@@ -837,8 +1050,8 @@ mod tests {
             add(c, 1, 10, "a@x.com", Container::Feed);
             add(c, 2, 20, "a@x.com", Container::Feed);
             add(c, 3, 30, "a@x.com", Container::Feed);
-            set_todo(c, 10, true)?;
-            set_todo(c, 20, true)?;
+            set_todo(c, 10, true, None)?;
+            set_todo(c, 20, true, None)?;
             threads::mark_thread_read(c, 10)?;
             threads::mark_thread_read(c, 20)?;
             let ids: Vec<i64> = todo_threads(c, 10)?.iter().map(|t| t.gm_thrid).collect();
@@ -858,6 +1071,28 @@ mod tests {
             assert_eq!(todo_counts(c)?, (2, 1));
             // Not a to-do: untouched.
             assert_eq!(on_new_message(c, 30, false)?, NewMessageOutcome::default());
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn parked_counts_sync_problems_from_imap_queue() {
+        use crate::db::imap_queue::{self, MAX_TRIES, Op};
+        let db = Db::open_in_memory().unwrap();
+        db.with_conn(|c| {
+            let op = Op::Flags {
+                uids: vec![1],
+                add: vec!["\\Seen".into()],
+                remove: vec![],
+            };
+            let id = imap_queue::push(c, Some(7), &op, 0)?;
+            imap_queue::push(c, Some(8), &op, 0)?;
+            assert_eq!(parked_counts(c, 0)?.sync_problems, 0);
+            for _ in 0..MAX_TRIES {
+                imap_queue::failed(c, &[id], "NO", 0)?;
+            }
+            assert_eq!(parked_counts(c, 0)?.sync_problems, 1);
             Ok(())
         })
         .unwrap();

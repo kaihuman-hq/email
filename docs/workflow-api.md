@@ -426,7 +426,7 @@ Ingest marks live own mail addressed only to my own addresses as a to-do (`todo_
 
 | Method | Path | Input | Effect |
 |---|---|---|---|
-| POST | `/threads/{id}/todo` | `value` = `true` \| `false` | `true`: remember container (`needs-answer` when already `done`), move to `done`, add label `To do`; `false`: label removed, back to `todo_prev` (only if still in `done`). Answers `ThreadState` JSON (`todo` field) or chips |
+| POST | `/threads/{id}/todo` | `value` = `true` \| `false`; optional `prev` (container to remember when `true`, e.g. undo of a completion; ignored when already a to-do) | `true`: remember container (`needs-answer` when already `done`), move to `done`, add label `To do`; `false`: label removed, back to `todo_prev` (only if still in `done`). Answers `ThreadState` JSON (`todo`, `todo_prev` fields) or chips |
 | POST | `/threads/{id}/container` | `container=todo` | pseudo container: same as `/todo value=true`; JSON `{gm_thrid, container:"done", previous, rule:null}` |
 | GET | `/view/todos` | none | threads with the label, newest first; rows carry `data-container="todo"` |
 
@@ -580,7 +580,7 @@ the chip bar edits it and the address bar mirrors it (`#search?q=…`). Parser:
 | `label:` | Gmail label, case-insensitive; spaces / `/` may be written as `-` |
 | `has:attachment` | a message has an attachment |
 | `filename:` | substring of an attachment file name (table `message_attachments`, migration 013, filled at ingest) |
-| `is:` | `unread`, `read`, `starred` (set aside), `snoozed`, `muted`, `needs` (needs you) |
+| `is:` | `unread`, `read`, `starred` (set aside), `snoozed`, `muted`, `needs` (needs you), `todo` (label `To do`, same set as the To do view) |
 | `newer_than:` `older_than:` | `Nh`, `Nd`, `Nw`, `Nm` (30 d), `Ny` (365 d), against message dates |
 | `after:` `before:` | `YYYY-MM-DD` or `YYYY/MM/DD`, UTC midnight; after is inclusive, before exclusive |
 | `sort:` | `newest` (default), `oldest`, `relevance` |
@@ -629,7 +629,7 @@ Categories (key in the view): `1 finance`, `2 shopping`, `3 travel`, `4 dev` (Wo
 
 | Method | Path | Input | Output |
 |---|---|---|---|
-| GET | `/categories` | `?cat=` (`<id>`, `none` = uncategorized, `auto` = auto only, `manual`; empty = all), `&q=` (substring of address or name) | View fragment for `#list` (senders: uncategorized, then auto, then set by you, each by count; 300 max; my identities excluded). With `HX-Target: cat-body` only the list |
+| GET | `/categories` | `?cat=` (`<id>`, `none` = uncategorized, `auto` = auto only, `manual`; empty = all), `&q=` (substring of address or name) | View fragment for `#list` (senders: uncategorized, then auto, then set by you, each by count; 30 per page (fix3; v23: 100), then `li.cat-more` (`hx-trigger="intersect once"`) loads `?offset=n` = the next rows + tail only; my identities excluded; v23: was 300 at once). With `HX-Target: cat-body` only the list |
 | POST | `/categories/set` | repeated `pattern` (address or `@domain`), `category=<id>\|clear`, echo `cat`, `q` | New list markup + `HX-Trigger: mail-changed`; `400` without patterns, on an unknown category or a free-mail `@domain` |
 
 - Rows: icon-only `span.chip.chip-cat[data-cat]` in `.meta` (title "Finance · auto" / "· set by you").
@@ -814,3 +814,400 @@ Fixture: `web/src/calendar/fixture.json` = `{"tz","now","events":[Event]}`; WP-B
 - `remove` (cancelled invites): deletes the cached calendar event (`via: "calendar"`); 400 when the event is not in the connected calendar.
 - Response: `{ok, via, answer, label, outbox_id?}`, `label` = Going / Maybe / Not going (Removed). Unknown answer 400, no invite in the thread 404.
 - Row markup: `.chip-invite[data-kind=invite|update|cancelled|reply][data-rsvp]` and `.rsvp-row[data-msgid][data-uid][data-cal-id?]` with `button.rsvp[data-answer]` (`aria-pressed` = current answer) or `button.rsvp[data-act-rsvp=remove]`. Keys Shift Y / T / N act on the cursor row.
+
+## Scale tables (v20 WP-A)
+
+No new routes; storage behind existing ones (migration 023, `db/stats.rs`).
+
+- `sender_stats(addr, n, bulk, name, last_at)`: `n` = stored messages from the address (trashed included; readers subtract trashed threads), `bulk` = any with `List-Unsubscribe`, `name` = `MAX(from_name)`. Feeds row sender counts / activity rings, row category chips, `/categories`.
+- `contacts(email, name, name_at, sent, recv, last_at)`: `sent` = To / Cc appearances in my mail, `recv` = everything else (sender, To / Cc of other mail). `GET /contacts/suggest` ranks prefix matches (address or name word) first, then `sent * 5 + recv`, then `last_at`; own addresses excluded. `sent > 0` = "known" (quick filter `known`, delete proposals' "wrote to").
+- Upkeep: triggers on `messages`; `stats::rebuild` runs at start when `app_kv` `stats_v` != `stats::VERSION` or the own addresses changed (`stats_me`), in batches of 5000 messages. Bump `VERSION` to force a rebuild.
+- `GET /search`: same results and order as before; phase 1 picks the page's thread ids (date order, or `bm25` for `sort:relevance`; operator-only queries start from `threads` with `EXISTS`), phase 2 the best message and `snippet()` per thread.
+
+## Sync problems
+
+Gmail mutations (label / flag STOREs: moves, read / unread, labels, smart-rule effects, container labels of new mail) are rows of
+the durable table `imap_queue` (migration 024) until Gmail answers OK; nothing is lost when the IMAP channel is full, the
+connection drops or the process restarts. The worker merges due rows with equal add / remove sets into one UID-set STORE per sign
+(`db::imap_queue::merge_queue`; per-thread order kept). A tagged NO / BAD backs the row off (`30 s * 4^tries`: 2 min, 8 min,
+32 min, 2 h 8 min) and parks it after 5 tries (`last_error` kept). Request / reply commands (APPEND, MOVE, FETCH, LIST, search)
+stay on the channel.
+
+`GET /sync/problems`: pane page, or JSON with `Accept: application/json`:
+`{count, queued, problems: [{id, gm_thrid, subject, kind: "labels"|"flags", uids, add, remove, tries, last_error, created_at}]}`
+(`count` = parked rows; `queued` = all rows not yet sent; `uids` = number of messages).
+
+`POST /sync/problems`, form `id=<row id>|all`, `action=retry|drop`: `retry` gives the row a fresh try budget and wakes the
+worker; `drop` deletes it (the local change stays, Gmail keeps its labels). Answers like the GET plus `HX-Trigger: mail-changed`.
+Errors: 400 bad id / action, 404 unknown row id. Sidebar count (WP-D): `db::imap_queue::count_parked`.
+
+SSE: a client whose `/events` stream fell behind (broadcast `Lagged`) gets `event: resync` (`data: {}`) and should reload the
+list, sidebar and open thread.
+
+## List paging, fold, Parked (v20 WP-D)
+
+- `GET /containers/{c}`, `GET /view/needs-action`, `GET /view/label?label=`, `GET /search?q=`: `?offset=n` (n > 0) returns rows only (`li` items) plus, while more exist, a tail `li.more[hx-get][hx-trigger=revealed][hx-swap=outerHTML]` with `data-next`. Page size 100. `?limit=n` (offset 0, 100..1000) renders the first page with n raw rows (list refresh). `f` quick filters carry over into the tail URL. Head: `100 of 2,431` while more rows remain; `ul#threads[data-loaded]` = raw rows loaded.
+- Keyset tails (fix WP-1): containers, needs-action and label lists order by `last_message_at DESC, gm_thrid DESC`; their tail is `?after=<last_message_at>.<gm_thrid>&n=<rows loaded>` (cursor = last raw row of the page; `n` only feeds `data-next`). The next page starts strictly after the cursor, so own removals (also those that keep the thread, e.g. To do / snooze from Done), undo and new mail never skip or repeat a row. A malformed `after` is `400`. `?offset=n` still works (old clients; `after` + `offset` = offset from the cursor). Search keeps `offset` (rank depends on time and ladder step): the client steps back by the rows removed since the refresh and drops rows of the answer already on screen or removed (`more-core.ts::freshRows`).
+- Container pages never split a stack: a stack sits on the page of its newest thread; older members beyond the window are pulled in, and rows whose stack key appeared on an earlier page (keyset: any thread at or before the cursor) are dropped. Needs-action, label and search lists are unstacked.
+- Stack tails and new mail (fix2 keys): a container tail also carries `&asof=<highest messages.id when page 1 was read>`. "Earlier" threads are then judged by their newest message with `id <= asof`, so mail that arrived after page 1 (a new thread in a stack, new mail on an old member) does not make a stack look already shown; its older members come with the tail (the new head may follow them). No `asof` = now (old clients, offset tails).
+- `GET /threads/{id}`: threads of 4+ messages render read messages except the last as `li.message.folded` (`data-i`, header line, `button.fold-line`, frame in `template.fold-tpl` with `data-srcdoc`, no `srcdoc`). Unread messages and the last one are never folded. The unread state is read before the thread is marked read.
+- `GET /sidebar`: group `div.parked` (`a[data-parked=aside|snoozed|scheduled]`, plus `failed` / `sync` only when their counts are non-zero). Counts: `thread_state::parked_counts`.
+- Roles: `ul#threads[role=listbox][tabindex=0]`, rows `li[role=option][id][aria-selected]`.
+
+## Client speed and recovery (v20 WP-C)
+
+- `GET /threads/{id}?prefetch=1` (HX-Request): the thread fragment without marking it read (no `\Seen`). A
+  normal HX GET still marks read. Opening a prefetched copy sends `POST /threads/{id}/read` (`value=true`)
+  only when the row was unread.
+- The thread fragment inlines the invite, state and unsubscribe slots (`div.invites`, `div.state-slot`,
+  `div.unsub-slot`, filled in the handler from the slot routes in-process). `GET /threads/{id}/invites|state|unsubscribe`
+  stay for refreshes after an action. Only `div.ai-slot` still loads lazily (`hx-trigger="load"`).
+- Browser: thread cache 8 entries / 60 s (`thread-cache.ts`), dropped on an SSE event or an own write for the
+  id; prefetch 120 ms after the cursor rests (cursor, previous and next thread row) and after a 150 ms row
+  hover, off with `saveData`. List cache: last HTML per list URL, 6 entries, never search; a view change
+  paints it, the answer is morphed in.
+- Own writes (`send`, moves, deletes, stack move / delete) retry 3 times (0.5 / 1.5 / 4 s) on no answer or
+  502-504, never on 4xx. Success: `mail-changed` now, `list-stale` after 4 s without another action; SSE
+  `thread_updated` echoes of ids written in the last 3 s do not refetch. Failure: the list is re-fetched at
+  once (rows return) and a sticky toast (`#sticky-root`) offers Retry (re-sends the failed POSTs).
+- A failed list / thread GET renders `.load-error` with a focused Retry; `#app.offline` while `/events` has been
+  down for more than 5 s. SSE `resync` (WP-B) clears both caches and refreshes.
+- Reader auto-advance: `e`, `w`, `#`, `h`, `m` (after the pick), `t` open the next row (`pref:advance` =
+  `next` default / `previous` / `list`); last row -> list. `]` / `[` = Done and next / previous. `pref:keys` =
+  `off` turns single-key shortcuts off.
+- No compression layer: Cloudflare already serves fragments `br` and assets with `ETag` + `no-cache` (checked
+  with `curl -I` on 2026-12-08).
+
+## Settings (v20 WP-E)
+
+Preferences live in `app_kv['prefs']` (JSON object, `db/prefs.rs`); defaults fill gaps, unknown stored
+keys are ignored. All routes need a session; `POST` goes through the usual request guard.
+
+- `GET /prefs.json` -> `{advance, zoom, start, keys, preview, theme}` (strings).
+- `POST /settings` (JSON, partial, e.g. `{"zoom":"1.15"}`) -> the merged prefs. Unknown names are
+  ignored; a known name with a value outside its list -> `400`, nothing written.
+- `GET /settings` -> HTML page (list view, `#settings`, `g p`, palette, sidebar) with one `select[data-pref]` per pref.
+
+| pref | values (first = default) |
+|---|---|
+| `advance` | `next`, `previous`, `list` (after Done / Delete in the reader; read by WP-C) |
+| `zoom` | `auto`, `1`, `1.15`, `1.34`, `1.66` (`html[data-zoom]` overrides `--ui-zoom`) |
+| `start` | `needs-answer`, `overview`, `zen` (sets the hash when the URL has none) |
+| `keys` | `on`, `off` (off: single-letter keys stop; Ctrl/⌘ keys and Esc stay) |
+| `preview` | `off`, `on` |
+| `theme` | `auto`, `light`, `dark` |
+
+Browser: `web/src/settings.ts` fetches `/prefs.json` at boot and mirrors each value to localStorage
+`pref:<name>` (`theme-init.js` reads `pref:zoom` / `pref:keys` before first paint; `<html data-keys>`).
+Old keys `theme`, `preview`, `overview-first` move to the server once (`pref:migrated`).
+
+Send checks (`send-core.ts`, `islands/send-check.ts`, on `htmx:confirm` of `#compose`): an address
+without `@` or with a space blocks (field marked `.field-bad`); a body (before signature / quote)
+with attach / anbei / Anhang and no file, or an empty subject, opens one dialog (Enter = send anyway,
+Esc = back to the body). `manifest.webmanifest` + `icon-192/512.png` make the app installable.
+
+## Sync gaps (v21 WP-E)
+
+- IMAP bounds (`imap/sync.rs::Timing`, `bounded`): connect + TLS + login 30 s, any command 60 s, body
+  FETCH chunk and APPEND 300 s (fetch: per round trip / 32 MB batch). Expiry = connection error (`io::ErrorKind::TimedOut`): the session is
+  dropped and the worker reconnects; `imap_queue` rows stay; a waiting request (search, spam, fetch raw,
+  APPEND) gets `IMAP_OFFLINE`.
+- Queue insert failure: `queue_imap` / `push_ops` (inside the caller's transaction) fail with `503`
+  ("Could not queue the Gmail change; nothing was changed. Retry."); no channel fallback. Rolled back:
+  container move, labels / stack / dev bulk, mark read / unread, to-do, snooze / mute / set aside, smart-rule
+  apply; timers retry on the next tick. Opening a thread still renders when its mark-read row cannot be
+  queued (logged). Worker `absorb` failures run in memory and count in "Sync problems"
+  (`imap_queue::count_problems`) until they are accepted, refused or dropped.
+- Flags supersede: an accepted flags row drops older parked flags rows on a subset of its UIDs that touch
+  the same flags.
+- Sent copy (migration 025: `outbox.append_tries`, `append_next_at`): APPEND backoff 30 s * 2^(n-1), cap
+  1 h; after 12 tries the row stays `sent_unarchived` and is listed under "Send failed" as "Sent, but not
+  filed in Gmail". `POST /outbox/{id}/refile` (Retry) resets the tries and runs the APPEND retry at
+  once (the answer waits up to 2.5 s for it, then it goes on in the background; v23). The mail is never sent again. `count_failed` includes these rows.
+- Failed send keeps its files (`outbox_attachments`) until `DELETE /outbox/{id}/failed` (Discard), which
+  deletes them. `GET /outbox/{id}/resend` (Edit and resend) renders compose with from, to, cc, bcc,
+  subject, body and chips of the failed row's files (nothing copied on open); a failed reply keeps its thread
+  (`quote=none`). `POST /send` with `resend=<id>` moves those files onto the new row and deletes the failed row
+  in the same transaction (409 when it was already resent or discarded). A copy of the failed row is kept
+  in `app_kv` `resend_of:<new id>`; `DELETE /outbox/{new id}` (Undo) puts the failed row and its files back.
+- Backfill marker: `app_kv['backfill']` = `{"done":bool,"stored":n}`, written at backfill start, per
+  chunk and at the end (`sync::read_backfill`); a normal delta start writes nothing (absent = ready).
+- Demo: `DEMO_MOCK=1 DEMO_SEND_FAILED=1` seeds one failed send with a file and one not-filed row.
+
+## Search quality (v21 WP-C)
+
+Changes to "Search" above (`db/search.rs`, `db/search_query.rs`, `web/search_extra.rs`):
+- Order: text query without `sort:` = `best`: `bm25(messages_fts, 4, 4, 6, 1)` (from_name, from_addr, subject, body; per thread the best message) times `1 + 1/(1 + age_days/30)`; ties newest first. Operator-only queries are newest first. `sort:newest` / `sort:oldest` are date order; `relevance` and `rank` are aliases of `best`. Chip bar and `f s` cycle Best, Newest, Oldest.
+- Variants (words, not phrases): `ae/oe/ue` also match `a/o/u`, `ä/ö/ü` also `ae/oe/ue`, `ß` and `ss` match each other (the tokenizer already drops diacritics).
+- `OR` (upper case, unquoted) joins neighbouring clauses (`a OR b`, `from:x OR from:y`; `Cond::Any`). A lone, leading, trailing or negated-neighbour `OR` is text.
+- Ladder (`search::search_ladder`, `Ladder { hits, step }`), on an empty step: 1 all words in one message, last word prefix; 2 all words anywhere in the thread; 3 every word a prefix; 4 any word, ranked by words matched then recency (each word's newest 3000 messages). Steps 2-4 show `p.search-notice[data-step]` "No exact match. Showing looser matches." Not done: typo tolerance (`invocie` still 0).
+- Highlight: `snippet()` markers `\x01 \x02` are replaced by `<mark>` after escaping; hit words in the subject and sender spans are wrapped (`search_templates::mark_row`).
+- `GET /search/recent` (`ul.recent-q`, 8 distinct, newest first; empty body when none), `POST /search/recent` form `q` (trimmed, at most 200 chars, moved to the front) -> 204. Stored in `app_kv['recent_q']`. Same session + origin guard as other routes (no client token).
+- `GET /search?gmail=1&q=`: `ImapCommand::SearchRaw` (`X-GM-RAW`; non-ASCII as `CHARSET UTF-8 X-GM-RAW {n+}`, at most 4096 bytes), 10 s timeout; thread ids shown as ordinary rows, ids not stored locally counted in a line; error block with Retry. Chord `f g`.
+
+## Search fixes (fix WP-3)
+
+Changes to "Search quality" above (`db/search.rs`, `db/search_compound.rs`, `db/search_suggest.rs`; no migration, no index growth: `messages_fts_data` stays 23.2 MB at 150k messages):
+- Compounds, step 1: two adjacent plain words (letters, 3+, queries of at most 4 words) also match as one word, joined or with a joining `s`, as a prefix: `Kunden Nummer` finds `Kundennummer` (`(... AND ...) OR ("kundennummer"* OR "kundensnummer"*)`).
+- Compounds, step 3: a word of 8+ letters that is two indexed words (each 4+ letters; longest head first; a trailing joining `s` of the head is dropped) also matches as both prefixes in one message: `Steuerbescheid` finds `Steuer ... Bescheid`, `Abrechnungszahlung` finds `Abrechnung ... Zahlung`. Checked with one FTS lookup per part, only when steps 1 and 2 are empty. Not done: a suffix (`Nummer` does not find `Kundennummer`), three-part words.
+- Ladder steps 2 and 4 order by relevance like step 1: per word the best `bm25` in the thread (among that word's newest 10000 / 3000 matches), summed, times the recency factor; step 4 still puts more matched words first. `sort:newest` / `sort:oldest` keep date order.
+- `best` ranks the newest 10000 matching messages (`RANK_CAP`); when they give fewer threads than the page needs and more messages match, all matches are ranked. Very common words (low IDF) rank almost the same, so the top page barely moves. The best message per thread is now read with `+rowid IN` (bm25 only for the page's messages).
+- "Did you mean" also for mixed letters and digits (5+ characters, 2+ letters; one edit at most): `inv0ice` -> `invoice`, `order12354` -> `order12345`. Pure numbers get nothing.
+- Bench (`bench_db`, 60k threads, release, cloud box): two common words 172 -> 52 ms, ladder miss 64 -> 45 ms, Best (8%) 21 -> 15 ms.
+
+## Search fixes (fix2)
+
+Closes the search gaps left by fix WP-3 (`db/search.rs`, `db/search_compound.rs`, `db/search_snap.rs`, `db/vocab_words.rs`; migration 032):
+- Paging: `GET /search?q=` ranks up to 200 thread ids (more when `limit` asks) once and keeps them in process memory (`search_snap`: 16 snapshots, 30 min, key = 16 hex chars). The tail is `li.more` with `hx-get="/search?q=<q>&snap=<key>&n=<position>"`: rows `n .. n+100` of that ranking, re-checked against the query's thread conditions (a trashed thread drops out). New mail and own removals never repeat or skip a row; new mail shows on the next refresh. An unknown or expired key (restart, other query) ranks again and answers with a new key. A ranking cut at its size grows on demand (ids not in it yet and not newer than the snapshot are appended; a different ladder step ends it). `?offset=` still works for old tabs. Client: `more-core.ts::keyset` treats `snap=` tails like keyset tails (no offset step-back, no dedup).
+- Inner words (ladder step 3): table `vocab_words` (`rev` = a word of 8-48 letters from subject / body, reversed, `n` = messages) is filled at `threads::upsert_message` (new messages) and, for mail stored before 032, by `vocab_words::backfill` (2000 messages per call, background task at start, `app_kv` `vocab_words_hi` / `vocab_words_at`). A plain word of 4+ letters also matches the 20 most frequent stored words that end in it behind a head of 3+ letters: `Nummer` finds `Kundennummer`, `Hausnummer`. Rows are never removed (a word of deleted mail matches nothing).
+- Three-part compounds (step 3): a word that is not two indexed words is tried as a head plus a split tail (`Kocherdeckelwasser` -> `kocher` + `deckel` + `wasser`, each 4+ letters, joining `s` dropped).
+- Joins: 2 and 3 adjacent plain words are tried joined (also with a joining `s`) in queries of up to 12 words, steps 1 and 3; only spellings that some indexed word starts with are added (one FTS prefix lookup each), so `bitte die Kunden Nummer heute senden` finds `Kundennummer` and `Wasser Kocher Deckel` finds `Wasserkocherdeckel`.
+- `best` is exact: no `RANK_CAP` on step 1/3. Over 10000 matches, `since_bound` takes the `limit`-th score `u` among the newest 2000 matches (an upper bound of the true `limit`-th score) and the lowest possible `bm25` (`-2.2 * sum of the phrases' IDF`, FTS5 k1 = 1.2; phrases with at most 1000 matches are always ranked and left out of the sum). The recency factor a thread needs to beat `u` gives a `last_message_at` cutoff; only messages of threads since then (and of rare phrases) get `bm25`. Unit test `pruned_best_equals_full_ranking`; at 60k threads the top 100 / 500 equal a full ranking. When no useful cutoff exists (all mail old, `u` above the bound) everything is ranked. Ladder steps 2 / 4 keep their per-word caps (10000 / 3000 newest).
+- Bench (`bench_db`, 60k threads / 150k messages, release, cloud box, `now` = an hour after the newest mail): one word in 117k messages, exact `best` 68 ms (full ranking 133, old capped and inexact 42); two common words 92 (full 133, capped 50); three 120 (full 132, capped 59); snapshot page 1 (200 ids) 75, tail 20; inner word (`pping`) 43; 6 words with joins 228; `vocab_words` backfill of 150k messages 287 ms (bench words are short; real mail stores more). With `now` two years after all mail (the older bench lines), no cutoff exists and `best` ranks everything: two common words 173 ms (was 50 capped).
+
+## Search fixes (fix3)
+
+Closes the search gaps left by fix2 (`db/search.rs`, `db/search_snap.rs`, `db/search_suggest.rs`, `db/vocab_words.rs`; migration 034):
+- Snapshots in SQLite: table `search_snaps` (key, q, now, ranked JSON, cut, at), 24 h after last use, 64 kept. A restart keeps paging the same ranking (no re-rank, repeat or skip). A tail (`snap=<key>&n>0`) whose snapshot is gone answers an empty body with `HX-Trigger: list-stale` (the client refreshes the whole list with `limit` = rows loaded) instead of a new ranking; page 1 with an unknown key ranks anew. `more.ts` no longer dedups `snap=` tails (offset tails keep the guard).
+- Ladder step 2 is exact: the threads that hold every word, then `bm25` for those threads' messages only (no newest-10000 cap). Step 4 is exact: no newest-3000 cap; words in more than half of all messages (FTS5 clamps their IDF to ~0, so they only inflate the matched-word count) are dropped while a rarer word is left (all common: the rarest stays); one word left and no message conditions = that word's `best` ranking (cutoffs below).
+- Exact `best` without a date cutoff (`top_bound`, used when the newest thread is older than ~4 months or `since_bound` finds no cutoff): the `L` = max(2000, 20 x page size) best messages by `bm25` straight from the index, then threads; when the page's last (`limit`-th) thread scores strictly better than `r_L * f_max` (worst read message times the newest thread's recency factor), no unseen thread can reach the page, so the page is exact; else everything is ranked (one round: scores that are flat at the 2000th rarely decide in a larger read). The best message per thread is carried to the page (no second pass).
+- Inner words: `vocab_words` stores words of 7+ letters (3-letter head + 4-letter tail; was 8+); migration 034 empties the table and the start-up backfill rebuilds it once.
+- Typo step (ladder step 5, before step 4): plain words that match nothing and are one edit (as written, not a cut stem) from an index word (`search_suggest::one_edit`, `messages_vocab`) are replaced and steps 1-3 run again. The page shows `p.search-notice.search-fixed[data-step=5]` "No match for the words as typed. Showing results for <s>invocie</s> → <strong data-fixed>invoice</strong>." and highlights the corrected words. "Did you mean" stays for zero results (two edits).
+- Bench (`bench_db`, 60k threads, release, cloud box; this box varies up to 2x between runs, numbers are min of 5 from an isolated run): one word in 117k messages, all mail old: phase 1 77-89 ms, with the page ~90-100 (full ranking 120-135; the `bm25` pass over every match alone is 60-65 ms, so 80 is near the floor); two words 80-87 ms phase 1; 8% word (12k matches) 34 ms; ladder miss `invoice zzz` (now exact) ~100-120 (was 57 capped); 6 words with joins ~250-330 (was 287 capped).
+
+## Today and first run (v21 WP-B)
+
+- `GET /today?tzo=<getTimezoneOffset>` → list fragment. Local day = `[start, start+86400)` from `tzo` (clamped ±840). Sections in order: Agenda (events of the day from `calendar::store::events`, links `#calendar?v=day&d=`; absent without events), Needs you, To do, Due today (reminders `remind_at` and snoozes `snoozed_until` inside the day, row note `wakes HH:MM` / `reminder HH:MM`), No answer yet (Waiting, newest message from one of my addresses, older than 3 days, oldest first), Problems (failed sends, parked sync rows; links). Empty sections are not rendered; all empty → ordinary empty state "Nothing needs you today". Each thread appears once (first matching section). Thread sections are `section.quad[data-quad=needs|todo|due|stale]`, rows are ordinary unstacked rows; cap 20, "All N" opens the full view.
+- First run: `app_kv['backfill'] = {"done":false,"stored":n}` (absent or `done:true` = ready). While not ready: empty list states (any HTML response with `div.empty.empty-rich`) get title "Getting your mail", "n messages so far…" and a five-line container guide; `/empty/facts` shows "Getting your mail · n messages so far" and never "Inbox zero"; `POST /zero/tick` returns `on:false` and records nothing.
+- Pref `start` accepts `today`.
+
+## Phone and load (v21 WP-D)
+
+First list: `public/theme-init.js` (render-blocking, in `<head>`) computes the start list URL
+(`__bootUrl`: hash, else `pref:start`, else `/overview` with `overview-first` at 1600px+, else
+`/containers/needs-answer`; plus this tab's remembered `f`, sessionStorage `list-filters`) and starts
+`GET <list>` and `GET /sidebar` with `HX-Request: true` (only on `/`; `#zen-*` hashes drop the prefix).
+The promises sit on `window.__boot = { url, list, sidebar }`. `main.ts` uses them when the boot URL
+names the same list (ignoring `f`, `boot-core.ts::sameList`): it removes `hx-trigger="load"` from
+`#list` and the `load` part of `#sidebar`, and swaps the answers in with `htmx.swap` (same events as
+a normal swap). A boot request that fails, redirects or is not a 200 is made again the normal way
+(`htmx.ajax`), so a 401 still goes to `/login`. `boot-core.ts::startUrl` is the TypeScript twin of
+`__bootUrl`; `boot-core.test.ts` runs the shipped function and compares both.
+
+Chunks: dynamic imports are built to `assets/c/[name]-[hash].js|css`: `calendar` (grid, editor,
+keys + CSS; `calendar/view.ts` is the small loader: first `#calendar` in the DOM, `#calendar` hash,
+or a palette command) and `local-ai` (on idle after the first paint, only when `Summarizer`,
+`LanguageModel` or `Rewriter` exists). `Cache-Control`: `/assets/c/*` =
+`public, max-age=31536000, immutable` (`_headers` and `routes::static_asset` via
+`web::asset_cache_control`); every other embedded asset = `no-cache` (entry names stay fixed).
+
+Row actions: list rows (list, stack heads and members, quads, zen) carry no `.row-actions`; invite rows
+with an overlay set keep the server overlay. The shell has `<template id="row-actions">` (six buttons,
+`span.set-mail`); `row-actions.ts::ensureActions(row)` clones it into a row on `pointerover` (mouse
+only), when `motion.ts` hands `.hover` to a row, and after a settle for the hovered row. Disabled
+states and titles come from `data-container` (Done in Done, Waiting in Waiting; " stack" on heads).
+The pick-box check is a CSS mask (`span.pick-box` is empty).
+
+## Flow edges: after send, Screener keys, label picker, cursor (v21 WP-A)
+
+`POST /send` takes `after=stay|done|waiting` (missing = `stay`; any other value = 400, nothing
+stored). With a `thread`, `done` / `waiting` move the thread in the same transaction as the outbox
+insert, including its `imap_queue` label row (then `Wake`); a new mail ignores it, a thread already
+there does not move. The old container is kept in `app_kv` `after_send:<outbox id>` =
+`{"thrid":N,"prev":"needs-answer"}`; `DELETE /outbox/{id}` (undo) moves the thread back (label row
+again) and drops the key. Pref `after_send` (`done` default, `waiting`, `stay`) in `/prefs.json` and
+`/settings`. Client (`islands/composer.ts`): a hidden `after` field on replies set from the pref;
+Ctrl/⌘ Enter follows it, Ctrl/⌘ Shift D / L force Done / Waiting (not W: Ctrl+Shift+W closes the browser window); a forward sends `stay` and focuses To; the footer names it
+(`[data-after-note]`). On success `sent.ts` drops the row and opens the next one by `pref:advance`
+instead of reopening the thread; undo restores the form and refreshes the list.
+
+Screener (`screener.ts::decide`): `y` allow (with the row's selected target), `b` block; picked rows
+use the bulk form. `e` / `w` / `m` there only toast "Decide first". Label picker (`label-core.ts`):
+exact, prefix, substring, then "Create label" (first only with no match; hidden until the label list
+has loaded). Cursor rule (`cursor-core.ts`): after any removal the next visible row in document order,
+else the previous, else none; a refresh that dropped the cursor row uses the order before it; no cursor
+= row 1; `z` puts the cursor on the restored row. Keys: `keymap.ts` is the table the help dialog and
+hint bar are rendered from (`help.ts`); `keymap.test.ts` fails on a key in `keys.ts`, `fold.ts`,
+`filters.ts`, `more.ts`, `zen.ts`, `composer.ts` or `GOTO` that the table lacks.
+
+## Drafts (v22 WP-C)
+
+Drafts follow the user to other devices. The browser keeps writing localStorage first
+(`draft:new`, `draft:<thrid>`, `draft:resend:<id>`; works offline) and syncs a copy to the server.
+Table `drafts` (migration 026): `key` = the localStorage key without `draft:`, `body`, `fields`
+(JSON: `to`, `cc`, `bcc`, `subject`, `mode`, `from`, `atts`), `updated_at` (the writer's clock, ms). Cap 256 KB
+(body + fields) per draft, 200 rows (oldest `updated_at` dropped). Auth and the request guard as
+on every route.
+
+- `GET /drafts/{key}`: `{key, body, fields, updated_at}`; 204 (no body) when none (v23; was 404).
+- `PUT /drafts/{key}` with JSON `{body, fields, updated_at}`: 204. An `updated_at` older than the
+  stored one: 409 with the stored draft (nothing written). 413 over the cap, 400 for a bad key
+  (`[A-Za-z0-9:_-]{1,80}`) or non-object `fields`.
+- `DELETE /drafts/{key}`: 204 (also when none).
+
+Client (`islands/drafts.ts`, pure rules in `draft-core.ts`): local save after 400 ms, server `PUT`
+2 s after the last edit and at once (`keepalive`) when the page is hidden with an unsent edit. On
+open the local copy fills the form at once, then `GET` decides (`reconcile`): a newer server copy
+replaces the text only when nothing was typed since the open ("Draft from another device ·
+Use mine · Discard"); a local copy that the server accepted once (`sv`) but that is gone there
+(sent or discarded elsewhere) is dropped; a newer or never-synced local copy is pushed. A
+successful `/send` and Discard send `DELETE`; an undone send saves the form again. `send` in
+`compose.rs` does not touch drafts.
+
+Undo send with `z`: while a "Sending… n s" toast counts down, `z` cancels the newest send (same as
+its Undo button, `undoLastSend` in `islands/undo-toast.tsx`); afterwards `z` is the list undo.
+
+### Revisions, files, Gmail Drafts, resend files (fix WP-2, migration 028)
+
+- `rev`: every accepted `PUT` bumps `drafts.rev`. `PUT` body `{body, fields, updated_at, rev}`
+  names the rev the edit started from (0 = new): another stored rev = 409 with the stored draft
+  (`{key, body, fields, updated_at, rev, atts}`); without `rev` the old clock rule applies.
+  Success = 200 `{"rev": n}` (was 204). `GET` adds `rev` and `atts`. Client: two devices on the
+  same rev, the later write (or an open that finds a newer rev with unsynced edits here) shows
+  "Draft changed on another device · Use theirs / Keep mine" (`p[data-draft-conflict]`,
+  `[data-use-theirs]` / `[data-keep-mine]`; Keep mine = `PUT` based on the shown rev). Same text
+  on both sides is taken silently. An event that changed nothing (blur `change`) does not re-save.
+- Files: `fields.atts` = comma upload ids (`POST /uploads`), `fields.from` = sending address.
+  `PUT` marks those pending uploads `outbox_attachments.draft_key = key` (kept past the 2-day
+  purge while the draft exists), unlisted ones are let go. `DELETE` and the 200-row cap delete
+  the pending uploads the draft held; files already on a queued mail stay. `GET` lists the still
+  held files `atts: [{id, name, size, type}]`; `islands/attachments.ts` rebuilds the chips
+  (`draft-atts` event / `form.dataset.draftAtts`) and reports its files in
+  `input[name=atts]` `data-meta`.
+- Gmail Drafts (export, app -> Gmail): the IMAP worker's `run_drafts` pass (after `run_queue`)
+  APPENDs each draft whose `rev` is not yet mirrored and that has been quiet for 30 s to the
+  Drafts box (special-use `\Drafts`, fallback `[Gmail]/Drafts`) with `(\Draft \Seen)`, From =
+  `fields.from` identity, replies with In-Reply-To / References (`imap/draft_mime.rs`). Table
+  `gmail_drafts` (key, Message-ID, synced rev, tries, next_at); the replaced copy, and the copy of
+  a sent / discarded / capped draft (`gmail_drafts::forget`), goes to `gmail_drafts_trash` and is
+  found by `HEADER Message-ID` and labelled `\Trash`. NO / BAD back off 30 s * 4^n, parked after
+  5 tries (retried daily); connection errors reconnect. Never on the send path. Ingest never
+  stores `\Draft` messages as threads (`sync::is_draft`).
+  - Files: the uploads a draft holds (`fields.atts`, in that order) go into the copy as
+    attachments; over the provider's sending cap (25 MB Gmail) none are mirrored, the text is.
+  - Emptied draft (no text, recipients, subject or files; `gmail_drafts::retire_emptied`, after
+    the quiet period): not exported, its copy is trashed, the `drafts` row stays.
+  - Gone in Gmail (sent or deleted there): at most every `Timing::draft_check` (300 s) the worker
+    looks up up to 20 mirrored copies (`HEADER Message-ID <id> DRAFT`; skipped: trash list, queued
+    `draft:` job). None found: `gmail_drafts::vanished` drops the local draft and its held uploads
+    when `rev == synced_rev` (no trash queued), else keeps it and exports it again as a new copy.
+  - Wake: `PUT` / `DELETE /drafts/{key}` send `ImapCommand::Wake` (`try_send`); IDLE ends and the
+    worker waits for `gmail_drafts::next_due_at` (no polling). `Timing::draft_quiet` = 30 s.
+  - Import (Gmail -> app, live mail only, `imap/draft_import.rs`): every copy starts with
+    `X-Kaihuman-Draft: <key>`; a `\Draft` message with that header, or whose Message-ID is in
+    `gmail_drafts` / its trash / a queued `draft:` row, is ours and skipped. Any other becomes
+    the draft of the thread it replies to (In-Reply-To / References match a stored Message-ID,
+    else Gmail's thread id if known; `fields.mode = reply`) or `new`: to, cc, bcc, subject, text
+    part. Written only when the key has no draft or its draft is unchanged since the last mirror
+    (`drafts.rev == gmail_drafts.synced_rev`); local edits are never overwritten (logged). It
+    counts as mirrored until edited here (`gmail_drafts.origin = 'gmail'`, `gm_msgid`, migration
+    031). Gmail keeps a draft's Message-ID across re-saves (new UID / X-GM-MSGID): a re-save is
+    re-imported while the local draft is unchanged; only the generated Message-IDs of exported
+    copies count as ours. The `new` slot is never replaced by a different Gmail draft (only by
+    a re-save of the same one, or when it is empty); the later one is skipped. The mirror's
+    file cap is min(provider cap, 25 MB). fix3 lifts the old gaps (scan before the first
+    sync, attachments, more `new` slots, UI events): see "Drafts, keys, paging (fix3)".
+- Resend files: `GET /outbox/{id}/resend` renders each file of the failed mail with a remove
+  button (`li[data-resend-file]`, `[data-resend-remove]`); removed ids go in `resend_drop`
+  (comma). `POST /send` moves only the kept files; removed ones stay on the failed row's id so an
+  undo brings them back, and are deleted once that resend is no longer queued.
+- Live reload: an update / `resync` of the open thread no longer skips or drops an inline reply:
+  the form is taken out before the swap and put into the new `#reply-slot` (text, focus, caret;
+  `reply-slot-core::reloadKeeps`, `live.ts::reloadOpen`). A pane composer still blocks it.
+- Undo of a send-and-Done whose thread is no longer open reopens the reply as the full editor
+  (`composer.ts::fullEditor`: context card, text and files carried).
+
+"Did you mean" (migration 027, `messages_vocab` = `fts5vocab(messages_fts, 'row')`,
+`db/search_suggest.rs`): when the search ladder finds nothing, each plain word that matches no
+message is compared with index terms (porter stems) of the same first letter: edit distance <= 2
+(<= 1 up to 4 letters; a stem may drop up to 3 trailing letters, more than one costs an edit),
+nearest first, then most messages. The stem is shown as the word found in a message holding it.
+The results head shows `p.search-suggest` "Did you mean <query>?" (`a[data-suggest]`, `hx-get`
+the corrected search).
+
+## Server loose ends (v23 WP-B)
+
+- `GET /drafts/{key}` without a draft: 204, no body (was 404).
+- `GET /zen`: 60 rows per container (was 200); a group with more ends in `li.more`
+  (`hx-trigger="intersect once"`, inside the group's `ul`) -> `GET /zen?c=<container>&after=<cursor>&n=<loaded>`
+  (keyset since fix WP-1; old `&offset=n` still works) = rows + next tail only (`400` for `done`, an
+  unknown container or a bad cursor). `Shift G` loads every group's tails (fix WP-1).
+- `DELETE /outbox/{id}/failed` (Discard) also undoes the after-send move (`app_kv`
+  `after_send:<id>`, `compose::undo_after_send`, same guard as undo send: only while the thread is
+  still where the send put it).
+- Gmail star: `sync::apply_flag_changes` pins a thread when a changed message carries `\Flagged`
+  (superseded by fix WP-4 below).
+- `/settings` has no inline handler (CSP `script-src 'self'`).
+
+## Key remap (fix WP-4)
+
+One key table: `web/src/keymap.json` (rows `{id, keys, label, group, when, remap?}`), imported by `web/src/keymap.ts` and read by the server (`server/src/keymap.rs`, `include_str!`; `help.rs` renders the `?` dialog's Calendar column from its `Calendar` rows). Palette hints take `keyOf(id)` from the table.
+
+- Pref `keymap` (in `app_kv['prefs']`, returned by `GET /prefs.json`, set by `POST /settings`): an object `{id: key}`; `{}` resets. Only rows with `remap: true` (single-key actions: done, waiting, move, label, reply, ...). A `POST` with `keymap` replaces the whole object.
+- Validation (`keymap::validate`, 400 with the message in `p.error`, nothing saved): known remappable id; the value is one printable, non-space character; not a chord prefix (`g`, `f`, `*`); not used by another action (stricter than per scope: any list / reader / Screener key counts, incl. `Shift X` capitals and `1`-`6`); no two ids on one key. A key an action gives up counts as free (swaps work). Entries equal to the default are dropped.
+- Browser: `settings.ts` mirrors it to `localStorage` `pref:keymap`; `islands/keys.ts` translates the pressed key (`keymap-core.ts::translateKey`): a target acts as the original, a freed original does nothing; not inside `g` / `*` chords. Calendar / composer / `f` chord keys are not remapped. Settings page: section "Keyboard" (Save keys, Reset keys).
+
+fix2 keys: ids also cover calendar single keys (`calendar:d` … `calendar:r`), the composer letter of Ctrl/⌘ Shift D / L / I (`compose:Ctrl/⌘ Shift D` …, stored lower-case, letters and digits) and the second key of `f` chords (`filter-unread` … `search-gmail`, lower-case). Each of these is its own namespace: `POST /settings` checks uniqueness and prefixes only against keys of the same namespace (calendar: also not `g` / `f` / `*`), so `d` may be Done in lists and Day view in the calendar.
+
+## Drafts, keys, paging (fix3)
+
+- Drafts scan: after the first sync (`Syncer::scan_drafts`, after `initial()`) the worker searches
+  All Mail for `DRAFT` once and imports the newest 100 through `draft_import::import`; marker
+  `app_kv['drafts_scan_v1']`. Connection / timeout errors end the session (retry on reconnect);
+  other errors and failed imports are logged, counted in `drafts_scan_tries`, and the marker is set
+  after 3 tries; a draft skipped on purpose counts as done.
+- Imported files: a Gmail-written draft's attachments become held uploads
+  (`outbox_attachments.draft_key`, ids in `fields.atts`) up to `draft_mime::limit_for(cfg, from)`
+  = min(provider cap, 25 MB); a file over the remaining cap is skipped (logged). A re-save of the
+  same Gmail draft replaces the files of its earlier import. An import with skipped files or a
+  stubbed body (> 25 MB) is partial (`app_kv['draft_partial:<message-id>']`): exporting an edit
+  never trashes its Gmail original.
+- Keys: a Gmail draft whose slot (`<thrid>` or `new`) holds another non-empty or unmirrored draft
+  goes to `<slot>:<gm_msgid>` (e.g. `new:1790…`, `77:1790…`); a slot is never overwritten by a
+  different Gmail draft. `GET /drafts` = JSON `[{key, subject, to, updated_at, origin}]`
+  (`origin` `local` | `gmail`), newest first, only `new` / `new:*`, empty drafts skipped.
+  `GET /compose?draft=new:<digits>` binds the new-mail form to that key (hidden `input[name=draft]`).
+  Palette "Drafts…" lists them (`drafts-list-core.ts`).
+- SSE `event: draft-changed`, data `{"type":"draft_changed","key":"…","kind":"imported"|"dropped"}`:
+  `imported` on every import (scan and live), `dropped` when `gmail_drafts::vanished` drops an
+  unchanged local draft. An open composer on that key (`islands/drafts-remote.ts`, lazy) shows
+  "Updated from Gmail" (applied when it has no unsaved edits, else `Use Gmail's` / `Keep mine`)
+  or "Sent or deleted in Gmail" (`Discard` / `Keep`, Keep = `PUT` again).
+- Key remap, more namespaces: `reader` fold keys (`fold-next` Shift J, `fold-prev` Shift K,
+  `fold-all` Shift E, `fold-open` o / Enter), `categories` (`cat-next`, `cat-prev`, `cat-pick`,
+  `cat-accept`, `cat-clear`, `cat-search`; digits and Enter fixed), `cal-dialog` (`cal-dialog:1`
+  … `:3` scope, `:s` / `:d` guests; the dialog's `kbd` follows), `list:Shift G` remappable
+  (uppercase target shows "Shift X"). Main keys are checked per namespace (a key freed in the
+  reader does not free it in the list). `more.ts` / `fold.ts` do not translate the second key of a
+  `g` / `*` chord (`keymap-core.ts::chordTracker`). The shell's `?` Calendar column shows the
+  remapped keys for a request with a full session (others get defaults); shell responses send
+  `Cache-Control: private, no-cache` and `Vary: Cookie`.
+- Paging: a container tail with `asof` drops a thread that has a message with id > `asof` and
+  whose `last_message_at` sorts before the tail cursor (it is on page 1 after the next refresh);
+  a re-ingested old thread (new id, old date) stays in its tail. Needs-action, label and zen lists
+  render flat (no stacks), their tails carry no `asof`; keyset tails there neither skip nor repeat
+  (a thread with new mail leaves the window).
+
+## Star sync and Sent retry (fix WP-4)
+
+- Per-message star: migration 029 adds `messages.flagged` (Gmail's `\Flagged`, set at ingest and
+  by flag fetches) and `messages.star_at` (unix ms when our own `\Flagged` STORE was accepted,
+  written by `imap_queue::done`). A thread is pinned while any of its messages is flagged; it is
+  recomputed only when a fetch changes a message's star, so an unstar seen in a batch that covers
+  only part of the thread unpins once nothing is starred, and a read of an unstarred message
+  never drops a pin. Existing pinned threads count all their messages as starred.
+- Stale echo: `refresh` notes the time before its `CHANGEDSINCE` fetch
+  (`apply_flag_changes_since`); a message whose star STORE was accepted at or after that time, or
+  that has a live queued `\Flagged` row, keeps its stored star.
+- "Not filed" Retry (`POST /outbox/{id}/refile`) and the worker's APPEND pass share
+  `worker::retry_unarchived`, which takes a single-flight claim per outbox row
+  (`append_claim`) and rechecks that the row is still due: a row is APPENDed once even when both
+  run at the same moment.
+- MoveOut / APPEND write-ahead (`db/imap_jobs.rs`, table `imap_jobs` in migration 029): the
+  caller (`trash::move_out`, `worker::append_sent`) stores the job (one row per key:
+  `move:<thrid>`, `append:<outbox id>`; raw MIME in `raw`), then sends the request on the
+  channel as before (its ack still answers). The worker drops the row once Gmail answered (OK or
+  NO); a connection error keeps it, and `run_jobs` runs leftover rows on (re)connect (restart,
+  offline time). Both jobs are idempotent (move skips messages already gone; APPEND searches for
+  the copy). A released trash claim and a trash undo drop the thread's move row. New kinds (e.g.
+  a Gmail Drafts APPEND): a `Job` variant + key + a case in `sync::job_command`.

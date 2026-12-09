@@ -126,7 +126,7 @@ async fn done_all_moves_every_thread_and_mirrors_to_gmail() {
     assert_eq!(container(&c, 230), "done");
     assert_eq!(container(&c, 999), "needs-answer");
     let mut uids = 0;
-    while let Ok(cmd) = c.imap_rx.try_recv() {
+    while let Some(cmd) = common::take_mutation(&c.state, &mut c.imap_rx) {
         match cmd {
             ImapCommand::SetLabels { uids: u, .. } => uids += u.len(),
             other => panic!("unexpected {other:?}"),

@@ -240,9 +240,9 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | security-framework-sys | 2.17.0 | MIT OR Apache-2.0 | no | no | https://github.com/kornelski/rust-security-framework |
 | cargo | self_cell | 1.3.0 | Apache-2.0 OR GPL-2.0-only | no | no | https://github.com/Voultapher/self_cell |
 | cargo | semver | 1.0.28 | MIT OR Apache-2.0 | no | no | https://github.com/dtolnay/semver |
-| cargo | serde | 1.0.229 | MIT OR Apache-2.0 | yes | no | https://github.com/serde-rs/serde |
-| cargo | serde_core | 1.0.229 | MIT OR Apache-2.0 | no | no | https://github.com/serde-rs/serde |
-| cargo | serde_derive | 1.0.229 | MIT OR Apache-2.0 | no | no | https://github.com/serde-rs/serde |
+| cargo | serde | 1.0.230 | MIT OR Apache-2.0 | yes | no | https://github.com/serde-rs/serde |
+| cargo | serde_core | 1.0.230 | MIT OR Apache-2.0 | no | no | https://github.com/serde-rs/serde |
+| cargo | serde_derive | 1.0.230 | MIT OR Apache-2.0 | no | no | https://github.com/serde-rs/serde |
 | cargo | serde_json | 1.0.157 | MIT OR Apache-2.0 | yes | no | https://github.com/serde-rs/json |
 | cargo | serde_path_to_error | 0.1.20 | MIT OR Apache-2.0 | no | no | https://github.com/dtolnay/path-to-error |
 | cargo | serde_spanned | 1.1.3 | MIT OR Apache-2.0 | no | no | https://github.com/toml-rs/toml |
@@ -257,7 +257,7 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | siphasher | 1.0.4 | MIT OR Apache-2.0 | no | no | https://github.com/jedisct1/rust-siphash |
 | cargo | slab | 0.4.12 | MIT | no | no | https://github.com/tokio-rs/slab |
 | cargo | smallvec | 1.16.6 | MIT OR Apache-2.0 | no | no | https://github.com/smallvec/smallvec |
-| cargo | socket2 | 0.6.5 | MIT OR Apache-2.0 | no | no | https://github.com/rust-lang/socket2 |
+| cargo | socket2 | 0.6.5 | MIT OR Apache-2.0 | yes | no | https://github.com/rust-lang/socket2 |
 | cargo | sqlite-wasm-rs | 0.6.3 | MIT | no | no | https://github.com/Spxg/sqlite-wasm-rs |
 | cargo | stable_deref_trait | 1.2.1 | MIT OR Apache-2.0 | no | no | https://github.com/storyyeller/stable_deref_trait |
 | cargo | stop-token | 0.7.0 | MIT OR Apache-2.0 | no | no | https://github.com/async-rs/stop-token |

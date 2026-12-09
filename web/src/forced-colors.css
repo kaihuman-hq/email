@@ -1,0 +1,43 @@
+/* v24 WP-5: Windows high contrast (`forced-colors: active`). The browser replaces colours with
+   system colours and drops box-shadows, background images and fills, so cues that rely on those
+   (selected row, focus on inputs, chips, mask icons, avatar rings) need a border / outline / system
+   colour here. Only system colours; no tokens. */
+@media (forced-colors: active) {
+  :focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
+  #q:focus, .input:focus, .sheet input:focus, .sheet select:focus, .sheet textarea:focus,
+  .palette input:focus, .rule-name input:focus, .rules-filter select:focus, .rules-bar select:focus {
+    outline: 2px solid Highlight; outline-offset: 1px;
+  }
+  /* Selected row / stack head / Screener row: the inset accent bar is a box-shadow. */
+  .thread-row.selected, .stack-head.selected, .screener-row:has(.thread-row.selected), .sheet .row:focus-within {
+    outline: 2px solid Highlight; outline-offset: -2px; border-inline-start: 4px solid Highlight;
+  }
+  .thread-row.picked { outline: 1px dashed CanvasText; outline-offset: -2px; }
+  .filters.armed { outline: 1px solid Highlight; }
+  /* Buttons keep a visible border and a pressed / primary state. */
+  .btn, .btn-primary, .btn-ghost { border: 1px solid ButtonText; }
+  .btn-primary, .btn-primary.btn-danger { forced-color-adjust: none; background: Highlight; color: HighlightText; border-color: HighlightText; }
+  .btn:hover, .row-actions .act:hover:not(:disabled) { outline: 1px solid Highlight; }
+  .row-actions { border: 1px solid CanvasText; background: Canvas; }
+  .row-actions .act:disabled { opacity: 1; color: GrayText; }
+  kbd { border: 1px solid CanvasText; color: CanvasText; }
+  /* Chips and tiles lose their fill: give them an outline. */
+  .chip { border: 1px solid CanvasText; color: CanvasText; }
+  .chip-label.tinted, .chip-new { border: 0; }
+  .chip-label.tinted::before { forced-color-adjust: none; background: CanvasText; }
+  .avatar { border: 1px solid CanvasText; }
+  .avatar.act-hi { border-width: 3px; }
+  .avatar.act-mid { border-width: 2px; }
+  .avatar.me { border: 2px solid Highlight; }
+  .count.count-unread { font-weight: 800; text-decoration: underline; }
+  .container-link[aria-current=true] { outline: 1px solid Highlight; }
+  /* Mask icons paint with a background colour, which forced colours turns into Canvas: invisible. */
+  .avatar.svc[data-svc]::before, .stack .src::before, .pick-box::after,
+  .thread-row.swiping::after,
+  .cat-btn[data-set]::before { forced-color-adjust: none; background: CanvasText; }
+  .pick-box { border: 1.5px solid CanvasText; background: Canvas; }
+  .thread-row.picked .pick-box { background: Highlight; }
+  .thread-row.picked .pick-box::after { background: HighlightText; }
+  /* Message frames are author HTML on their own page: keep them readable. */
+  .message iframe { forced-color-adjust: none; background: Canvas; }
+}

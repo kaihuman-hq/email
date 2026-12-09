@@ -52,7 +52,8 @@ async fn tick(State(s): State<AppState>, Form(f): Form<TickForm>) -> AppResult<J
     check_day(&f.day, now)?;
     let out =
         s.db.call(move |c| -> DbResult<Tick> {
-            if !zero::enabled(c)? {
+            // First sync still running: a half-empty inbox is not inbox zero.
+            if !zero::enabled(c)? || !crate::db::today::sync_state(c)?.ready() {
                 return Ok(Tick::default());
             }
             let open = zero::open_count(c)?;

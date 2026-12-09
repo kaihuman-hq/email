@@ -291,8 +291,20 @@ async fn test(State(s): State<AppState>) -> AppResult<Json<serde_json::Value>> {
         )
     })
     .await?;
-    let (pushed, errors) = crate::push::push_all(&s).await;
-    Ok(Json(
-        serde_json::json!({"pushed": pushed, "errors": errors}),
-    ))
+    // fix3: per device the push service host and HTTP status, shown in the bell diagnostics so the
+    // owner can check real FCM / Apple delivery on a device in one click (`docs/deploy.md`).
+    let r = crate::push::push_report(&s).await;
+    let pushed = r.devices.iter().filter(|d| d.ok).count();
+    let errors: Vec<&str> = r
+        .error
+        .iter()
+        .map(String::as_str)
+        .chain(r.devices.iter().filter_map(|d| d.error.as_deref()))
+        .collect();
+    Ok(Json(serde_json::json!({
+        "pushed": pushed,
+        "errors": errors,
+        "enabled": r.enabled,
+        "devices": r.devices,
+    })))
 }

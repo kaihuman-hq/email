@@ -20,7 +20,13 @@ fn is_static(path: &str) -> bool {
     path.starts_with("/assets/")
         || matches!(
             path,
-            "/sw.js" | "/favicon.svg" | "/apple-touch-icon.png" | "/theme-init.js"
+            "/sw.js"
+                | "/favicon.svg"
+                | "/apple-touch-icon.png"
+                | "/theme-init.js"
+                | "/manifest.webmanifest"
+                | "/icon-192.png"
+                | "/icon-512.png"
         )
 }
 

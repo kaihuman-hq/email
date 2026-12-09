@@ -22,10 +22,10 @@ pub const QUADS: [Container; 4] = [
     Container::Feed,
     Container::PaperTrail,
 ];
-/// Top-level items per quadrant (a stack counts once); "All N" opens the full list.
-const ITEMS: usize = 40;
-/// Threads read per quadrant so stacks fill up before the item cap (same as a container page).
-const FETCH: i64 = 200;
+/// Top-level items per quadrant (a stack counts once; v22: 12, was 40); "All N" opens the full list.
+const ITEMS: usize = 12;
+/// Threads read per quadrant so stacks fill up before the item cap (v22: 60, was 200).
+const FETCH: i64 = 60;
 
 pub fn router() -> Router<AppState> {
     Router::new().route("/overview", get(overview))

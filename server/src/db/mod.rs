@@ -10,25 +10,38 @@ pub mod calendar;
 pub mod categories;
 pub mod contacts;
 pub mod delete_log;
+pub mod drafts;
 pub mod filters;
+pub mod gmail_drafts;
+pub mod imap_jobs;
+pub mod imap_queue;
+pub mod keyset;
 pub mod outbox;
 pub mod outbox_attachments;
+pub mod prefs;
 pub mod push;
 pub mod read_state;
 pub mod rules;
 pub mod search;
+pub mod search_compound;
 pub mod search_query;
+pub mod search_snap;
+pub mod search_suggest;
 pub mod sender_counts;
 pub mod signatures;
 pub mod smart_rules;
 pub mod snippets;
+pub mod stats;
 pub mod thread_state;
 pub mod threads;
+pub mod today;
 pub mod trash;
+pub mod vocab_words;
 pub mod workflow;
 pub mod zero;
 
 use std::path::Path;
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use rusqlite::{Connection, params};
@@ -71,6 +84,20 @@ const MIGRATIONS: &[(i64, &str)] = &[
         include_str!("../../migrations/021_outbox_attachments.sql"),
     ),
     (22, include_str!("../../migrations/022_calendar.sql")),
+    (23, include_str!("../../migrations/023_scale.sql")),
+    (24, include_str!("../../migrations/024_imap_queue.sql")),
+    (25, include_str!("../../migrations/025_outbox_append.sql")),
+    (26, include_str!("../../migrations/026_drafts.sql")),
+    (27, include_str!("../../migrations/027_vocab.sql")),
+    (28, include_str!("../../migrations/028_drafts_rev.sql")),
+    (29, include_str!("../../migrations/029_message_star.sql")),
+    (31, include_str!("../../migrations/031_draft_origin.sql")),
+    (32, include_str!("../../migrations/032_vocab_words.sql")),
+    (
+        33,
+        include_str!("../../migrations/033_draft_appended_at.sql"),
+    ),
+    (34, include_str!("../../migrations/034_search_snaps.sql")),
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -121,6 +148,8 @@ impl Db {
     fn init(mut conn: Connection) -> DbResult<Self> {
         configure(&conn)?;
         migrate(&mut conn)?;
+        conn.execute_batch("PRAGMA optimize")?;
+        LAST_OPTIMIZE.fetch_max(now_unix(), Ordering::Relaxed);
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
         })
@@ -135,6 +164,7 @@ impl Db {
         let conn = Arc::clone(&self.conn);
         tokio::task::spawn_blocking(move || {
             let mut guard = conn.lock().map_err(|_| DbError::Poisoned)?;
+            optimize_if_due(&guard);
             f(&mut guard)
         })
         .await?
@@ -174,8 +204,34 @@ fn configure(conn: &Connection) -> rusqlite::Result<()> {
     // journal_mode returns a row; in-memory DBs report "memory", which is fine.
     let _mode: String = conn.query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0))?;
     conn.execute_batch(
-        "PRAGMA foreign_keys = ON; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000;",
-    )
+        "PRAGMA foreign_keys = ON; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000;
+         PRAGMA cache_size = -65536; PRAGMA mmap_size = 268435456; PRAGMA temp_store = MEMORY;",
+    )?;
+    conn.set_prepared_statement_cache_capacity(128);
+    Ok(())
+}
+
+/// Unix time of the last `PRAGMA optimize` (process-wide; one database per process).
+static LAST_OPTIMIZE: AtomicI64 = AtomicI64::new(0);
+
+/// Run `PRAGMA optimize` at most once an hour (cheap clock check otherwise).
+pub fn optimize_if_due(conn: &Connection) {
+    optimize_if_due_at(conn, now_unix());
+}
+
+fn optimize_if_due_at(conn: &Connection, now: i64) -> bool {
+    let last = LAST_OPTIMIZE.load(Ordering::Relaxed);
+    if now - last < 3600
+        || LAST_OPTIMIZE
+            .compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed)
+            .is_err()
+    {
+        return false;
+    }
+    if let Err(e) = conn.execute_batch("PRAGMA optimize") {
+        tracing::warn!(error = %e, "PRAGMA optimize failed");
+    }
+    true
 }
 
 /// Apply all pending migrations, each in its own transaction.
@@ -217,6 +273,22 @@ pub fn now_unix() -> i64 {
 mod tests {
     use super::*;
     use rusqlite::OptionalExtension;
+
+    #[test]
+    fn optimize_runs_at_most_hourly() {
+        let db = Db::open_in_memory().unwrap();
+        db.with_conn(|c| {
+            let t = 4_000_000_000_000;
+            assert!(optimize_if_due_at(c, t));
+            assert!(!optimize_if_due_at(c, t + 10));
+            assert!(!optimize_if_due_at(c, t + 3599));
+            assert!(optimize_if_due_at(c, t + 3600));
+            let cache: i64 = c.query_row("PRAGMA cache_size", [], |r| r.get(0))?;
+            assert_eq!(cache, -65536);
+            Ok(())
+        })
+        .unwrap();
+    }
 
     #[test]
     fn a_missing_lower_migration_is_applied() {

@@ -3,6 +3,7 @@
 // collapse and fade; rows that arrive grow in. All motion is off under prefers-reduced-motion.
 import htmx from 'htmx.org';
 import { Idiomorph } from 'idiomorph';
+import { ensureActions } from './row-actions';
 
 const MS = 170;
 const EASE = 'cubic-bezier(.3, 0, .2, 1)';
@@ -21,6 +22,7 @@ export function rehover(): void {
   clearHover();
   hovered = row;
   row?.classList.add('hover');
+  ensureActions(row);
 }
 document.addEventListener('pointermove', (e) => {
   if (e.pointerType === 'touch') return;
@@ -43,6 +45,7 @@ function handOver(el: HTMLElement): void {
   clearHover();
   hovered = row;
   row.classList.add('hover');
+  ensureActions(row);
 }
 // While rows leave, follow the pointer every frame: several collapses at once (a stack and its last
 // member) can slide a different row under it than the one handed over. Frames with no row keep the hand-over.
@@ -52,7 +55,7 @@ function follow(): void {
   following = true;
   const tick = (): void => {
     const row = pointer && document.elementFromPoint(pointer.x, pointer.y)?.closest('.thread-row');
-    if (row && row !== hovered) { clearHover(); hovered = row; row.classList.add('hover'); }
+    if (row && row !== hovered) { clearHover(); hovered = row; row.classList.add('hover'); ensureActions(row); }
     if (document.querySelector('li.leaving')) requestAnimationFrame(tick);
     else following = false;
   };
@@ -60,7 +63,7 @@ function follow(): void {
 }
 /** After a morph the server markup may have dropped `.hover`: put it back (or find the row again). */
 function restoreHover(): void {
-  if (hovered?.isConnected) hovered.classList.add('hover');
+  if (hovered?.isConnected) { hovered.classList.add('hover'); ensureActions(hovered); }
   else rehover();
 }
 

@@ -1,7 +1,11 @@
-import { GOTO, archive, closeReader, compose, goDev, goList, kaihuman, markStackRead, openCursor, reply, toggleNeeds, trash, undo, waiting } from './actions';
+import { undoLastSend } from './undo-live';
+import { escStep } from '../reply-slot-core';
+
+/** Open reply form under the thread (v22 WP-B); Esc closes it before the reader, draft kept. */
+const inlineReply = () => document.querySelector<HTMLElement>('#reply-slot > #compose.inline');
+import { GOTO, archive, armAdvance, closeReader, compose, disarmAdvance, goDev, goList, kaihuman, markStackRead, openCursor, pref, reply, toggleNeeds, trash, undo, waiting } from './actions';
 import { clearPicks, cursor, extendPick, isHead, move, moveQuad, pickAll, pickRead, quads, rows, setCursor, stackOf, stepQuad, toggleStack, togglePick } from '../list';
 import { remindPicker, snoozePicker, toggleMute, togglePin, toggleTodo } from './state';
-import { unsubscribe } from './compose-extra';
 import { bulkAll, markRead, reportSpam } from './bulk';
 import { loadVisibleImages } from '../images';
 import { toggleHelp, togglePreview } from '../view';
@@ -9,6 +13,20 @@ import { enterZen, exitZen, peeking, toggleZen, togglePeek, zenOn } from '../zen
 import { deleteAllProposed, keepCursor } from '../proposals';
 import { answerCursor, toggleSet } from './rsvp-rows';
 import { keyAnswer } from '../rsvp-core';
+import { decide, inScreener } from '../screener';
+import { toast } from '../toast';
+import { KEYMAP, remap } from '../keymap';
+import { translateKey } from '../keymap-core';
+
+/** The event as if `key` had been pressed (everything else is the real event's). */
+const withKey = (ev: KeyboardEvent, key: string): KeyboardEvent =>
+  new Proxy(ev, {
+    get(t, p) {
+      if (p === 'key') return key;
+      const v = Reflect.get(t, p, t) as unknown;
+      return typeof v === 'function' ? (v as (...a: unknown[]) => unknown).bind(t) : v;
+    },
+  });
 
 const typing = (t: EventTarget | null): boolean => {
   const el = t as HTMLElement | null;
@@ -16,7 +34,16 @@ const typing = (t: EventTarget | null): boolean => {
 };
 const control = (t: EventTarget | null): boolean => !!(t as Element | null)?.closest?.('a[href], button, summary, [role=menuitem]');
 const reading = () => !!document.getElementById('app')?.classList.contains('has-pane');
+// The thread's Unsubscribe button: here, not in the compose-extra chunk (fix2), so it works before
+// that chunk has loaded.
+document.addEventListener('click', (e) => {
+  const b = (e.target as Element).closest<HTMLElement>('[data-unsub]');
+  if (b) void import('./compose-extra').then((m) => m.unsubscribe(b.dataset.unsub));
+});
 const palette = (mode?: string) => window.dispatchEvent(new CustomEvent('open-palette', { detail: { mode } }));
+
+/** Reader keys whose action takes the open thread away: the next row opens instead (v20 auto-advance). */
+const ADVANCE = new Set(['e', 'w', '#', 'Delete', 'h', 'm', 't']);
 
 let bound = false;
 let goto = 0; // `g` pressed: the next key picks a view
@@ -46,7 +73,8 @@ export function keys(): void {
     toggleStack(st, on);
   };
 
-  document.addEventListener('keydown', (e) => {
+  document.addEventListener('keydown', (ev) => {
+    let e = ev;
     const mod = e.metaKey || e.ctrlKey;
     if (mod && e.key.toLowerCase() === 'k') {
       e.preventDefault();
@@ -55,14 +83,30 @@ export function keys(): void {
     }
     if (document.querySelector('dialog[open], .palette')) return;
     if (e.key === 'Escape') {
+      disarmAdvance();
       if (typing(e.target)) (e.target as HTMLElement).blur();
       else if (clearPicks()) { /* picks cleared */ }
+      else if (escStep(!!inlineReply(), reading()) === 'form') inlineReply()?.remove();
       else if (reading()) closeReader();
       // Zen: peek closes first, then zen itself.
       else if (zenOn()) { if (peeking()) togglePeek(); else exitZen(); }
       return;
     }
     if (typing(e.target) || e.altKey) return;
+    // Key remap (fix WP-4, pref `keymap`): a remapped target acts as the original key; a freed
+    // original does nothing. Not inside a chord (`g e`, `* a`), whose second key is a plain letter.
+    if (!mod && ev.key.length === 1 && !(goto && Date.now() - goto < 1500) && !(star && Date.now() - star < 1500)) {
+      const t = translateKey(ev.key, remap(), KEYMAP);
+      if (t === 'dead') return;
+      if (t !== ev.key) e = withKey(ev, t);
+    }
+    // A picker (h, m) closes the reader only when an item is chosen, so the arm waits for that;
+    // any other key (or a click, `main.ts`) cancels it.
+    const chord = (goto && Date.now() - goto < 1500) || (star && Date.now() - star < 1500);
+    if (reading() && !mod && !chord && ADVANCE.has(e.key)) armAdvance();
+    else if (e.key !== 'Shift') disarmAdvance();
+    // Settings (WP-E) `pref:keys` = off: single-key shortcuts are off, Ctrl/⌘ ones stay.
+    if (!mod && e.key.length === 1 && pref('keys') === 'off') return;
     if (mod) {
       if (e.key.toLowerCase() === 'a' && !reading()) { e.preventDefault(); pickAll(); }
       // Overview grid: Ctrl/⌘ + arrows move between the quadrants.
@@ -97,9 +141,24 @@ export function keys(): void {
       extendPick(e.key === 'ArrowDown' || e.key === 'J' ? 1 : -1);
       return;
     }
+    // Screener (v21 D1): `y` allow, `b` block; moves wait for a decision (`#` and `!` stay).
+    if (inScreener()) {
+      if (e.key === 'y' || e.key === 'b') { e.preventDefault(); decide(e.key === 'y' ? 'allow' : 'block'); return; }
+      if (e.key === 'e' || e.key === 'w' || e.key === 'm') { e.preventDefault(); toast('Decide first: y allow · b block'); return; }
+    }
     switch (e.key) {
       case 'g': goto = Date.now(); break;
-      case '[': case ']': if (!reading() && stepQuad(e.key === ']' ? 1 : -1)) e.preventDefault(); break;
+      case '[': case ']':
+        // Reader: Done and open the next (]) / previous ([) row. Overview list: switch quadrant.
+        if (reading()) {
+          if (!document.querySelector('#pane article[data-thrid]')) return;
+          e.preventDefault();
+          armAdvance(e.key === ']' ? 'next' : 'previous');
+          // Already in Done: nothing moves, just step on.
+          if (document.querySelector<HTMLElement>('#pane article[data-thrid]')?.dataset.container === 'done') closeReader();
+          else archive();
+        } else if (stepQuad(e.key === ']' ? 1 : -1)) e.preventDefault();
+        break;
       // Overview: Tab / Shift+Tab also switch lists (fields keep their native Tab: `typing` returned above).
       case 'Tab': if (!reading() && quads().length && stepQuad(e.shiftKey ? -1 : 1)) e.preventDefault(); break;
       // Arrow keys scroll an open thread; j/k still step to the next one.
@@ -125,7 +184,7 @@ export function keys(): void {
       }
       case 'ArrowRight': if (!reading()) expand(true); break;
       case 'ArrowLeft': if (!reading()) expand(false); break;
-      case 'u': closeReader(); break;
+      case 'u': disarmAdvance(); closeReader(); break;
       case 'e': archive(); break;
       case 'w': waiting(); break;
       case '#': case 'Delete': e.preventDefault(); trash(); break;
@@ -141,7 +200,7 @@ export function keys(): void {
       case 'U': markRead(false); break;
       case '!': e.preventDefault(); reportSpam(); break;
       case '*': if (!reading()) { e.preventDefault(); star = Date.now(); } break;
-      case 'z': undo(); break;
+      case 'z': if (!undoLastSend()) undo(); break;
       case 'r': reply(); break;
       case 'a': reply('all'); break;
       case 'F': if (!e.shiftKey) return; reply('forward'); break;
@@ -152,7 +211,7 @@ export function keys(): void {
       case ' ': if (!zenOn() || reading() || control(e.target)) return; e.preventDefault(); togglePeek(); break;
       case 'Z': if (!e.shiftKey) return; toggleZen(); break;
       case 'c': compose(); break;
-      case 'O': if (!e.shiftKey) return; void unsubscribe(); break;
+      case 'O': if (!e.shiftKey) return; void import('./compose-extra').then((m) => m.unsubscribe()); break;
       case 'D': if (!e.shiftKey || reading()) return; e.preventDefault(); void deleteAllProposed(); break;
       case 'y': if (reading()) return; keepCursor(); break;
       // v18: answer the calendar invite of the cursor row.

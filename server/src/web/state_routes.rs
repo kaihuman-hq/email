@@ -11,7 +11,7 @@ use serde::Deserialize;
 
 use super::error::{AppError, AppResult};
 use super::routes::{my_addrs, row_meta};
-use super::workflow_routes::{bool_field, changed, notify, queue_ops, reply};
+use super::workflow_routes::{bool_field, changed, notify, push_ops, queue_failed, reply};
 use super::{AppState, state_templates as tpl, templates};
 use crate::db::thread_state::{self, ThreadState};
 use crate::db::workflow::{GmailOp, merge_ops};
@@ -54,15 +54,24 @@ async fn state(
     Ok(reply(&h, &st, |st| chips_of(id, st)))
 }
 
-/// Queue the ops, notify the UI and answer with the thread's state.
-async fn finish(
-    s: &AppState,
-    h: &HeaderMap,
-    id: i64,
-    ops: Option<Vec<GmailOp>>,
-) -> AppResult<Response> {
-    let ops = ops.ok_or_else(|| AppError::not_found("thread not found"))?;
-    queue_ops(s, merge_ops(ops)).await;
+/// Store the ops as `imap_queue` rows inside the caller's transaction (a failed insert rolls
+/// the local change back). `None` (thread not found) stores nothing.
+fn store(tx: &rusqlite::Connection, ops: Option<Vec<GmailOp>>) -> DbResult<bool> {
+    match ops {
+        Some(ops) => {
+            push_ops(tx, merge_ops(ops))?;
+            Ok(true)
+        }
+        None => Ok(false),
+    }
+}
+
+/// Wake the IMAP worker, notify the UI and answer with the thread's state.
+async fn finish(s: &AppState, h: &HeaderMap, id: i64, found: bool) -> AppResult<Response> {
+    if !found {
+        return Err(AppError::not_found("thread not found"));
+    }
+    let _ = s.imap_tx.try_send(crate::imap::ImapCommand::Wake);
     notify(s, &[id]);
     let st =
         s.db.call(move |c| load(c, id))
@@ -92,7 +101,7 @@ async fn snooze(
         return Err(AppError::bad("`until` must be in the future"));
     }
     let until = f.until;
-    let ops =
+    let found =
         s.db.call(move |c| {
             let tx = c.transaction()?;
             let ops = if until == 0 {
@@ -100,11 +109,13 @@ async fn snooze(
             } else {
                 thread_state::snooze(&tx, id, until)?
             };
+            let found = store(&tx, ops)?;
             tx.commit()?;
-            Ok(ops)
+            Ok(found)
         })
-        .await?;
-    finish(&s, &h, id, ops).await
+        .await
+        .map_err(queue_failed)?;
+    finish(&s, &h, id, found).await
 }
 
 /// `POST /threads/:id/unsnooze`: wake it now (back to where it was, not flagged).
@@ -113,15 +124,17 @@ async fn unsnooze(
     h: HeaderMap,
     Path(id): Path<i64>,
 ) -> AppResult<Response> {
-    let ops =
+    let found =
         s.db.call(move |c| {
             let tx = c.transaction()?;
             let ops = thread_state::wake(&tx, id, false)?;
+            let found = store(&tx, ops)?;
             tx.commit()?;
-            Ok(ops)
+            Ok(found)
         })
-        .await?;
-    finish(&s, &h, id, ops).await
+        .await
+        .map_err(queue_failed)?;
+    finish(&s, &h, id, found).await
 }
 
 #[derive(Deserialize)]
@@ -145,12 +158,15 @@ async fn remind(
     let found =
         s.db.call(move |c| thread_state::set_reminder(c, id, at, now))
             .await?;
-    finish(&s, &h, id, found.then(Vec::new)).await
+    finish(&s, &h, id, found).await
 }
 
 #[derive(Deserialize)]
 struct ValueForm {
     value: String,
+    /// Container to remember when marking a to-do (undo of a completion).
+    #[serde(default)]
+    prev: Option<String>,
 }
 
 /// `POST /threads/:id/mute` (`value=true|false`): archive and silence future mail.
@@ -161,15 +177,17 @@ async fn mute(
     Form(f): Form<ValueForm>,
 ) -> AppResult<Response> {
     let on = bool_field(&f.value)?;
-    let ops =
+    let found =
         s.db.call(move |c| {
             let tx = c.transaction()?;
             let ops = thread_state::set_muted(&tx, id, on)?;
+            let found = store(&tx, ops)?;
             tx.commit()?;
-            Ok(ops)
+            Ok(found)
         })
-        .await?;
-    finish(&s, &h, id, ops).await
+        .await
+        .map_err(queue_failed)?;
+    finish(&s, &h, id, found).await
 }
 
 /// `POST /threads/:id/pin` (`value=true|false`): set aside (starred in Gmail) or put back.
@@ -180,15 +198,17 @@ async fn pin(
     Form(f): Form<ValueForm>,
 ) -> AppResult<Response> {
     let on = bool_field(&f.value)?;
-    let ops =
+    let found =
         s.db.call(move |c| {
             let tx = c.transaction()?;
             let ops = thread_state::set_pinned(&tx, id, on)?;
+            let found = store(&tx, ops)?;
             tx.commit()?;
-            Ok(ops)
+            Ok(found)
         })
-        .await?;
-    finish(&s, &h, id, ops).await
+        .await
+        .map_err(queue_failed)?;
+    finish(&s, &h, id, found).await
 }
 
 /// `POST /threads/:id/todo` (`value=true|false`): keep as a to-do (out of the lists, label
@@ -200,15 +220,18 @@ async fn todo(
     Form(f): Form<ValueForm>,
 ) -> AppResult<Response> {
     let on = bool_field(&f.value)?;
-    let ops =
+    let prev = f.prev.clone();
+    let found =
         s.db.call(move |c| {
             let tx = c.transaction()?;
-            let ops = thread_state::set_todo(&tx, id, on)?;
+            let ops = thread_state::set_todo(&tx, id, on, prev.as_deref())?;
+            let found = store(&tx, ops)?;
             tx.commit()?;
-            Ok(ops)
+            Ok(found)
         })
-        .await?;
-    finish(&s, &h, id, ops).await
+        .await
+        .map_err(queue_failed)?;
+    finish(&s, &h, id, found).await
 }
 
 /// Rows (thread + list meta) for a view.

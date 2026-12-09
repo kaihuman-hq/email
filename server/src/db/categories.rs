@@ -213,21 +213,27 @@ fn resolve_one(
     })
 }
 
-const BULK: &str = "MAX(m.headers_json LIKE '%\"list-unsubscribe\"%')";
-
-/// Categories keyed by lowercased address (addresses without one are absent). One aggregate
-/// query (index `idx_messages_from_nocase`) supplies the bulk flag and a display name.
-pub fn resolve_many(
-    conn: &Connection,
-    addrs: &[&str],
-) -> DbResult<HashMap<String, SenderCategory>> {
-    let mut distinct: Vec<String> = addrs
+/// Lowercased, sorted, distinct, non-empty.
+fn distinct(addrs: &[&str]) -> Vec<String> {
+    let mut v: Vec<String> = addrs
         .iter()
         .filter(|a| !a.is_empty())
         .map(|a| a.to_lowercase())
         .collect();
-    distinct.sort();
-    distinct.dedup();
+    v.sort();
+    v.dedup();
+    v
+}
+
+/// Categories keyed by lowercased address (addresses without one are absent). The bulk flag
+/// and display name come from `sender_stats` (primary key); senders whose every stored
+/// message is in a trashed thread count as unknown (no name, not bulk). Name and bulk of
+/// partly trashed senders include the trashed mail (`sender_stats` only grows them).
+pub fn resolve_many(
+    conn: &Connection,
+    addrs: &[&str],
+) -> DbResult<HashMap<String, SenderCategory>> {
+    let distinct = distinct(addrs);
     let mut out = HashMap::new();
     if distinct.is_empty() {
         return Ok(out);
@@ -235,24 +241,28 @@ pub fn resolve_many(
     let manual = manual_all(conn)?;
     let marks = vec!["?"; distinct.len()].join(",");
     let mut stmt = conn.prepare(&format!(
-        "SELECT lower(m.from_addr), {BULK}, MAX(m.from_name) FROM messages m
-         JOIN threads t ON t.gm_thrid = m.gm_thrid AND t.trashed_at IS NULL
-         WHERE m.from_addr COLLATE NOCASE IN ({marks})
-         GROUP BY m.from_addr COLLATE NOCASE"
+        "SELECT addr, n, bulk, name FROM sender_stats WHERE addr IN ({marks})"
     ))?;
-    let mut info: HashMap<String, (bool, String)> = HashMap::new();
+    let mut info: HashMap<String, (i64, bool, String)> = HashMap::new();
     for row in stmt.query_map(params_from_iter(&distinct), |r| {
         Ok((
             r.get::<_, String>(0)?,
-            r.get::<_, i64>(1)? != 0,
-            r.get::<_, String>(2)?,
+            r.get::<_, i64>(1)?,
+            r.get::<_, i64>(2)? != 0,
+            r.get::<_, String>(3)?,
         ))
     })? {
-        let (a, bulk, name) = row?;
-        info.insert(a, (bulk, name));
+        let (a, n, bulk, name) = row?;
+        info.insert(a, (n, bulk, name));
+    }
+    let found: Vec<String> = info.keys().cloned().collect();
+    for (a, t) in super::sender_counts::trashed(conn, Some(&found))? {
+        if info.get(&a).is_some_and(|i| i.0 - t <= 0) {
+            info.remove(&a);
+        }
     }
     for a in distinct {
-        let (bulk, name) = info.remove(&a).unwrap_or_default();
+        let (_, bulk, name) = info.remove(&a).unwrap_or_default();
         if let Some(sc) = resolve_one(&manual, &a, &name, bulk) {
             out.insert(a, sc);
         }
@@ -296,14 +306,14 @@ pub struct SenderList {
     pub counts: Counts,
 }
 
-/// Every sender address (not mine) with count, last mail and resolved category.
+/// Every sender address (not mine) with count, last mail and resolved category, by address.
+/// Reads `sender_stats`; count = stored messages minus those in trashed threads (senders at
+/// 0 are left out). Name, bulk and last mail include trashed mail (`sender_stats` semantics).
 fn all_senders(conn: &Connection, me: &[String]) -> DbResult<Vec<SenderRow>> {
     let manual = manual_all(conn)?;
-    let mut stmt = conn.prepare(&format!(
-        "SELECT lower(m.from_addr), MAX(m.from_name), COUNT(*), MAX(m.received_at), {BULK}
-         FROM messages m JOIN threads t ON t.gm_thrid = m.gm_thrid AND t.trashed_at IS NULL
-         WHERE m.from_addr != '' GROUP BY lower(m.from_addr)"
-    ))?;
+    let trashed = super::sender_counts::trashed(conn, None)?;
+    let mut stmt =
+        conn.prepare_cached("SELECT addr, name, n, last_at, bulk FROM sender_stats ORDER BY addr")?;
     let rows = stmt.query_map([], |r| {
         Ok((
             r.get::<_, String>(0)?,
@@ -315,8 +325,9 @@ fn all_senders(conn: &Connection, me: &[String]) -> DbResult<Vec<SenderRow>> {
     })?;
     let mut out = Vec::new();
     for row in rows {
-        let (addr, name, count, last_at, bulk) = row?;
-        if me.iter().any(|m| m.eq_ignore_ascii_case(&addr)) {
+        let (addr, name, n, last_at, bulk) = row?;
+        let count = n - trashed.get(&addr).copied().unwrap_or(0);
+        if count <= 0 || me.iter().any(|m| m.eq_ignore_ascii_case(&addr)) {
             continue;
         }
         let domain = addr.rsplit_once('@').map(|x| x.1).unwrap_or("").to_string();
@@ -341,6 +352,18 @@ pub fn list_senders(
     f: &Filter,
     limit: usize,
 ) -> DbResult<SenderList> {
+    Ok(list_senders_page(conn, me, f, 0, limit)?.0)
+}
+
+/// [`list_senders`] from `offset` (v23 S1: the view renders 100 at a time); `true` when more
+/// rows follow the page.
+pub fn list_senders_page(
+    conn: &Connection,
+    me: &[String],
+    f: &Filter,
+    offset: usize,
+    limit: usize,
+) -> DbResult<(SenderList, bool)> {
     let mut all = all_senders(conn, me)?;
     let mut counts = Counts {
         all: all.len(),
@@ -380,8 +403,9 @@ pub fn list_senders(
             .then(b.count.cmp(&a.count))
             .then(a.addr.cmp(&b.addr))
     });
-    all.truncate(limit);
-    Ok(SenderList { rows: all, counts })
+    let more = all.len() > offset + limit;
+    let rows = all.into_iter().skip(offset).take(limit).collect();
+    Ok((SenderList { rows, counts }, more))
 }
 
 /// Addresses whose category is `cat` (`None` = no category at all), for `category:` search.
@@ -395,6 +419,92 @@ pub fn addrs_in_category(
         .filter(|r| r.current.map(|c| c.category) == cat)
         .map(|r| r.addr)
         .collect())
+}
+
+#[cfg(test)]
+const BULK: &str = "MAX(m.headers_json LIKE '%\"list-unsubscribe\"%')";
+
+/// Pre-v20 reader (scan of `messages`), kept to check the new one against.
+#[cfg(test)]
+fn old_resolve_many(
+    conn: &Connection,
+    addrs: &[&str],
+) -> DbResult<HashMap<String, SenderCategory>> {
+    let mut distinct: Vec<String> = addrs
+        .iter()
+        .filter(|a| !a.is_empty())
+        .map(|a| a.to_lowercase())
+        .collect();
+    distinct.sort();
+    distinct.dedup();
+    let mut out = HashMap::new();
+    if distinct.is_empty() {
+        return Ok(out);
+    }
+    let manual = manual_all(conn)?;
+    let marks = vec!["?"; distinct.len()].join(",");
+    let mut stmt = conn.prepare(&format!(
+        "SELECT lower(m.from_addr), {BULK}, MAX(m.from_name) FROM messages m
+         JOIN threads t ON t.gm_thrid = m.gm_thrid AND t.trashed_at IS NULL
+         WHERE m.from_addr COLLATE NOCASE IN ({marks})
+         GROUP BY m.from_addr COLLATE NOCASE"
+    ))?;
+    let mut info: HashMap<String, (bool, String)> = HashMap::new();
+    for row in stmt.query_map(params_from_iter(&distinct), |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, i64>(1)? != 0,
+            r.get::<_, String>(2)?,
+        ))
+    })? {
+        let (a, bulk, name) = row?;
+        info.insert(a, (bulk, name));
+    }
+    for a in distinct {
+        let (bulk, name) = info.remove(&a).unwrap_or_default();
+        if let Some(sc) = resolve_one(&manual, &a, &name, bulk) {
+            out.insert(a, sc);
+        }
+    }
+    Ok(out)
+}
+
+/// Pre-v20 reader (scan of `messages`), kept to check the new one against.
+#[cfg(test)]
+fn old_all_senders(conn: &Connection, me: &[String]) -> DbResult<Vec<SenderRow>> {
+    let manual = manual_all(conn)?;
+    let mut stmt = conn.prepare(&format!(
+        "SELECT lower(m.from_addr), MAX(m.from_name), COUNT(*), MAX(m.received_at), {BULK}
+         FROM messages m JOIN threads t ON t.gm_thrid = m.gm_thrid AND t.trashed_at IS NULL
+         WHERE m.from_addr != '' GROUP BY lower(m.from_addr)"
+    ))?;
+    let rows = stmt.query_map([], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, i64>(2)?,
+            r.get::<_, i64>(3)?,
+            r.get::<_, i64>(4)? != 0,
+        ))
+    })?;
+    let mut out = Vec::new();
+    for row in rows {
+        let (addr, name, count, last_at, bulk) = row?;
+        if me.iter().any(|m| m.eq_ignore_ascii_case(&addr)) {
+            continue;
+        }
+        let domain = addr.rsplit_once('@').map(|x| x.1).unwrap_or("").to_string();
+        out.push(SenderRow {
+            current: resolve_one(&manual, &addr, &name, bulk),
+            suggestion: auto(&addr, &name, bulk),
+            addr,
+            name,
+            domain,
+            count,
+            last_at,
+        });
+    }
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -589,6 +699,151 @@ mod tests {
                 ["x@github.com"]
             );
             assert_eq!(addrs_in_category(c, &me, None)?, ["a@one.example"]);
+            Ok(())
+        })
+        .unwrap();
+    }
+    /// Varied senders: case variants, bulk header, own mail, a fully and a partly trashed
+    /// sender (the trashed mail is older, not bulk and carries a smaller name, so the
+    /// documented `sender_stats` deviation does not show).
+    fn seed_varied(c: &mut Connection) {
+        let rows: [(i64, i64, &str, &str, bool); 11] = [
+            (1, 1, "Ann@One.example", "Ann", false),
+            (2, 2, "ann@one.example", "Ann B", false),
+            (3, 3, "news@letters.example", "News", true),
+            (4, 3, "News@Letters.example", "News Team", false),
+            (5, 4, "me@me.example", "Me", false),
+            (6, 5, "x@github.com", "GitHub", false),
+            (7, 6, "gone@away.example", "Gone", true),
+            (8, 7, "part@two.example", "A", false),
+            (9, 8, "part@two.example", "Part", false),
+            (10, 9, "", "", false),
+            (11, 10, "acct@bank.example", "Bank alerts", false),
+        ];
+        for (id, thr, from, name, bulk) in rows {
+            let mut headers = crate::workflow::Headers::default();
+            if bulk {
+                headers.insert("list-unsubscribe".into(), "<mailto:u@x>".into());
+            }
+            let m = NewMessage {
+                gm_msgid: id,
+                gm_thrid: thr,
+                imap_uid: id as u32,
+                message_id_header: format!("<{id}@t>"),
+                from_addr: from.into(),
+                from_name: name.into(),
+                to_addrs: vec!["Me <me@me.example>".into(), "Zed <zed@z.example>".into()],
+                subject: "s".into(),
+                body_text: "b".into(),
+                received_at: 100 + id,
+                headers,
+                ..Default::default()
+            };
+            upsert_message(c, &m, Container::NeedsAnswer).unwrap();
+        }
+        assert!(crate::db::trash::trash(c, 6).unwrap());
+        assert!(crate::db::trash::trash(c, 7).unwrap());
+    }
+
+    type Row = (
+        String,
+        String,
+        String,
+        i64,
+        i64,
+        Option<(Category, &'static str)>,
+        Option<Category>,
+    );
+
+    fn rows(v: Vec<SenderRow>) -> Vec<Row> {
+        v.into_iter()
+            .map(|r| {
+                (
+                    r.addr,
+                    r.name,
+                    r.domain,
+                    r.count,
+                    r.last_at,
+                    r.current.map(|c| (c.category, c.source.as_str())),
+                    r.suggestion,
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn readers_match_the_old_scans() {
+        let db = Db::open_in_memory().unwrap();
+        db.with_conn(|c| {
+            seed_varied(c);
+            set(c, &pat("@bank.example"), Category::Finance)?;
+            let me = vec!["ME@me.example".to_string()];
+            let new = rows(all_senders(c, &me)?);
+            assert_eq!(new, rows(old_all_senders(c, &me)?));
+            let addrs: Vec<&str> = new.iter().map(|r| r.0.as_str()).collect();
+            assert_eq!(
+                addrs,
+                [
+                    "acct@bank.example",
+                    "ann@one.example",
+                    "news@letters.example",
+                    "part@two.example",
+                    "x@github.com"
+                ],
+                "own, empty and fully trashed senders left out; by address"
+            );
+            assert_eq!(new[3].3, 1, "trashed mail does not count");
+            let q = [
+                "ANN@one.example",
+                "news@LETTERS.example",
+                "gone@away.example",
+                "part@two.example",
+                "x@github.com",
+                "acct@bank.example",
+                "none@nowhere.example",
+                "",
+            ];
+            let get = |m: HashMap<String, SenderCategory>| {
+                let mut v: Vec<_> = m
+                    .into_iter()
+                    .map(|(a, sc)| (a, sc.category, sc.source.as_str()))
+                    .collect();
+                v.sort();
+                v
+            };
+            assert_eq!(get(resolve_many(c, &q)?), get(old_resolve_many(c, &q)?));
+            for cat in [None, Some(Category::News), Some(Category::Dev)] {
+                assert_eq!(
+                    addrs_in_category(c, &me, cat)?,
+                    old_all_senders(c, &me)?
+                        .into_iter()
+                        .filter(|r| r.current.map(|c| c.category) == cat)
+                        .map(|r| r.addr)
+                        .collect::<Vec<_>>()
+                );
+            }
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn sender_stats_bulk_includes_trashed_mail() {
+        // Documented deviation: a partly trashed sender keeps the bulk flag of its trashed
+        // mail (the old scan dropped it).
+        let db = Db::open_in_memory().unwrap();
+        db.with_conn(|c| {
+            add(c, 1, "hi@letters.example", "{}");
+            add(
+                c,
+                2,
+                "hi@letters.example",
+                r#"{"list-unsubscribe":"<mailto:u@x>"}"#,
+            );
+            assert!(crate::db::trash::trash(c, 2)?);
+            let a = ["hi@letters.example"];
+            assert!(old_resolve_many(c, &a)?.is_empty());
+            assert_eq!(resolve_many(c, &a)?[a[0]].category, Category::News);
             Ok(())
         })
         .unwrap();

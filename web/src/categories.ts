@@ -2,7 +2,10 @@
 // page is in the DOM. Capture phase, so these keys win over the list shortcuts.
 import htmx from 'htmx.org';
 import { toast } from './toast';
-import { clampIndex, keyAction, searchHash, setBody, toastText } from './categories-core';
+import { lists } from './list-cache.ts';
+import { KEYMAP, remap } from './keymap';
+import { translateKey } from './keymap-core';
+import { clampIndex, keyAction, pressedIn, searchHash, setBody, toastText } from './categories-core';
 
 const page = () => document.getElementById('categories');
 const body = () => document.getElementById('cat-body');
@@ -14,10 +17,23 @@ const typing = (t: EventTarget | null): boolean => {
 
 let idx = 0;
 
+/** fix3: a row's ten buttons are copied from `template#cat-set-tpl` when it gets the cursor or the
+ * pointer (100 rows of masked buttons were most of the `g c` paint). */
+function ensureSet(row: HTMLElement | null | undefined): void {
+  const set = row?.querySelector<HTMLElement>(':scope > .cat-set');
+  if (!row || !set || set.firstElementChild) return;
+  const t = document.getElementById('cat-set-tpl') as HTMLTemplateElement | null;
+  if (!t) return;
+  const copy = t.content.cloneNode(true) as DocumentFragment;
+  copy.querySelectorAll<HTMLElement>('[data-set]').forEach((b) => b.setAttribute('aria-pressed', String(pressedIn(b.dataset.set!, row.dataset))));
+  set.append(copy);
+}
+
 function paint(scroll = true): void {
   const r = rows();
   idx = clampIndex(idx, r.length);
   r.forEach((x, i) => x.classList.toggle('cursor', i === idx));
+  ensureSet(r[idx]);
   if (scroll) r[idx]?.scrollIntoView({ block: 'nearest' });
 }
 
@@ -52,6 +68,8 @@ async function assign(patterns: string[], category: string): Promise<void> {
   htmx.process(target);
   paint();
   toast(toastText(category, patterns));
+  // fix2: the cached copy of `/categories` (list cache) is stale now; the next `g c` fetches.
+  lists.drop('/categories');
   htmx.trigger(document.body, 'mail-changed');
 }
 
@@ -74,11 +92,19 @@ function setCategory(category: string, domain: boolean): void {
   } else void assign(addrs(rs), category);
 }
 
+let gAt = 0; // time of the last bare `g`
+
 function onKey(e: KeyboardEvent): void {
   if (!page() || e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
   if (document.querySelector('dialog[open], .palette')) return;
   if (typing(e.target) || (e.target as Element | null)?.closest?.('button, a[href], summary') && e.key === 'Enter') return;
-  const a = keyAction(e);
+  // `g` starts a go-to chord (`islands/keys.ts`); its second key (`g k` = calendar) is not ours (C9).
+  if (e.key === 'g') { gAt = Date.now(); return; }
+  if (Date.now() - gAt < 1500) { gAt = 0; return; }
+  // Key remap (namespace `categories`): a target acts as the original key, a freed original is swallowed.
+  const t = e.key.length === 1 && !/^\d$/.test(e.key) ? translateKey(e.key, remap(), KEYMAP, 'categories') : e.key;
+  if (t === 'dead') { e.preventDefault(); e.stopImmediatePropagation(); return; }
+  const a = keyAction(t === e.key ? e : { key: t, code: e.code, shiftKey: false });
   if (!a) return;
   e.preventDefault();
   e.stopImmediatePropagation();
@@ -135,10 +161,35 @@ function onClick(e: MouseEvent): void {
 export function initCategories(): void {
   document.addEventListener('keydown', onKey, true);
   document.addEventListener('click', onClick);
+  document.addEventListener('pointerover', (e) => {
+    if (e.pointerType !== 'touch') ensureSet((e.target as Element).closest?.<HTMLElement>('#categories li.cat-row'));
+  }, { passive: true });
+  // fix2: `/categories` paints a cached copy first, then the answer morphs in. A swap into a list that
+  // already showed this page keeps the cursor row and picks (by address); a new visit starts at row 1.
+  let keep: { addr?: string; picked: Set<string> } | null = null;
+  document.body.addEventListener('htmx:beforeSwap', (e) => {
+    const t = (e as CustomEvent).detail?.target as Element | undefined;
+    if (t?.id !== 'list' || !page()) return;
+    const r = rows();
+    keep = { addr: r[idx]?.dataset.addr, picked: new Set(r.filter((x) => x.classList.contains('picked')).map((x) => x.dataset.addr!)) };
+  });
   document.body.addEventListener('htmx:afterSwap', (e) => {
     const t = (e as CustomEvent).detail?.target as Element | undefined;
+    const k = t?.id === 'list' ? keep : null;
+    if (t?.id === 'list') keep = null;
     if (!page() || !t) return;
-    if (t.id === 'list') { idx = 0; paint(false); }
+    if (t.id === 'list') {
+      const r = rows();
+      const at = k?.addr ? r.findIndex((x) => x.dataset.addr === k.addr) : -1;
+      idx = at >= 0 ? at : 0;
+      for (const x of r) {
+        const on = !!k?.picked.has(x.dataset.addr!);
+        x.classList.toggle('picked', on);
+        const box = x.querySelector<HTMLInputElement>('input[type=checkbox]');
+        if (box) box.checked = on;
+      }
+      paint(false);
+    }
     else if (t.id === 'cat-body') { idx = 0; paint(false); }
   });
   // Page already present (reload with `#categories`) once htmx has swapped it in.

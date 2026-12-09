@@ -6,7 +6,7 @@
 
 use std::time::Duration;
 
-use tokio::sync::oneshot;
+use tokio::sync::{mpsc, oneshot};
 
 use crate::db::{delete_log, now_unix, trash};
 use crate::imap::{IMAP_OFFLINE, ImapCommand, MoveDest};
@@ -46,6 +46,9 @@ pub enum CommitError {
     /// IMAP offline, worker gone or not answering, database failing: every other thread
     /// would fail the same way.
     Unavailable(String),
+    /// The IMAP channel was full: the write-ahead move row and the claim stay, the worker was
+    /// nudged and the next sweep finishes the move (it is idempotent). Nobody waited.
+    Queued(String),
     /// This thread's move failed (the next one may still work).
     Failed(String),
 }
@@ -53,7 +56,9 @@ pub enum CommitError {
 impl std::fmt::Display for CommitError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            CommitError::Unavailable(e) | CommitError::Failed(e) => f.write_str(e),
+            CommitError::Unavailable(e) | CommitError::Queued(e) | CommitError::Failed(e) => {
+                f.write_str(e)
+            }
         }
     }
 }
@@ -97,6 +102,8 @@ pub async fn commit(s: &AppState, gm_thrid: i64) -> Result<bool, CommitError> {
             let _ = s.ui_tx.send(UiEvent::ThreadUpdated { gm_thrid });
             Ok(true)
         }
+        // Keep the claim (no undo racing the pending move) and the row.
+        Err(e @ CommitError::Queued(_)) => Err(e),
         Err(e) => {
             let _ = s.db.call(move |c| trash::release(c, gm_thrid)).await;
             Err(e)
@@ -110,16 +117,49 @@ async fn move_out(
     uids: Vec<u32>,
     dest: MoveDest,
 ) -> Result<(), CommitError> {
-    let (ack, rx) = oneshot::channel();
-    s.imap_tx
-        .send(ImapCommand::MoveOut {
-            gm_thrid,
-            uids,
-            dest,
-            ack,
-        })
+    // Write-ahead row (fix WP-4): the move survives a full channel, offline time and a
+    // restart; the worker drops it once Gmail answered.
+    let job = crate::db::imap_jobs::Job::MoveOut {
+        gm_thrid,
+        uids: uids.clone(),
+        dest,
+    };
+    let stored = match s
+        .db
+        .call(move |c| crate::db::imap_jobs::put(c, &job, None, now_unix()))
         .await
-        .map_err(|_| unavailable("imap worker gone"))?;
+    {
+        Ok(_) => true,
+        Err(e) => {
+            tracing::warn!(gm_thrid, error = %e, "MoveOut row not stored; channel only");
+            false
+        }
+    };
+    let (ack, rx) = oneshot::channel();
+    let cmd = ImapCommand::MoveOut {
+        gm_thrid,
+        uids,
+        dest,
+        ack,
+    };
+    if stored {
+        match s.imap_tx.try_send(cmd) {
+            Ok(()) => {}
+            Err(mpsc::error::TrySendError::Full(_)) => {
+                // Do not wait behind a full channel: the row is durable; nudge the worker.
+                let _ = s.imap_tx.try_send(ImapCommand::Wake);
+                return Err(CommitError::Queued("imap channel full; move queued".into()));
+            }
+            Err(mpsc::error::TrySendError::Closed(_)) => {
+                return Err(unavailable("imap worker gone"));
+            }
+        }
+    } else {
+        s.imap_tx
+            .send(cmd)
+            .await
+            .map_err(|_| unavailable("imap worker gone"))?;
+    }
     match tokio::time::timeout(IMAP_WAIT, rx).await {
         Ok(Ok(Ok(()))) => Ok(()),
         Ok(Ok(Err(e))) if e == IMAP_OFFLINE => Err(CommitError::Unavailable(e)),
@@ -148,7 +188,7 @@ pub async fn sweep(s: &AppState) -> usize {
                 tracing::warn!(gm_thrid = id, error = %e, "moving thread to Gmail Trash failed; will retry");
                 // Offline: the rest would fail the same way. A per-thread failure must not
                 // block the threads after it (`due` is oldest first).
-                if matches!(e, CommitError::Unavailable(_)) {
+                if matches!(e, CommitError::Unavailable(_) | CommitError::Queued(_)) {
                     break;
                 }
             }

@@ -80,7 +80,8 @@ fn seg(name: &str, value: &str, label: &str, key: Option<&str>, on: bool) -> Mar
 }
 
 /// Mode + quote switches, then the card of the message being answered.
-pub fn head(c: &ReplyCtx<'_>, whose: &str) -> Markup {
+/// `inline` (reply under the thread): no context card, the answered mail is right above.
+pub fn head(c: &ReplyCtx<'_>, whose: &str, inline: bool) -> Markup {
     let m = c.last;
     let fwd = c.mode == Mode::Forward;
     let who = if m.from_name.trim().is_empty() {
@@ -111,6 +112,7 @@ pub fn head(c: &ReplyCtx<'_>, whose: &str) -> Markup {
                 title="Instant intro: reply all, move the sender to Bcc and thank them (Ctrl/⌘ Shift I)" { "Instant intro" }
             input type="hidden" name="tz" value="";
         }
+        @if !inline {
         details.reply-ctx data-reply-ctx open {
             summary {
                 (avatar(&m.from_name, &m.from_addr))
@@ -118,6 +120,7 @@ pub fn head(c: &ReplyCtx<'_>, whose: &str) -> Markup {
                 time.muted.small datetime=(iso(m.received_at)) data-ts=(m.received_at) data-long title=(fmt_time(m.received_at)) { (fmt_time(m.received_at)) }
             }
             p.ctx-lines { (first_lines(&m.body_text, 4)) }
+        }
         }
     }
 }

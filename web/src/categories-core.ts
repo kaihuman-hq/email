@@ -66,3 +66,8 @@ export function setBody(patterns: string[], category: string, cat: string, q: st
 }
 
 export const searchHash = (addr: string): string => `#search?q=${encodeURIComponent(`from:${addr}`)}`;
+
+/** fix3: `aria-pressed` of a category button copied into a row (`data-cat` / `data-source`). */
+export function pressedIn(id: string, row: { cat?: string; source?: string }): boolean {
+  return row.source === 'manual' && row.cat === id;
+}

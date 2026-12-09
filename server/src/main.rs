@@ -22,6 +22,34 @@ async fn main() -> anyhow::Result<()> {
     let cfg = Arc::new(Config::load().context("loading config")?);
     let db = Db::open(&cfg.server.db_path)
         .with_context(|| format!("opening db {}", cfg.server.db_path.display()))?;
+    let me: Vec<String> = cfg
+        .identities
+        .iter()
+        .map(|i| i.email.clone())
+        .chain([cfg.gmail.username.clone()])
+        .collect();
+    db.call(move |c| email_server::db::stats::rebuild(c, &me))
+        .await?;
+    // fix2 search: words of mail stored before migration 032, in small batches.
+    {
+        let db = db.clone();
+        tokio::spawn(async move {
+            loop {
+                match db
+                    .call(|c| email_server::db::vocab_words::backfill(c, 200))
+                    .await
+                {
+                    // Short batches with a pause: requests share the one connection.
+                    Ok(false) => tokio::time::sleep(std::time::Duration::from_millis(50)).await,
+                    Ok(true) => break,
+                    Err(e) => {
+                        tracing::warn!(error = %e, "vocab words backfill stopped");
+                        break;
+                    }
+                }
+            }
+        });
+    }
     let recovered = db.call(|c| outbox::recover_stale_sending(c)).await?;
     if recovered > 0 {
         tracing::warn!(recovered, "requeued outbox rows left in `sending`");

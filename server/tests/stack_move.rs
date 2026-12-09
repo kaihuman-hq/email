@@ -140,7 +140,7 @@ async fn move_whole_stack_beyond_a_page_mirrors_and_creates_rule() {
     assert_eq!(container(&c, 999), "needs-answer");
     // One merged SetLabels (or more) carrying every uid; Gmail gets `c/feed`.
     let mut uids = 0;
-    while let Ok(cmd) = c.imap_rx.try_recv() {
+    while let Some(cmd) = common::take_mutation(&c.state, &mut c.imap_rx) {
         match cmd {
             ImapCommand::SetLabels { uids: u, add, .. } => {
                 assert!(add.contains(&"c/feed".to_string()));

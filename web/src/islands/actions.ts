@@ -1,6 +1,12 @@
 import htmx from 'htmx.org';
-import { clearPicks, cursor, isHead, members, pickedCount, removeRows, stackOf, targets, type Target } from '../list';
+import { clearPicks, cursor, cursorToRestored, isHead, members, pickedCount, removeRows, setCursor, stackOf, targets, type Target } from '../list';
 import { runUndo, toast } from '../toast';
+import { threadIdOf, threads } from '../thread-cache.ts';
+import { failedPost, own, withRetry } from '../net.ts';
+import { advanceTarget } from '../advance-core.ts';
+import { composeUrl, replyPlace, replyScroll } from '../reply-slot-core.ts';
+import { dropThread, listItems } from '../prefetch';
+import { lists, shown } from '../list-cache.ts';
 
 const NAMES: Record<string, string> = {
   screener: 'Screener',
@@ -25,28 +31,121 @@ export function currentThread(): Current | null {
   return null;
 }
 
+// ── Auto-advance (v20 WP-C) ────────────────────────────────────────────────────────────────────
+/** `localStorage` preference written by the settings page (WP-E); `null` when unset or blocked. */
+export const pref = (name: string): string | null => {
+  try { return localStorage.getItem(`pref:${name}`); } catch { return null; }
+};
+let armed = 0;
+let armDir: string | null = null;
+/** The next action that closes the reader (a reader key: e, w, #, h, m, t, ], [) opens the next row instead. */
+export function armAdvance(dir?: 'next' | 'previous'): void { armed = Date.now(); armDir = dir ?? null; }
+export const disarmAdvance = (): void => { armed = 0; };
+const rowOf = (id: string) => document.querySelector<HTMLElement>(`#list .thread-row[data-thrid="${CSS.escape(id)}"]`);
+
+/** Open the row after (or before) the open thread; false when there is none (last row, `list` pref). */
+function advance(): boolean {
+  const at = armed;
+  armed = 0;
+  const id = openArticle()?.dataset.thrid;
+  if (!at || Date.now() - at > 60_000 || !id) return false;
+  const next = advanceTarget(listItems(), id, armDir ?? pref('advance'));
+  const row = next ? rowOf(next) : null;
+  if (!next || !row) return false;
+  setCursor(row);
+  openRow(row);
+  return true;
+}
+
+/** Thread the pane should show (late answers for others are dropped in `main.ts`); `undefined` until
+ * the first open, `null` after the reader closed. */
+let wanted: string | null | undefined;
+export const wantedThread = (): string | null | undefined => wanted;
+/** A thread load into the pane that `openThread` did not start (plain `hx-get` links, live refresh). */
+export const wantThread = (id: string): void => { wanted = id; };
+
 export function closeReader(): void {
   const a = app();
   if (!a?.classList.contains('has-pane')) return;
+  if (advance()) return;
+  wanted = null;
   a.classList.remove('has-pane');
   document.getElementById('list')?.removeAttribute('inert');
   const pane = document.getElementById('pane');
   if (pane) pane.innerHTML = '';
 }
 
-export function openThread(id: string): void {
-  void htmx.ajax('get', `/threads/${encodeURIComponent(id)}`, '#pane');
+/** Open a thread in the pane: a prefetched copy paints at once (then only mark read is sent when
+ * the row was unread), else the normal request. */
+export function openThread(id: string, unread = true): void {
+  const pane = document.getElementById('pane');
+  const html = threads.get(id);
+  wanted = id;
+  if (!html || !pane) {
+    // Another thread still on screen: clear it, so keys cannot act on it while this one loads.
+    const shownId = openArticle()?.dataset.thrid;
+    if (pane && shownId && shownId !== id) pane.replaceChildren(Object.assign(document.createElement('div'), { className: 'pane-loading' }));
+    void htmx.ajax('get', `/threads/${encodeURIComponent(id)}`, '#pane');
+    return;
+  }
+  const idle = !document.activeElement || document.activeElement === document.body || pane.contains(document.activeElement);
+  htmx.swap(pane, html, { swapStyle: 'innerHTML' } as never, { eventInfo: { target: pane, elt: pane } } as never);
+  if (idle) pane.querySelector<HTMLElement>('.thread-body')?.focus({ preventScroll: true });
+  if (!unread) return;
+  own.add(id);
+  void fetch(`/threads/${encodeURIComponent(id)}/read`, {
+    method: 'POST',
+    headers: { 'HX-Request': 'true', Accept: 'application/json' },
+    body: new URLSearchParams({ value: 'true' }),
+  }).then(
+    // `own` hides this write's SSE echo, so the unread counts follow here.
+    (r) => { if (r.ok) htmx.trigger(document.body, 'mail-changed'); },
+    () => {},
+  );
+}
+/** Open a list row's thread (its unread mark goes at once). */
+export function openRow(row: HTMLElement): void {
+  const id = row.dataset.thrid;
+  if (!id) return;
+  const unread = row.classList.contains('unread');
+  row.classList.remove('unread');
+  openThread(id, unread);
+}
+
+/** An own write to a thread: its prefetched copy is stale, its SSE echo must not refetch the list. */
+function touched(url: string): void {
+  const id = threadIdOf(url);
+  if (id) { own.add(id); dropThread(id); }
+  if (shown.url) lists.drop(shown.url);
+}
+
+/** A write failed for good. Server refusals (4xx) get the plain toast; no answer / 502-504 get the
+ * sticky toast with Retry. Either way the list is re-fetched at once, so removed rows come back. */
+function failed(url: string, body: URLSearchParams, r: Response | undefined): void {
+  refresh();
+  if (r && r.status < 500) { toast('That change could not be saved.'); return; }
+  failedPost(url, body.toString(), async (batch) => {
+    const res = await Promise.all(batch.map((f) => {
+      // A retried move is a plain move: no rule (own mail / a blocked sender would refuse it).
+      const b = new URLSearchParams(f.body);
+      b.delete('always');
+      return withRetry(() => fetch(f.url, { method: 'POST', headers: { 'HX-Request': 'true' }, body: b }));
+    }));
+    batch.forEach((f) => touched(f.url));
+    refresh();
+    return res.every((x) => x?.ok);
+  });
 }
 
 // Plain fetch, not htmx.ajax: htmx queues requests per element and would drop all but the
 // first and last of a parallel batch.
+// v20: 3 retries on no answer / 502-504 (`net.ts`), never on 4xx.
 export async function send(url: string, values: Record<string, string>): Promise<void> {
-  let ok = false;
-  try {
-    ok = (await fetch(url, { method: 'POST', headers: { 'HX-Request': 'true' }, body: new URLSearchParams(values) })).ok;
-  } catch { /* offline: reported below */ }
-  if (!ok) {
-    toast('That change could not be saved.');
+  const body = new URLSearchParams(values);
+  touched(url);
+  const r = await withRetry(() => fetch(url, { method: 'POST', headers: { 'HX-Request': 'true' }, body }));
+  if (!r?.ok) {
+    failed(url, body, r);
     throw new Error(`POST ${url} failed`);
   }
 }
@@ -65,8 +164,17 @@ const stackScope = (head: HTMLElement): Record<string, string> => {
   return scope;
 };
 export const refresh = (): void => {
+  clearTimeout(idle);
   htmx.trigger(document.body, 'list-stale');
   htmx.trigger(document.body, 'mail-changed');
+};
+/** After an own move / delete that succeeded: the rows are already gone, so only the sidebar now and
+ * the list once actions have paused for 4 s (each new one restarts the wait). */
+let idle: ReturnType<typeof setTimeout> | undefined;
+export const settle = (): void => {
+  htmx.trigger(document.body, 'mail-changed');
+  clearTimeout(idle);
+  idle = setTimeout(() => htmx.trigger(document.body, 'list-stale'), 4000);
 };
 const count = (n: number) => (n === 1 ? 'Conversation' : `${n} conversations`);
 
@@ -79,12 +187,11 @@ export const stackContext = (): { name: string; current: string } | null => {
 };
 
 async function sendJson<T>(url: string, values: Record<string, string>): Promise<T> {
-  let r: Response | undefined;
-  try {
-    r = await fetch(url, { method: 'POST', headers: { 'HX-Request': 'true', Accept: 'application/json' }, body: new URLSearchParams(values) });
-  } catch { /* offline: reported below */ }
+  const body = new URLSearchParams(values);
+  touched(url);
+  const r = await withRetry(() => fetch(url, { method: 'POST', headers: { 'HX-Request': 'true', Accept: 'application/json' }, body }));
   if (!r?.ok) {
-    toast('That change could not be saved.');
+    failed(url, body, r);
     throw new Error(`POST ${url} failed`);
   }
   return (await r.json()) as T;
@@ -102,7 +209,8 @@ function moveStack(head: HTMLElement, container: string): void {
   removeRows(members(head));
   clearPicks();
   sendJson<StackMoved>('/groups/move', { key, to: container, ...(from ? { from } : {}) }).then((v) => {
-    refresh();
+    v.moved.forEach((m) => touched(`/threads/${m.gm_thrid}`));
+    settle();
     toast(`${name} (${v.threads}) moved to ${NAMES[container] ?? container}${v.rule ? ' · future mail goes there' : ''}`, () => {
       const rule = v.rule;
       void Promise.allSettled([
@@ -123,7 +231,8 @@ function trashStack(head: HTMLElement): void {
   removeRows(members(head));
   clearPicks();
   sendJson<{ threads: number; ids: number[] }>('/groups/trash', { key, ...(from ? { from } : {}) }).then((v) => {
-    refresh();
+    v.ids.forEach((id) => touched(`/threads/${id}`));
+    settle();
     toast(`${name} (${v.threads}) deleted`, () => {
       void untrashAll(v.ids.map(String));
       toast('Stack delete undone');
@@ -181,21 +290,17 @@ const errorText = async (r: Response): Promise<string> =>
 /** Move with `always=1` (also saves a sender rule). A thread with no other sender (my own
  * mail, 400) or a blocked sender (409, the block stays) is moved plainly. */
 async function postAlways(id: string, container: string, always = true): Promise<AlwaysResult> {
-  let r: Response | undefined;
-  try {
-    r = await fetch(`/threads/${encodeURIComponent(id)}/container`, {
-      method: 'POST',
-      headers: { 'HX-Request': 'true', Accept: 'application/json' },
-      body: new URLSearchParams(always ? { container, always: '1' } : { container }),
-    });
-  } catch { /* offline: reported below */ }
+  const url = `/threads/${encodeURIComponent(id)}/container`;
+  const body = new URLSearchParams(always ? { container, always: '1' } : { container });
+  touched(url);
+  const r = await withRetry(() => fetch(url, { method: 'POST', headers: { 'HX-Request': 'true', Accept: 'application/json' }, body }));
   if (r?.status === 400 || r?.status === 409) {
     const blocked = r.status === 409 ? (await errorText(r)).split(' ')[0] || 'sender' : undefined;
     await post(id, container);
     return { rule: null, blocked };
   }
   if (!r?.ok) {
-    toast('That change could not be saved.');
+    failed(url, body, r);
     throw new Error('move failed');
   }
   const v = (await r.json()) as { rule: SavedRule | null; blocked?: string };
@@ -236,7 +341,7 @@ export function moveTo(container: string, row?: HTMLElement | null, always = fal
   // Sorting targets: the server saves a rule by itself (stack, else sender) unless blocked / own mail.
   const ruled = always || SORTING.has(container);
   const sent = Promise.allSettled(items.map((t) => (ruled ? postAlways(t.id, container, always) : post(t.id, container).then((): AlwaysResult => ({ rule: null })))));
-  void sent.then(refresh);
+  void sent.then(settle);
   const base = `${count(items.length)} moved to ${NAMES[container] ?? container}`;
   let undone = false;
   const undo = items.some((t) => !t.from) ? undefined : () => {
@@ -281,7 +386,7 @@ export function trash(row?: HTMLElement | null): void {
   clearPicks();
   const at = (id: string, what: string) => `/threads/${encodeURIComponent(id)}/${what}`;
   const sent = Promise.allSettled(ids.map((id) => send(at(id, 'trash'), {})));
-  void sent.then(refresh);
+  void sent.then(settle);
   const n = ids.length;
   toast(n === 1 ? 'Conversation deleted' : `${n} conversations deleted`, () => {
     // After the deletes themselves: an untrash landing first would be undone by them.
@@ -292,7 +397,7 @@ export function trash(row?: HTMLElement | null): void {
 
 export const archive = (row?: HTMLElement | null): void => moveTo('done', row);
 export const waiting = (row?: HTMLElement | null): void => moveTo('waiting', row);
-export const undo = (): void => void runUndo();
+export const undo = (): void => { if (runUndo()) cursorToRestored(); };
 
 export function kaihuman(): void {
   const c = currentThread();
@@ -317,15 +422,46 @@ export function reply(mode: 'reply' | 'all' | 'forward' = 'reply'): void {
   const node = sel?.anchorNode;
   const el = node instanceof Element ? node : node?.parentElement;
   selection = sel && el?.closest('#pane .thread') && !el.closest('form') ? sel.toString().trim() : '';
-  const m = mode === 'reply' ? '' : `&mode=${mode}`;
-  void htmx.ajax('get', `/compose?thread=${encodeURIComponent(c.id)}${m}`, '#pane');
+  const place = replyPlace(mode, c.id, openArticle()?.dataset.thrid ?? null);
+  if (place === 'pane') { void htmx.ajax('get', composeUrl(c.id, mode, false), '#pane'); return; }
+  // v22 WP-B: the form goes under the thread, so the mail being answered stays in view.
+  if (place === 'open-then-slot') {
+    if (c.row) openRow(c.row); else openThread(c.id);
+  }
+  void whenSlot(c.id).then((slot) => {
+    if (!slot) return void htmx.ajax('get', composeUrl(c.id, mode, false), '#pane');
+    return htmx.ajax('get', composeUrl(c.id, mode, true), { target: slot, swap: 'innerHTML' }).then(() => showSlot(slot));
+  });
+}
+
+/** Scroll `.thread-body` so Send is in view while the answered mail keeps part of the screen. */
+export function showSlot(slot: HTMLElement): void {
+  const sc = slot.closest<HTMLElement>('.thread-body');
+  if (!sc) return;
+  const top = slot.getBoundingClientRect().top - sc.getBoundingClientRect().top + sc.scrollTop;
+  sc.scrollTop = replyScroll(top, slot.offsetHeight, sc.clientHeight, 220);
+}
+
+/** The open thread's `#reply-slot` once it is there (a thread being opened paints soon). */
+function whenSlot(id: string): Promise<HTMLElement | null> {
+  const find = () => document.querySelector<HTMLElement>(`#pane article[data-thrid="${CSS.escape(id)}"] #reply-slot`);
+  const now = find();
+  if (now) return Promise.resolve(now);
+  const pane = document.getElementById('pane');
+  if (!pane) return Promise.resolve(null);
+  return new Promise((done) => {
+    const mo = new MutationObserver(() => { const s = find(); if (s) { stop(); done(s); } });
+    const stop = () => { mo.disconnect(); clearTimeout(t); };
+    const t = setTimeout(() => { stop(); done(null); }, 5000);
+    mo.observe(pane, { childList: true, subtree: true });
+  });
 }
 
 export const compose = (): void => void htmx.ajax('get', '/compose', '#pane');
 export const sendersRules = (): void => void htmx.ajax('get', '/smart-rules', '#pane');
 export const openCursor = (): void => {
   const c = cursor();
-  if (c && !isHead(c) && c.dataset.thrid) openThread(c.dataset.thrid);
+  if (c && !isHead(c) && c.dataset.thrid) openRow(c);
 };
 
 // ── Labels, needs-you flag, stack read ──────────────────────────────────────
@@ -334,7 +470,7 @@ const labelsOf = (el: HTMLElement): string[] => {
 };
 const reopen = () => {
   const id = openArticle()?.dataset.thrid;
-  if (id) openThread(id);
+  if (id) { dropThread(id); openThread(id, false); }
 };
 
 /** Elements a label / flag action applies to (open thread, picked rows, cursor row or stack members). */
@@ -388,12 +524,13 @@ export const devEnabled = (): boolean => !!document.querySelector('#sidebar a[hr
 /** `g` then a key (also shown on empty states and in the palette). */
 export const GOTO: Record<string, string> = {
   s: '/containers/screener', a: '/containers/needs-answer', w: '/containers/waiting', f: '/containers/feed',
-  r: '/containers/paper-trail', e: '/containers/done', n: '/view/needs-action', o: '/overview', c: '/categories',
-  t: '/view/todos', y: '/zero', k: '/calendar',
+  r: '/containers/paper-trail', e: '/containers/done', n: '/view/needs-action', o: '/overview', h: '/today', c: '/categories',
+  t: '/view/todos', y: '/zero', k: '/calendar', p: '/settings',
 };
 
 /** Show a list view (container, cross-container view, overview). */
 export function goList(url: string): void {
+  disarmAdvance();
   closeReader();
   void htmx.ajax('get', url, '#list');
 }

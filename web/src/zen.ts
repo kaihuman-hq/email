@@ -42,6 +42,9 @@ function setHash(): void {
 export function enterZen(all: boolean): void {
   if (!all && on) return;
   on = true;
+  // fix2: focus leaves the old rows while styles are clean; removing a focused list after the
+  // chrome class change forced a layout of every old row in zen style (~50 ms at 4x CPU).
+  if (all && list()?.contains(document.activeElement)) (document.activeElement as HTMLElement).blur();
   paint();
   if (all) {
     if (!isAllHash(location.hash)) back = listUrl();

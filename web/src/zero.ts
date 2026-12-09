@@ -1,6 +1,7 @@
 // Inbox-zero game: reports the local day to the server (load + `mail-changed`, debounced) and,
 // on the first zero of the day, adds a calm line and a ring pulse to the empty state / zen.
 import { celebrate, localDay, type Tick } from './zero-core';
+import htmx from 'htmx.org';
 import { toast } from './toast';
 
 const KEY = 'zero-shown';
@@ -47,6 +48,8 @@ async function tick(): Promise<void> {
     t = (await r.json()) as Tick;
   } catch { return; }
   if (!t.on) { off = true; return; }
+  // The facts chip loaded before the tick may still show yesterday (v23 R7).
+  document.querySelectorAll<HTMLElement>('.empty-facts').forEach((f) => htmx.trigger(f, 'refresh'));
   const text = celebrate(t, shown(), day);
   if (!text) return;
   try { localStorage.setItem(KEY, day); } catch { /* private mode */ }

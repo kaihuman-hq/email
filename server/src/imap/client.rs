@@ -1,13 +1,18 @@
-//! async-imap TLS session with X-GM-* fetch/store, APPEND and X-GM-RAW search.
+//! async-imap session (TLS; plain TCP for loopback tests) with X-GM-* fetch/store, APPEND and X-GM-RAW search.
 //!
 //! async-imap's `Fetch` does not expose `X-GM-THRID`, so FETCH runs as a raw command
 //! and untagged responses are decoded with imap-proto ([`fetched_from_response`]).
 
+use std::pin::Pin;
 use std::sync::Arc;
+use std::task::{Context, Poll};
+use std::time::Duration;
 
-use anyhow::{Context, anyhow};
+use anyhow::{Context as _, anyhow};
 use futures::TryStreamExt;
-use imap_proto::{AttributeValue, Response, Status};
+use imap_proto::{AttributeValue, MailboxDatum, Response, Status};
+use socket2::{SockRef, TcpKeepalive};
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
 use tokio_rustls::client::TlsStream;
@@ -15,8 +20,56 @@ use tokio_rustls::rustls;
 
 use crate::config::GmailConfig;
 
-/// Logged-in IMAP session over TLS.
-pub type ImapSession = async_imap::Session<TlsStream<TcpStream>>;
+/// Logged-in IMAP session (TLS in production, plain TCP only for loopback tests).
+pub type ImapSession = async_imap::Session<ImapStream>;
+
+/// Transport under an [`ImapSession`].
+#[derive(Debug)]
+pub enum ImapStream {
+    Tls(Box<TlsStream<TcpStream>>),
+    /// Plain TCP: only for [`ImapClient::plain`] (loopback test servers).
+    Plain(TcpStream),
+}
+
+impl AsyncRead for ImapStream {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        match self.get_mut() {
+            ImapStream::Tls(s) => Pin::new(s.as_mut()).poll_read(cx, buf),
+            ImapStream::Plain(s) => Pin::new(s).poll_read(cx, buf),
+        }
+    }
+}
+
+impl AsyncWrite for ImapStream {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<std::io::Result<usize>> {
+        match self.get_mut() {
+            ImapStream::Tls(s) => Pin::new(s.as_mut()).poll_write(cx, buf),
+            ImapStream::Plain(s) => Pin::new(s).poll_write(cx, buf),
+        }
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        match self.get_mut() {
+            ImapStream::Tls(s) => Pin::new(s.as_mut()).poll_flush(cx),
+            ImapStream::Plain(s) => Pin::new(s).poll_flush(cx),
+        }
+    }
+
+    fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        match self.get_mut() {
+            ImapStream::Tls(s) => Pin::new(s.as_mut()).poll_shutdown(cx),
+            ImapStream::Plain(s) => Pin::new(s).poll_shutdown(cx),
+        }
+    }
+}
 
 /// Items fetched for full ingestion (spec §7.1).
 pub const FETCH_FULL: &str =
@@ -35,6 +88,8 @@ pub struct ImapClient {
     pub host: String,
     pub port: u16,
     pub username: String,
+    /// TLS (always, except [`ImapClient::plain`]).
+    pub tls: bool,
 }
 
 impl ImapClient {
@@ -43,27 +98,30 @@ impl ImapClient {
             host: cfg.imap_host.clone(),
             port: cfg.imap_port,
             username: cfg.username.clone(),
+            tls: true,
         }
     }
 
-    /// TLS connect (webpki roots) and LOGIN with the App Password.
+    /// Test-only: plain-text IMAP to a local fake server. [`ImapClient::connect`] refuses
+    /// unless `host` resolves to loopback addresses only.
+    pub fn plain(host: &str, port: u16, username: &str) -> Self {
+        Self {
+            host: host.to_string(),
+            port,
+            username: username.to_string(),
+            tls: false,
+        }
+    }
+
+    /// Connect (TLS with webpki roots, or plain for loopback tests) and LOGIN with the
+    /// App Password.
     pub async fn connect(&self, password: &str) -> anyhow::Result<ImapSession> {
-        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
-        let roots = rustls::RootCertStore {
-            roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
+        let stream = if self.tls {
+            ImapStream::Tls(Box::new(self.connect_tls().await?))
+        } else {
+            self.ensure_loopback().await?;
+            ImapStream::Plain(self.connect_tcp().await?)
         };
-        let tls = rustls::ClientConfig::builder_with_provider(provider)
-            .with_safe_default_protocol_versions()?
-            .with_root_certificates(roots)
-            .with_no_client_auth();
-        let tcp = TcpStream::connect((self.host.as_str(), self.port))
-            .await
-            .with_context(|| format!("connecting {}:{}", self.host, self.port))?;
-        let name = rustls::pki_types::ServerName::try_from(self.host.clone())?;
-        let stream = TlsConnector::from(Arc::new(tls))
-            .connect(name, tcp)
-            .await
-            .context("TLS handshake")?;
         let mut client = async_imap::Client::new(stream);
         client
             .read_response()
@@ -73,6 +131,53 @@ impl ImapClient {
             .login(&self.username, password)
             .await
             .map_err(|(e, _)| anyhow!("IMAP login failed: {e}"))
+    }
+
+    /// Plain IMAP is only allowed when every address of `host` is loopback.
+    async fn ensure_loopback(&self) -> anyhow::Result<()> {
+        let addrs: Vec<_> = tokio::net::lookup_host((self.host.as_str(), self.port))
+            .await
+            .with_context(|| format!("resolving {}", self.host))?
+            .collect();
+        if addrs.is_empty() || addrs.iter().any(|a| !a.ip().is_loopback()) {
+            return Err(anyhow!(
+                "plain IMAP refused: {} is not a loopback address",
+                self.host
+            ));
+        }
+        Ok(())
+    }
+
+    /// TCP connect with keepalive (a silently dead peer is noticed in minutes).
+    async fn connect_tcp(&self) -> anyhow::Result<TcpStream> {
+        let tcp = TcpStream::connect((self.host.as_str(), self.port))
+            .await
+            .with_context(|| format!("connecting {}:{}", self.host, self.port))?;
+        let ka = TcpKeepalive::new()
+            .with_time(Duration::from_secs(60))
+            .with_interval(Duration::from_secs(15))
+            .with_retries(4);
+        if let Err(e) = SockRef::from(&tcp).set_tcp_keepalive(&ka) {
+            tracing::warn!(error = %e, "setting TCP keepalive failed");
+        }
+        Ok(tcp)
+    }
+
+    async fn connect_tls(&self) -> anyhow::Result<TlsStream<TcpStream>> {
+        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+        let roots = rustls::RootCertStore {
+            roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
+        };
+        let tls = rustls::ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()?
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        let tcp = self.connect_tcp().await?;
+        let name = rustls::pki_types::ServerName::try_from(self.host.clone())?;
+        TlsConnector::from(Arc::new(tls))
+            .connect(name, tcp)
+            .await
+            .context("TLS handshake")
     }
 }
 
@@ -355,18 +460,35 @@ pub async fn uid_fetch_capped(
     uids: &[u32],
     items: &str,
 ) -> anyhow::Result<Vec<FetchedMessage>> {
+    uid_fetch_capped_each(session, uids, items, None).await
+}
+
+/// [`uid_fetch_capped`] with every round trip (size query, each batch of at most 32 MB, the
+/// header fetch) bounded by `step`: a slow but progressing chunk never trips one bound for the
+/// whole chunk. Expiry is an `io::ErrorKind::TimedOut` error (a connection-level failure).
+pub async fn uid_fetch_capped_each(
+    session: &mut ImapSession,
+    uids: &[u32],
+    items: &str,
+    step: Option<Duration>,
+) -> anyhow::Result<Vec<FetchedMessage>> {
     if uids.is_empty() {
         return Ok(Vec::new());
     }
-    let sizes = uid_fetch_sizes(session, &uid_set(uids)).await?;
+    let sizes = within(step, uid_fetch_sizes(session, &uid_set(uids))).await?;
     let plan = plan_fetch(uids, &sizes);
     let mut out = Vec::new();
     for batch in &plan.full {
-        out.extend(uid_fetch(session, &uid_set(batch), items).await?);
+        out.extend(within(step, uid_fetch(session, &uid_set(batch), items)).await?);
     }
     if !plan.oversized.is_empty() {
         let header_items = items.replace("BODY.PEEK[]", "BODY.PEEK[HEADER]<0.65536>");
-        for mut m in uid_fetch(session, &uid_set(&plan.oversized), &header_items).await? {
+        let heads = within(
+            step,
+            uid_fetch(session, &uid_set(&plan.oversized), &header_items),
+        )
+        .await?;
+        for mut m in heads {
             let header = m.raw.as_deref().unwrap_or_default();
             if header.is_empty() {
                 // No header came back: skip so a later sync retries, never ingest a headerless stub.
@@ -379,6 +501,22 @@ pub async fn uid_fetch_capped(
     }
     out.sort_by_key(|m| m.uid);
     Ok(out)
+}
+
+/// Run `fut` under `step` (none: unbounded); expiry is an `io::ErrorKind::TimedOut` error.
+async fn within<T>(
+    step: Option<Duration>,
+    fut: impl std::future::Future<Output = anyhow::Result<T>>,
+) -> anyhow::Result<T> {
+    let Some(limit) = step else {
+        return fut.await;
+    };
+    tokio::time::timeout(limit, fut).await.unwrap_or_else(|_| {
+        Err(anyhow::Error::new(std::io::Error::new(
+            std::io::ErrorKind::TimedOut,
+            format!("IMAP fetch step timed out after {limit:?}"),
+        )))
+    })
 }
 
 /// `UID FETCH <set> <items>`, decoding each untagged FETCH with imap-proto.
@@ -426,6 +564,13 @@ async fn run_collect(session: &mut ImapSession, cmd: &str) -> anyhow::Result<Vec
     }
 }
 
+/// `UID STORE <set> <query>`. Not async-imap's `uid_store`: it ignores the tagged status,
+/// so a `NO` would look like success. Here a tagged NO/BAD is [`Rejected`].
+async fn uid_store(session: &mut ImapSession, set: &str, query: &str) -> anyhow::Result<()> {
+    run_collect(session, &format!("UID STORE {set} {query}")).await?;
+    Ok(())
+}
+
 /// `UID STORE <uids> +X-GM-LABELS (add)` then `-X-GM-LABELS (remove)`.
 pub async fn store_labels(
     session: &mut ImapSession,
@@ -442,8 +587,7 @@ pub async fn store_labels(
                 continue;
             }
             let q = format!("{op}X-GM-LABELS {}", label_list(labels));
-            let stream = session.uid_store(&set, &q).await?;
-            let _: Vec<_> = stream.try_collect().await?;
+            uid_store(session, &set, &q).await?;
         }
     }
     Ok(())
@@ -471,8 +615,7 @@ pub async fn store_flags(
                 return Err(Rejected(format!("invalid flag list {flags:?}")).into());
             }
             let q = format!("{op}FLAGS.SILENT ({})", flags.join(" "));
-            let stream = session.uid_store(&set, &q).await?;
-            let _: Vec<_> = stream.try_collect().await?;
+            uid_store(session, &set, &q).await?;
         }
     }
     Ok(())
@@ -483,6 +626,36 @@ pub async fn uid_search(session: &mut ImapSession, query: &str) -> anyhow::Resul
     let mut uids: Vec<u32> = session.uid_search(query).await?.into_iter().collect();
     uids.sort_unstable();
     Ok(uids)
+}
+
+/// `UID SEARCH <query>` that fails on a tagged `NO` / `BAD` ([`Rejected`]). async-imap's
+/// `uid_search` drops the tagged status, so a refused search reads as "no matches".
+pub async fn uid_search_checked(
+    session: &mut ImapSession,
+    query: &str,
+) -> anyhow::Result<Vec<u32>> {
+    let cmd = format!("UID SEARCH {query}");
+    let id = session.run_command(&cmd).await?;
+    let mut out = Vec::new();
+    loop {
+        let resp = session.read_response().await?.ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::UnexpectedEof,
+                format!("connection closed during `{cmd}`"),
+            )
+        })?;
+        match resp.parsed() {
+            Response::Done { tag, status, .. } if *tag == id => {
+                if *status != Status::Ok {
+                    return Err(Rejected(format!("`{cmd}` failed: {status:?}")).into());
+                }
+                out.sort_unstable();
+                return Ok(out);
+            }
+            Response::MailboxData(MailboxDatum::Search(ids)) => out.extend(ids.iter().copied()),
+            _ => {}
+        }
+    }
 }
 
 /// `LIST "" "*"`: raw (wire-form) mailbox names with their attributes as strings.
@@ -544,13 +717,24 @@ pub async fn append_sent(
     Ok(())
 }
 
-/// `UID SEARCH X-GM-RAW "<query>"` (Gmail search syntax) in the selected mailbox.
+/// `APPEND <drafts mailbox> (\Draft \Seen) {raw}`.
+pub async fn append_draft(
+    session: &mut ImapSession,
+    mailbox: &str,
+    raw: &[u8],
+) -> anyhow::Result<()> {
+    session
+        .append(mailbox, Some("(\\Draft \\Seen)"), None, raw)
+        .await?;
+    Ok(())
+}
+
+/// `UID SEARCH X-GM-RAW "<query>"` (Gmail search syntax) in the selected mailbox. A non-ASCII
+/// query goes as `CHARSET UTF-8 X-GM-RAW {n+}` (non-synchronizing literal; Gmail has LITERAL-,
+/// so at most 4096 bytes).
 pub async fn search_raw(session: &mut ImapSession, query: &str) -> anyhow::Result<Vec<u32>> {
-    if !query.is_ascii() || query.contains(['\r', '\n']) {
-        return Err(Rejected("X-GM-RAW query must be single-line ASCII".into()).into());
-    }
     let mut uids: Vec<u32> = session
-        .uid_search(format!("X-GM-RAW {}", quote(query)))
+        .uid_search(raw_search_args(query)?)
         .await?
         .into_iter()
         .collect();
@@ -558,9 +742,53 @@ pub async fn search_raw(session: &mut ImapSession, query: &str) -> anyhow::Resul
     Ok(uids)
 }
 
+/// Arguments of the `UID SEARCH` for an X-GM-RAW query.
+fn raw_search_args(query: &str) -> anyhow::Result<String> {
+    if query.contains(['\r', '\n', '\0']) {
+        return Err(Rejected("X-GM-RAW query must be a single line".into()).into());
+    }
+    if query.is_ascii() {
+        return Ok(format!("X-GM-RAW {}", quote(query)));
+    }
+    if query.len() > 4096 {
+        return Err(Rejected("X-GM-RAW query is too long".into()).into());
+    }
+    Ok(format!(
+        "CHARSET UTF-8 X-GM-RAW {{{}+}}\r\n{query}",
+        query.len()
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn raw_search_sends_utf8_as_a_literal() {
+        assert_eq!(
+            raw_search_args(r#"from:a "b""#).unwrap(),
+            r#"X-GM-RAW "from:a \"b\"""#
+        );
+        assert_eq!(
+            raw_search_args("Müller").unwrap(),
+            "CHARSET UTF-8 X-GM-RAW {7+}\r\nMüller"
+        );
+        assert!(raw_search_args("a\r\nb").is_err());
+        assert!(raw_search_args(&"ü".repeat(3000)).is_err());
+    }
+
+    #[tokio::test]
+    async fn plain_refuses_non_loopback() {
+        let c = ImapClient::plain("192.0.2.1", 143, "u");
+        let err = c.connect("pw").await.unwrap_err();
+        assert!(format!("{err:#}").contains("not a loopback"), "{err:#}");
+        assert!(
+            ImapClient::plain("127.0.0.1", 1, "u")
+                .ensure_loopback()
+                .await
+                .is_ok()
+        );
+    }
 
     #[test]
     fn stub_is_recognised_and_real_mail_is_not() {

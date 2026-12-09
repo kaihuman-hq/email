@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { bellState, collapse, diagnose, prefOn, shouldAlert, type NotifyInfo } from './notify-core.ts';
+import { bellState, collapse, diagnose, prefOn, pushTestLine, shouldAlert, type NotifyInfo } from './notify-core.ts';
 
 const info = (from: string): NotifyInfo => ({ notify: true, from, subject: 's', snippet: '', badge: 1 });
 
@@ -41,4 +41,16 @@ test('diagnostics line', () => {
     diagnose({ permission: 'default', live: 'reconnecting', lastEventAt: undefined, now: 5, push: 'unavailable' }),
     'Permission not asked · live reconnecting · last event never · push unavailable',
   );
+});
+
+test('fix3: push test line names each push service and its HTTP status', () => {
+  assert.equal(pushTestLine(null), 'push test: no answer');
+  assert.equal(pushTestLine({ enabled: false, devices: [] }), 'push test: push is off on the server');
+  assert.equal(pushTestLine({ enabled: true, devices: [] }), 'push test: no device subscribed');
+  assert.equal(pushTestLine({ enabled: true, devices: [], errors: ['no key'] }), 'push test: no key');
+  assert.equal(
+    pushTestLine({ enabled: true, devices: [{ service: 'fcm.googleapis.com', status: 201, ok: true }, { service: 'web.push.apple.com', status: 403, ok: false, error: 'push service answered 403 Forbidden' }] }),
+    'push test: fcm.googleapis.com 201 ok · web.push.apple.com 403 failed',
+  );
+  assert.equal(pushTestLine({ enabled: true, devices: [{ service: '', ok: false, error: 'push request failed: timeout' }] }), 'push test: ? no answer (push request failed: timeout)');
 });

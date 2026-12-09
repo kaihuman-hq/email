@@ -1,10 +1,11 @@
 // Browser notifications for new mail (Screener / Needs answer, or all mail), the bell popover with
 // diagnostics, optional Web Push via `/sw.js`, plus the tab-title and favicon badge.
 // Server decides what is worth it (`GET /notify/info`); pure logic lives in `notify-core.ts`.
-import { badgeTitle, bellState, collapse, diagnose, prefOn, shouldAlert, type Note, type NotifyInfo, type Perm, type PushState } from './notify-core.ts';
+import { badgeTitle, bellState, collapse, diagnose, prefOn, pushTestLine, shouldAlert, type Note, type PushTest, type NotifyInfo, type Perm, type PushState } from './notify-core.ts';
 import { liveStatus } from './live';
 import { openThread } from './islands/actions';
 import { toast } from './toast';
+import { afterFirstList } from './after-paint';
 
 const KEY = 'notify';
 const BASE_TITLE = document.title || 'mail';
@@ -94,7 +95,7 @@ function sync(): void {
   const push = $<HTMLInputElement>('[data-np-push]');
   if (push) { push.checked = pushState === 'on'; push.disabled = pushState === 'unavailable' || st === 'unsupported' || st === 'blocked'; }
   const d = $('[data-np-diag]');
-  if (d) d.textContent = diagnose({ permission: supported ? perm() : 'unsupported', live: live.state, lastEventAt: live.lastEventAt, now: Date.now(), push: pushState });
+  if (d) d.textContent = diagnose({ permission: supported ? perm() : 'unsupported', live: live.state, lastEventAt: live.lastEventAt, now: Date.now(), push: pushState }) + (lastTest ? `\n${lastTest}` : '');
 }
 
 /** Toggle from a user gesture (button / palette): the permission prompt needs one. */
@@ -112,11 +113,16 @@ export async function toggleNotifications(): Promise<void> {
   toast(p === 'granted' ? 'Desktop notifications on' : 'Notifications were not allowed');
 }
 
+let lastTest = '';
+
 async function sendTest(): Promise<void> {
   if (!notificationsOn()) await toggleNotifications();
   if (!notificationsOn()) return;
   show({ title: 'Test notification', body: 'Notifications work on this device.', tag: 'test', renotify: true });
-  const r = await json<{ pushed?: number; errors?: string[] }>('/notify/test', {});
+  const r = await json<PushTest & { pushed?: number }>('/notify/test', {});
+  // fix3: the push service's HTTP status per device stays in the bell diagnostics.
+  lastTest = pushTestLine(r);
+  sync();
   const n = r?.pushed ?? 0;
   toast(r?.errors?.length ? `Test shown; push failed: ${r.errors[0]}` : n ? `Test shown; also pushed to ${n} device${n > 1 ? 's' : ''}` : 'Test shown');
 }
@@ -217,7 +223,7 @@ export function initNotify(): void {
       if (d?.type === 'open-thread' && d.thrid) openThread(d.thrid);
     });
   }
-  void json<Settings>('/notify/settings').then((s) => { settings = s; return refreshPush(); }).then(sync);
+  afterFirstList(() => void json<Settings>('/notify/settings').then((s) => { settings = s; return refreshPush(); }).then(sync));
   // A push notification clicked while no tab was open: `/?open=<thrid>`.
   const open = new URLSearchParams(location.search).get('open');
   if (open) {

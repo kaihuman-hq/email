@@ -7,7 +7,7 @@ use crate::db::now_unix;
 use crate::db::thread_state;
 use crate::db::workflow::merge_ops;
 use crate::web::AppState;
-use crate::web::workflow_routes::{notify, queue_ops};
+use crate::web::workflow_routes::{notify, push_ops};
 
 const INTERVAL: Duration = Duration::from_secs(30);
 
@@ -40,13 +40,20 @@ pub async fn tick(state: &AppState, now: i64) -> usize {
                     ops.extend(o);
                 }
             }
+            // Gmail rows in the same transaction: a failed insert leaves everything due for the
+            // next tick.
+            let ops = merge_ops(ops);
+            let any = !ops.is_empty();
+            push_ops(&tx, ops)?;
             tx.commit()?;
-            Ok((changed, merge_ops(ops)))
+            Ok((changed, any))
         })
         .await;
     match res {
-        Ok((changed, ops)) => {
-            queue_ops(state, ops).await;
+        Ok((changed, any)) => {
+            if any {
+                let _ = state.imap_tx.try_send(crate::imap::ImapCommand::Wake);
+            }
             notify(state, &changed);
             changed.len()
         }

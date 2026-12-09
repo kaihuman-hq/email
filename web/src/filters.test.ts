@@ -11,6 +11,11 @@ test('set-aside, snoozed and dev views round-trip through the hash', () => {
   }
 });
 
+test('settings opens from #settings', () => {
+  assert.equal(fromHash('#settings'), '/settings');
+  assert.equal(toHash('/settings'), '#settings');
+});
+
 test('containers and unknown hashes', () => {
   assert.equal(fromHash('#feed?f=unread'), '/containers/feed?f=unread');
   assert.equal(fromHash('#nope'), null);
@@ -21,4 +26,9 @@ test('calendar view and date ride in the hash', () => {
   assert.equal(toHash('/calendar?v=week&d=2026-12-15'), '#calendar?v=week&d=2026-12-15');
   assert.equal(fromHash('#calendar'), '/calendar');
   assert.equal(toHash('/calendar'), '#calendar');
+});
+
+test('#today opens the Today view and back', () => {
+  assert.equal(fromHash('#today'), '/today');
+  assert.equal(toHash('/today'), '#today');
 });

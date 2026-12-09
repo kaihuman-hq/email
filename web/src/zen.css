@@ -40,3 +40,5 @@
   #app.zen.zen-peek #main { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) minmax(0, 1.3fr); grid-template-areas: 'zbar' 'list' 'preview'; }
   #app.zen #zen-bar .zen-keys { display: none; }
 }
+/* fix WP-6: `g z` lists up to 300 rows; off-screen ones skip layout and paint (zen rows are 66px). */
+#app.zen .zen-group > ul > li:not(.leaving):not(.more) { content-visibility: auto; contain-intrinsic-size: auto 66px; }

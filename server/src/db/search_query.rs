@@ -7,48 +7,49 @@
 
 use super::Container;
 
-/// Result order. Default: newest first.
+/// Result order. Default: `Best` (text relevance with a recency boost; newest first when the
+/// query has no words).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Sort {
     #[default]
+    Best,
     Newest,
     Oldest,
-    Relevance,
 }
 
 impl Sort {
-    pub const ALL: [Sort; 3] = [Sort::Newest, Sort::Oldest, Sort::Relevance];
+    pub const ALL: [Sort; 3] = [Sort::Best, Sort::Newest, Sort::Oldest];
 
     pub fn token(self) -> &'static str {
         match self {
+            Sort::Best => "best",
             Sort::Newest => "newest",
             Sort::Oldest => "oldest",
-            Sort::Relevance => "relevance",
         }
     }
 
     pub fn label(self) -> &'static str {
         match self {
+            Sort::Best => "Best",
             Sort::Newest => "Newest",
             Sort::Oldest => "Oldest",
-            Sort::Relevance => "Relevance",
         }
     }
 
     fn parse(v: &str) -> Option<Self> {
         match v {
+            "best" | "relevance" | "rank" => Some(Sort::Best),
             "newest" | "new" | "date" => Some(Sort::Newest),
             "oldest" | "old" => Some(Sort::Oldest),
-            "relevance" | "rank" | "best" => Some(Sort::Relevance),
             _ => None,
         }
     }
 
     pub fn next(self) -> Self {
         match self {
+            Sort::Best => Sort::Newest,
             Sort::Newest => Sort::Oldest,
-            Sort::Oldest => Sort::Relevance,
-            Sort::Relevance => Sort::Newest,
+            Sort::Oldest => Sort::Best,
         }
     }
 }
@@ -117,11 +118,27 @@ pub enum Cond {
     /// Message before / on-or-after this unix time (UTC midnight).
     Before(i64),
     After(i64),
+    /// `a OR b`: any alternative holds (positive clauses only).
+    Any(Vec<Clause>),
 }
 
 impl Cond {
+    /// A word / phrase, or an `OR` group of only those: handled by the FTS `MATCH`.
+    pub fn is_fts(&self) -> bool {
+        match self {
+            Cond::Text { .. } => true,
+            Cond::Any(alts) => alts
+                .iter()
+                .all(|a| !a.neg && matches!(a.cond, Cond::Text { .. })),
+            _ => false,
+        }
+    }
+
     /// Matched per message (all positive message conditions hold for one message).
     pub fn per_message(&self) -> bool {
+        if let Cond::Any(alts) = self {
+            return alts.iter().all(|a| a.cond.per_message());
+        }
         !matches!(
             self,
             Cond::Label(_)
@@ -162,9 +179,7 @@ impl Query {
 
     /// Free-text terms present (relevance is meaningful).
     pub fn has_text(&self) -> bool {
-        self.clauses
-            .iter()
-            .any(|c| !c.neg && matches!(c.cond, Cond::Text { .. }))
+        self.clauses.iter().any(|c| !c.neg && c.cond.is_fts())
     }
 }
 
@@ -298,6 +313,7 @@ fn cond_for(key: &str, value: &str) -> Option<Cond> {
             "snoozed" => Cond::Snoozed,
             "muted" => Cond::Muted,
             "needs" | "needs-you" => Cond::Needs,
+            "todo" | "to-do" => Cond::Label(super::thread_state::TODO_LABEL.to_string()),
             _ => return None,
         },
         "older_than" | "older" => Cond::OlderThan(parse_age(v)?),
@@ -308,30 +324,50 @@ fn cond_for(key: &str, value: &str) -> Option<Cond> {
     })
 }
 
+/// What one token turned into, before `OR` groups are built.
+enum Item {
+    Clause(Clause),
+    Scope(Scope),
+    Sort(Sort),
+    Or,
+}
+
+fn text_clause(text: String) -> Clause {
+    Clause {
+        cond: Cond::Text {
+            text,
+            prefix: false,
+        },
+        neg: false,
+    }
+}
+
 /// Parse a search box query.
 pub fn parse(input: &str) -> Query {
     let mut q = Query::default();
     let toks = tokens(input);
+    let mut items = Vec::new();
     for t in &toks {
+        if t.key.is_none() && !t.neg && !t.quoted && t.raw == "OR" {
+            items.push(Item::Or);
+            continue;
+        }
         match t.key.as_deref() {
             Some("in") if !t.neg => {
                 if let Some(s) = Scope::parse(&t.value.to_ascii_lowercase()) {
-                    if !q.scopes.contains(&s) {
-                        q.scopes.push(s);
-                    }
+                    items.push(Item::Scope(s));
                     continue;
                 }
             }
             Some("sort") if !t.neg => {
                 if let Some(s) = Sort::parse(&t.value.to_ascii_lowercase()) {
-                    q.sort = s;
-                    q.sort_given = true;
+                    items.push(Item::Sort(s));
                     continue;
                 }
             }
             Some(k) => {
                 if let Some(cond) = cond_for(k, &t.value) {
-                    q.clauses.push(Clause { cond, neg: t.neg });
+                    items.push(Item::Clause(Clause { cond, neg: t.neg }));
                     continue;
                 }
             }
@@ -346,24 +382,163 @@ pub fn parse(input: &str) -> Query {
         if !text.chars().any(char::is_alphanumeric) {
             continue;
         }
-        q.clauses.push(Clause {
+        items.push(Item::Clause(Clause {
             cond: Cond::Text {
                 text,
                 prefix: false,
             },
             neg: t.neg,
-        });
+        }));
+    }
+    // Build clauses; `a OR b OR c` (two positive clauses around `OR`) becomes one `Any`.
+    let mut joinable = false; // the last pushed clause came from the previous item and is positive
+    let mut join_next = false;
+    for (i, item) in items.iter().enumerate() {
+        match item {
+            Item::Or => {
+                let next = items.get(i + 1);
+                let next_ok = matches!(next, Some(Item::Clause(c)) if !c.neg);
+                let beside_op = matches!(next, Some(Item::Scope(_) | Item::Sort(_)))
+                    || (i > 0 && matches!(items[i - 1], Item::Scope(_) | Item::Sort(_)));
+                if joinable && next_ok {
+                    join_next = true;
+                } else if beside_op {
+                    joinable = false;
+                } else {
+                    q.clauses.push(text_clause("or".into()));
+                    joinable = true;
+                }
+            }
+            Item::Clause(c) => {
+                if join_next {
+                    join_next = false;
+                    if let Some(last) = q.clauses.pop() {
+                        let mut alts = match last.cond {
+                            Cond::Any(a) => a,
+                            _ => vec![last],
+                        };
+                        alts.push(c.clone());
+                        q.clauses.push(Clause {
+                            cond: Cond::Any(alts),
+                            neg: false,
+                        });
+                    }
+                } else {
+                    q.clauses.push(c.clone());
+                }
+                joinable = !c.neg;
+            }
+            Item::Scope(s) => {
+                if !q.scopes.contains(s) {
+                    q.scopes.push(*s);
+                }
+                joinable = false;
+            }
+            Item::Sort(s) => {
+                q.sort = *s;
+                q.sort_given = true;
+                joinable = false;
+            }
+        }
     }
     // The last word typed is prefix-matched (results while typing), unless quoted.
     if let (Some(last), Some(c)) = (toks.last(), q.clauses.last_mut())
         && last.key.is_none()
         && !last.quoted
         && !c.neg
-        && let Cond::Text { prefix, .. } = &mut c.cond
     {
-        *prefix = true;
+        let target = match &mut c.cond {
+            Cond::Any(alts) => alts.last_mut().map(|a| &mut a.cond),
+            other => Some(other),
+        };
+        if let Some(Cond::Text { prefix, .. }) = target {
+            *prefix = true;
+        }
     }
     q
+}
+
+/// Spelling variants of one lowercase word that the index may hold instead: `ae/oe/ue` fold to
+/// `a/o/u`, `ä/ö/ü` spell out as `ae/oe/ue`, `ß` and `ss` swap. The word itself comes first.
+pub fn variants(word: &str) -> Vec<String> {
+    let w = word.to_lowercase();
+    let mut out = vec![w.clone()];
+    if w.chars().any(char::is_whitespace) {
+        return out;
+    }
+    let expand = w
+        .replace('ä', "ae")
+        .replace('ö', "oe")
+        .replace('ü', "ue")
+        .replace('ß', "ss");
+    let fold = w.replace("ae", "a").replace("oe", "o").replace("ue", "u");
+    let eszett = w.replace("ss", "ß");
+    for v in [expand, fold, eszett] {
+        if !out.contains(&v) {
+            out.push(v);
+        }
+    }
+    out
+}
+
+/// One FTS5 term for a word or phrase: quoted (safe), `*` when prefix-matched; a word with
+/// spelling variants becomes `("a"* OR "b"*)`.
+pub fn fts_text(text: &str, prefix: bool) -> String {
+    let t = text.replace('"', "");
+    let star = if prefix { "*" } else { "" };
+    let vs = variants(&t);
+    if vs.len() == 1 {
+        return format!("\"{t}\"{star}");
+    }
+    // A folded form (`due` -> `du`) is a whole-word match only: as a prefix it would match
+    // `during`.
+    let fold = t
+        .to_lowercase()
+        .replace("ae", "a")
+        .replace("oe", "o")
+        .replace("ue", "u");
+    let parts: Vec<String> = vs
+        .iter()
+        .map(|v| {
+            let s = if prefix && *v == fold { "" } else { star };
+            format!("\"{v}\"{s}")
+        })
+        .collect();
+    format!("({})", parts.join(" OR "))
+}
+
+/// Lowercase positive words of the query (variants included, phrases split into words), for
+/// highlighting the results.
+pub fn highlight_words(q: &Query) -> Vec<String> {
+    fn collect(c: &Clause, out: &mut Vec<String>) {
+        if c.neg {
+            return;
+        }
+        match &c.cond {
+            Cond::Text { text, .. } => {
+                let words: Vec<&str> = text.split_whitespace().collect();
+                let single = words.len() <= 1;
+                for w in words {
+                    let vs = if single {
+                        variants(w)
+                    } else {
+                        vec![w.to_lowercase()]
+                    };
+                    for v in vs {
+                        let v = v.replace('"', "");
+                        if !v.is_empty() && !out.contains(&v) {
+                            out.push(v);
+                        }
+                    }
+                }
+            }
+            Cond::Any(alts) => alts.iter().for_each(|a| collect(a, out)),
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    q.clauses.iter().for_each(|c| collect(c, &mut out));
+    out
 }
 
 /// Is `raw` the token for `key` (any value; `None` key matches nothing)?
@@ -464,7 +639,7 @@ mod tests {
             conds(&q),
             vec![(text("dinner", false), false), (text("fri", true), false)]
         );
-        assert_eq!(q.sort, Sort::Newest);
+        assert_eq!(q.sort, Sort::Best);
         assert!(q.scopes.is_empty());
         assert!(parse("   ").is_empty());
     }
@@ -486,6 +661,18 @@ mod tests {
                 (text("big deal", false), false),
                 (text("spam", false), true),
                 (Cond::Filename("pdf".into()), false),
+            ]
+        );
+    }
+
+    #[test]
+    fn is_todo_is_the_to_do_label() {
+        let q = parse("is:todo -is:TODO");
+        assert_eq!(
+            conds(&q),
+            vec![
+                (Cond::Label("To do".into()), false),
+                (Cond::Label("To do".into()), true)
             ]
         );
     }
@@ -590,7 +777,12 @@ mod tests {
         assert_eq!((q.sort, q.sort_given), (Sort::Oldest, true));
         assert_eq!(conds(&q), vec![(text("invoice", false), false)]);
         assert!(parse("sort:relevance").is_empty());
-        assert_eq!(Sort::Relevance.next(), Sort::Newest);
+        assert!(parse("sort:best").sort_given);
+        assert_eq!(Sort::Best.next(), Sort::Newest);
+        assert_eq!(Sort::Newest.next(), Sort::Oldest);
+        assert_eq!(Sort::Oldest.next(), Sort::Best);
+        assert_eq!(parse("a sort:rank").sort, Sort::Best);
+        assert_eq!(Sort::Best.token(), "best");
         assert!(q.has_text());
         assert!(!parse("is:unread").has_text());
     }
@@ -635,5 +827,101 @@ mod tests {
         );
         assert_eq!(legacy_filters("bill is:unread", "unread"), "bill is:unread");
         assert_eq!(legacy_filters("", "day"), "newer_than:1d");
+    }
+
+    fn any(alts: Vec<Cond>) -> Cond {
+        Cond::Any(
+            alts.into_iter()
+                .map(|cond| Clause { cond, neg: false })
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn or_groups() {
+        let q = parse("invoice OR bill");
+        assert_eq!(
+            conds(&q),
+            vec![(any(vec![text("invoice", false), text("bill", true)]), false)]
+        );
+        let q = parse("a OR b OR c x");
+        assert_eq!(
+            conds(&q),
+            vec![
+                (
+                    any(vec![text("a", false), text("b", false), text("c", false)]),
+                    false
+                ),
+                (text("x", true), false)
+            ]
+        );
+        let q = parse("from:ann OR from:bob is:unread");
+        assert_eq!(
+            conds(&q),
+            vec![
+                (
+                    any(vec![Cond::From("ann".into()), Cond::From("bob".into())]),
+                    false
+                ),
+                (Cond::Unread, false)
+            ]
+        );
+        assert!(q.has(&Cond::Unread));
+        assert!(parse("a OR b").has_text());
+        assert!(!parse("from:a OR from:b").has_text());
+    }
+
+    #[test]
+    fn stray_or_is_text_or_dropped() {
+        for (input, want) in [
+            ("OR a", vec!["or", "a"]),
+            ("a OR", vec!["a", "or"]),
+            ("OR", vec!["or"]),
+            ("a OR -b", vec!["a", "or", "b"]),
+            ("a or b", vec!["a", "or", "b"]),
+            ("a \"OR\" b", vec!["a", "OR", "b"]),
+        ] {
+            let got: Vec<String> = parse(input)
+                .clauses
+                .iter()
+                .map(|c| match &c.cond {
+                    Cond::Text { text, .. } => text.clone(),
+                    o => panic!("{input}: {o:?}"),
+                })
+                .collect();
+            assert_eq!(got, want, "{input}");
+        }
+        let q = parse("a OR in:feed");
+        assert_eq!(conds(&q), vec![(text("a", false), false)]);
+        assert_eq!(q.scopes.len(), 1);
+        let q = parse("sort:oldest OR a");
+        assert_eq!(conds(&q), vec![(text("a", true), false)]);
+        assert!(parse("a OR -b").clauses[2].neg);
+    }
+
+    #[test]
+    fn spelling_variants() {
+        assert_eq!(variants("Mueller"), vec!["mueller", "muller"]);
+        assert_eq!(variants("Müller"), vec!["müller", "mueller"]);
+        assert_eq!(variants("Strasse"), vec!["strasse", "straße"]);
+        assert_eq!(variants("Straße"), vec!["straße", "strasse"]);
+        assert_eq!(variants("invoice"), vec!["invoice"]);
+        assert_eq!(variants("two words"), vec!["two words"]);
+        // The folded form is whole-word only as a prefix (`due` must not match `during`).
+        assert_eq!(fts_text("Mueller", true), r#"("mueller"* OR "muller")"#);
+        assert_eq!(fts_text("due", true), r#"("due"* OR "du")"#);
+        assert_eq!(fts_text("Mueller", false), r#"("mueller" OR "muller")"#);
+        assert_eq!(fts_text("plain", false), r#""plain""#);
+        assert_eq!(fts_text("a\"b", false), r#""ab""#);
+    }
+
+    #[test]
+    fn highlight_words_lists_positive_words() {
+        let q = parse(r#"Mueller "big deal" -spam a OR b from:x"#);
+        assert_eq!(
+            highlight_words(&q),
+            vec!["mueller", "muller", "big", "deal", "a", "b"]
+        );
+        assert!(highlight_words(&parse("from:x")).is_empty());
     }
 }

@@ -203,7 +203,10 @@ async fn settings_subscribe_pending_and_test() {
 
     let (code, b) = call(&app, "POST", "/notify/test", "", "").await;
     assert_eq!(code, StatusCode::OK);
-    assert_eq!(json(&b), serde_json::json!({"pushed": 0, "errors": []}));
+    assert_eq!(
+        json(&b),
+        serde_json::json!({"pushed": 0, "errors": [], "enabled": true, "devices": []})
+    );
     let (_, b) = call(&app, "GET", "/notify/pending?since=0", "", "").await;
     let notes = json(&b);
     assert_eq!(notes.as_array().unwrap().len(), 1);

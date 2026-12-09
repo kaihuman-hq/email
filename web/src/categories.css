@@ -36,9 +36,14 @@
 .cat-mail:hover { color: var(--acc); }
 
 .cat-set { display: inline-flex; gap: 2px; }
+/* fix3: buttons are copied in on the cursor / hovered row only (categories.ts::ensureSet); the empty
+   group keeps the width of ten 26px buttons, so columns never move. A row that keeps its copy after
+   the pointer leaves hides it again. */
+.cat-row > .cat-set { min-width: calc(10 * 26px + 9 * 2px); min-height: 26px; }
+.cat-row:not(.cursor, :hover) > .cat-set > * { visibility: hidden; }
 .cat-btn, .cat-domain { display: inline-grid; place-items: center; width: 26px; height: 26px; padding: 0; border: 1px solid transparent; border-radius: 7px; background: none; color: var(--mut); cursor: pointer; font: inherit; }
 .cat-btn:hover, .cat-domain:hover { background: color-mix(in oklab, var(--fg) 8%, transparent); color: var(--fg); }
-.cat-btn .icon { width: 15px; height: 15px; }
+
 .cat-btn[aria-pressed=true] { border-color: currentColor; background: color-mix(in oklab, currentColor 14%, transparent); }
 .cat-domain { width: auto; padding: 0 8px; font-size: var(--fs-11_5); }
 
@@ -62,10 +67,28 @@
 .thread-row .meta:has(.chip-cat) { padding-right: 6px; }
 .cat-current .chip-cat { gap: 5px; padding: 0; opacity: 1; }
 .cat-current .chip-cat .icon, .cat-current .chip-cat svg { width: 14px; height: 14px; }
+.cat-current .chip-cat.cat-dot { color: inherit; }
+.cat-current .chip-cat.cat-dot::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--cat, var(--mut)); }
 
 @media (max-width: 720px) {
   .cat-row { grid-template-columns: auto minmax(0, 1fr) auto; }
   .cat-row > .cat-current { grid-column: 2 / 4; }
-  .cat-row > .cat-set { grid-column: 2 / -1; flex-wrap: wrap; }
+  .cat-row > .cat-set { grid-column: 2 / -1; flex-wrap: wrap; min-width: 0; }
+  .cat-row:not(.cursor) > .cat-set { display: none; }
   .cat-row > .cat-domain, .cat-row > .cat-mail { grid-column: 2; justify-self: start; }
 }
+
+/* v24: category glyphs are masks (no inline SVG per button: 10 per row). Same paths as templates::icon. */
+.cat-btn[data-set]::before { content: ''; width: 15px; height: 15px; background: currentColor;
+  -webkit-mask: var(--ci) center / contain no-repeat; mask: var(--ci) center / contain no-repeat; }
+.cat-btn[data-set=finance] { --ci: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='3' y='5.5' width='18' height='13' rx='2'/%3E%3Cpath d='M3 10h18M7 15h4'/%3E%3C/svg%3E"); }
+.cat-btn[data-set=shopping] { --ci: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 8h14l-1 12H6z'/%3E%3Cpath d='M9 8V6a3 3 0 0 1 6 0v2'/%3E%3C/svg%3E"); }
+.cat-btn[data-set=travel] { --ci: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 13l18-8-5 15-4-6z'/%3E%3Cpath d='M12 14l-3 5v-6'/%3E%3C/svg%3E"); }
+.cat-btn[data-set=dev] { --ci: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 7l-5 5 5 5M16 7l5 5-5 5M13.5 5l-3 14'/%3E%3C/svg%3E"); }
+.cat-btn[data-set=social] { --ci: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='9' cy='8' r='3'/%3E%3Cpath d='M3 20a6 6 0 0 1 12 0'/%3E%3Ccircle cx='17' cy='9' r='2.5'/%3E%3Cpath d='M17 14a5 5 0 0 1 4 6'/%3E%3C/svg%3E"); }
+.cat-btn[data-set=news] { --ci: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 4h12v16H7a2 2 0 0 1-2-2z'/%3E%3Cpath d='M17 8h3v10a2 2 0 0 1-2 2'/%3E%3Cpath d='M8 8h6M8 12h6M8 16h4'/%3E%3C/svg%3E"); }
+.cat-btn[data-set=health] { --ci: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 20s-8-4.6-8-10.5A4.5 4.5 0 0 1 12 7a4.5 4.5 0 0 1 8 2.5C20 15.4 12 20 12 20z'/%3E%3C/svg%3E"); }
+.cat-btn[data-set=civic] { --ci: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 9l9-5 9 5z'/%3E%3Cpath d='M5 9v9M9.5 9v9M14.5 9v9M19 9v9M3 20h18'/%3E%3C/svg%3E"); }
+.cat-btn[data-set=personal] { --ci: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='8' r='4'/%3E%3Cpath d='M4 21a8 8 0 0 1 16 0'/%3E%3C/svg%3E"); }
+.cat-btn[data-set=other] { --ci: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='3.5'/%3E%3C/svg%3E"); }
+.cat-row { content-visibility: auto; contain-intrinsic-size: auto 44px; }

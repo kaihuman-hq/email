@@ -1,0 +1,32 @@
+/* v21 WP-B: Today view and first-run copy. Tokens only (light + dark). */
+
+/* Today: one column that scrolls with the list pane (not the fixed 2x2 of the Overview). */
+@media (min-width: 1101px) {
+  #app:not(.preview-on) #list:has(> .overview.today) { display: block; overflow: auto; }
+  #app:not(.preview-on) .overview.today { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: none; max-width: 860px; margin: 0 auto; }
+  #app:not(.preview-on) .overview.today .quad-list { overflow: visible; }
+}
+.overview.today { align-content: start; }
+.today-head .muted { font-variant-numeric: tabular-nums; }
+
+.today-agenda, .today-problems { border: 1px solid var(--line); border-radius: 10px; background: var(--bg); overflow: hidden; }
+.agenda-list { list-style: none; margin: 0; padding: 0; }
+.agenda-list li + li { border-top: 1px solid var(--line); }
+.agenda-list a { display: flex; gap: 14px; align-items: baseline; min-height: 36px; padding: 8px 14px; color: var(--fg); text-decoration: none; }
+.agenda-list a:hover, .agenda-list a:focus-visible { background: var(--hover); }
+.agenda-when { flex: none; width: 5.5em; color: var(--mut); font-variant-numeric: tabular-nums; }
+.agenda-what { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* "wakes 14:00" / "reminder 16:00" on Due today rows. */
+.quad-list > li[data-due] { position: relative; }
+.quad-list > li[data-due]::after {
+  content: attr(data-due); position: absolute; right: 14px; bottom: 3px; padding: 0 6px; border-radius: 6px;
+  background: var(--hover); color: var(--acc-text); font-size: var(--fs-12_5); pointer-events: none;
+}
+
+/* First run: "Getting your mail" with a short guide to the five containers. */
+.first-guide { list-style: none; display: grid; gap: 6px; margin: 14px 0 0; padding: 0; max-width: 46ch; text-align: left; }
+.first-guide li { display: grid; grid-template-columns: 18px 1fr; column-gap: 8px; align-items: baseline; }
+.first-guide .icon { width: 15px; height: 15px; color: var(--mut); align-self: center; }
+.first-guide .muted { grid-column: 2; font-size: var(--fs-12_5); }
+.fact-getting { color: var(--fg); }

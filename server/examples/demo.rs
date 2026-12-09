@@ -8,16 +8,28 @@ use std::sync::Arc;
 
 #[path = "demo/attachments.rs"]
 mod attachments;
+#[path = "demo/bulk.rs"]
+mod bulk;
 #[path = "demo/calendar.rs"]
 mod calendar;
+#[path = "demo/empty.rs"]
+mod empty;
 #[path = "demo/extra.rs"]
 mod extra;
+#[path = "demo/failed.rs"]
+mod failed;
 #[path = "demo/invites.rs"]
 mod invites;
 #[path = "demo/proposals.rs"]
 mod proposals;
+#[path = "demo/search.rs"]
+mod search;
 #[path = "demo/security.rs"]
 mod security;
+#[path = "demo/sync.rs"]
+mod sync;
+#[path = "demo/today.rs"]
+mod today;
 #[path = "demo/zero.rs"]
 mod zero;
 
@@ -982,6 +994,10 @@ async fn main() -> anyhow::Result<()> {
                 ImapCommand::MoveOut { ack, .. } => {
                     let _ = ack.send(Ok(()));
                 }
+                ImapCommand::SearchRaw { ack, .. } => {
+                    // Gmail search demo: two stored threads (newest first).
+                    let _ = ack.send(Ok(vec![6101, 6102]));
+                }
                 ImapCommand::FetchRaw { gm_msgid, ack } => {
                     let _ = ack.send(
                         raws.get(&gm_msgid)
@@ -1014,6 +1030,12 @@ async fn main() -> anyhow::Result<()> {
     proposals::seed(&db)?;
     invites::seed(&db)?;
     attachments::seed(&db)?;
+    search::seed(&db)?;
+    sync::seed(&db)?;
+    failed::seed(&db)?;
+    today::seed(&db)?;
+    bulk::seed(&db)?;
+    empty::seed(&db)?; // last: wipes the threads
     if mock_mode() {
         security::seed(&db)?;
     }
