@@ -633,7 +633,10 @@ pub fn container_page_at(
         let newer: HashSet<i64> = stmt
             .query_map(rusqlite::params![asof, json], |r| r.get(0))?
             .collect::<Result<_, _>>()?;
-        out.retain(|t| !newer.contains(&t.gm_thrid));
+        // Only when the thread now sorts before the cursor (page 1 of the next refresh); an old
+        // thread re-ingested with a new id but an old date still belongs in the tail.
+        let cur_at = after.map_or(i64::MAX, |c| c.at);
+        out.retain(|t| !(newer.contains(&t.gm_thrid) && t.last_message_at > cur_at));
     }
     Ok(ContainerPage {
         rows: out,

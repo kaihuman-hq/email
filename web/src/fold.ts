@@ -4,7 +4,7 @@
 import { sizeFrames } from './images';
 import { stepCursor } from './fold-core';
 import { KEYMAP, remap } from './keymap';
-import { translateKey } from './keymap-core';
+import { chordTracker, translateKey } from './keymap-core';
 
 const messages = (): HTMLElement[] => [...document.querySelectorAll<HTMLElement>('#pane article.thread li.message')];
 const reading = (): boolean => !!document.getElementById('app')?.classList.contains('has-pane');
@@ -42,8 +42,10 @@ export function initFold(): void {
     openFolded(li);
     setCur(li);
   });
+  const chord = chordTracker();
   document.addEventListener('keydown', (e) => {
     if (!reading() || typing(e.target) || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (chord.step(e.key, Date.now())) return; // second key of `g x` / `* x` is not ours
     if (document.querySelector('dialog[open], .palette')) return;
     const all = messages();
     if (!all.length) return;

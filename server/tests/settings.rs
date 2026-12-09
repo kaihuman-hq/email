@@ -195,3 +195,17 @@ async fn shell_help_shows_remapped_calendar_keys_to_the_signed_in_user_only() {
         assert!(page.contains(tag), "{tag}");
     }
 }
+
+#[tokio::test]
+async fn shell_is_private_and_varies_by_cookie() {
+    let a = app();
+    let req = Request::get("/")
+        .header(header::COOKIE, cookie())
+        .body(Body::empty())
+        .unwrap();
+    let res = a.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(res.headers()[header::CACHE_CONTROL], "private, no-cache");
+    let vary: Vec<_> = res.headers().get_all(header::VARY).iter().collect();
+    assert!(vary.iter().any(|v| v.to_str().unwrap().contains("Cookie")));
+}

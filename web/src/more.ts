@@ -4,7 +4,7 @@
 import htmx from 'htmx.org';
 import { removedIds, removedSinceRefresh, resetRemoved, restore, rows, setCursor } from './list';
 import { KEYMAP, remap } from './keymap';
-import { translateKey } from './keymap-core';
+import { chordTracker, translateKey } from './keymap-core';
 import { freshRows, isTail, keyset, loadedBy, nextOffset, offsetOf, withLimit, withOffset } from './more-core';
 
 const PAGE = 100;
@@ -131,8 +131,10 @@ export function initMore(): void {
     if (!(d.requestConfig?.path ?? '').startsWith('/zen')) ul.dataset.loaded = String(n);
     restore(false);
   });
+  const chord = chordTracker();
   document.addEventListener('keydown', (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey || typing(e.target)) return;
+    if (chord.step(e.key, Date.now())) return; // second key of `g x` / `* x` is not ours
     if (translateKey(e.key, remap(), KEYMAP) !== 'G') return; // Shift G, remappable (row list:Shift G)
     if (document.getElementById('app')?.classList.contains('has-pane') || document.querySelector('dialog[open], .palette')) return;
     if (!document.getElementById('threads')) return;

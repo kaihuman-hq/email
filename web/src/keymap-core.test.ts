@@ -104,3 +104,13 @@ test('fold, categories, dialog and Shift G rows remap in their own namespace', (
   assert.equal(displayKeys(KEYMAP.find((r) => r.id === 'fold-open')!, { 'fold-open': 'p' }, KEYMAP), 'p / Enter');
   assert.equal(displayKeys(KEYMAP.find((r) => r.id === 'list:Shift G')!, m, KEYMAP), 'q');
 });
+
+test('chordTracker: the second key of g / * is inside the chord window', async () => {
+  const { chordTracker } = await import('./keymap-core.ts');
+  const c = chordTracker();
+  assert.equal(c.step('*', 1000), false);
+  assert.equal(c.step('n', 1200), true);
+  assert.equal(c.step('n', 1300), false);
+  assert.equal(c.step('g', 2000), false);
+  assert.equal(c.step('z', 4000), false); // expired
+});

@@ -159,9 +159,14 @@ pub fn validate(map: &Map<String, Value>) -> Result<BTreeMap<String, String>, St
             "main" | "reader" => &["main", "reader"],
             other => &[other],
         };
-        let freed = group.iter().any(|g| vacated.contains(&(*g, *t)));
+        // A reader key swaps within the reader (its freed key is free for the list-only main keys
+        // too); a main key must be vacated in each namespace that still uses it.
+        let reader_freed = *n == "reader" && vacated.contains(&("reader", *t));
         for g in group {
-            if !freed && let Some(other) = taken.get(&(*g, *t)) {
+            if reader_freed || vacated.contains(&(*g, *t)) {
+                continue;
+            }
+            if let Some(other) = taken.get(&(*g, *t)) {
                 return Err(format!("'{t}' is already used by: {other}"));
             }
         }
@@ -258,6 +263,8 @@ mod tests {
 
     #[test]
     fn remap_other_namespaces() {
+        // A key freed in one namespace is not free in the other (reader `o` freed, list `o` still taken).
+        assert!(validate(&m(json!({"fold-open": "p", "images": "o"}))).is_err());
         // Calendar keys compete only with calendar keys (`d` is Done in the lists, Day here).
         assert_eq!(
             validate(&m(json!({"calendar:t": "x"}))).unwrap()["calendar:t"],

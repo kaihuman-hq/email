@@ -96,3 +96,15 @@ export function translateKey(key: string, map: Remap, rows: Key[], ns: Ns = 'mai
   for (const [orig, to] of cm) if (to === k) return orig;
   return cm.has(k) ? 'dead' : k;
 }
+
+/** Tracks `g` / `*` chord windows for listeners outside `islands/keys.ts`: `step` is true for the second key. */
+export function chordTracker(ms = 1500): { step(key: string, now: number): boolean } {
+  let at = 0;
+  return {
+    step(key, now) {
+      if (at && now - at < ms) { at = 0; return true; }
+      at = key === 'g' || key === '*' ? now : 0;
+      return false;
+    },
+  };
+}

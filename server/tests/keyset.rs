@@ -450,3 +450,30 @@ async fn new_mail_in_a_paged_stack_does_not_repeat_its_members() {
         assert!(!ids.contains(&i), "{i} repeated: {ids:?}");
     }
 }
+
+/// fix3: an old thread that got a new message id with an OLD date (backfill, spam -> inbox
+/// refetch, move-in) sorts in the tail where it was; it appears there exactly once.
+#[tokio::test]
+async fn old_thread_with_new_id_and_old_date_stays_in_the_tail() {
+    let (app, state) = ctx();
+    for i in 1..=130 {
+        add(
+            &state,
+            i,
+            Container::Feed,
+            &format!("s{i}@x.com"),
+            1_700_000_000 + i,
+        );
+    }
+    let (_, p1) = get(&app, "/containers/feed").await;
+    let tail = tail_url(&p1).expect("tail");
+    add_message(&state, 3, 9100, 1_699_000_000, Container::Feed);
+    let (_, p2) = get(&app, &tail).await;
+    let ids = thrids(&p2);
+    assert_eq!(ids.iter().filter(|i| **i == 3).count(), 1, "{ids:?}");
+    let mut all = thrids(&p1);
+    all.extend(ids);
+    all.sort_unstable();
+    all.dedup();
+    assert_eq!(all.len(), 130);
+}

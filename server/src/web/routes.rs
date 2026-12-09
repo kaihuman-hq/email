@@ -59,9 +59,20 @@ fn vary_hx(mut r: Response) -> Response {
     r
 }
 
+/// The shell depends on the session (key remap): browsers and proxies must not share it.
+fn private_shell(mut r: Response) -> Response {
+    let h = r.headers_mut();
+    h.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("private, no-cache"),
+    );
+    h.append(header::VARY, HeaderValue::from_static("Cookie"));
+    r
+}
+
 /// `GET /`: the app shell. Identical whatever the mailbox holds (no state oracle).
 pub async fn index(State(s): State<AppState>, headers: HeaderMap) -> Response {
-    html_response(shell_html(&key_remap(&s, &headers).await))
+    private_shell(html_response(shell_html(&key_remap(&s, &headers).await)))
 }
 
 /// The signed-in user's key remap (pref `keymap`) for the help dialog's calendar column. `/` is
@@ -126,7 +137,9 @@ pub async fn static_asset(State(s): State<AppState>, uri: Uri, headers: HeaderMa
                 .into_response()
         }
         None if path.contains('.') => StatusCode::NOT_FOUND.into_response(),
-        None => vary_hx(html_response(shell_html(&key_remap(&s, &headers).await))),
+        None => private_shell(vary_hx(html_response(shell_html(
+            &key_remap(&s, &headers).await,
+        )))),
     }
 }
 
@@ -654,10 +667,8 @@ pub async fn thread(
                 .await?
                 .ok_or_else(|| AppError::not_found("thread not found"))?;
         let c = parse_container(&t.container).unwrap_or(Container::NeedsAnswer);
-        return Ok(vary_hx(html_response(templates::deep_link_shell(
-            &shell_html(&key_remap(&s, &headers).await),
-            c,
-            id,
+        return Ok(private_shell(vary_hx(html_response(
+            templates::deep_link_shell(&shell_html(&key_remap(&s, &headers).await), c, id),
         ))));
     }
     if !q.preview.is_empty() && q.preview != "0" {
