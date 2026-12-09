@@ -133,6 +133,11 @@ impl Fake {
         st.msgs.sort_by_key(|m| m.uid);
     }
 
+    /// Remove a message (gone from Gmail).
+    pub fn remove_message(&self, uid: u32) {
+        self.lock().msgs.retain(|m| m.uid != uid);
+    }
+
     /// Snapshot of a stored message.
     pub fn message(&self, uid: u32) -> Option<Msg> {
         self.lock().msgs.iter().find(|m| m.uid == uid).cloned()
@@ -553,12 +558,19 @@ impl Conn {
         } else if upper.starts_with("HEADER MESSAGE-ID ") {
             let id = unquote_first(&args[18..]);
             let want_sent = upper.contains("X-GM-LABELS \\SENT");
+            let want_draft = upper.trim_end().ends_with(" DRAFT");
             msgs.iter()
                 .filter(|m| {
                     let hdr = String::from_utf8_lossy(&m.raw).to_ascii_lowercase();
                     hdr.contains(&id.to_ascii_lowercase())
                         && (!want_sent || m.labels.iter().any(|l| l == "\\Sent"))
+                        && (!want_draft || m.flags.iter().chain(&m.labels).any(|l| l == "\\Draft"))
                 })
+                .map(|m| m.uid)
+                .collect()
+        } else if upper.trim() == "DRAFT" {
+            msgs.iter()
+                .filter(|m| m.flags.iter().chain(&m.labels).any(|l| l == "\\Draft"))
                 .map(|m| m.uid)
                 .collect()
         } else {

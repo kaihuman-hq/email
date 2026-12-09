@@ -19,6 +19,12 @@ pub enum UiEvent {
     },
     /// A calendar write: open calendar tabs refetch.
     CalChanged,
+    /// A server draft changed without the browser's doing: `kind` is `imported` (written in
+    /// Gmail) or `dropped` (its Gmail copy was sent or deleted there).
+    DraftChanged {
+        key: String,
+        kind: String,
+    },
 }
 
 impl UiEvent {
@@ -29,6 +35,7 @@ impl UiEvent {
             UiEvent::ThreadUpdated { .. } => "thread_updated",
             UiEvent::OutboxStatus { .. } => "outbox_status",
             UiEvent::CalChanged => "cal-changed",
+            UiEvent::DraftChanged { .. } => "draft-changed",
         }
     }
 }

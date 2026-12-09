@@ -432,6 +432,7 @@ async fn session_loop(
         drafts_checked: now_unix(),
     };
     sync.initial(&mut s, mailbox_modseq).await?;
+    sync.scan_drafts(&mut s).await?;
 
     loop {
         // 1. Run queued commands (before refresh, so Gmail reflects local moves).
@@ -553,6 +554,10 @@ pub fn sent_copy_query(message_id: &str) -> Option<String> {
 
 /// Default for [`Timing::draft_check`].
 const DRAFT_CHECK_SECS: i64 = 300;
+/// `app_kv` key set once the one-time scan for old Gmail drafts has run.
+const DRAFTS_SCAN_KEY: &str = "drafts_scan_v1";
+/// Newest drafts the one-time scan imports.
+const DRAFTS_SCAN_MAX: usize = 100;
 /// Mirrored copies looked up per check.
 const DRAFT_CHECK_MAX: usize = 20;
 
@@ -794,9 +799,15 @@ impl Syncer<'_> {
                     let out = self
                         .state
                         .db
-                        .call(move |c| gmail_drafts::vanished(c, &key, &message_id))
+                        .call(move |c| Ok((gmail_drafts::vanished(c, &key, &message_id)?, key)))
                         .await?;
                     tracing::info!(?out, "Gmail draft copy is gone");
+                    if out.0 == gmail_drafts::Outcome::Dropped {
+                        let _ = self.state.ui_tx.send(UiEvent::DraftChanged {
+                            key: out.1,
+                            kind: "dropped".into(),
+                        });
+                    }
                 }
                 Ok(_) => {}
                 Err(e) if is_connection_error(&e) => return Err(e),
@@ -1213,15 +1224,71 @@ impl Syncer<'_> {
         Ok(())
     }
 
+    /// Once per account (`app_kv` `drafts_scan_v1`), after the first sync: import the newest
+    /// drafts that were already in Gmail (backfill skips drafts; live sync only sees new ones).
+    async fn scan_drafts(&mut self, s: &mut ImapSession) -> anyhow::Result<()> {
+        let done = self
+            .state
+            .db
+            .call(|c| {
+                Ok(c.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM app_kv WHERE key = ?1)",
+                    [DRAFTS_SCAN_KEY],
+                    |r| r.get::<_, bool>(0),
+                )?)
+            })
+            .await?;
+        if done {
+            return Ok(());
+        }
+        let mut uids = bounded(self.timing, Bound::Command, client::uid_search(s, "DRAFT")).await?;
+        uids.sort_unstable();
+        let from = uids.len().saturating_sub(DRAFTS_SCAN_MAX);
+        let items = self.items(FETCH_FULL);
+        let mut n = 0;
+        for chunk in uids[from..].chunks(FETCH_CHUNK) {
+            let fetched = client::uid_fetch_capped_each(
+                s,
+                chunk,
+                &items,
+                Some(self.timing.limit(Bound::Fetch)),
+            )
+            .await?;
+            for f in fetched.into_iter().filter(is_draft) {
+                self.import_draft(f).await;
+                n += 1;
+            }
+        }
+        tracing::info!(found = n, "Gmail drafts scanned");
+        self.state
+            .db
+            .call(|c| {
+                c.execute(
+                    "INSERT OR REPLACE INTO app_kv (key, value) VALUES (?1, '1')",
+                    [DRAFTS_SCAN_KEY],
+                )?;
+                Ok(())
+            })
+            .await?;
+        Ok(())
+    }
+
     /// Import a Gmail-written draft (`draft_import`); a failure is logged, never fatal.
     async fn import_draft(&mut self, f: FetchedMessage) {
+        let cfg = Arc::clone(&self.state.cfg);
         let r = self
             .state
             .db
-            .call(move |c| Ok(super::draft_import::import(c, &f, now_unix() * 1000)))
+            .call(move |c| Ok(super::draft_import::import(c, &cfg, &f, now_unix() * 1000)))
             .await;
         match r {
-            Ok(Ok(Some(key))) => tracing::info!(%key, "Gmail draft imported"),
+            Ok(Ok(Some(key))) => {
+                tracing::info!(%key, "Gmail draft imported");
+                let _ = self.state.ui_tx.send(UiEvent::DraftChanged {
+                    key,
+                    kind: "imported".into(),
+                });
+            }
             Ok(Ok(None)) => {}
             Ok(Err(e)) | Err(e) => tracing::warn!(error = %e, "Gmail draft import failed"),
         }

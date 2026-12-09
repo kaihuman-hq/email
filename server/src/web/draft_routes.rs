@@ -1,4 +1,4 @@
-//! Drafts API (v22 WP-C, fix WP-2: `rev`, held uploads): `GET|PUT|DELETE /drafts/{key}`. JSON in and out; auth and the request
+//! Drafts API (v22 WP-C, fix WP-2: `rev`, held uploads): `GET /drafts` (new-message list), `GET|PUT|DELETE /drafts/{key}`. JSON in and out; auth and the request
 //! guard apply as on every route. See `docs/workflow-api.md`, "Drafts".
 
 use axum::extract::{Path, State};
@@ -14,7 +14,9 @@ use super::error::{AppError, AppResult};
 use crate::db::drafts::{self, Draft, Put};
 
 pub fn router() -> Router<AppState> {
-    Router::new().route("/drafts/{key}", get(read).put(write).delete(remove))
+    Router::new()
+        .route("/drafts", get(list))
+        .route("/drafts/{key}", get(read).put(write).delete(remove))
 }
 
 #[derive(Deserialize)]
@@ -34,6 +36,12 @@ fn key_ok(k: &str) -> AppResult<()> {
     } else {
         Err(AppError::bad("bad draft key"))
     }
+}
+
+/// Drafts of new messages (`new`, `new:<id>`), newest first, for a list in the browser.
+async fn list(State(s): State<AppState>) -> AppResult<Response> {
+    let rows = s.db.call(|c| drafts::list_new(c)).await?;
+    Ok(Json(rows).into_response())
 }
 
 async fn read(State(s): State<AppState>, Path(key): Path<String>) -> AppResult<Response> {

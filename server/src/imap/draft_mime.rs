@@ -18,6 +18,16 @@ pub fn mirror_limit(provider_cap: u64) -> u64 {
     provider_cap.min(25 * 1024 * 1024)
 }
 
+/// Size cap for the files of the draft written from `from`: its identity's provider cap (the
+/// default identity when unknown), at most 25 MB.
+pub fn limit_for(cfg: &Config, from: &str) -> u64 {
+    let ident = cfg.identity(bare(from)).or_else(|| cfg.default_identity());
+    let cap = ident
+        .and_then(|i| cfg.providers.get(&i.provider))
+        .map_or(25 * 1024 * 1024, |p| p.max_attachment_bytes());
+    mirror_limit(cap)
+}
+
 /// True when the header block of `raw` carries [`MARKER`] (the body is not searched).
 pub fn is_marked(raw: &[u8]) -> bool {
     let end = raw
