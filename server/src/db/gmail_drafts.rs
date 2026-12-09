@@ -50,6 +50,7 @@ pub fn due(conn: &Connection, now: i64, quiet_secs: i64) -> DbResult<Vec<Job>> {
          LEFT JOIN gmail_drafts g ON g.key = d.key
          WHERE d.rev != COALESCE(g.synced_rev, -1) AND d.saved_at <= ?1
            AND COALESCE(g.next_at, 0) <= ?2
+           AND NOT EXISTS (SELECT 1 FROM imap_jobs j WHERE j.key = 'draft:' || d.key)
          ORDER BY d.saved_at LIMIT ?3",
     )?;
     let rows = st.query_map(params![now - quiet_secs, now, MAX_JOBS as i64], |r| {

@@ -360,7 +360,8 @@ fn fail_offline(cmd: ImapCommand) {
             // Settled (lost): "Sync problems" must not count it forever.
             imap_queue::memory_only_done(1);
         }
-        ImapCommand::Wake => {}
+        // The `draft:{key}` row stays; it runs on the next connect.
+        ImapCommand::AppendDraft { .. } | ImapCommand::Wake => {}
     }
 }
 
@@ -576,6 +577,7 @@ fn job_key(cmd: &ImapCommand) -> Option<String> {
     match cmd {
         ImapCommand::MoveOut { gm_thrid, .. } => Some(format!("move:{gm_thrid}")),
         ImapCommand::AppendSent { outbox_id, .. } => Some(format!("append:{outbox_id}")),
+        ImapCommand::AppendDraft { key, .. } => Some(format!("draft:{key}")),
         _ => None,
     }
 }
@@ -602,6 +604,16 @@ fn job_command(row: imap_jobs::Stored) -> (ImapCommand, oneshot::Receiver<Result
             outbox_id,
             message_id,
             ack: Some(tx),
+        },
+        imap_jobs::Job::AppendDraft {
+            key,
+            rev,
+            message_id,
+        } => ImapCommand::AppendDraft {
+            raw: row.raw.unwrap_or_default(),
+            key,
+            rev,
+            message_id,
         },
     };
     (cmd, rx)
@@ -675,31 +687,26 @@ impl Syncer<'_> {
                         .db
                         .call(move |c| draft_mime::build(c, &cfg, &k, &body, &fields))
                         .await?;
-                    let mailbox = self.boxes.drafts.clone();
-                    let r = bounded(
-                        self.timing,
-                        Bound::Fetch,
-                        client::append_draft(s, &mailbox, &raw),
-                    )
-                    .await;
-                    match r {
-                        Ok(()) => {
-                            self.state
-                                .db
-                                .call(move |c| gmail_drafts::appended(c, &key, rev, &mid))
-                                .await?;
-                        }
-                        Err(e) if is_connection_error(&e) => return Err(e),
-                        Err(e) => {
-                            tracing::warn!(error = %e, "draft APPEND refused");
-                            let err = format!("{e:#}");
-                            self.state
-                                .db
-                                .call(move |c| {
-                                    gmail_drafts::failed_append(c, &key, now_unix(), &err)
-                                })
-                                .await?;
-                        }
+                    // Write-ahead: the row (with the MIME) exists before the APPEND, so a crash
+                    // after Gmail's OK re-runs it, finds the copy and does not duplicate it.
+                    let job = imap_jobs::Job::AppendDraft {
+                        key: key.clone(),
+                        rev,
+                        message_id: mid.clone(),
+                    };
+                    let stored = raw.clone();
+                    self.state
+                        .db
+                        .call(move |c| imap_jobs::put(c, &job, Some(&stored), now_unix()))
+                        .await?;
+                    let cmd = ImapCommand::AppendDraft {
+                        raw,
+                        key,
+                        rev,
+                        message_id: mid,
+                    };
+                    if let Err((e, _)) = self.execute(s, cmd).await {
+                        return Err(e);
                     }
                 }
                 gmail_drafts::Job::Trash { message_id } => {
@@ -1292,6 +1299,57 @@ impl Syncer<'_> {
                     Err(e) => fatal(e, None),
                 }
             }
+            ImapCommand::AppendDraft {
+                raw,
+                key,
+                rev,
+                message_id,
+            } => {
+                let res = bounded(
+                    self.timing,
+                    Bound::Fetch,
+                    self.append_draft_once(s, &raw, &message_id),
+                )
+                .await;
+                let job_key = format!("draft:{key}");
+                match res {
+                    Ok(appended) => {
+                        if !appended {
+                            tracing::info!(%key, "draft copy already in Gmail; APPEND skipped");
+                        }
+                        let (k, mid) = (key, message_id);
+                        if let Err(e) = self
+                            .state
+                            .db
+                            .call(move |c| gmail_drafts::appended(c, &k, rev, &mid))
+                            .await
+                        {
+                            // Row kept: it runs again and finds the copy (no duplicate).
+                            tracing::warn!(error = %e, "draft mirror state not saved");
+                            return Ok(());
+                        }
+                        self.job_answered(Some(job_key)).await;
+                        Ok(())
+                    }
+                    Err(e) if is_connection_error(&e) => Err((e, None)),
+                    Err(e) => {
+                        tracing::warn!(%key, error = %format!("{e:#}"), "draft APPEND refused");
+                        let err = format!("{e:#}");
+                        let k = key;
+                        if let Err(e) = self
+                            .state
+                            .db
+                            .call(move |c| gmail_drafts::failed_append(c, &k, now_unix(), &err))
+                            .await
+                        {
+                            tracing::warn!(error = %e, "draft failure not saved");
+                            return Ok(());
+                        }
+                        self.job_answered(Some(job_key)).await;
+                        Ok(())
+                    }
+                }
+            }
             ImapCommand::Wake => Ok(()),
             ImapCommand::SearchRaw { query, ack } => {
                 let res = bounded(self.timing, Bound::Fetch, self.search(s, &query)).await;
@@ -1568,6 +1626,22 @@ impl Syncer<'_> {
             return Ok(false);
         }
         client::append_sent(s, &self.boxes.sent, raw).await?;
+        Ok(true)
+    }
+
+    /// APPEND a draft copy unless one with `message_id` is already in Gmail (`true` = appended).
+    async fn append_draft_once(
+        &mut self,
+        s: &mut ImapSession,
+        raw: &[u8],
+        message_id: &str,
+    ) -> anyhow::Result<bool> {
+        if let Some(q) = draft_copy_query(message_id)
+            && !client::uid_search(s, &q).await?.is_empty()
+        {
+            return Ok(false);
+        }
+        client::append_draft(s, &self.boxes.drafts, raw).await?;
         Ok(true)
     }
 

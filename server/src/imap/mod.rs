@@ -133,6 +133,15 @@ pub enum ImapCommand {
         message_id: String,
         ack: Option<oneshot::Sender<Result<(), String>>>,
     },
+    /// `APPEND` of the mirrored draft `key` (at `rev`) to Gmail Drafts, skipped when a copy
+    /// with `message_id` exists. OK updates `gmail_drafts`, NO / BAD backs the draft off.
+    /// Always backed by a `draft:{key}` write-ahead row; no ack (nobody waits).
+    AppendDraft {
+        raw: Vec<u8>,
+        key: String,
+        rev: i64,
+        message_id: String,
+    },
     /// Deep archive search: `UID SEARCH X-GM-RAW "<query>"` on All Mail; messages not yet
     /// stored are fetched and ingested (no triage). `ack` receives the matching X-GM-THRIDs,
     /// newest first.

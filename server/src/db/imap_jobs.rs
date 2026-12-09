@@ -30,6 +30,13 @@ pub enum Job {
         outbox_id: String,
         message_id: String,
     },
+    /// APPEND of `raw` to Gmail Drafts (skipped when a copy with `message_id` exists); the
+    /// outcome updates `gmail_drafts` for draft `key` at `rev`.
+    AppendDraft {
+        key: String,
+        rev: i64,
+        message_id: String,
+    },
 }
 
 impl Job {
@@ -38,6 +45,7 @@ impl Job {
         match self {
             Job::MoveOut { gm_thrid, .. } => format!("move:{gm_thrid}"),
             Job::AppendSent { outbox_id, .. } => format!("append:{outbox_id}"),
+            Job::AppendDraft { key, .. } => format!("draft:{key}"),
         }
     }
 }
@@ -100,6 +108,30 @@ pub fn count(conn: &Connection) -> DbResult<i64> {
 mod tests {
     use super::*;
     use crate::db::Db;
+
+    #[test]
+    fn draft_job_key_and_serde_roundtrip() {
+        let j = Job::AppendDraft {
+            key: "new".into(),
+            rev: 3,
+            message_id: "<d@x>".into(),
+        };
+        assert_eq!(j.key(), "draft:new");
+        let s = serde_json::to_string(&j).unwrap();
+        assert!(s.contains("\"type\":\"append_draft\""), "{s}");
+        assert_eq!(serde_json::from_str::<Job>(&s).unwrap(), j);
+        let db = Db::open_in_memory().unwrap();
+        db.with_conn(|c| {
+            put(c, &j, Some(b"RAW"), 1)?;
+            let l = list(c, 5)?;
+            assert_eq!(
+                (l[0].key.as_str(), l[0].raw.as_deref()),
+                ("draft:new", Some(&b"RAW"[..]))
+            );
+            Ok(())
+        })
+        .unwrap();
+    }
 
     #[test]
     fn put_replaces_by_key_and_remove_drops() {

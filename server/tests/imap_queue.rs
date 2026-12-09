@@ -479,3 +479,72 @@ async fn move_out_and_append_rows_run_after_a_restart() {
     assert!(cmds.iter().any(|c| c.starts_with("APPEND")), "{cmds:#?}");
     worker.abort();
 }
+
+/// Gmail Drafts APPEND on a write-ahead row: a leftover row runs on connect, appends once when
+/// the copy is absent, skips when it is already there (crash after Gmail's OK), and in both
+/// cases removes the row and records the mirror in `gmail_drafts`.
+#[tokio::test]
+async fn draft_append_rows_run_after_a_restart_without_duplicates() {
+    use email_server::db::imap_jobs::{self, Job};
+    let srv = fake::Fake::start().await;
+    let (state, rx) = state_with(Db::open_in_memory().unwrap(), 8, 8);
+    synced(&state, 1);
+    // "have" was appended before the crash; "fresh" never reached Gmail.
+    srv.add_message(
+        1,
+        1,
+        1,
+        &["\\Draft"],
+        b"Message-ID: <have@x>\r\nSubject: s\r\n\r\nhi\r\n",
+    );
+    state
+        .db
+        .with_conn(|c| {
+            for (key, mid) in [("have", "<have@x>"), ("fresh", "<fresh@x>")] {
+                c.execute(
+                    "INSERT INTO drafts (key, body, fields, updated_at, rev, saved_at)
+                     VALUES (?1, 'b', '{}', 1, 4, 1)",
+                    [key],
+                )?;
+                let raw = format!("Message-ID: {mid}\r\nSubject: s\r\n\r\nhi\r\n");
+                imap_jobs::put(
+                    c,
+                    &Job::AppendDraft {
+                        key: key.into(),
+                        rev: 4,
+                        message_id: mid.into(),
+                    },
+                    Some(raw.as_bytes()),
+                    0,
+                )?;
+            }
+            // A pending row keeps the draft from being built a second time.
+            assert!(email_server::db::gmail_drafts::due(c, i64::MAX, 0)?.is_empty());
+            Ok(())
+        })
+        .unwrap();
+    let client = ImapClient::plain("127.0.0.1", srv.addr().port(), "me@gmail.com");
+    let worker = tokio::spawn(run_sync_with(state.clone(), rx, client, fast()));
+    let jobs = || state.db.with_conn(|c| imap_jobs::count(c)).unwrap();
+    wait_for("jobs drained", || jobs() == 0).await;
+    let appends = srv
+        .commands()
+        .iter()
+        .filter(|c| c.starts_with("APPEND"))
+        .count();
+    assert_eq!(appends, 1, "{:#?}", srv.commands());
+    for (key, mid) in [("have", "<have@x>"), ("fresh", "<fresh@x>")] {
+        let row: (i64, String) = state
+            .db
+            .with_conn(|c| {
+                Ok(c.query_row(
+                    "SELECT synced_rev, message_id FROM gmail_drafts WHERE key = ?1",
+                    [key],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )?)
+            })
+            .unwrap();
+        assert_eq!(row, (4, mid.to_string()));
+    }
+    worker.abort();
+}
