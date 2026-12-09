@@ -1,0 +1,5 @@
+/* v22 WP-A: overview quads off screen are not laid out or painted until scrolled near. */
+#list .quad {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 820px;
+}

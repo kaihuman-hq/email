@@ -70,6 +70,9 @@ import { initRowActions } from './row-actions';
 import { initTouch } from './touch';
 import { initMore } from './more';
 import { initCalendar } from './calendar/view';
+import { afterFirstList } from './after-paint';
+import { initViewPrefetch } from './view-prefetch';
+import './v22-a.css';
 
 (window as unknown as { htmx: typeof htmx }).htmx = htmx;
 // cascivo moves focus into any settled swap when focus is on <body>; a background fragment
@@ -97,10 +100,10 @@ initTouch();
 initExport();
 initGithubExport();
 initRules();
-initNotify();
 initSearch();
 initCategories();
-initZero();
+// v22: not needed for the first rows; started once they are painted (`after-paint.ts`).
+afterFirstList(() => { initNotify(); initZero(); initProposals(); });
 
 document.body.addEventListener('htmx:responseError', (e) => {
   const xhr = (e as CustomEvent).detail?.xhr as XMLHttpRequest | undefined;
@@ -159,6 +162,7 @@ const backToContainer = () => void htmx.ajax('get', state.containerUrl, '#list')
 let fresh = true; // next list swap shows another view (not a refresh of the same one)
 let top = 0;
 let painted = ''; // list URL painted from the list cache; its response is morphed in
+let paintedHtml = ''; // that copy: an equal answer is not swapped at all (v22)
 
 document.body.addEventListener('htmx:beforeRequest', (e) => {
   const d = (e as CustomEvent).detail as {
@@ -186,6 +190,7 @@ document.body.addEventListener('htmx:beforeRequest', (e) => {
       list.replaceChildren();
       htmx.swap(list, copy, { swapStyle: 'innerHTML' } as never, { eventInfo: { target: list, elt: list } } as never);
       painted = url;
+      paintedHtml = copy;
     }
   }
 });
@@ -200,7 +205,13 @@ document.body.addEventListener('htmx:beforeSwap', (e) => {
   if (d.xhr?.status !== 200 || typeof d.serverResponse !== 'string') return;
   if (d.target?.id === 'list' && cacheable(url)) {
     lists.put(url, d.serverResponse);
-    if (painted === url) { d.swapOverride = 'morph'; painted = ''; }
+    if (painted === url) {
+      // v22: the copy on screen is the answer: no morph (it walks every row for nothing).
+      if (d.serverResponse === paintedHtml) (d as { shouldSwap?: boolean }).shouldSwap = false;
+      else d.swapOverride = 'morph';
+      painted = '';
+      paintedHtml = '';
+    }
   }
   const id = threadIdOf(url);
   if (d.target?.id === 'pane' && id && /^\/threads\/\d+$/.test(url)) {
@@ -390,7 +401,6 @@ initFilters();
 initOverview();
 initToday();
 initZen();
-initProposals();
 initFold();
 initMore();
 initCalendar();
@@ -400,6 +410,7 @@ initTheme();
 initView();
 initLiveUpdates();
 initPrefetch();
+initViewPrefetch();
 initImages();
 // v21: on-device AI is its own chunk, loaded when idle after the first paint and only where the API exists.
 if (['Summarizer', 'LanguageModel', 'Rewriter'].some((k) => k in globalThis)) {
