@@ -212,7 +212,8 @@ if (!only || only === 'stay') {
 // Phone 390x844: form fills the width, Send above the tab bar.
 if (!only || only === 'phone') {
   const { ctx, p } = await fresh('#needs-answer', { width: 390, height: 844 }, { hasTouch: true, isMobile: true });
-  await p.locator('#list .thread-row .line').first().click();
+  // Like openFirst: the first row can be a stack head (a tap expands it), so tap a plain thread row.
+  await p.locator('#list .thread-row[data-thrid]:not(.stack-head) .line').first().click();
   await p.waitForSelector('#pane article[data-thrid] #reply-slot', { state: 'attached' });
   await settle(p, 400);
   await p.keyboard.press('r');
