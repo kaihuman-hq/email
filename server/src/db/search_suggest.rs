@@ -76,13 +76,13 @@ fn suggestable(w: &str) -> bool {
 
 /// Nearest index term for `word`, or None. A word with digits is allowed one edit only (a
 /// second changed digit is another order number, not a typo).
-fn nearest_stem(conn: &Connection, word: &str) -> DbResult<Option<String>> {
+fn nearest_stem(conn: &Connection, word: &str, cap: usize) -> DbResult<Option<String>> {
     let Some(first) = word.chars().next() else {
         return Ok(None);
     };
     let n = word.chars().count() as i64;
     let digits = word.chars().any(|c| c.is_ascii_digit());
-    let max = if n <= 4 || digits { 1 } else { 2 };
+    let max = if n <= 4 || digits { 1 } else { 2 }.min(cap);
     let next = char::from_u32(first as u32 + 1)
         .map(String::from)
         .unwrap_or_default();
@@ -135,6 +135,15 @@ fn surface(conn: &Connection, stem: &str, typed: &str) -> DbResult<String> {
 
 /// Pairs (typed word, suggested word) for the plain words of `q` that match nothing.
 pub fn did_you_mean(conn: &Connection, q: &Query) -> DbResult<Vec<(String, String)>> {
+    suggest(conn, q, 2)
+}
+
+/// fix3: like [`did_you_mean`], one edit at most (the ladder's typo step, `search::rank`).
+pub fn one_edit(conn: &Connection, q: &Query) -> DbResult<Vec<(String, String)>> {
+    suggest(conn, q, 1)
+}
+
+fn suggest(conn: &Connection, q: &Query, cap: usize) -> DbResult<Vec<(String, String)>> {
     let mut out = Vec::new();
     for c in q.clauses.iter().filter(|c| !c.neg) {
         let Cond::Text { text, .. } = &c.cond else {
@@ -144,7 +153,7 @@ pub fn did_you_mean(conn: &Connection, q: &Query) -> DbResult<Vec<(String, Strin
         if !suggestable(&w) || matches(conn, &w)? {
             continue;
         }
-        if let Some(stem) = nearest_stem(conn, &w)? {
+        if let Some(stem) = nearest_stem(conn, &w, cap)? {
             let s = surface(conn, &stem, &w)?;
             if s != w {
                 out.push((text.clone(), s));

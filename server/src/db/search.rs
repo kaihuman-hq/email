@@ -14,7 +14,7 @@ use super::DbResult;
 use super::categories::{self, Category};
 use super::search_query::{Clause, Cond, Query, Scope, Sort, fts_text};
 use super::threads::{SearchHit, THREAD_COLS, ThreadRow};
-use super::{search_compound, vocab_words};
+use super::{search_compound, search_suggest, vocab_words};
 
 /// Attachment file names of a message (replaces what was stored).
 pub fn set_attachment_names(conn: &Connection, gm_msgid: i64, names: &[String]) -> DbResult<()> {
@@ -672,24 +672,6 @@ fn phase1_terms(
             all(&p.msg)
         )
     };
-    // Relevance per thread: per word the best `bm25` among its newest matches, summed over
-    // the words (threads without a ranked match score 0, the worst).
-    let cap = if all_terms { RANK_CAP } else { ANY_WORD_CAP };
-    let arms: Vec<String> = terms
-        .iter()
-        .enumerate()
-        .map(|(k, t)| {
-            let w = s.p(t.clone());
-            format!(
-                "SELECT {k} AS k, f.r AS r, m.gm_thrid AS thr FROM (SELECT rowid AS id, {BM25} AS r FROM messages_fts WHERE messages_fts MATCH {w} ORDER BY rowid DESC LIMIT {cap}) f CROSS JOIN messages m INDEXED BY idx_messages_fts_cover ON m.id = f.id"
-            )
-        })
-        .collect();
-    let scored = format!(
-        "WITH u AS MATERIALIZED (SELECT k, thr, MIN(r) AS r FROM ({arms}) GROUP BY k, thr),
-         sc AS (SELECT thr, COUNT(*) AS n, SUM(r) AS r FROM u GROUP BY thr)",
-        arms = arms.join(" UNION ALL ")
-    );
     let n = s.p(now);
     let rank = relevance("coalesce(sc.r, 0.0)", &n);
     let set = |w: &str| {
@@ -698,6 +680,8 @@ fn phase1_terms(
         )
     };
     let sql = if all_terms {
+        // fix3, exact: the threads that hold every word (few: step 1 found no message with all
+        // of them), then `bm25` for those threads' messages only, every match ranked.
         let ins: Vec<String> = terms
             .iter()
             .map(|t| {
@@ -705,17 +689,49 @@ fn phase1_terms(
                 format!(" AND t.gm_thrid IN ({})", set(&w))
             })
             .collect();
+        let arms: Vec<String> = terms
+            .iter()
+            .enumerate()
+            .map(|(k, t)| {
+                let w = s.p(t.clone());
+                format!(
+                    "SELECT {k} AS k, f.r AS r, m.gm_thrid AS thr FROM (SELECT rowid AS id, {BM25} AS r FROM messages_fts WHERE messages_fts MATCH {w} AND +rowid IN (SELECT m2.id FROM cand CROSS JOIN messages m2 ON m2.gm_thrid = cand.thr)) f CROSS JOIN messages m INDEXED BY idx_messages_fts_cover ON m.id = f.id"
+                )
+            })
+            .collect();
         let order = match q.sort {
             Sort::Best => format!("{rank}, t.last_message_at DESC, t.gm_thrid DESC"),
             other => date_order(other).to_string(),
         };
         format!(
-            "{scored} SELECT t.gm_thrid FROM threads t LEFT JOIN sc ON sc.thr = t.gm_thrid
-             WHERE {tw}{ins}{msg} ORDER BY {order} LIMIT {lim}",
+            "WITH cand AS MATERIALIZED (SELECT t.gm_thrid AS thr FROM threads t WHERE {tw}{ins}{msg}),
+             u AS MATERIALIZED (SELECT k, thr, MIN(r) AS r FROM ({arms}) GROUP BY k, thr),
+             sc AS (SELECT thr, COUNT(*) AS n, SUM(r) AS r FROM u GROUP BY thr)
+             SELECT t.gm_thrid FROM cand JOIN threads t ON t.gm_thrid = cand.thr LEFT JOIN sc ON sc.thr = t.gm_thrid
+             ORDER BY {order} LIMIT {lim}",
             ins = ins.concat(),
+            arms = arms.join(" UNION ALL "),
             lim = s.p(limit)
         )
     } else {
+    // Relevance per thread: per word the best `bm25` among its newest matches, summed over
+        // the words (threads without a ranked match score 0, the worst).
+        let cap = if all_terms { RANK_CAP } else { ANY_WORD_CAP };
+        let arms: Vec<String> = terms
+            .iter()
+            .enumerate()
+            .map(|(k, t)| {
+                let w = s.p(t.clone());
+                format!(
+                    "SELECT {k} AS k, f.r AS r, m.gm_thrid AS thr FROM (SELECT rowid AS id, {BM25} AS r FROM messages_fts WHERE messages_fts MATCH {w} ORDER BY rowid DESC LIMIT {cap}) f CROSS JOIN messages m INDEXED BY idx_messages_fts_cover ON m.id = f.id"
+                )
+            })
+            .collect();
+        let scored = format!(
+            "WITH u AS MATERIALIZED (SELECT k, thr, MIN(r) AS r FROM ({arms}) GROUP BY k, thr),
+             sc AS (SELECT thr, COUNT(*) AS n, SUM(r) AS r FROM u GROUP BY thr)",
+            arms = arms.join(" UNION ALL ")
+        );
         // Any-word: only each word's newest `ANY_WORD_CAP` messages are considered (a word in
         // most of the mailbox would otherwise join every message). More words first.
         let order = match q.sort {
@@ -808,13 +824,17 @@ fn json_ids(ids: &[i64]) -> String {
 pub struct Ladder {
     pub hits: Vec<SearchHit>,
     /// 1 all words in one message (last word prefix); 2 all words somewhere in the thread;
-    /// 3 every word as prefix, compound parts or a word ending in it; 4 any word. Empty `hits`: 1.
+    /// 3 every word as prefix, compound parts or a word ending in it; 4 any word; 5 steps 1-3
+    /// with a misspelt word corrected (fix3, see [`Ranked::fixed`]). Empty `hits`: 1.
     pub step: u8,
+    /// Step 5: (typed word, word searched instead).
+    pub fixed: Vec<(String, String)>,
 }
 
 /// Thread ids of a search in result order, and how to pick each thread's best message
 /// (fix2: a result list pages through these, see `search_snap`).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Ranked {
     pub ids: Vec<i64>,
     /// Ladder step (see [`Ladder::step`]).
@@ -823,6 +843,8 @@ pub struct Ranked {
     words: String,
     /// Positive message conditions must hold on the best message.
     use_msg: bool,
+    /// Step 5 (fix3): (typed word, word searched instead), one edit each.
+    pub fixed: Vec<(String, String)>,
 }
 
 impl Ranked {
@@ -832,6 +854,7 @@ impl Ranked {
             step: 1,
             words: String::new(),
             use_msg: true,
+            fixed: Vec::new(),
         }
     }
 }
@@ -931,6 +954,7 @@ fn rank_step(
         step,
         words,
         use_msg,
+        fixed: Vec::new(),
     })
 }
 
@@ -1028,12 +1052,42 @@ pub fn search_ladder(
 ) -> DbResult<Ladder> {
     let r = rank(conn, q, me, now, limit)?;
     let hits = hydrate(conn, q, me, now, &r, &r.ids, false)?;
-    let step = if hits.is_empty() { 1 } else { r.step };
-    Ok(Ladder { hits, step })
+    let (step, fixed) = if hits.is_empty() {
+        (1, Vec::new())
+    } else {
+        (r.step, r.fixed)
+    };
+    Ok(Ladder { hits, step, fixed })
 }
 
 /// Phase 1 of [`search_ladder`]: up to `limit` thread ids of the first step that finds any.
 pub fn rank(conn: &Connection, q: &Query, me: &[String], now: i64, limit: i64) -> DbResult<Ranked> {
+    rank_from(conn, q, me, now, limit, true)
+}
+
+/// `q` with each typed word of `pairs` (any case) replaced by its correction.
+fn corrected_query(q: &Query, pairs: &[(String, String)]) -> Query {
+    let mut q = q.clone();
+    for c in &mut q.clauses {
+        if let Cond::Text { text, .. } = &mut c.cond
+            && let Some((_, to)) = pairs.iter().find(|(from, _)| text.eq_ignore_ascii_case(from))
+        {
+            *text = to.clone();
+        }
+    }
+    q
+}
+
+/// The ladder; `full` = also the typo step (5) and step 4. The corrected query runs steps 1-3
+/// only: a correction that still needs "any of the words" is no better than step 4 itself.
+fn rank_from(
+    conn: &Connection,
+    q: &Query,
+    me: &[String],
+    now: i64,
+    limit: i64,
+    full: bool,
+) -> DbResult<Ranked> {
     if q.is_empty() {
         return Ok(Ranked::none());
     }
@@ -1096,6 +1150,20 @@ pub fn rank(conn: &Connection, q: &Query, me: &[String], now: i64, limit: i64) -
         let expr = Plan::Expr(match_expr_with(&q3, &loose));
         let r = rank_step(conn, &base, &q3, me, now, limit, &expr, 3)?;
         if !r.ids.is_empty() {
+            return Ok(r);
+        }
+    }
+    if !full {
+        return Ok(miss);
+    }
+    // fix3, typo step: words that match nothing, one edit away from an index word. Before
+    // step 4, so `invocie meeting` finds `invoice meeting` rather than any mail with `meeting`.
+    let pairs = search_suggest::one_edit(conn, q)?;
+    if !pairs.is_empty() {
+        let mut r = rank_from(conn, &corrected_query(q, &pairs), me, now, limit, false)?;
+        if !r.ids.is_empty() {
+            r.step = 5;
+            r.fixed = pairs;
             return Ok(r);
         }
     }

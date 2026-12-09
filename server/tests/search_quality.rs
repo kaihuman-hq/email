@@ -768,3 +768,25 @@ fn long_queries_still_join_adjacent_words() {
         );
     });
 }
+
+// fix3: typo step (5): a word that matches nothing, one edit from an index word, is searched
+// corrected (steps 1-3) before "any of the words" (step 4).
+#[test]
+fn typo_step_corrects_one_edit() {
+    with_corpus(|c| {
+        let l = search_ladder(c, &parse("invocie"), &[ME.into()], NOW, 50).unwrap();
+        let mut ids: Vec<i64> = l.hits.iter().map(|h| h.thread.gm_thrid).collect();
+        ids.sort();
+        assert_eq!((l.step, ids), (5, vec![13, 14]));
+        assert_eq!(l.fixed, vec![("invocie".to_string(), "invoice".to_string())]);
+        // Two words, one misspelt: the corrected pair wins over step 4 (any word).
+        let l = search_ladder(c, &parse("Quarterly invocie"), &[ME.into()], NOW, 50).unwrap();
+        let ids: Vec<i64> = l.hits.iter().map(|h| h.thread.gm_thrid).collect();
+        assert_eq!((l.step, ids), (5, vec![14]));
+        // Two edits away: nothing (`did_you_mean` may still offer it).
+        let l = search_ladder(c, &parse("imvocie"), &[ME.into()], NOW, 50).unwrap();
+        assert!(l.hits.is_empty(), "{:?}", l.step);
+        // Known words keep their step.
+        assert_eq!(ladder_ids(c, "invoice").0, 1);
+    });
+}

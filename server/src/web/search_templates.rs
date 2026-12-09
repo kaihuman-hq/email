@@ -166,6 +166,8 @@ pub struct Ctx {
     pub gmail: Option<Gmail>,
     /// v22 WP-C: the corrected query when nothing was found ("Did you mean …?").
     pub suggest: Option<String>,
+    /// fix3, ladder step 5: (typed word, word searched instead).
+    pub fixed: Vec<(String, String)>,
 }
 
 /// A Gmail search outcome: threads not stored here, or the reason it failed.
@@ -180,6 +182,7 @@ pub fn step_name(step: u8) -> &'static str {
         2 => "words found across the conversation",
         3 => "word beginnings",
         4 => "any of the words",
+        5 => "corrected spelling",
         _ => "",
     }
 }
@@ -196,10 +199,26 @@ pub fn notice(step: u8) -> Markup {
     }
 }
 
+/// Step 5 (fix3): which words were searched instead, e.g. "invocie → invoice".
+pub fn fixed_notice(fixed: &[(String, String)]) -> Markup {
+    html! {
+        @if !fixed.is_empty() {
+            p.search-notice.search-fixed.muted data-step="5" {
+                "No match for the words as typed. Showing results for "
+                @for (i, (from, to)) in fixed.iter().enumerate() {
+                    @if i > 0 { ", " }
+                    s.typed { (from) } " → " strong.fixed data-fixed=(to) { (to) }
+                }
+                "."
+            }
+        }
+    }
+}
+
 /// The ladder notice plus, when nothing was found, "Did you mean <query>?" (v22 WP-C).
 pub fn notices(ctx: &Ctx) -> Markup {
     html! {
-        (notice(ctx.step))
+        @if ctx.step == 5 { (fixed_notice(&ctx.fixed)) } @else { (notice(ctx.step)) }
         @if let Some(s) = &ctx.suggest {
             p.search-suggest {
                 "Did you mean "
