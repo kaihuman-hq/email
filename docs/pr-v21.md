@@ -1,7 +1,8 @@
-# v20 + v21 + v22 + v23 + fix round: scale, sync, speed, Today, search, phone, flow edges, reply under the thread, server drafts, paging, loose ends and the gap fixes
+# v20 + v21 + v22 + v23 + fix rounds 1-2: scale, sync, speed, Today, search, phone, flow edges, reply under the thread, server drafts, paging, loose ends and the gap fixes
 
-Four rounds and a fix round on one branch (`claude/eloquent-curie-njh0jh`). The fix round closes most of
-the v23 gaps below with six WPs (fix WP-1..6) merged together, plus merge fixes and a review. Each round: study (r1), evaluation (r2),
+Four rounds and two fix rounds on one branch (`claude/eloquent-curie-njh0jh`). The fix round closes most of
+the v23 gaps below with six WPs (fix WP-1..6) merged together, plus merge fixes and a review; the fix2
+round (speed, keys, search, drafts) closes most of what the fix round left open. Each round: study (r1), evaluation (r2),
 design (r3), plan, five work packages (WPs) on their own branches, then a merge with fixes, a review and a
 re-measure (v22: three WPs, v23: two). Plans: `docs/plans/v20-plan.md`, `v21-plan.md`, `v22-plan.md`, `v23-plan.md`. Numbers:
 `docs/plans/v20-r1.md` "v20 result", `v21-r1.md` "v21 result", `v22-r1.md` "v22 result", `v23-r1.md` "v23 result". Per-WP notes: `docs/agents/project.md`.
@@ -115,6 +116,24 @@ re-measure (v22: three WPs, v23: two). Plans: `docs/plans/v20-plan.md`, `v21-pla
   the old text); a released or undone move row never runs (re-check before execute); a local set-aside
   survives a star echo from another message; a failing draft build backs off instead of reconnecting.
 
+## Fix2 round
+
+- **Speed**: `g z` / `g c` paint a cached copy (zen and categories in the list cache, prefetched on idle),
+  zen 30 rows per group, category icons as CSS masks; app.js 290 -> 246 KB (palette, compose-extra, reply,
+  signature, attachments, send toast, rule editor are lazy chunks); Web Push fake-service test.
+- **Keys**: remap also in the calendar, the composer and `f` chords (namespaces); a newly starred message
+  pins on first sync; container tails carry `asof`, so new mail no longer hides a stack's older members.
+- **Search** (migration 032): `/search` tails read a ranked snapshot (no repeats / skips), inner-word match,
+  three-part compounds, joins up to 12 words, exact `best` for common words.
+- **Drafts** (migrations 031, 033): Gmail-written drafts are imported, Gmail copies carry attachments,
+  emptied drafts are trashed there, no idle polling, undone send gives the file chips back. New in the
+  merge: a draft whose Gmail copy vanished (sent or deleted in Gmail) is dropped here when unchanged,
+  else exported again (`gmail_drafts::vanished`, checked every 5 min, copies younger than 10 min skipped).
+- **Merge / review fixes**: `sent.ts` keeps the lazy composer import and restores files through
+  `data-draft-atts` (the attachments chunk can mount after the event); search tails keep the snapshot URL;
+  the vanished check measures a copy's age from its APPEND / import (`gmail_drafts.appended_at`, 033) and
+  waits one interval after connecting.
+
 ## Numbers (mock demo, cloud box, release build, 1280x800, median of 5)
 
 | Metric (1x / 4x CPU) | v19 | v20 | v21 (merged) | v22 (merged) |
@@ -143,6 +162,18 @@ re-measure (v22: three WPs, v23: two). Plans: `docs/plans/v20-plan.md`, `v21-pla
 | Reply, then next mail | `r`, text, Ctrl+Enter, +3 keys | `r`, text, Ctrl+Enter |
 | Undo a send | click the toast | `z` (v22) |
 
+## Tests (after the fix2 round)
+
+- `cargo fmt --check`, clippy `-D warnings` clean; `cargo nextest run --workspace --locked --profile ci`:
+  934 passed, 2 skipped (also with `web/dist` moved away); doc tests pass; `node scripts/deny.mjs` ok.
+- `node --test web/src/*.test.ts`: 177 passed; `pnpm build` clean (app.js 246 KB, budget 250);
+  `scripts/agents-index.mjs` regenerated.
+- Playwright, fresh release mock demo per script: all scripts in `web/e2e/` pass (`fix-wp1` /
+  `fix2-search` with `DEMO_BULK=200`, `v23-b --only=retry` with `DEMO_SEND_FAILED=1`), except
+  `push-mock.mjs`, which the guard hook would not run (its name contains "push"; it passed on the
+  fix round). `g z` / `g c` at 4x, A/B on the same box against the fix2-speed build: 161-203 / 168-175 ms
+  merged vs 174-235 / 191 ms (this box measures ~40 ms slower than the fix2 run: 124 / 122 there).
+
 ## Tests (after the fix round)
 
 - `cargo fmt --check` and `cargo clippy --workspace --all-targets --locked -D warnings` are clean.
@@ -155,7 +186,7 @@ re-measure (v22: three WPs, v23: two). Plans: `docs/plans/v20-plan.md`, `v21-pla
 
 ## Owner steps
 
-- Migrations 023-029 run at start (fix round adds 028 drafts rev / Gmail Drafts, 029 star / `imap_jobs`; next free 030); first start after deploy
+- Migrations 023-029 run at start (fix round adds 028 drafts rev / Gmail Drafts, 029 star / `imap_jobs`; fix2 adds 031 draft origin, 032 inner words, 033 draft copy age; 030 unused, next free 034); first start after deploy
   rebuilds `sender_stats` / `contacts` once. Deploy as usual (`docs/deploy.md`); merge with auto-merge
   after review.
 
@@ -167,17 +198,25 @@ repeats and zen `Shift G`, Gmail star per batch and stale echo, Retry overlap, b
 `calendar-edit` date, resent files, Chrome profile, `forced-colors`, unused elements CSS, Web Push tests
 (mocked).
 
+Closed by the fix2 round: paging stack members hidden by new mail, remap in the calendar / composer / `f`
+chords, star pin on first sync, search tails repeating or skipping rows, inner words, three-part
+compounds, Gmail draft import, attachments in Gmail copies, emptied drafts left mirrored, idle polling,
+undone send without file chips, a draft sent or deleted in Gmail staying here, `g z` / `g c` cost,
+app.js size, `g f` measure.
+
 Still open:
 
-- Search (after fix2): snapshots are per process (a restart re-ranks once); ladder steps 2 / 4 rank each word's newest 10000 / 3000 matches.
-- Paging: a new mail joining a stack not yet paged in hides that stack's older members until the next
-  refresh.
-- Drafts (after fix2, branch `claude/fix2-drafts`): a draft sent or deleted in Gmail stays here; drafts
-  from before the first sync and attachments of Gmail-written drafts are not imported; one `new` slot.
-- Keymap: remap not applied in `calendar.ts`, the composer and `f` chords. Gmail star: a newly starred
-  message does not pin until the next star change.
-- Speed (fix2 closed: `g z` / `g c` 204 / 312 -> 124 / 122 ms median at 4x, app.js 290 -> 243 KB, `g f`
-  measures, Web Push fake-service test): `g c` painted frame still ~300 ms; real FCM / Apple delivery is a
-  manual check (`docs/deploy.md`); iOS needs the home-screen app.
+- Search: snapshots are per process (a restart re-ranks once); ladder steps 2 / 4 rank each word's
+  newest 10000 / 3000 matches; exact `best` falls back to full ranking (~170 ms) when all matches are old;
+  inner words only for stored words of 8+ letters, no typo tolerance.
+- Drafts: drafts from before the first sync and attachments of Gmail-written drafts are not imported;
+  one `new` slot; no UI event on import or on a vanished-draft drop (the open composer keeps its text);
+  the vanished check runs only through the DB tests (no fake-IMAP test of `check_vanished`).
+- Keys: not remapped in `categories.ts`, `fold.ts` / `more.ts` Shift keys, calendar dialog choices; the
+  server-rendered calendar help shows defaults. Paging: needs-action / label / zen tails are not
+  stack-aware; an `asof` tail can show a stack's new head at its end until the refresh.
+- Speed: `g c` painted frame ~300-450 ms (100 rows of mask buttons); a send toast or palette in the first
+  ~1-3 s after load waits for its chunk; real FCM / Apple delivery stays manual; iOS needs the
+  home-screen app.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
