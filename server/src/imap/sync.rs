@@ -53,6 +53,8 @@ pub struct Timing {
     pub command: Duration,
     /// One body FETCH chunk, an APPEND, a whole request / reply command that fetches bodies.
     pub fetch: Duration,
+    /// Seconds a draft sits unchanged before its Gmail copy is written.
+    pub draft_quiet: i64,
 }
 
 impl Default for Timing {
@@ -64,6 +66,7 @@ impl Default for Timing {
             login: Duration::from_secs(30),
             command: Duration::from_secs(60),
             fetch: Duration::from_secs(300),
+            draft_quiet: gmail_drafts::QUIET_SECS,
         }
     }
 }
@@ -435,17 +438,14 @@ async fn session_loop(
 
         // 2. IDLE until the server reports something, a queued row falls due, the
         //    re-issue timer hits, or a command arrives.
+        let quiet = timing.draft_quiet;
         let next_due = sync
             .state
             .db
-            .call(|c| {
+            .call(move |c| {
                 let q = imap_queue::next_due_at(c)?;
-                let mut d = gmail_drafts::next_due_at(c, gmail_drafts::QUIET_SECS)?;
-                // A draft written during IDLE sends no Wake: look again within a minute.
-                if gmail_drafts::any_draft(c)? {
-                    let soon = now_unix() + gmail_drafts::WATCH_SECS;
-                    d = Some(d.map_or(soon, |d| d.min(soon)));
-                }
+                // A draft write sends `Wake` (web/draft_routes.rs): IDLE ends, this looks again.
+                let d = gmail_drafts::next_due_at(c, quiet)?;
                 Ok(match (q, d) {
                     (Some(a), Some(b)) => Some(a.min(b)),
                     (a, b) => a.or(b),
@@ -667,10 +667,15 @@ impl Syncer<'_> {
     /// Mirror due server drafts to Gmail Drafts (APPEND) and trash replaced copies. Small cap
     /// per pass, never part of sending. NO / BAD back off per job; connection errors propagate.
     async fn run_drafts(&mut self, s: &mut ImapSession) -> anyhow::Result<()> {
+        let quiet = self.timing.draft_quiet;
         let jobs = self
             .state
             .db
-            .call(|c| gmail_drafts::due(c, now_unix(), gmail_drafts::QUIET_SECS))
+            .call(move |c| {
+                let now = now_unix();
+                gmail_drafts::retire_emptied(c, now, quiet)?;
+                gmail_drafts::due(c, now, quiet)
+            })
             .await?;
         for job in jobs {
             match job {
@@ -1115,8 +1120,12 @@ impl Syncer<'_> {
         backfill: bool,
         rules: Option<Arc<Vec<CompiledRule>>>,
     ) -> anyhow::Result<()> {
-        // Gmail drafts (ours mirrored by `run_drafts`, or written elsewhere) are not mail.
+        // Gmail drafts are not mail: ours are skipped, ones written in Gmail become server
+        // drafts (live mail only; a backfill would import every old draft).
         if is_draft(&f) {
+            if !backfill {
+                self.import_draft(f).await;
+            }
             return Ok(());
         }
         let cfg = std::sync::Arc::clone(&self.state.cfg);
@@ -1150,6 +1159,20 @@ impl Syncer<'_> {
             });
         }
         Ok(())
+    }
+
+    /// Import a Gmail-written draft (`draft_import`); a failure is logged, never fatal.
+    async fn import_draft(&mut self, f: FetchedMessage) {
+        let r = self
+            .state
+            .db
+            .call(move |c| Ok(super::draft_import::import(c, &f, now_unix() * 1000)))
+            .await;
+        match r {
+            Ok(Ok(Some(key))) => tracing::info!(%key, "Gmail draft imported"),
+            Ok(Ok(None)) => {}
+            Ok(Err(e)) | Err(e) => tracing::warn!(error = %e, "Gmail draft import failed"),
+        }
     }
 
     /// Execute one command. A tagged NO/BAD fails only this command (reported to

@@ -1060,9 +1060,29 @@ its Undo button, `undoLastSend` in `islands/undo-toast.tsx`); afterwards `z` is 
   `gmail_drafts` (key, Message-ID, synced rev, tries, next_at); the replaced copy, and the copy of
   a sent / discarded / capped draft (`gmail_drafts::forget`), goes to `gmail_drafts_trash` and is
   found by `HEADER Message-ID` and labelled `\Trash`. NO / BAD back off 30 s * 4^n, parked after
-  5 tries (retried daily); connection errors reconnect. Never on the send path. Ingest skips
-  `\Draft` messages (`sync::is_draft`), so mirrored and foreign Gmail drafts are not threads.
-  Import of drafts written in Gmail is not done (follow-up).
+  5 tries (retried daily); connection errors reconnect. Never on the send path. Ingest never
+  stores `\Draft` messages as threads (`sync::is_draft`).
+  - Files: the uploads a draft holds (`fields.atts`, in that order) go into the copy as
+    attachments; over the provider's sending cap (25 MB Gmail) none are mirrored, the text is.
+  - Emptied draft (no text, recipients, subject or files; `gmail_drafts::retire_emptied`, after
+    the quiet period): not exported, its copy is trashed, the `drafts` row stays.
+  - Wake: `PUT` / `DELETE /drafts/{key}` send `ImapCommand::Wake` (`try_send`); IDLE ends and the
+    worker waits for `gmail_drafts::next_due_at` (no polling). `Timing::draft_quiet` = 30 s.
+  - Import (Gmail -> app, live mail only, `imap/draft_import.rs`): every copy starts with
+    `X-Kaihuman-Draft: <key>`; a `\Draft` message with that header, or whose Message-ID is in
+    `gmail_drafts` / its trash / a queued `draft:` row, is ours and skipped. Any other becomes
+    the draft of the thread it replies to (In-Reply-To / References match a stored Message-ID,
+    else Gmail's thread id if known; `fields.mode = reply`) or `new`: to, cc, bcc, subject, text
+    part. Written only when the key has no draft or its draft is unchanged since the last mirror
+    (`drafts.rev == gmail_drafts.synced_rev`); local edits are never overwritten (logged). It
+    counts as mirrored until edited here (`gmail_drafts.origin = 'gmail'`, `gm_msgid`, migration
+    031). Gmail keeps a draft's Message-ID across re-saves (new UID / X-GM-MSGID): a re-save is
+    re-imported while the local draft is unchanged; only the generated Message-IDs of exported
+    copies count as ours. The `new` slot is never replaced by a different Gmail draft (only by
+    a re-save of the same one, or when it is empty); the later one is skipped. The mirror's
+    file cap is min(provider cap, 25 MB). Gaps: a draft sent or deleted in Gmail stays here
+    (risk of re-sending its old text); drafts that existed before the first sync are not
+    imported; Gmail attachments of imported drafts are not imported; one `new` slot.
 - Resend files: `GET /outbox/{id}/resend` renders each file of the failed mail with a remove
   button (`li[data-resend-file]`, `[data-resend-remove]`); removed ids go in `resend_drop`
   (comma). `POST /send` moves only the kept files; removed ones stay on the failed row's id so an
