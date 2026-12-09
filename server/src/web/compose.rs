@@ -80,6 +80,9 @@ pub struct ComposeQuery {
     /// pane head, no context card (the mail is above it). Replies only.
     #[serde(default)]
     inline: Option<u8>,
+    /// New mail only: open the server draft `new:<id>` (browser keys the form by it).
+    #[serde(default)]
+    draft: String,
 }
 
 /// Recipients per reply mode: (reply To, reply-all To, reply-all Cc).
@@ -120,6 +123,14 @@ fn prefixed(prefix: &str, subject: &str) -> String {
     }
 }
 
+/// `new:<digits>` only; anything else opens the plain `new` draft.
+fn draft_key(d: &str) -> &str {
+    match d.strip_prefix("new:") {
+        Some(r) if !r.is_empty() && r.len() <= 20 && r.bytes().all(|b| b.is_ascii_digit()) => d,
+        _ => "",
+    }
+}
+
 pub async fn compose_form(
     State(s): State<AppState>,
     Query(q): Query<ComposeQuery>,
@@ -139,6 +150,7 @@ pub async fn compose_form(
             reply: None,
             fwd_files: &[],
             inline: false,
+            draft: draft_key(&q.draft),
         };
         return Ok(templates::compose(
             &s.cfg.identities,
@@ -193,6 +205,7 @@ pub async fn compose_form(
         reply: Some(&ctx),
         fwd_files: &fwd_files,
         inline: q.inline == Some(1),
+        draft: "",
     };
     Ok(templates::compose(
         &s.cfg.identities,

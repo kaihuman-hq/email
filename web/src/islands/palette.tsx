@@ -14,6 +14,7 @@ import { toggleTheme } from '../theme';
 import { toggleNotifications } from '../notify';
 import { exportContacts, exportThreads, exportView } from '../export';
 import { exportToGithub } from '../github-lazy';
+import { draftUrl, newDrafts, rowLabel } from '../drafts-list-core';
 import { openScheduled, openSnippets, unsubscribe } from './compose-extra';
 import { openIdentities, openSignatures } from './signature';
 import { searchFrom, searchOp, searchSort } from '../search';
@@ -53,6 +54,7 @@ const shift = (c: Cmd): Cmd => (c.key && /^[A-Z]$/.test(c.key) ? { ...c, key: `S
 const GO_KEYS: Record<string, string> = Object.fromEntries(Object.entries(GOTO).map(([k, url]) => [url, `g ${k}`]));
 const commands: Cmd[] = [
   { group: 'Actions', label: 'Compose new message', id: 'compose', run: compose },
+  { group: 'Actions', label: 'Drafts…', run: () => window.dispatchEvent(new CustomEvent('open-palette', { detail: { mode: 'drafts' } })) },
   { group: 'Actions', label: 'Search mail', key: '/', run: () => document.getElementById('q')?.focus() },
   { group: 'Search', label: 'Sort results: newest first', run: () => searchSort('Newest') },
   { group: 'Search', label: 'Sort results: oldest first', run: () => searchSort('Oldest') },
@@ -223,6 +225,13 @@ function Palette() {
       setAll([]);
       setHint('Go to label…');
       void fetchLabels().then((names) => setAll(names.map((name) => ({ group: 'Labels', label: name, run: () => goList(`/view/label?label=${encodeURIComponent(name)}`) }))));
+    } else if (m === 'drafts') {
+      setAll([]);
+      setHint('Open a draft…');
+      void fetch('/drafts', { headers: { accept: 'application/json' } })
+        .then((r) => (r.status === 200 ? r.json() : []))
+        .then((rows) => setAll(newDrafts(rows).map((d) => ({ group: 'Drafts', ...rowLabel(d), run: () => void htmx.ajax('get', draftUrl(d.key), '#pane') }))))
+        .catch(() => setAll([]));
     } else if (m === 'snooze' || m === 'remind') {
       if (!stateCount()) return;
       setAll([]);

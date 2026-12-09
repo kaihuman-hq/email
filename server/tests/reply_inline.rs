@@ -140,3 +140,19 @@ async fn thread_view_ends_with_an_empty_reply_slot() {
         "slot is last in .thread-body"
     );
 }
+
+#[tokio::test]
+async fn new_mail_form_can_be_bound_to_a_gmail_draft_key() {
+    let c = ctx();
+    let (_, h) = req(&c.app, "GET", "/compose?draft=new:42", "").await;
+    assert!(h.contains(r#"name="draft" value="new:42""#), "{h}");
+    for bad in [
+        "/compose",
+        "/compose?draft=x",
+        "/compose?draft=new:a%22b",
+        "/compose?draft=new:",
+    ] {
+        let (_, h) = req(&c.app, "GET", bad, "").await;
+        assert!(!h.contains(r#"name="draft""#), "{bad}: {h}");
+    }
+}
