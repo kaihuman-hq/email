@@ -130,9 +130,88 @@ pub fn cancel(conn: &Connection, id: &str, now: i64) -> DbResult<bool> {
         params![id, now],
     )? > 0;
     if gone {
+        // An undone "Edit and resend": the failed row and its files go back first.
+        restore_resend(conn, id)?;
         outbox_attachments::release(conn, id)?;
     }
     Ok(gone)
+}
+
+fn resend_key(new_id: &str) -> String {
+    format!("resend_of:{new_id}")
+}
+
+/// "Edit and resend": move the `failed` row's files onto the new row `new_id` (from position
+/// `start`) and drop the failed row, keeping a copy in `app_kv` (`resend_of:<new_id>`) so an undo
+/// of the new mail ([`cancel`]) puts both back. `false` when the row is no longer `failed`.
+pub fn take_for_resend(
+    conn: &Connection,
+    failed_id: &str,
+    new_id: &str,
+    start: usize,
+) -> DbResult<bool> {
+    let Some(row) = get(conn, failed_id)?.filter(|r| r.status == OutboxStatus::Failed) else {
+        return Ok(false);
+    };
+    let files: Vec<String> = outbox_attachments::list(conn, failed_id)?
+        .into_iter()
+        .map(|m| m.id)
+        .collect();
+    outbox_attachments::move_files(conn, failed_id, new_id, start)?;
+    conn.execute("DELETE FROM outbox WHERE id = ?1", [failed_id])?;
+    // Copies of resends that are no longer queued (sent, failed, cancelled) are not needed.
+    conn.execute(
+        "DELETE FROM app_kv WHERE key LIKE 'resend_of:%'
+           AND substr(key, 11) NOT IN (SELECT id FROM outbox WHERE status = 'queued')",
+        [],
+    )?;
+    let v = serde_json::json!({
+        "id": row.id, "from": row.from_identity, "payload": row.payload_json,
+        "send_at": row.send_at, "attempts": row.attempts, "error": row.last_error, "files": files,
+    });
+    conn.execute(
+        "INSERT INTO app_kv (key, value) VALUES (?1, ?2)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        params![resend_key(new_id), v.to_string()],
+    )?;
+    Ok(true)
+}
+
+/// Undo of a resend (`new_id` was just cancelled): the failed row comes back with its files.
+fn restore_resend(conn: &Connection, new_id: &str) -> DbResult<()> {
+    let key = resend_key(new_id);
+    let Some(raw) = conn
+        .query_row("SELECT value FROM app_kv WHERE key = ?1", [&key], |r| {
+            r.get::<_, String>(0)
+        })
+        .optional()?
+    else {
+        return Ok(());
+    };
+    conn.execute("DELETE FROM app_kv WHERE key = ?1", [&key])?;
+    let v: serde_json::Value = serde_json::from_str(&raw).unwrap_or_default();
+    let Some(id) = v["id"].as_str() else {
+        return Ok(());
+    };
+    conn.execute(
+        "INSERT OR IGNORE INTO outbox (id, from_identity, payload_json, send_at, status, attempts, last_error)
+         VALUES (?1, ?2, ?3, ?4, 'failed', ?5, ?6)",
+        params![
+            id,
+            v["from"].as_str().unwrap_or_default(),
+            v["payload"].as_str().unwrap_or_default(),
+            v["send_at"].as_i64().unwrap_or_default(),
+            v["attempts"].as_i64().unwrap_or_default(),
+            v["error"].as_str(),
+        ],
+    )?;
+    for (pos, f) in v["files"].as_array().into_iter().flatten().enumerate() {
+        conn.execute(
+            "UPDATE outbox_attachments SET outbox_id = ?1, pos = ?2 WHERE id = ?3 AND outbox_id = ?4",
+            params![id, pos as i64, f.as_str().unwrap_or_default(), new_id],
+        )?;
+    }
+    Ok(())
 }
 
 /// Sends that gave up (`failed`), newest first. Delivered mail that could not be filed in

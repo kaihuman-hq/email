@@ -926,7 +926,8 @@ Esc = back to the body). `manifest.webmanifest` + `icon-192/512.png` make the ap
   deletes them. `GET /outbox/{id}/resend` (Edit and resend) renders compose with from, to, cc, bcc,
   subject, body and chips of the failed row's files (nothing copied on open); a failed reply keeps its thread
   (`quote=none`). `POST /send` with `resend=<id>` moves those files onto the new row and deletes the failed row
-  in the same transaction (409 when it was already resent or discarded).
+  in the same transaction (409 when it was already resent or discarded). A copy of the failed row is kept
+  in `app_kv` `resend_of:<new id>`; `DELETE /outbox/{new id}` (Undo) puts the failed row and its files back.
 - Backfill marker: `app_kv['backfill']` = `{"done":bool,"stored":n}`, written at backfill start, per
   chunk and at the end (`sync::read_backfill`); a normal delta start writes nothing (absent = ready).
 - Demo: `DEMO_MOCK=1 DEMO_SEND_FAILED=1` seeds one failed send with a file and one not-filed row.
@@ -940,7 +941,7 @@ Changes to "Search" above (`db/search.rs`, `db/search_query.rs`, `web/search_ext
 - Ladder (`search::search_ladder`, `Ladder { hits, step }`), on an empty step: 1 all words in one message, last word prefix; 2 all words anywhere in the thread; 3 every word a prefix; 4 any word, ranked by words matched then recency (each word's newest 3000 messages). Steps 2-4 show `p.search-notice[data-step]` "No exact match. Showing looser matches." Not done: typo tolerance (`invocie` still 0).
 - Highlight: `snippet()` markers `\x01 \x02` are replaced by `<mark>` after escaping; hit words in the subject and sender spans are wrapped (`search_templates::mark_row`).
 - `GET /search/recent` (`ul.recent-q`, 8 distinct, newest first; empty body when none), `POST /search/recent` form `q` (trimmed, at most 200 chars, moved to the front) -> 204. Stored in `app_kv['recent_q']`. Same session + origin guard as other routes (no client token).
-- `GET /search?gmail=1&q=`: `ImapCommand::SearchRaw` (`X-GM-RAW`), 10 s timeout; thread ids shown as ordinary rows, ids not stored locally counted in a line; error block with Retry. Chord `f g`.
+- `GET /search?gmail=1&q=`: `ImapCommand::SearchRaw` (`X-GM-RAW`; non-ASCII as `CHARSET UTF-8 X-GM-RAW {n+}`, at most 4096 bytes), 10 s timeout; thread ids shown as ordinary rows, ids not stored locally counted in a line; error block with Retry. Chord `f g`.
 
 ## Today and first run (v21 WP-B)
 

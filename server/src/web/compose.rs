@@ -494,14 +494,11 @@ pub async fn send(State(s): State<AppState>, Form(f): Form<SendForm>) -> AppResu
             }
             if !resend.is_empty() {
                 // Still failed (not resent or discarded meanwhile): its files move onto the
-                // new row, then the row goes.
-                let failed = outbox::get(&tx, &resend)?
-                    .is_some_and(|r| r.status == outbox::OutboxStatus::Failed);
-                if !failed {
+                // new row, then the row goes
+                // (kept aside so an undo of the new mail puts both back).
+                if !outbox::take_for_resend(&tx, &resend, &id, ids.len() + forwarded.len())? {
                     return Ok(Err(resend_gone()));
                 }
-                outbox_attachments::move_files(&tx, &resend, &id, ids.len() + forwarded.len())?;
-                outbox::discard_failed(&tx, &resend)?;
             }
             // Keys of sends that are no longer queued (sent, failed, cancelled) are dropped here.
             tx.execute(

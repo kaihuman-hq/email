@@ -243,6 +243,39 @@ async fn queueing_the_resend_removes_the_failed_row_and_its_files() {
 }
 
 #[tokio::test]
+async fn undo_of_a_resend_puts_the_failed_row_and_its_files_back() {
+    let c = ctx();
+    let id = failed_send(&c).await;
+    let body =
+        format!("from=me%40b.com&to=ann%40y.example&subject=Plan&body=fixed&atts=&resend={id}");
+    let (st, toast) = call(&c.app, form("POST", "/send", &body)).await;
+    assert_eq!(st, StatusCode::OK, "{toast}");
+    let at = toast.find("data-outbox-id=\"").unwrap() + 16;
+    let new_id = toast[at..].split('"').next().unwrap().to_string();
+    // Undo: the failed mail is back (listed, with its file), nothing pending is left over.
+    let (st, _) = call(&c.app, form("DELETE", &format!("/outbox/{new_id}"), "")).await;
+    assert_eq!(st, StatusCode::OK);
+    let failed = c.state.db.with_conn(|x| outbox::list_failed(x)).unwrap();
+    assert_eq!(failed.len(), 1);
+    assert_eq!(failed[0].id, id);
+    assert_eq!(file_count(&c, &id), 1, "the file is back on the failed row");
+    assert_eq!(files_total(&c), 1);
+    // The form put back by undo still carries `resend=<id>`: sending again works.
+    let (st, toast) = call(&c.app, form("POST", "/send", &body)).await;
+    assert_eq!(st, StatusCode::OK, "{toast}");
+    let at = toast.find("data-outbox-id=\"").unwrap() + 16;
+    let again = toast[at..].split('"').next().unwrap().to_string();
+    assert_eq!(file_count(&c, &again), 1);
+    assert!(
+        c.state
+            .db
+            .with_conn(|x| outbox::list_failed(x))
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[tokio::test]
 async fn discard_deletes_the_files() {
     let c = ctx();
     let id = failed_send(&c).await;

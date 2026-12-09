@@ -2,7 +2,7 @@
 // pref is mirrored to localStorage `pref:<name>` so readers stay synchronous (theme-init.js reads
 // `pref:zoom` before first paint; WP-C reads `pref:advance` and `pref:keys`).
 import { afterFirstList } from './after-paint';
-export const NAMES = ['advance', 'zoom', 'start', 'keys', 'preview', 'theme'] as const;
+export const NAMES = ['advance', 'zoom', 'start', 'keys', 'preview', 'theme', 'after_send'] as const;
 type Name = (typeof NAMES)[number];
 type Prefs = Record<Name, string>;
 
@@ -50,7 +50,7 @@ async function boot(): Promise<void> {
     if (Object.keys(legacy).length) p = (await post(legacy)) ?? p;
     write('pref:migrated', '1');
   }
-  for (const n of NAMES) if (n !== 'preview' || pref('preview') !== p.preview) apply(n, p[n]);
+  for (const n of NAMES) if (typeof p[n] === 'string' && (n !== 'preview' || pref('preview') !== p.preview)) apply(n, p[n]);
 }
 
 /** `start` as an address-bar hash, set before main.ts reads it (only when the URL names no view). */
