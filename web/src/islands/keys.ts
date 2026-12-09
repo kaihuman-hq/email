@@ -16,6 +16,18 @@ import { answerCursor, toggleSet } from './rsvp-rows';
 import { keyAnswer } from '../rsvp-core';
 import { decide, inScreener } from '../screener';
 import { toast } from '../toast';
+import { KEYMAP, remap } from '../keymap';
+import { translateKey } from '../keymap-core';
+
+/** The event as if `key` had been pressed (everything else is the real event's). */
+const withKey = (ev: KeyboardEvent, key: string): KeyboardEvent =>
+  new Proxy(ev, {
+    get(t, p) {
+      if (p === 'key') return key;
+      const v = Reflect.get(t, p, t) as unknown;
+      return typeof v === 'function' ? (v as (...a: unknown[]) => unknown).bind(t) : v;
+    },
+  });
 
 const typing = (t: EventTarget | null): boolean => {
   const el = t as HTMLElement | null;
@@ -56,7 +68,8 @@ export function keys(): void {
     toggleStack(st, on);
   };
 
-  document.addEventListener('keydown', (e) => {
+  document.addEventListener('keydown', (ev) => {
+    let e = ev;
     const mod = e.metaKey || e.ctrlKey;
     if (mod && e.key.toLowerCase() === 'k') {
       e.preventDefault();
@@ -75,6 +88,13 @@ export function keys(): void {
       return;
     }
     if (typing(e.target) || e.altKey) return;
+    // Key remap (fix WP-4, pref `keymap`): a remapped target acts as the original key; a freed
+    // original does nothing. Not inside a chord (`g e`, `* a`), whose second key is a plain letter.
+    if (!mod && ev.key.length === 1 && !(goto && Date.now() - goto < 1500) && !(star && Date.now() - star < 1500)) {
+      const t = translateKey(ev.key, remap(), KEYMAP);
+      if (t === 'dead') return;
+      if (t !== ev.key) e = withKey(ev, t);
+    }
     // A picker (h, m) closes the reader only when an item is chosen, so the arm waits for that;
     // any other key (or a click, `main.ts`) cancels it.
     const chord = (goto && Date.now() - goto < 1500) || (star && Date.now() - star < 1500);

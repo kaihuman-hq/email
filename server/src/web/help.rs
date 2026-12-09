@@ -3,6 +3,7 @@
 use maud::{Markup, html};
 
 use crate::db::Container;
+use crate::keymap;
 
 /// Copy for one view.
 #[derive(Debug, Clone)]
@@ -123,46 +124,26 @@ pub fn search() -> Help {
     )
 }
 
-/// Keys of the calendar view (v18 D6): the one table behind the `?` dialog column.
-pub const CALENDAR_KEYS: &[(&[&str], &str)] = &[
-    (&["g", "k"], "Open the calendar"),
-    (&["d", "w", "m"], "Day / Week / Month"),
-    (&["t"], "Today"),
-    (&["j", "k"], "Next / previous period"),
-    (&["←", "→", "↑", "↓"], "Move the selection"),
-    (&["Tab"], "Next event (Shift Tab: previous)"),
-    (&["↵", "o"], "Open the event (month: that day)"),
-    (&["e"], "Edit the selected event"),
-    (&["c"], "New event at the selection"),
-    (&["q"], "Quick add (\"Lunch tomorrow 12:30\")"),
-    (&["#", "Del"], "Delete the selected event"),
-    (
-        &["y", "n", "Shift M"],
-        "Reply yes / no / maybe to an invitation",
-    ),
-    (
-        &["Shift Y", "Shift T", "Shift N"],
-        "Mail list: accept / maybe / decline the invite on the row",
-    ),
-    (
-        &["Shift C"],
-        "Mail list: swap the row's hover buttons between calendar and mail",
-    ),
-    (&["z"], "Undo the last calendar change"),
-    (&["r"], "Refresh from Google"),
-    (&["Esc"], "Close the popover, clear the selection"),
-    (&["Ctrl/⌘ ↵"], "Editor: save (Esc cancels)"),
-];
+/// One chord part as shown (`Enter` is `↵`).
+fn shown(part: &str) -> &str {
+    if part == "Enter" { "↵" } else { part }
+}
 
-/// The "Calendar" column of the `?` dialog.
+/// The "Calendar" column of the `?` dialog, from the shared key table (`web/src/keymap.json`,
+/// group `Calendar`).
 pub fn calendar_keys() -> Markup {
     html! {
         h3 { "Calendar" }
         dl {
-            @for (keys, what) in CALENDAR_KEYS {
+            @for r in keymap::rows().iter().filter(|r| r.group == "Calendar") {
                 div {
-                    dt { @for (i, k) in keys.iter().enumerate() { @if i > 0 { " " } kbd { (k) } } }
-                    dd { (what) }
+                    dt {
+                        @for (i, alt) in keymap::alternatives(&r.keys).iter().enumerate() {
+                            @if i > 0 { " / " }
+                            @for (j, k) in alt.iter().enumerate() { @if j > 0 { " " } kbd { (shown(k)) } }
+                        }
+                    }
+                    dd { (r.label) }
                 }
             }
         }
@@ -227,9 +208,21 @@ mod tests {
             assert!(html.contains(k), "{k}: {html}");
         }
         assert!(html.contains("<kbd>g</kbd> <kbd>k</kbd>"));
-        for (keys, what) in CALENDAR_KEYS {
-            assert!(!keys.is_empty() && !what.is_empty());
+        // Every calendar row of the table is rendered, label and keys.
+        let rows: Vec<_> = keymap::rows()
+            .iter()
+            .filter(|r| r.group == "Calendar")
+            .collect();
+        assert!(rows.len() > 15);
+        assert_eq!(html.matches("<dt>").count(), rows.len());
+        for r in rows {
+            assert!(
+                html.contains(&maud::html! { (r.label) }.into_string()),
+                "{}",
+                r.label
+            );
         }
+        assert!(html.contains("<kbd>Ctrl/⌘</kbd> <kbd>↵</kbd>"));
         let shell = format!("<dl></dl>{CALENDAR_KEYS_MARK}<p>x</p>");
         let out = inject_calendar_keys(&shell);
         assert!(out.contains("Calendar") && !out.contains("data-calendar-keys"));

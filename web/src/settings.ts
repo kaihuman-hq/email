@@ -4,7 +4,7 @@
 import { afterFirstList } from './after-paint';
 export const NAMES = ['advance', 'zoom', 'start', 'keys', 'preview', 'theme', 'after_send'] as const;
 type Name = (typeof NAMES)[number];
-type Prefs = Record<Name, string>;
+type Prefs = Record<Name, string> & { keymap?: Record<string, string> };
 
 const html = document.documentElement;
 const read = (k: string): string | null => { try { return localStorage.getItem(k); } catch { return null; } };
@@ -31,7 +31,7 @@ export function apply(n: Name, v: string): void {
   }
 }
 
-function post(body: Partial<Prefs>): Promise<Prefs | null> {
+function post(body: Partial<Prefs> | { keymap: Record<string, string> }): Promise<Prefs | null> {
   return fetch('/settings', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
     .then((r) => (r.ok ? (r.json() as Promise<Prefs>) : null), () => null);
 }
@@ -50,6 +50,7 @@ async function boot(): Promise<void> {
     if (Object.keys(legacy).length) p = (await post(legacy)) ?? p;
     write('pref:migrated', '1');
   }
+  write('pref:keymap', p.keymap && Object.keys(p.keymap).length ? JSON.stringify(p.keymap) : null);
   for (const n of NAMES) if (typeof p[n] === 'string' && (n !== 'preview' || pref('preview') !== p.preview)) apply(n, p[n]);
 }
 
@@ -58,6 +59,30 @@ function applyStart(): void {
   const s = pref('start');
   if (location.hash || !s || s === 'needs-answer') return;
   history.replaceState(null, '', `#${s}`);
+}
+
+/** Settings "Keyboard": Save sends the whole `keymap` object; the server's error text is shown, nothing changes then. */
+function bindKeymap(): void {
+  document.addEventListener('click', (e) => {
+    const btn = (e.target as Element).closest<HTMLElement>('[data-keymap-save], [data-keymap-reset]');
+    const form = btn?.closest<HTMLElement>('[data-keymap]');
+    if (!btn || !form) return;
+    e.preventDefault();
+    const map: Record<string, string> = {};
+    if (btn.hasAttribute('data-keymap-save')) {
+      form.querySelectorAll<HTMLInputElement>('input[data-key-id]').forEach((i) => {
+        if (i.value && i.value !== i.dataset.default) map[i.dataset.keyId!] = i.value;
+      });
+    }
+    const msg = form.querySelector<HTMLElement>('[data-keymap-msg]');
+    void fetch('/settings', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ keymap: map }) })
+      .then(async (r) => {
+        if (!r.ok) { if (msg) msg.textContent = (await r.text()).replace(/<[^>]+>/g, '') || 'Not saved'; return; }
+        write('pref:keymap', Object.keys(map).length ? JSON.stringify(map) : null);
+        if (btn.hasAttribute('data-keymap-reset')) form.querySelectorAll<HTMLInputElement>('input[data-key-id]').forEach((i) => { i.value = i.dataset.default ?? ''; });
+        if (msg) msg.textContent = 'Saved';
+      }, () => { if (msg) msg.textContent = 'Not saved (offline)'; });
+  });
 }
 
 function bindPage(): void {
@@ -102,6 +127,7 @@ export function initSettings(): void {
   applyStart();
   bindKeys();
   bindPage();
+  bindKeymap();
   followToggles();
   afterFirstList(() => void boot());
 }

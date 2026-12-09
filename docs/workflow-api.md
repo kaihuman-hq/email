@@ -1043,6 +1043,29 @@ the corrected search).
   `after_send:<id>`, `compose::undo_after_send`, same guard as undo send: only while the thread is
   still where the send put it).
 - Gmail star: `sync::apply_flag_changes` pins a thread when a changed message carries `\Flagged`
-  and unpins only when the batch saw every message of the thread unstarred; threads with a live
-  queued `\Flagged` row keep their local state.
+  (superseded by fix WP-4 below).
 - `/settings` has no inline handler (CSP `script-src 'self'`).
+
+## Key remap (fix WP-4)
+
+One key table: `web/src/keymap.json` (rows `{id, keys, label, group, when, remap?}`), imported by `web/src/keymap.ts` and read by the server (`server/src/keymap.rs`, `include_str!`; `help.rs` renders the `?` dialog's Calendar column from its `Calendar` rows). Palette hints take `keyOf(id)` from the table.
+
+- Pref `keymap` (in `app_kv['prefs']`, returned by `GET /prefs.json`, set by `POST /settings`): an object `{id: key}`; `{}` resets. Only rows with `remap: true` (single-key actions: done, waiting, move, label, reply, ...). A `POST` with `keymap` replaces the whole object.
+- Validation (`keymap::validate`, 400 with the message in `p.error`, nothing saved): known remappable id; the value is one printable, non-space character; not a chord prefix (`g`, `f`, `*`); not used by another action (stricter than per scope: any list / reader / Screener key counts, incl. `Shift X` capitals and `1`-`6`); no two ids on one key. A key an action gives up counts as free (swaps work). Entries equal to the default are dropped.
+- Browser: `settings.ts` mirrors it to `localStorage` `pref:keymap`; `islands/keys.ts` translates the pressed key (`keymap-core.ts::translateKey`): a target acts as the original, a freed original does nothing; not inside `g` / `*` chords. Calendar / composer / `f` chord keys are not remapped. Settings page: section "Keyboard" (Save keys, Reset keys).
+
+## Star sync and Sent retry (fix WP-4)
+
+- Per-message star: migration 029 adds `messages.flagged` (Gmail's `\Flagged`, set at ingest and
+  by flag fetches) and `messages.star_at` (unix ms when our own `\Flagged` STORE was accepted,
+  written by `imap_queue::done`). A thread is pinned while any of its messages is flagged; it is
+  recomputed only when a fetch changes a message's star, so an unstar seen in a batch that covers
+  only part of the thread unpins once nothing is starred, and a read of an unstarred message
+  never drops a pin. Existing pinned threads count all their messages as starred.
+- Stale echo: `refresh` notes the time before its `CHANGEDSINCE` fetch
+  (`apply_flag_changes_since`); a message whose star STORE was accepted at or after that time, or
+  that has a live queued `\Flagged` row, keeps its stored star.
+- "Not filed" Retry (`POST /outbox/{id}/refile`) and the worker's APPEND pass share
+  `worker::retry_unarchived`, which takes a single-flight claim per outbox row
+  (`append_claim`) and rechecks that the row is still due: a row is APPENDed once even when both
+  run at the same moment.

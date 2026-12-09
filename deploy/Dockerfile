@@ -16,6 +16,8 @@ WORKDIR /app
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
 COPY crates/ ./crates/
 COPY server/ ./server/
+# help.rs include_str!s the shared key table
+COPY web/src/keymap.json ./web/src/keymap.json
 # rust-embed reads web/dist relative to the server crate
 COPY --from=web /app/web/dist ./web/dist
 RUN cargo build --release --locked -p email-server

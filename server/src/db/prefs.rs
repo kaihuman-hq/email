@@ -1,6 +1,8 @@
 //! Typed UI preferences (v20 WP-E): one JSON object in `app_kv['prefs']`. Defaults fill what is
 //! missing, unknown keys are ignored on read, invalid values are rejected on write.
 
+use std::collections::BTreeMap;
+
 use rusqlite::Connection;
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -30,6 +32,8 @@ pub struct Prefs {
     pub preview: String,
     pub theme: String,
     pub after_send: String,
+    /// Key remap `{id: key}` (fix WP-4); empty = defaults.
+    pub keymap: BTreeMap<String, String>,
 }
 
 impl Default for Prefs {
@@ -56,6 +60,11 @@ impl Prefs {
             preview: pick("preview"),
             theme: pick("theme"),
             after_send: pick("after_send"),
+            keymap: m
+                .get("keymap")
+                .and_then(Value::as_object)
+                .and_then(|o| crate::keymap::validate(o).ok())
+                .unwrap_or_default(),
         }
     }
 }
@@ -85,6 +94,10 @@ pub fn validate(update: &Map<String, Value>) -> Result<Vec<(&'static str, String
             _ => return Err(format!("invalid value for {name}")),
         }
     }
+    if let Some(v) = update.get("keymap") {
+        let o = v.as_object().ok_or("keymap must be an object")?;
+        crate::keymap::validate(o)?;
+    }
     Ok(out)
 }
 
@@ -94,6 +107,13 @@ pub fn update(c: &Connection, update: &Map<String, Value>) -> Result<Prefs, Stri
     let mut m = stored(c).map_err(|e| e.to_string())?;
     for (k, v) in changes {
         m.insert(k.to_string(), Value::String(v));
+    }
+    if let Some(o) = update.get("keymap").and_then(Value::as_object) {
+        let km = crate::keymap::validate(o)?;
+        m.insert(
+            "keymap".into(),
+            Value::Object(km.into_iter().map(|(k, v)| (k, Value::String(v))).collect()),
+        );
     }
     kv_set(c, KEY, &Value::Object(m.clone()).to_string()).map_err(|e| e.to_string())?;
     Ok(Prefs::from_map(&m))
@@ -132,6 +152,18 @@ mod tests {
             assert!(update(c, &obj(json!({"keys": "maybe"}))).is_err());
             assert!(update(c, &obj(json!({"zoom": 2}))).is_err());
             assert_eq!(load(c)?.keys, "on");
+            // Key remap: stored, replaced as a whole, rejected without a write.
+            assert!(load(c)?.keymap.is_empty());
+            let p = update(c, &obj(json!({"keymap": {"done": "d"}}))).unwrap();
+            assert_eq!(p.keymap["done"], "d");
+            assert!(update(c, &obj(json!({"keymap": {"done": "g"}}))).is_err());
+            assert_eq!(load(c)?.keymap["done"], "d");
+            assert!(
+                update(c, &obj(json!({"keymap": {}})))
+                    .unwrap()
+                    .keymap
+                    .is_empty()
+            );
             // Junk in storage (unknown key, bad value) reads as defaults.
             kv_set(c, KEY, r#"{"zoom":"9","zzz":1,"theme":"dark"}"#)?;
             let p = load(c)?;

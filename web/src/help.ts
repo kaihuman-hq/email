@@ -1,5 +1,5 @@
 // Renders the `?` dialog body and the hint bar from the key table (keymap.ts).
-import { HINTS, type Hint, KEYMAP, SHOWN, alternatives, type When } from './keymap';
+import { HINTS, type Hint, KEYMAP, SHOWN, alternatives, displayKeys, remap, shown, type When } from './keymap';
 
 const CONTEXT: Partial<Record<When, string>> = {
   reader: 'Thread', compose: 'Composer', screener: 'Screener', zen: 'Zen', search: 'Search', calendar: 'Calendar',
@@ -18,17 +18,18 @@ export function keysHtml(keys: string): string {
 }
 
 export function helpHtml(): string {
+  const map = remap();
   const groups = new Map<string, string[]>();
   for (const e of KEYMAP) {
     if (e.group === 'Calendar') continue; // the server renders this column (help::CALENDAR_KEYS)
     const ctx = CONTEXT[e.when];
-    const row = `<div><dt>${keysHtml(e.keys)}</dt><dd>${ctx ? `<span class="ctx">${ctx}</span> ` : ''}${esc(e.label)}</dd></div>`;
+    const row = `<div><dt>${keysHtml(displayKeys(e, map, KEYMAP))}</dt><dd>${ctx ? `<span class="ctx">${ctx}</span> ` : ''}${esc(e.label)}</dd></div>`;
     (groups.get(e.group) ?? groups.set(e.group, []).get(e.group)!).push(row);
   }
   return [...groups].map(([g, rows]) => `<h3>${esc(g)}</h3><dl>${rows.join('')}</dl>`).join('');
 }
 
-const hint = (h: Hint): string => `<span>${alternatives(h.keys).map(chord).join('')} ${esc(h.label)}</span>`;
+const hint = (h: Hint): string => `<span>${alternatives(shown(h.keys)).map(chord).join('')} ${esc(h.label)}</span>`;
 
 /** Hints left and right of the spacer. */
 export function hintsHtml(): [string, string] {
