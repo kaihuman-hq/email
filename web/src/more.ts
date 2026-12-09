@@ -71,7 +71,8 @@ export function initMore(): void {
     if (d.verb !== 'get') return;
     if (isTail(d.path)) {
       // Keyset tails (`after=`, fix WP-1) start after the last row seen: nothing to correct.
-      // Offset tails (search, old pages): step back by the rows removed since the refresh so
+      // Search snapshot tails (`snap=`, fix2) do not shift either. Offset tails (old pages):
+      // step back by the rows removed since the refresh so
       // none is skipped; `beforeSwap` drops the rows that then come again (C3).
       const off = offsetOf(d.path);
       if (keyset(d.path) || off === null || !tailUrl(d.elt) || d.path.startsWith('/zen')) return;
@@ -98,11 +99,14 @@ export function initMore(): void {
     d.shouldSwap = false;
     if (el.isConnected) { seen.delete(el); watchTails(io); }
   });
-  // Offset tails: drop rows already on screen or removed by own actions (fix WP-1).
+  // Offset tails and search snapshot tails: drop rows already on screen or removed by own actions
+  // (fix WP-1). A snapshot tail repeats nothing while its snapshot lives; after a restart or the
+  // 30 min expiry the server ranks again, and this keeps that from showing a row twice (fix2).
   document.body.addEventListener('htmx:beforeSwap', (e) => {
     const d = (e as CustomEvent).detail as { elt?: Element; shouldSwap: boolean; serverResponse?: string; requestConfig?: { path?: string } };
     const path = d.requestConfig?.path ?? '';
-    if (!d.shouldSwap || !tailUrl(d.elt) || keyset(path) || offsetOf(path) === null || typeof d.serverResponse !== 'string') return;
+    const dedup = /[?&]snap=/.test(path) || (!keyset(path) && offsetOf(path) !== null);
+    if (!d.shouldSwap || !tailUrl(d.elt) || !dedup || typeof d.serverResponse !== 'string') return;
     const tpl = document.createElement('template');
     tpl.innerHTML = d.serverResponse;
     const row = (c: Element): HTMLElement | null => (c.matches('[data-thrid]') ? c as HTMLElement : c.querySelector<HTMLElement>('[data-thrid]'));

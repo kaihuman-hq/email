@@ -268,6 +268,9 @@ pub fn upsert_message(
             serde_json::to_string(&m.headers)?
         ],
     )?;
+    if !existed {
+        super::vocab_words::add(&tx, &m.subject, &m.body_text)?;
+    }
     refresh_thread(&tx, m.gm_thrid)?;
     tx.commit()?;
     Ok(!existed)

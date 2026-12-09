@@ -753,11 +753,17 @@ pub struct SearchQuery {
     gmail: String,
     #[serde(default)]
     f: String,
+    /// Old tails (before fix2): a position without a snapshot.
     #[serde(default)]
     offset: i64,
     /// Refresh of a scrolled result list (`more.ts`): first window size, like [`PagedQuery`].
     #[serde(default)]
     limit: i64,
+    /// fix2: result snapshot of page 1 (`db::search_snap`) and the position in it.
+    #[serde(default)]
+    snap: String,
+    #[serde(default)]
+    n: i64,
 }
 
 pub async fn search(State(s): State<AppState>, Query(p): Query<SearchQuery>) -> AppResult<Markup> {
@@ -778,30 +784,30 @@ pub async fn search(State(s): State<AppState>, Query(p): Query<SearchQuery>) -> 
     let me = my_addrs(&s);
     let (offset, size) = PagedQuery {
         f: String::new(),
-        offset: p.offset,
+        offset: if p.snap.is_empty() { p.offset } else { p.n },
         limit: p.limit,
         ..Default::default()
     }
     .window();
-    let (hits, has_more, step, suggest) = {
+    let (hits, has_more, step, suggest, key) = {
         let parsed = parsed.clone();
         let raw = q.clone();
+        let snap = p.snap.clone();
         s.db.call(move |c| {
-            // One extra hit tells whether a next page exists.
-            let ladder = crate::db::search::search_ladder(
+            let pg = crate::db::search_snap::page(
                 c,
+                &raw,
                 &parsed,
                 &me,
                 crate::db::now_unix(),
-                offset + size + 1,
+                &snap,
+                offset,
+                size,
             )?;
-            let step = ladder.step;
-            let hits = ladder.hits;
-            let has_more = hits.len() as i64 > offset + size;
-            let mut rows = hits
+            let step = if pg.hits.is_empty() { 1 } else { pg.step };
+            let mut rows = pg
+                .hits
                 .into_iter()
-                .skip(offset as usize)
-                .take(size as usize)
                 .map(|h| {
                     let m = row_meta(c, &me, h.thread.gm_thrid)?;
                     Ok((h, m))
@@ -815,21 +821,19 @@ pub async fn search(State(s): State<AppState>, Query(p): Query<SearchQuery>) -> 
             } else {
                 None
             };
-            Ok((rows, has_more, step, suggest))
+            Ok((rows, pg.more, step, suggest, pg.key))
         })
         .await?
     };
-    let page = templates::Page {
-        offset,
-        size,
-        more: has_more,
-        next: None,
-        asof: None,
-    };
-    let more = templates::more_tail(
-        &format!("/search?q={}", templates::url_escape(&q)),
-        "",
-        page,
+    // The tail reads on from the snapshot: `n` = position after this window.
+    let more = templates::more_tail_url(
+        &format!(
+            "/search?q={}&snap={key}&n={}",
+            templates::url_escape(&q),
+            offset + size
+        ),
+        offset + size,
+        has_more,
     );
     let ctx = super::search_templates::Ctx {
         step,

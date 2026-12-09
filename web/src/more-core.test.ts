@@ -54,3 +54,11 @@ test('freshRows drops rows already on screen or removed since the refresh (offse
   // A row twice in one answer is kept once.
   assert.deepEqual(freshRows(['2', '2'], new Set()), [true, false]);
 });
+// fix2 search: snapshot tails (`snap=<key>&n=<position>`) never shift, like keyset tails.
+test('search snapshot tails are keyset-like tails', () => {
+  const p = '/search?q=walrus&snap=0a1b&n=100';
+  assert.equal(isTail(p), true);
+  assert.equal(keyset(p), true, 'no offset step-back, no dedup');
+  assert.equal(loadedBy(p, 100), 200);
+  assert.equal(keyset('/search?q=snap%3Dx&offset=100'), false, 'escaped q text is not a tail mark');
+});

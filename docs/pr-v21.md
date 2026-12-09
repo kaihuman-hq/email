@@ -169,9 +169,7 @@ repeats and zen `Shift G`, Gmail star per batch and stale echo, Retry overlap, b
 
 Still open:
 
-- Search paging stays offset-based (rank depends on time). Search: no suffix match (`Nummer` does not find
-  `Kundennummer`), no three-part compounds, joins only for up to 4 words; `best` ranks the newest 10000
-  matches of very common words.
+- Search (after fix2): snapshots are per process (a restart re-ranks once); ladder steps 2 / 4 rank each word's newest 10000 / 3000 matches.
 - Paging: a new mail joining a stack not yet paged in hides that stack's older members until the next
   refresh.
 - Drafts: no import of drafts written in Gmail; Gmail copies carry no attachments; an emptied draft stays

@@ -29,11 +29,12 @@ export function withOffset(path: string, n: number): string {
 /** Offset to ask for: rows removed by own actions since the last refresh are gone on the server too. */
 export const nextOffset = (loaded: number, removed: number): number => Math.max(0, loaded - removed);
 
-/** fix WP-1: a tail page request (`offset=` or keyset `after=`), not a refresh. */
-export const isTail = (path: string): boolean => /[?&](offset|after)=/.test(path);
+/** fix WP-1: a tail page request (`offset=`, keyset `after=` or search snapshot `snap=`), not a refresh. */
+export const isTail = (path: string): boolean => /[?&](offset|after|snap)=/.test(path);
 
-/** A keyset tail: own removals and new mail do not shift it (no offset correction). */
-export const keyset = (path: string): boolean => /[?&]after=/.test(path);
+/** A keyset tail (`after=`) or a search snapshot tail (`snap=`, fix2): own removals and new mail
+ * do not shift it (no offset correction, no dedup). */
+export const keyset = (path: string): boolean => /[?&](after|snap)=/.test(path);
 
 /** Rows loaded once the tail page of `path` (`page` rows) has landed; null for a non-tail. */
 export function loadedBy(path: string, page: number): number | null {

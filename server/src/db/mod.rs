@@ -25,6 +25,7 @@ pub mod rules;
 pub mod search;
 pub mod search_compound;
 pub mod search_query;
+pub mod search_snap;
 pub mod search_suggest;
 pub mod sender_counts;
 pub mod signatures;
@@ -35,6 +36,7 @@ pub mod thread_state;
 pub mod threads;
 pub mod today;
 pub mod trash;
+pub mod vocab_words;
 pub mod workflow;
 pub mod zero;
 
@@ -89,6 +91,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (27, include_str!("../../migrations/027_vocab.sql")),
     (28, include_str!("../../migrations/028_drafts_rev.sql")),
     (29, include_str!("../../migrations/029_message_star.sql")),
+    (32, include_str!("../../migrations/032_vocab_words.sql")),
 ];
 
 #[derive(Debug, thiserror::Error)]
