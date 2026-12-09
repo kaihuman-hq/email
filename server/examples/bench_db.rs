@@ -269,7 +269,7 @@ fn main() -> anyhow::Result<()> {
         }
         let p = search_query::parse("invoice");
         let key = email_server::db::search_snap::page(c, "invoice", &p, &me2, now_real, "", 0, 100)?.key;
-        time("search snapshot page 1 (500 ids ranked)", 10, || email_server::db::search_snap::page(c, "invoice", &p, &me2, now_real, "", 0, 100))?;
+        time("search snapshot page 1 (200 ids ranked)", 10, || email_server::db::search_snap::page(c, "invoice", &p, &me2, now_real, "", 0, 100))?;
         time("search snapshot tail (n=100)", 10, || email_server::db::search_snap::page(c, "invoice", &p, &me2, now_real, &key, 100, 100))?;
         let s2 = search_query::parse("zebrafish 59999");
         time("search ladder step 2 (ranked)", 10, || email_server::db::search::search_ladder(c, &s2, &me2, 1_800_000_000, 100))?;

@@ -19,7 +19,7 @@ use super::threads::SearchHit;
 const KEEP: usize = 16;
 const TTL: Duration = Duration::from_secs(30 * 60);
 /// Thread ids ranked for a new snapshot (at least the first page and one more).
-pub const FIRST: i64 = 500;
+pub const FIRST: i64 = 200;
 
 #[derive(Clone)]
 struct Snap {
@@ -112,11 +112,26 @@ pub fn page(
         // Grow: rank more at the snapshot's time; keep its order, append what is new.
         let limit = (snap.ranked.ids.len() as i64 * 2).max(end + 1);
         let more = search::rank(conn, q, me, snap.now, limit)?;
+        // Another ladder step now (its threads were trashed meanwhile): its ids would need that
+        // step's words to show, so the snapshot ends here.
+        if more.step != snap.ranked.step {
+            snap.cut = false;
+        }
         let have: std::collections::HashSet<i64> = snap.ranked.ids.iter().copied().collect();
-        snap.ranked
-            .ids
-            .extend(more.ids.iter().copied().filter(|id| !have.contains(id)));
-        snap.cut = more.ids.len() as i64 >= limit;
+        if snap.cut {
+            // Mail newer than the snapshot waits for the next refresh (as on earlier pages).
+            let mut st = conn.prepare_cached(
+                "SELECT 1 FROM threads WHERE gm_thrid = ?1 AND last_message_at > ?2",
+            )?;
+            let mut fresh = Vec::new();
+            for id in more.ids.iter().filter(|id| !have.contains(id)) {
+                if !st.exists(rusqlite::params![id, snap.now])? {
+                    fresh.push(*id);
+                }
+            }
+            snap.ranked.ids.extend(fresh);
+            snap.cut = more.ids.len() as i64 >= limit;
+        }
     }
     let len = snap.ranked.ids.len() as i64;
     let window = &snap.ranked.ids[(n.min(len) as usize)..(end.min(len) as usize)];

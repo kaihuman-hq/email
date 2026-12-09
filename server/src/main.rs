@@ -36,10 +36,11 @@ async fn main() -> anyhow::Result<()> {
         tokio::spawn(async move {
             loop {
                 match db
-                    .call(|c| email_server::db::vocab_words::backfill(c, 2000))
+                    .call(|c| email_server::db::vocab_words::backfill(c, 200))
                     .await
                 {
-                    Ok(false) => tokio::task::yield_now().await,
+                    // Short batches with a pause: requests share the one connection.
+                    Ok(false) => tokio::time::sleep(std::time::Duration::from_millis(50)).await,
                     Ok(true) => break,
                     Err(e) => {
                         tracing::warn!(error = %e, "vocab words backfill stopped");

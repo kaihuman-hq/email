@@ -298,8 +298,11 @@ fn match_expr_with(q: &Query, loose: &Loose) -> String {
         })
         .collect();
     let mut out = vec![base.join(" AND ")];
+    // Join alternatives use the plain words (no tails / splits): a long query would otherwise
+    // repeat every word's alternatives once per join.
+    let plain: Vec<String> = items.iter().map(|(e, _)| e.clone()).collect();
     for (j, k, spellings) in &loose.joins {
-        let mut v = base.clone();
+        let mut v = plain.clone();
         let terms: Vec<String> = spellings.iter().map(|s| format!("\"{s}\"*")).collect();
         v[*j] = format!("({})", terms.join(" OR "));
         v.drain(j + 1..j + k);
@@ -595,7 +598,11 @@ fn since_bound(
     // messages are always ranked instead, and the bound holds for all other messages.
     let mut idf_sum = 0.0;
     let mut rare = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     for ph in phrases(words) {
+        if !seen.insert(ph) {
+            continue;
+        }
         let hits: i64 = conn
             .prepare_cached(
                 "SELECT count(*) FROM (SELECT 1 FROM messages_fts WHERE messages_fts MATCH ?1 LIMIT ?2)",

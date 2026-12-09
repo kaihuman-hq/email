@@ -99,6 +99,8 @@ pub fn backfill(conn: &Connection, batch: i64) -> DbResult<bool> {
 }
 
 /// Words that end in `word` behind a head of 3+ letters, most frequent first (at most `limit`).
+/// Only the first [`SCAN`] words of the range are weighed, so for a tail shared by more words
+/// the pick is the most frequent of an alphabetical (by reversed word) slice.
 /// Empty for short or non-letter words.
 pub fn ending_in(conn: &Connection, word: &str, limit: usize) -> DbResult<Vec<String>> {
     let w = word.to_lowercase();
