@@ -565,8 +565,8 @@ const DRAFT_CHECK_SECS: i64 = 300;
 const DRAFTS_SCAN_KEY: &str = "drafts_scan_v1";
 /// Unfinished scans before the marker is set anyway.
 const DRAFTS_SCAN_TRIES: i64 = 3;
-/// Newest drafts the one-time scan imports.
-const DRAFTS_SCAN_MAX: usize = 100;
+/// Newest drafts the one-time scan imports (fetched `FETCH_CHUNK` at a time); a safety bound.
+const DRAFTS_SCAN_MAX: usize = 5000;
 /// Mirrored copies looked up per check.
 const DRAFT_CHECK_MAX: usize = 20;
 
@@ -803,7 +803,13 @@ impl Syncer<'_> {
             let Some(q) = draft_alive_query(&message_id) else {
                 continue;
             };
-            match bounded(self.timing, Bound::Command, client::uid_search(s, &q)).await {
+            match bounded(
+                self.timing,
+                Bound::Command,
+                client::uid_search_checked(s, &q),
+            )
+            .await
+            {
                 Ok(uids) if uids.is_empty() => {
                     let out = self
                         .state
@@ -1250,7 +1256,12 @@ impl Syncer<'_> {
         if done {
             return Ok(());
         }
-        let mut uids = bounded(self.timing, Bound::Command, client::uid_search(s, "DRAFT")).await?;
+        let mut uids = bounded(
+            self.timing,
+            Bound::Command,
+            client::uid_search_checked(s, "DRAFT"),
+        )
+        .await?;
         uids.sort_unstable();
         let from = uids.len().saturating_sub(DRAFTS_SCAN_MAX);
         let items = self.items(FETCH_FULL);

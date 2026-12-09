@@ -57,13 +57,11 @@ import { initMotion, refresh, wasMorph } from './motion';
 import { initExport } from './export';
 import { initGithubExport } from './github-lazy';
 import { initRules } from './rules';
-import { initNotify } from './notify';
 import { initOverview, overviewFirst } from './overview';
 import { initToday } from './today';
 import { initZen, zenFromHash, zenHash } from './zen';
 import { initSearch } from './search';
 import { initCategories } from './categories';
-import { initZero } from './zero';
 import { initProposals } from './proposals';
 import { initFold } from './fold';
 import { initRowActions } from './row-actions';
@@ -103,7 +101,13 @@ initRules();
 initSearch();
 initCategories();
 // v22: not needed for the first rows; started once they are painted (`after-paint.ts`).
-afterFirstList(() => { initNotify(); initZero(); initProposals(); });
+// fix3 round: notify and the inbox-zero game start after the first rows anyway, so they are chunks
+// (app.js stays under its 250 KB budget); a tab open across a deploy keeps working without them.
+afterFirstList(() => {
+  void import('./notify').then((m) => m.initNotify(), () => undefined);
+  void import('./zero').then((m) => m.initZero(), () => undefined);
+  initProposals();
+});
 
 document.body.addEventListener('htmx:responseError', (e) => {
   const xhr = (e as CustomEvent).detail?.xhr as XMLHttpRequest | undefined;

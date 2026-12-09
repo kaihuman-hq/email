@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use anyhow::{Context as _, anyhow};
 use futures::TryStreamExt;
-use imap_proto::{AttributeValue, Response, Status};
+use imap_proto::{AttributeValue, MailboxDatum, Response, Status};
 use socket2::{SockRef, TcpKeepalive};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::TcpStream;
@@ -626,6 +626,36 @@ pub async fn uid_search(session: &mut ImapSession, query: &str) -> anyhow::Resul
     let mut uids: Vec<u32> = session.uid_search(query).await?.into_iter().collect();
     uids.sort_unstable();
     Ok(uids)
+}
+
+/// `UID SEARCH <query>` that fails on a tagged `NO` / `BAD` ([`Rejected`]). async-imap's
+/// `uid_search` drops the tagged status, so a refused search reads as "no matches".
+pub async fn uid_search_checked(
+    session: &mut ImapSession,
+    query: &str,
+) -> anyhow::Result<Vec<u32>> {
+    let cmd = format!("UID SEARCH {query}");
+    let id = session.run_command(&cmd).await?;
+    let mut out = Vec::new();
+    loop {
+        let resp = session.read_response().await?.ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::UnexpectedEof,
+                format!("connection closed during `{cmd}`"),
+            )
+        })?;
+        match resp.parsed() {
+            Response::Done { tag, status, .. } if *tag == id => {
+                if *status != Status::Ok {
+                    return Err(Rejected(format!("`{cmd}` failed: {status:?}")).into());
+                }
+                out.sort_unstable();
+                return Ok(out);
+            }
+            Response::MailboxData(MailboxDatum::Search(ids)) => out.extend(ids.iter().copied()),
+            _ => {}
+        }
+    }
 }
 
 /// `LIST "" "*"`: raw (wire-form) mailbox names with their attributes as strings.

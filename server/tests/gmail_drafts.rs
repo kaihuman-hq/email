@@ -810,3 +810,110 @@ async fn a_refused_drafts_scan_does_not_block_sync_and_is_retried() {
     wait_for("draft imported on retry", || stored(&state, "77").is_some()).await;
     worker.abort();
 }
+
+fn scan_marker(s: &AppState) -> Option<String> {
+    s.db.with_conn(|c| {
+        use rusqlite::OptionalExtension;
+        Ok(c.query_row(
+            "SELECT value FROM app_kv WHERE key = 'drafts_scan_v1'",
+            [],
+            |r| r.get(0),
+        )
+        .optional()?)
+    })
+    .unwrap()
+}
+
+#[tokio::test]
+async fn a_refused_search_draft_leaves_the_scan_marker_unset() {
+    let srv = fake::Fake::start().await;
+    srv.reject_search_matching(Some("DRAFT".into()));
+    let (state, rx) = state();
+    srv.add_message(1, 1, 77, &["\\Inbox"], RAW_PLAIN);
+    srv.add_message(
+        2,
+        2,
+        77,
+        &["\\Draft"],
+        &gmail_draft("o1", true, "Re", "old reply"),
+    );
+    let client = ImapClient::plain("127.0.0.1", srv.addr().port(), "me@gmail.com");
+    let worker = tokio::spawn(run_sync_with(state.clone(), rx, client, fast()));
+    wait_for("scan attempt counted", || {
+        state
+            .db
+            .with_conn(|c| {
+                Ok(c.query_row(
+                    "SELECT COUNT(*) FROM app_kv WHERE key = 'drafts_scan_tries'",
+                    [],
+                    |r| r.get::<_, i64>(0),
+                )? == 1)
+            })
+            .unwrap()
+    })
+    .await;
+    // A NO is not "no drafts": the marker stays unset, the next connection scans again.
+    assert!(scan_marker(&state).is_none());
+    assert!(stored(&state, "77").is_none());
+    srv.reject_search_matching(None);
+    srv.drop_all();
+    wait_for("draft imported on retry", || stored(&state, "77").is_some()).await;
+    wait_for("marker set", || scan_marker(&state).is_some()).await;
+    worker.abort();
+}
+
+#[tokio::test]
+async fn the_drafts_scan_imports_more_than_one_hundred_drafts() {
+    let srv = fake::Fake::start().await;
+    let (state, rx) = state();
+    srv.add_message(1, 1, 77, &["\\Inbox"], RAW_PLAIN);
+    for i in 0..130u32 {
+        srv.add_message(
+            10 + i,
+            u64::from(10 + i),
+            1000 + u64::from(i),
+            &["\\Draft"],
+            &gmail_draft(&format!("n{i}"), false, "New", &format!("body {i}")),
+        );
+    }
+    let client = ImapClient::plain("127.0.0.1", srv.addr().port(), "me@gmail.com");
+    let worker = tokio::spawn(run_sync_with(state.clone(), rx, client, fast()));
+    wait_for("marker set", || scan_marker(&state).is_some()).await;
+    let n: i64 = state
+        .db
+        .with_conn(|c| Ok(c.query_row("SELECT COUNT(*) FROM drafts", [], |r| r.get(0))?))
+        .unwrap();
+    assert_eq!(n, 130);
+    worker.abort();
+}
+
+#[tokio::test]
+async fn a_refused_vanished_check_keeps_the_local_draft() {
+    let srv = fake::Fake::start().await;
+    let (state, worker) = running(&srv, check_timing()).await;
+    put(&state, "55", 1);
+    wait_for("mirrored", || {
+        synced(&state, "55").is_some_and(|s| s.1.is_some())
+    })
+    .await;
+    let id = synced(&state, "55").unwrap().1.unwrap();
+    let q = email_server::imap::sync::draft_alive_query(&id).unwrap();
+    srv.reject_search_matching(Some(q));
+    state
+        .db
+        .with_conn(|c| {
+            c.execute("UPDATE gmail_drafts SET appended_at = 0", [])?;
+            Ok(())
+        })
+        .unwrap();
+    for m in drafts_in_gmail(&srv) {
+        srv.remove_message(m.uid);
+    }
+    // A NO is not "gone": several checks (every 1 s) leave the draft alone.
+    tokio::time::sleep(Duration::from_millis(3500)).await;
+    assert!(stored(&state, "55").is_some());
+    // Once the search answers, the same check drops it (so the check did run).
+    srv.reject_search_matching(None);
+    wait_for("55 dropped", || stored(&state, "55").is_none()).await;
+    worker.abort();
+}
