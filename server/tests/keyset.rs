@@ -262,3 +262,115 @@ async fn bad_cursor_is_400() {
         StatusCode::BAD_REQUEST
     );
 }
+
+fn stack(state: &AppState, ids: &[i64]) {
+    state
+        .db
+        .with_conn(|c| {
+            for id in ids {
+                c.execute(
+                    "UPDATE threads SET group_key = 'github:a/b', group_kind = 'github', group_title = 'a/b'
+                     WHERE gm_thrid = ?1",
+                    [id],
+                )?;
+            }
+            Ok(())
+        })
+        .unwrap();
+}
+
+/// One more message on thread `thrid` (new `gm_msgid`), newest of everything.
+fn add_message(state: &AppState, thrid: i64, msgid: i64, at: i64, c: Container) {
+    state
+        .db
+        .with_conn(|conn| {
+            let m = NewMessage {
+                gm_msgid: msgid,
+                gm_thrid: thrid,
+                imap_uid: msgid as u32,
+                message_id_header: format!("<m{msgid}@x>"),
+                from_addr: "s@x.com".into(),
+                subject: format!("subject {thrid}"),
+                body_text: "more".into(),
+                received_at: at,
+                ..Default::default()
+            };
+            upsert_message(conn, &m, c)?;
+            Ok(())
+        })
+        .unwrap();
+}
+
+/// fix2: a new mail joins a stack whose older members are not paged in yet (page 1 was loaded
+/// before it arrived): the next tail still shows those members, not nothing.
+#[tokio::test]
+async fn new_mail_in_an_unpaged_stack_does_not_hide_its_older_members() {
+    let (app, state) = ctx();
+    for i in 1..=130 {
+        add(
+            &state,
+            i,
+            Container::Feed,
+            &format!("s{i}@x.com"),
+            1_700_000_000 + i,
+        );
+    }
+    stack(&state, &[20, 10, 5]);
+    let (_, p1) = get(&app, "/containers/feed").await;
+    assert!(
+        ![20, 10, 5].iter().any(|i| thrids(&p1).contains(i)),
+        "stack is below page 1"
+    );
+    let tail = tail_url(&p1).expect("tail");
+    assert!(tail.contains("asof="), "{tail}");
+    // Mail arrives: a new thread in the same stack, newer than everything.
+    add(&state, 200, Container::Feed, "n@x.com", 1_700_001_000);
+    stack(&state, &[200]);
+    let (st, p2) = get(&app, &tail).await;
+    assert_eq!(st, StatusCode::OK);
+    let ids = thrids(&p2);
+    for i in [20, 10, 5] {
+        assert!(ids.contains(&i), "{i} missing from {ids:?}");
+    }
+    // The rest of the window is untouched: every old thread below the cursor once.
+    let mut below: Vec<i64> = ids
+        .iter()
+        .copied()
+        .filter(|i| *i <= 30 && ![20, 10, 5].contains(i))
+        .collect();
+    below.sort_unstable();
+    below.dedup();
+    assert_eq!(below.len(), 27);
+}
+
+/// The other way round: the stack was on page 1 (its newest member), then an old member of it
+/// gets new mail. The tail must not show the stack's older members again.
+#[tokio::test]
+async fn new_mail_in_a_paged_stack_does_not_repeat_its_members() {
+    let (app, state) = ctx();
+    for i in 1..=130 {
+        add(
+            &state,
+            i,
+            Container::Feed,
+            &format!("s{i}@x.com"),
+            1_700_000_000 + i,
+        );
+    }
+    stack(&state, &[130, 20, 10]);
+    let (_, p1) = get(&app, "/containers/feed").await;
+    let first = thrids(&p1);
+    assert!(
+        [130, 20, 10].iter().all(|i| first.contains(i)),
+        "stack pulled onto page 1: {first:?}"
+    );
+    let tail = tail_url(&p1).expect("tail");
+    // New mail on the stack's head thread and on an older member.
+    add_message(&state, 130, 9001, 1_700_001_000, Container::Feed);
+    add_message(&state, 10, 9002, 1_700_001_001, Container::Feed);
+    let (_, p2) = get(&app, &tail).await;
+    let ids = thrids(&p2);
+    for i in [130, 20, 10] {
+        assert!(!ids.contains(&i), "{i} repeated: {ids:?}");
+    }
+}

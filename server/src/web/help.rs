@@ -204,7 +204,14 @@ mod tests {
     fn help_lists_the_calendar_keys() {
         let html = calendar_keys().into_string();
         assert!(html.contains("<h3>Calendar</h3>"));
-        for k in ["Day / Week / Month", "Today", "Quick add", "Undo the last"] {
+        for k in [
+            "Day view",
+            "Week view",
+            "Month view",
+            "Today",
+            "Quick add",
+            "Undo the last",
+        ] {
             assert!(html.contains(k), "{k}: {html}");
         }
         assert!(html.contains("<kbd>g</kbd> <kbd>k</kbd>"));

@@ -163,12 +163,20 @@ fn keyboard(p: &Prefs) -> Markup {
             p.muted.small {
                 "Move a single-key shortcut to another key: one character each, not g, f or * "
                 "(they start sequences) and not a key another action uses. The old key then does "
-                "nothing. Calendar and composer keys stay."
+                "nothing. Calendar, composer (Ctrl/⌘ Shift + letter) and filter (f then …) keys are moved "
+                "among their own kind, so one key may be used in each."
             }
             @for r in keymap::rows().iter().filter(|r| r.remap) {
-                @let def = r.keys.split(" / ").next().unwrap_or("");
+                @let def = r.keys.split(" / ").next().and_then(|a| a.rsplit(' ').next()).unwrap_or("");
+                @let def = if r.when == "compose" || r.keys.starts_with("f ") { def.to_lowercase() } else { def.to_string() };
+                @let def = def.as_str();
                 div.set-row {
-                    label.set-label for={"key-" (r.id)} { strong { (r.label) } }
+                    label.set-label for={"key-" (r.id)} {
+                        strong { (r.label) }
+                        @if r.when == "calendar" { " " span.muted.small { "(calendar)" } }
+                        @else if r.when == "compose" { " " span.muted.small { "(composer, Ctrl/⌘ Shift)" } }
+                        @else if r.keys.starts_with("f ") { " " span.muted.small { "(f then …)" } }
+                    }
                     input.set-input id={"key-" (r.id)} data-key-id=(r.id) data-default=(def)
                         value=(p.keymap.get(&r.id).map_or(def, String::as_str))
                         maxlength="1" size="2" autocomplete="off" spellcheck="false";

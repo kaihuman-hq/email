@@ -1958,11 +1958,17 @@ fn ingest_parsed(
     };
     let inserted = threads::upsert_message(conn, &nm, container)?;
     if f.flags.iter().any(|x| x.eq_ignore_ascii_case("\\Flagged")) {
-        // Per-message star (fix WP-4); the pin follows on the next star change.
+        // Per-message star (fix WP-4); a message that arrives starred pins its thread now.
         conn.execute(
             "UPDATE messages SET flagged = 1 WHERE gm_msgid = ?1",
             [gm_msgid],
         )?;
+        if inserted {
+            conn.execute(
+                "UPDATE threads SET pinned = 1 WHERE gm_thrid = ?1 AND pinned = 0",
+                [gm_thrid],
+            )?;
+        }
     }
     // New mail from someone else on a deleted thread brings it back, as in Gmail (a
     // reported-spam thread stays hidden; see `trash::revive`).
@@ -3158,6 +3164,31 @@ mod tests {
                 !is_pinned(c)?,
                 "unpinned without the whole thread in one batch"
             );
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    /// A message that arrives already starred pins its thread on the first sync that sees it
+    /// (fix2 keys), also when the thread already holds unstarred mail; a later unstar unpins.
+    #[test]
+    fn newly_starred_message_pins_on_first_sync() {
+        let db = Db::open_in_memory().unwrap();
+        let cfg = cfg();
+        db.with_conn(|c| {
+            ingest(c, &cfg, &star_of(1, 11, true), true)?;
+            assert!(is_pinned(c)?, "starred on arrival");
+            apply_flag_changes(c, &[star_of(1, 11, false)], &Default::default())?;
+            assert!(!is_pinned(c)?);
+            // A second, starred message joins an unpinned thread.
+            ingest(c, &cfg, &fetched(2, 12, 100, "x@a.com", &["\\Inbox"]), true)?;
+            assert!(!is_pinned(c)?);
+            let mut third = fetched(3, 13, 100, "x@a.com", &["\\Inbox"]);
+            third.flags = vec!["\\Flagged".into()];
+            ingest(c, &cfg, &third, true)?;
+            assert!(is_pinned(c)?, "new starred message in an existing thread");
+            apply_flag_changes(c, &[star_of(3, 13, false)], &Default::default())?;
+            assert!(!is_pinned(c)?);
             Ok(())
         })
         .unwrap();
