@@ -36,12 +36,19 @@ fn tab_count(v: &str, n: &Counts) -> usize {
 }
 
 fn tab_url(v: &str, q: &str) -> String {
+    page_url(v, q, None)
+}
+
+fn page_url(v: &str, q: &str, offset: Option<usize>) -> String {
     let mut params = Vec::new();
     if !v.is_empty() {
         params.push(format!("cat={v}"));
     }
     if !q.trim().is_empty() {
         params.push(format!("q={}", url_escape(q.trim())));
+    }
+    if let Some(o) = offset {
+        params.push(format!("offset={o}"));
     }
     if params.is_empty() {
         "/categories".into()
@@ -81,14 +88,15 @@ fn row(r: &SenderRow) -> Markup {
             data-suggest=(r.suggestion.map(|c| c.id()).unwrap_or(""))
             data-freemail=[free.then_some("1")] {
             label.pick-hit { input type="checkbox" name="pattern" value=(r.addr) aria-label={"Select " (r.addr)}; }
-            span.cat-who { span.cat-name { (who) } span.cat-addr { (r.addr) } }
+            // No name: the address shows once (v23 S1: less text per row).
+            span.cat-who { span.cat-name { (who) } @if who != r.addr { span.cat-addr { (r.addr) } } }
             span.cat-n title="emails" { (r.count) }
             span.cat-current {
                 @if let Some(c) = r.current {
                     span.chip.chip-cat data-cat=(c.category.id()) { (icon(c.category.icon())) (c.category.label()) }
                     span.cat-src { (c.source.label()) }
                 } @else {
-                    span.muted { "Uncategorized" }
+                    span.muted title="Uncategorized" aria-label="Uncategorized" { "\u{2013}" }
                 }
             }
             span.cat-set role="group" aria-label="Set category" {
@@ -105,9 +113,26 @@ fn row(r: &SenderRow) -> Markup {
     }
 }
 
+/// `li.cat-more`: loads the next page when it comes into view (`next` = its offset).
+fn tail(q: &ViewQuery, next: Option<usize>) -> Markup {
+    html! {
+        @if let Some(n) = next {
+            li.cat-more hx-get=(page_url(&q.cat, &q.q, Some(n))) hx-trigger="intersect once"
+                hx-swap="outerHTML" hx-target="this" role="presentation" {
+                span.muted { "Loading more senders…" }
+            }
+        }
+    }
+}
+
+/// A tail answer (`?offset=n`): the next rows and the following tail.
+pub fn rows(q: &ViewQuery, list: &SenderList, next: Option<usize>) -> Markup {
+    html! { @for r in &list.rows { (row(r)) } (tail(q, next)) }
+}
+
 /// The list part (`#cat-body` content): hidden view fields and the rows or an empty state.
 /// With `oob` the filter bar rides along as an out-of-band swap so its counts stay fresh.
-pub fn body(q: &ViewQuery, list: &SenderList, oob: bool) -> Markup {
+pub fn body(q: &ViewQuery, list: &SenderList, next: Option<usize>, oob: bool) -> Markup {
     html! {
         form #cat-form {
             input type="hidden" name="cat" value=(q.cat);
@@ -119,14 +144,14 @@ pub fn body(q: &ViewQuery, list: &SenderList, oob: bool) -> Markup {
                     (empty_state("categories", "No senders match", "Pick another category or clear the search."))
                 }
             } @else {
-                ul.cat-list { @for r in &list.rows { (row(r)) } }
+                ul.cat-list { (rows(q, list, next)) }
             }
         }
         @if oob { (filter_bar(q, &list.counts, true)) }
     }
 }
 
-pub fn page(q: &ViewQuery, list: &SenderList) -> Markup {
+pub fn page(q: &ViewQuery, list: &SenderList, next: Option<usize>) -> Markup {
     html! {
         section #categories.cat-page data-view="categories" {
             header.cat-head {
@@ -141,7 +166,7 @@ pub fn page(q: &ViewQuery, list: &SenderList) -> Markup {
                     hx-include="[name=cat]";
                 input type="hidden" name="cat" value=(q.cat);
             }
-            div #cat-body { (body(q, list, false)) }
+            div #cat-body { (body(q, list, next, false)) }
         }
     }
 }

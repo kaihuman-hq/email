@@ -78,6 +78,8 @@ pub struct ThreadState {
     pub pinned: bool,
     /// Carries the `To do` label.
     pub todo: bool,
+    /// Container a to-do returns to when completed.
+    pub todo_prev: Option<String>,
 }
 
 pub fn get(conn: &Connection, gm_thrid: i64) -> DbResult<Option<ThreadState>> {
@@ -85,7 +87,7 @@ pub fn get(conn: &Connection, gm_thrid: i64) -> DbResult<Option<ThreadState>> {
         .query_row(
             "SELECT snoozed_until, snooze_prev, remind_at, remind_set_at, muted, pinned,
                     EXISTS(SELECT 1 FROM thread_labels l WHERE l.gm_thrid = threads.gm_thrid
-                           AND l.label = ?2)
+                           AND l.label = ?2), todo_prev
              FROM threads WHERE gm_thrid = ?1",
             params![gm_thrid, TODO_LABEL],
             |r| {
@@ -97,6 +99,7 @@ pub fn get(conn: &Connection, gm_thrid: i64) -> DbResult<Option<ThreadState>> {
                     muted: r.get(4)?,
                     pinned: r.get(5)?,
                     todo: r.get(6)?,
+                    todo_prev: r.get(7)?,
                 })
             },
         )
@@ -335,16 +338,25 @@ fn todo_prev(conn: &Connection, gm_thrid: i64) -> DbResult<Option<String>> {
 /// Mark / put back a to-do. Marking remembers the container (`done` -> `needs-answer`), moves
 /// the thread to `done` and adds the `To do` label. Putting back removes the label and returns
 /// to the remembered container, only while the thread is still in `done`. `None` = no thread.
-pub fn set_todo(conn: &Connection, gm_thrid: i64, on: bool) -> DbResult<Option<Vec<GmailOp>>> {
+/// `prev` (turning on only) is the container to remember instead of the current one, e.g. when
+/// undoing a completion; an already marked to-do keeps its own.
+pub fn set_todo(
+    conn: &Connection,
+    gm_thrid: i64,
+    on: bool,
+    prev: Option<&str>,
+) -> DbResult<Option<Vec<GmailOp>>> {
     let Some(t) = threads::get_thread(conn, gm_thrid)? else {
         return Ok(None);
     };
     let st = get(conn, gm_thrid)?.unwrap_or_default();
+    let prev_arg = prev;
     let prev = todo_prev(conn, gm_thrid)?;
     let eff = if on {
         // Already a to-do keeps its original destination.
         let keep = prev.filter(|_| st.todo);
-        let prev = keep.unwrap_or_else(|| {
+        let given = prev_arg.filter(|p| p.parse::<Container>().is_ok_and(|c| c != Container::Done));
+        let prev = keep.or_else(|| given.map(String::from)).unwrap_or_else(|| {
             if t.container == Container::Done.as_str() {
                 Container::NeedsAnswer.as_str().into()
             } else {
@@ -888,8 +900,8 @@ mod tests {
         let db = Db::open_in_memory().unwrap();
         db.with_conn(|c| {
             add(c, 1, 10, "a@x.com", Container::Waiting);
-            assert!(set_todo(c, 99, true)?.is_none());
-            let ops = set_todo(c, 10, true)?.unwrap();
+            assert!(set_todo(c, 99, true, None)?.is_none());
+            let ops = set_todo(c, 10, true, None)?.unwrap();
             assert_eq!(container(c, 10), "done");
             assert!(has_label(c, 10, TODO_LABEL));
             let st = get(c, 10)?.unwrap();
@@ -898,18 +910,28 @@ mod tests {
             assert!(ops.iter().any(|o| matches!(o, GmailOp::Labels { add, .. }
                 if add.contains(&TODO_LABEL.to_string()))));
             // Marking again keeps the original destination.
-            set_todo(c, 10, true)?;
+            set_todo(c, 10, true, None)?;
             assert_eq!(todo_prev(c, 10)?.as_deref(), Some("waiting"));
-            set_todo(c, 10, false)?.unwrap();
+            set_todo(c, 10, false, None)?.unwrap();
             assert_eq!(container(c, 10), "waiting");
             assert!(!has_label(c, 10, TODO_LABEL) && todo_prev(c, 10)?.is_none());
             // From done: needs-answer.
             add(c, 2, 11, "a@x.com", Container::Done);
-            set_todo(c, 11, true)?;
+            set_todo(c, 11, true, None)?;
             assert_eq!(todo_prev(c, 11)?.as_deref(), Some("needs-answer"));
+            // Complete then undo: the remembered container comes back with `prev`.
+            add(c, 3, 12, "a@x.com", Container::Feed);
+            set_todo(c, 12, true, None)?;
+            set_todo(c, 12, false, None)?;
+            assert_eq!(container(c, 12), "feed");
+            set_todo(c, 12, true, None)?;
+            set_todo(c, 12, false, None)?;
+            set_todo(c, 12, true, Some("feed"))?;
+            assert_eq!(todo_prev(c, 12)?.as_deref(), Some("feed"));
+            assert_eq!(container(c, 12), "done");
             // Moved away meanwhile: put back only drops the label.
             threads::set_container(c, 11, Container::Feed)?;
-            set_todo(c, 11, false)?;
+            set_todo(c, 11, false, None)?;
             assert_eq!(container(c, 11), "feed");
             Ok(())
         })
@@ -922,7 +944,7 @@ mod tests {
         db.with_conn(|c| {
             add(c, 1, 10, "a@x.com", Container::Feed);
             assert!(clear_todo_for_move(c, 10)?.is_empty());
-            set_todo(c, 10, true)?;
+            set_todo(c, 10, true, None)?;
             let ops = clear_todo_for_move(c, 10)?;
             assert!(!ops.is_empty());
             assert!(!has_label(c, 10, TODO_LABEL) && todo_prev(c, 10)?.is_none());
@@ -939,8 +961,8 @@ mod tests {
             add(c, 1, 10, "a@x.com", Container::Feed);
             add(c, 2, 20, "a@x.com", Container::Feed);
             add(c, 3, 30, "a@x.com", Container::Feed);
-            set_todo(c, 10, true)?;
-            set_todo(c, 20, true)?;
+            set_todo(c, 10, true, None)?;
+            set_todo(c, 20, true, None)?;
             threads::mark_thread_read(c, 10)?;
             threads::mark_thread_read(c, 20)?;
             let ids: Vec<i64> = todo_threads(c, 10)?.iter().map(|t| t.gm_thrid).collect();

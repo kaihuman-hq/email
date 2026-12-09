@@ -127,4 +127,8 @@ async fn settings_page_shows_current_values() {
     assert!(b.contains(r#"<option value="1.34" selected>"#), "{b}");
     assert!(b.contains(r#"<option value="list" selected>"#), "{b}");
     assert!(b.contains(r#"<option value="on" selected>"#), "{b}"); // keys default
+    // CSP `script-src 'self'` blocks inline handlers (v23 C7).
+    for h in [" onsubmit=", " onclick=", " onchange=", " oninput="] {
+        assert!(!b.contains(h), "inline handler {h}");
+    }
 }

@@ -560,6 +560,36 @@ fn resend_gone() -> AppError {
     )
 }
 
+/// Undo the after-send move recorded for outbox row `id` (key `after_send:<id>`, always
+/// deleted): the thread goes back only while it is still where the send put it. Returns the
+/// thread when it moved. Runs inside the caller's transaction; the caller wakes the worker.
+pub(crate) fn undo_after_send(tx: &Connection, id: &str) -> DbResult<Option<i64>> {
+    let key = after_key(id);
+    let Some(raw) = kv_get(tx, &key)? else {
+        return Ok(None);
+    };
+    tx.execute("DELETE FROM app_kv WHERE key = ?1", [&key])?;
+    let v: serde_json::Value = serde_json::from_str(&raw).unwrap_or_default();
+    let (Some(t), Some(prev), Some(to)) = (
+        v["thrid"].as_i64(),
+        v["prev"].as_str().and_then(|p| p.parse::<Container>().ok()),
+        v["to"].as_str(),
+    ) else {
+        return Ok(None);
+    };
+    let now_in: Option<String> = tx
+        .query_row(
+            "SELECT container FROM threads WHERE gm_thrid = ?1",
+            [t],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if now_in.as_deref() == Some(to) && move_in_txn(tx, t, prev)?.is_some() {
+        return Ok(Some(t));
+    }
+    Ok(None)
+}
+
 pub async fn cancel(State(s): State<AppState>, Path(id): Path<String>) -> AppResult<Markup> {
     let id2 = id.clone();
     let restored =
@@ -568,31 +598,7 @@ pub async fn cancel(State(s): State<AppState>, Path(id): Path<String>) -> AppRes
             if !outbox::cancel(&tx, &id2, now_unix())? {
                 return Ok(None);
             }
-            let key = after_key(&id2);
-            let mut restored = Some(None);
-            if let Some(raw) = kv_get(&tx, &key)? {
-                tx.execute("DELETE FROM app_kv WHERE key = ?1", [&key])?;
-                let v: serde_json::Value = serde_json::from_str(&raw).unwrap_or_default();
-                // Only while the thread is still where the send put it (a later move wins).
-                let now_in = |t: i64| -> DbResult<Option<String>> {
-                    Ok(tx
-                        .query_row(
-                            "SELECT container FROM threads WHERE gm_thrid = ?1",
-                            [t],
-                            |r| r.get(0),
-                        )
-                        .optional()?)
-                };
-                if let (Some(t), Some(prev), Some(to)) = (
-                    v["thrid"].as_i64(),
-                    v["prev"].as_str().and_then(|p| p.parse::<Container>().ok()),
-                    v["to"].as_str(),
-                ) && now_in(t)?.as_deref() == Some(to)
-                    && move_in_txn(&tx, t, prev)?.is_some()
-                {
-                    restored = Some(Some(t));
-                }
-            }
+            let restored = Some(undo_after_send(&tx, &id2)?);
             tx.commit()?;
             Ok(restored)
         })

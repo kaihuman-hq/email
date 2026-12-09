@@ -130,7 +130,9 @@ pub fn view(p: &Prefs) -> Markup {
                     p.muted { "Kept on the server: the same in every browser." }
                 }
             }
-            form.settings-form onsubmit="return false" {
+            // No inline handler (CSP `script-src 'self'`, v23 C7): selects alone never submit a
+            // form, and `settings.ts` saves each change.
+            form.settings-form {
                 @for (name, label, help, opts) in FIELDS {
                     @let cur = value(p, name);
                     div.set-row data-pref-row=(name) {

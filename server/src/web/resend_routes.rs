@@ -130,6 +130,19 @@ async fn refile(State(s): State<AppState>, Path(id): Path<String>) -> AppResult<
     if !s.db.call(move |c| outbox::refile(c, &id)).await? {
         return Err(AppError::not_found("message not found"));
     }
+    // Retry the APPEND now instead of waiting for the worker's next pass. Wait up to 2.5 s so
+    // the answer already shows the row filed; a slower APPEND keeps running in the background.
+    let st = s.clone();
+    let job = tokio::spawn(async move {
+        let now = crate::db::now_unix();
+        if let Err(e) =
+            crate::sender::worker::retry_unarchived(&st, now, crate::sender::worker::APPEND_TIMEOUT)
+                .await
+        {
+            tracing::warn!(error = %e, "refile: APPEND retry failed");
+        }
+    });
+    let _ = tokio::time::timeout(std::time::Duration::from_millis(2500), job).await;
     let mut r = super::compose_extra::scheduled_markup(&s)
         .await?
         .into_response();

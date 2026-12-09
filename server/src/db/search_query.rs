@@ -313,6 +313,7 @@ fn cond_for(key: &str, value: &str) -> Option<Cond> {
             "snoozed" => Cond::Snoozed,
             "muted" => Cond::Muted,
             "needs" | "needs-you" => Cond::Needs,
+            "todo" | "to-do" => Cond::Label(super::thread_state::TODO_LABEL.to_string()),
             _ => return None,
         },
         "older_than" | "older" => Cond::OlderThan(parse_age(v)?),
@@ -660,6 +661,18 @@ mod tests {
                 (text("big deal", false), false),
                 (text("spam", false), true),
                 (Cond::Filename("pdf".into()), false),
+            ]
+        );
+    }
+
+    #[test]
+    fn is_todo_is_the_to_do_label() {
+        let q = parse("is:todo -is:TODO");
+        assert_eq!(
+            conds(&q),
+            vec![
+                (Cond::Label("To do".into()), false),
+                (Cond::Label("To do".into()), true)
             ]
         );
     }

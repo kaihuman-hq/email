@@ -352,6 +352,18 @@ pub fn list_senders(
     f: &Filter,
     limit: usize,
 ) -> DbResult<SenderList> {
+    Ok(list_senders_page(conn, me, f, 0, limit)?.0)
+}
+
+/// [`list_senders`] from `offset` (v23 S1: the view renders 100 at a time); `true` when more
+/// rows follow the page.
+pub fn list_senders_page(
+    conn: &Connection,
+    me: &[String],
+    f: &Filter,
+    offset: usize,
+    limit: usize,
+) -> DbResult<(SenderList, bool)> {
     let mut all = all_senders(conn, me)?;
     let mut counts = Counts {
         all: all.len(),
@@ -391,8 +403,9 @@ pub fn list_senders(
             .then(b.count.cmp(&a.count))
             .then(a.addr.cmp(&b.addr))
     });
-    all.truncate(limit);
-    Ok(SenderList { rows: all, counts })
+    let more = all.len() > offset + limit;
+    let rows = all.into_iter().skip(offset).take(limit).collect();
+    Ok((SenderList { rows, counts }, more))
 }
 
 /// Addresses whose category is `cat` (`None` = no category at all), for `category:` search.

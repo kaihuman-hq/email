@@ -164,6 +164,9 @@ async fn remind(
 #[derive(Deserialize)]
 struct ValueForm {
     value: String,
+    /// Container to remember when marking a to-do (undo of a completion).
+    #[serde(default)]
+    prev: Option<String>,
 }
 
 /// `POST /threads/:id/mute` (`value=true|false`): archive and silence future mail.
@@ -217,10 +220,11 @@ async fn todo(
     Form(f): Form<ValueForm>,
 ) -> AppResult<Response> {
     let on = bool_field(&f.value)?;
+    let prev = f.prev.clone();
     let found =
         s.db.call(move |c| {
             let tx = c.transaction()?;
-            let ops = thread_state::set_todo(&tx, id, on)?;
+            let ops = thread_state::set_todo(&tx, id, on, prev.as_deref())?;
             let found = store(&tx, ops)?;
             tx.commit()?;
             Ok(found)

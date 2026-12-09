@@ -187,7 +187,7 @@ async fn a_todo_stays_a_todo() {
     c.state
         .db
         .with_conn(|conn| {
-            email_server::db::thread_state::set_todo(conn, 1, true)?;
+            email_server::db::thread_state::set_todo(conn, 1, true, None)?;
             Ok(())
         })
         .unwrap();

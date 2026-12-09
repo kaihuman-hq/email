@@ -48,7 +48,7 @@ export function snoozeUntil(d: Date): void {
   clearPicks();
   void all(items, 'snooze', { until: String(unix(d)) }).then(done, settled);
   toast(`${many(items.length)} snoozed until ${formatWhen(d)}`, () => {
-    void all(items, 'unsnooze', {}).then(settled, settled);
+    void all(items, 'unsnooze', {}).then(done, settled);
     toast('Snooze undone');
   });
 }
@@ -79,7 +79,7 @@ export function remindAt(d: Date): void {
   clearPicks();
   void all(items, 'remind', { at: String(unix(d)) }).then(done, settled);
   toast(`Reminder ${formatWhen(d)} if no reply`, () => {
-    void all(items, 'remind', { at: '0' }).then(settled, settled);
+    void all(items, 'remind', { at: '0' }).then(done, settled);
     toast('Reminder removed');
   });
 }
@@ -111,7 +111,7 @@ export async function toggleMute(): Promise<void> {
     const back = on ? items.filter((t) => t.from && t.from !== 'done') : [];
     void all(items, 'mute', value(!on))
       .then(() => Promise.all(back.map((t) => send(url(t.id, 'container'), { container: t.from }))))
-      .then(settled, settled);
+      .then(done, settled);
     toast(on ? 'Mute undone' : 'Unmute undone');
   });
 }
@@ -126,7 +126,7 @@ export async function togglePin(): Promise<void> {
   clearPicks();
   void all(items, 'pin', value(on)).then(done, settled);
   toast(`${many(items.length)} ${on ? 'set aside' : 'put back'}`, () => {
-    void all(items, 'pin', value(!on)).then(settled, settled);
+    void all(items, 'pin', value(!on)).then(done, settled);
     toast(on ? 'Set aside undone' : 'Put back undone');
   });
 }
@@ -136,15 +136,23 @@ export async function toggleTodo(): Promise<void> {
   const { items, rows } = subjects();
   const first = items[0];
   if (!first) return;
-  const on = !(first.from === 'todo' || (await stateOf(first.id)).todo === true);
+  const st = await stateOf(first.id);
+  const on = !(first.from === 'todo' || st.todo === true);
   if (on) { moveTo('todo'); return; }
+  // Remember where each to-do goes back to, so undo can restore it (the server clears it on complete).
+  const prevs = new Map<string, string>();
+  await Promise.all(items.map(async (t) => {
+    const p = (t.id === first.id ? st : await stateOf(t.id)).todo_prev;
+    if (typeof p === 'string' && p) prevs.set(t.id, p);
+  }));
   closeReader();
   removeRows(rows);
   clearPicks();
   const value = (v: boolean) => ({ value: String(v) });
   void all(items, 'todo', value(false)).then(done, settled);
   toast(`${many(items.length)} put back`, () => {
-    void all(items, 'todo', value(true)).then(settled, settled);
+    void Promise.all(items.map((t) => send(url(t.id, 'todo'), { ...value(true), ...(prevs.has(t.id) ? { prev: prevs.get(t.id)! } : {}) })))
+      .then(done, settled);
     toast('Put back undone');
   });
 }

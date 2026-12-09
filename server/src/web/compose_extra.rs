@@ -138,9 +138,25 @@ async fn discard_failed(
     Path(id): Path<String>,
     h: HeaderMap,
 ) -> AppResult<Response> {
-    let ok = s.db.call(move |c| outbox::discard_failed(c, &id)).await?;
-    if !ok {
+    let moved =
+        s.db.call(move |c| {
+            let tx = c.transaction()?;
+            if !outbox::discard_failed(&tx, &id)? {
+                return Ok(None);
+            }
+            let moved = super::compose::undo_after_send(&tx, &id)?;
+            tx.commit()?;
+            Ok(Some(moved))
+        })
+        .await?;
+    let Some(moved) = moved else {
         return Err(AppError::not_found("failed message not found"));
+    };
+    if let Some(t) = moved {
+        let _ = s.imap_tx.try_send(crate::imap::ImapCommand::Wake);
+        let _ = s
+            .ui_tx
+            .send(crate::web::UiEvent::ThreadUpdated { gm_thrid: t });
     }
     let mut r = if wants_json(&h) {
         axum::Json(serde_json::json!({"discarded": true})).into_response()

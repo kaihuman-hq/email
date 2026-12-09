@@ -61,7 +61,13 @@ fn ctx() -> Ctx {
     let cfg = Arc::new(Config::from_toml_str(CFG).unwrap());
     let (ui_tx, _) = broadcast::channel(64);
     let (imap_tx, mut rx) = mpsc::channel(64);
-    tokio::spawn(async move { while rx.recv().await.is_some() {} });
+    tokio::spawn(async move {
+        while let Some(cmd) = rx.recv().await {
+            if let email_server::imap::ImapCommand::AppendSent { ack: Some(ack), .. } = cmd {
+                let _ = ack.send(Ok(()));
+            }
+        }
+    });
     let calls = Arc::new(AtomicUsize::new(0));
     let mut reg = SenderRegistry::new(cfg.identities.clone());
     reg.insert("rs", Arc::new(Refuse(calls.clone())));
@@ -363,12 +369,23 @@ async fn not_filed_row_is_listed_and_retry_refiles_it() {
     let (st, page) = call(&c.app, form("POST", &format!("/outbox/{id}/refile"), "")).await;
     assert_eq!(st, StatusCode::OK, "{page}");
     assert!(!page.contains("Sent, but not filed"), "{page}");
-    let due = c
-        .state
-        .db
-        .with_conn(|x| outbox::list_append_due(x, now_unix()))
-        .unwrap();
-    assert_eq!(due.len(), 1, "the worker files it next");
+    // Retry runs at once (no worker tick): the row ends up filed.
+    let mut left = 1;
+    for _ in 0..30 {
+        left = c
+            .state
+            .db
+            .with_conn(|x| outbox::list_append_due(x, now_unix() + 1))
+            .unwrap()
+            .len();
+        if left == 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(left, 0, "refile filed it without a worker tick");
+    let (_, page) = call(&c.app, get("/outbox/scheduled")).await;
+    assert!(!page.contains("Sent, but not filed"), "{page}");
     assert_eq!(c.calls.load(Ordering::SeqCst), 0, "never re-sent");
     let (st, _) = call(&c.app, form("POST", "/outbox/nope/refile", "")).await;
     assert_eq!(st, StatusCode::NOT_FOUND);
@@ -389,4 +406,95 @@ async fn resend_of_a_discarded_row_is_refused_and_queues_nothing() {
         .with_conn(|x| Ok(x.query_row("SELECT COUNT(*) FROM outbox", [], |r| r.get(0))?))
         .unwrap();
     assert_eq!(rows, 0, "nothing queued");
+}
+
+fn seed_thread_and_send_failing(c: &Ctx) {
+    c.state
+        .db
+        .with_conn(|x| {
+            let m = NewMessage {
+                gm_msgid: 9,
+                gm_thrid: 9,
+                imap_uid: 9,
+                message_id_header: "<m9@x.example>".into(),
+                from_addr: "ann@x.example".into(),
+                subject: "Hi".into(),
+                body_text: "hello".into(),
+                labels: vec!["\\Inbox".into()],
+                received_at: 1_700_000_000,
+                ..Default::default()
+            };
+            upsert_message(x, &m, Container::NeedsAnswer)?;
+            Ok(())
+        })
+        .unwrap();
+}
+
+fn container_of(c: &Ctx) -> String {
+    c.state
+        .db
+        .with_conn(|x| {
+            Ok(email_server::db::threads::get_thread(x, 9)?
+                .unwrap()
+                .container)
+        })
+        .unwrap()
+}
+
+async fn send_after_done_and_fail(c: &Ctx) -> String {
+    seed_thread_and_send_failing(c);
+    let (st, h) = call(
+        &c.app,
+        form(
+            "POST",
+            "/send",
+            "to=ann%40x.example&subject=Re&body=ok&thread=9&after=done",
+        ),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{h}");
+    assert_eq!(container_of(c), "done");
+    worker::tick(&c.state, now_unix() + 60, Duration::from_millis(200))
+        .await
+        .unwrap();
+    let failed = c.state.db.with_conn(|x| outbox::list_failed(x)).unwrap();
+    assert_eq!(failed.len(), 1);
+    failed[0].id.clone()
+}
+
+#[tokio::test]
+async fn discarding_a_failed_send_moves_the_thread_back() {
+    let c = ctx();
+    let id = send_after_done_and_fail(&c).await;
+    let (st, _) = call(&c.app, form("DELETE", &format!("/outbox/{id}/failed"), "")).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(container_of(&c), "needs-answer");
+    let keys: i64 = c
+        .state
+        .db
+        .with_conn(|x| {
+            Ok(x.query_row(
+                "SELECT count(*) FROM app_kv WHERE key LIKE 'after_send:%'",
+                [],
+                |r| r.get(0),
+            )?)
+        })
+        .unwrap();
+    assert_eq!(keys, 0);
+}
+
+#[tokio::test]
+async fn discarding_a_failed_send_leaves_a_thread_that_moved_on() {
+    let c = ctx();
+    let id = send_after_done_and_fail(&c).await;
+    c.state
+        .db
+        .with_conn(|x| {
+            email_server::db::threads::set_container(x, 9, Container::Feed)?;
+            Ok(())
+        })
+        .unwrap();
+    let (st, _) = call(&c.app, form("DELETE", &format!("/outbox/{id}/failed"), "")).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(container_of(&c), "feed");
 }
