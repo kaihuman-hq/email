@@ -428,7 +428,8 @@ async fn session_loop(
         junk_validity: 0,
         refresh_pending: false,
         timing,
-        drafts_checked: 0,
+        // The first check waits a full interval: copies APPENDed right after connecting are new.
+        drafts_checked: now_unix(),
     };
     sync.initial(&mut s, mailbox_modseq).await?;
 
@@ -775,7 +776,7 @@ impl Syncer<'_> {
     /// or deleted there) takes the local draft with it unless it was edited here since.
     async fn check_vanished(&mut self, s: &mut ImapSession) -> anyhow::Result<()> {
         let now = now_unix();
-        if self.drafts_checked != 0 && now - self.drafts_checked < self.timing.draft_check {
+        if now - self.drafts_checked < self.timing.draft_check {
             return Ok(());
         }
         let cands = self

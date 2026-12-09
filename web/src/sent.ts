@@ -19,7 +19,11 @@ const files = new SentFiles(); // outbox id → files the form listed when it wa
 const snap = new WeakMap<Element, Att[]>();
 const restoreFiles = (form: Element, id: string): void => {
   const list = files.take(id);
-  if (list.length) form.dispatchEvent(new CustomEvent('draft-atts', { detail: list }));
+  if (!list.length) return;
+  // The attachments island is a lazy chunk: a form it has not mounted on yet reads the list from
+  // `data-draft-atts` when it does; a mounted one takes the event.
+  (form as HTMLElement).dataset.draftAtts = JSON.stringify(list);
+  form.dispatchEvent(new CustomEvent('draft-atts', { detail: list }));
 };
 
 const pane = () => document.getElementById('pane');

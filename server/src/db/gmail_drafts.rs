@@ -154,10 +154,12 @@ pub fn imported(
         params![key, message_id],
     )?;
     conn.execute(
-        "INSERT INTO gmail_drafts (key, message_id, synced_rev, tries, next_at, error, origin, gm_msgid)
-         VALUES (?1, ?2, ?3, 0, 0, NULL, 'gmail', ?4)
+        "INSERT INTO gmail_drafts
+             (key, message_id, synced_rev, tries, next_at, error, origin, gm_msgid, appended_at)
+         VALUES (?1, ?2, ?3, 0, 0, NULL, 'gmail', ?4, CAST(strftime('%s','now') AS INTEGER))
          ON CONFLICT(key) DO UPDATE SET message_id = ?2, synced_rev = ?3, tries = 0,
-             next_at = 0, error = NULL, origin = 'gmail', gm_msgid = ?4",
+             next_at = 0, error = NULL, origin = 'gmail', gm_msgid = ?4,
+             appended_at = excluded.appended_at",
         params![key, message_id, rev, gm_msgid as i64],
     )?;
     Ok(())
@@ -254,10 +256,11 @@ pub fn appended(conn: &Connection, key: &str, rev: i64, new_message_id: &str) ->
         )?;
     }
     conn.execute(
-        "INSERT INTO gmail_drafts (key, message_id, synced_rev, tries, next_at, error)
-         VALUES (?1, ?2, ?3, 0, 0, NULL)
+        "INSERT INTO gmail_drafts (key, message_id, synced_rev, tries, next_at, error, appended_at)
+         VALUES (?1, ?2, ?3, 0, 0, NULL, CAST(strftime('%s','now') AS INTEGER))
          ON CONFLICT(key) DO UPDATE SET message_id = ?2, synced_rev = ?3,
-             tries = 0, next_at = 0, error = NULL, origin = 'ours', gm_msgid = NULL",
+             tries = 0, next_at = 0, error = NULL, origin = 'ours', gm_msgid = NULL,
+             appended_at = excluded.appended_at",
         params![key, new_message_id, rev],
     )?;
     Ok(())
@@ -274,11 +277,13 @@ pub enum Outcome {
     Stale,
 }
 
-/// Mirrored copies worth looking for in Gmail: `(key, message_id)`, at most `limit`. Copies on
-/// the trash list and drafts with a queued job (an APPEND may be in flight) are left out.
-/// Seconds since the draft's last save before its copy is checked: a copy APPENDed moments ago
-/// may not be searchable yet, and must not read as gone.
+/// Seconds since a copy was written (APPEND or import) before it is checked: a copy written
+/// moments ago may not be searchable yet, and must not read as gone.
 pub const CHECK_MIN_AGE: i64 = 600;
+
+/// Mirrored copies worth looking for in Gmail: `(key, message_id)`, at most `limit`. Copies on
+/// the trash list, copies younger than [`CHECK_MIN_AGE`] and drafts with a queued job (an
+/// APPEND may be in flight) are left out.
 
 pub fn check_candidates(
     conn: &Connection,
@@ -290,7 +295,7 @@ pub fn check_candidates(
          WHERE g.message_id IS NOT NULL
            AND NOT EXISTS (SELECT 1 FROM gmail_drafts_trash t WHERE t.message_id = g.message_id)
            AND NOT EXISTS (SELECT 1 FROM imap_jobs j WHERE j.key = 'draft:' || g.key)
-           AND COALESCE((SELECT d.saved_at FROM drafts d WHERE d.key = g.key), 0) <= ?2
+           AND g.appended_at <= ?2
          ORDER BY g.key LIMIT ?1",
     )?;
     let rows = st.query_map(params![limit as i64, now - CHECK_MIN_AGE], |r| {
@@ -593,12 +598,16 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            check_candidates(&c, 1000, 10).unwrap(),
+            check_candidates(&c, crate::db::now_unix() + CHECK_MIN_AGE, 10).unwrap(),
             [("a".to_string(), "<a@x>".to_string())]
         );
+        // A copy written moments ago is not checked yet (search may lag).
+        assert!(
+            check_candidates(&c, crate::db::now_unix(), 10)
+                .unwrap()
+                .is_empty()
+        );
         // Stale message id: untouched.
-        // A copy saved moments ago is not checked yet (search may lag).
-        assert!(check_candidates(&c, 100, 10).unwrap().is_empty());
         assert_eq!(vanished(&mut c, "a", "<old@x>").unwrap(), Outcome::Stale);
         assert!(synced_rev(&c, "a").unwrap().is_some());
         // Unchanged: dropped, uploads gone, nothing queued for the trash.
@@ -620,7 +629,11 @@ mod tests {
         assert_eq!(vanished(&mut c, "b", "<b@x>").unwrap(), Outcome::Reappend);
         assert_eq!(n(&c, "drafts"), 1);
         assert_eq!(n(&c, "gmail_drafts_trash"), 0);
-        assert!(check_candidates(&c, 1000, 10).unwrap().is_empty());
+        assert!(
+            check_candidates(&c, crate::db::now_unix() + CHECK_MIN_AGE, 10)
+                .unwrap()
+                .is_empty()
+        );
         assert!(matches!(
             &due(&c, 1000, 30).unwrap()[..],
             [Job::Append { rev: 2, .. }]
@@ -642,6 +655,10 @@ mod tests {
             message_id: "<d2@x>".into(),
         };
         imap_jobs::put(&c, &job, Some(b"RAW"), 1).unwrap();
-        assert!(check_candidates(&c, 1000, 10).unwrap().is_empty());
+        assert!(
+            check_candidates(&c, crate::db::now_unix() + CHECK_MIN_AGE, 10)
+                .unwrap()
+                .is_empty()
+        );
     }
 }

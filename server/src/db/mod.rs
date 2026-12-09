@@ -93,6 +93,10 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (29, include_str!("../../migrations/029_message_star.sql")),
     (31, include_str!("../../migrations/031_draft_origin.sql")),
     (32, include_str!("../../migrations/032_vocab_words.sql")),
+    (
+        33,
+        include_str!("../../migrations/033_draft_appended_at.sql"),
+    ),
 ];
 
 #[derive(Debug, thiserror::Error)]
