@@ -62,10 +62,7 @@ fn vary_hx(mut r: Response) -> Response {
 /// The shell depends on the session (key remap): browsers and proxies must not share it.
 fn private_shell(mut r: Response) -> Response {
     let h = r.headers_mut();
-    h.insert(
-        header::CACHE_CONTROL,
-        HeaderValue::from_static("private, no-cache"),
-    );
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     h.append(header::VARY, HeaderValue::from_static("Cookie"));
     r
 }

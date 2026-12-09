@@ -1095,9 +1095,8 @@ its Undo button, `undoLastSend` in `islands/undo-toast.tsx`); afterwards `z` is 
     re-imported while the local draft is unchanged; only the generated Message-IDs of exported
     copies count as ours. The `new` slot is never replaced by a different Gmail draft (only by
     a re-save of the same one, or when it is empty); the later one is skipped. The mirror's
-    file cap is min(provider cap, 25 MB). Gaps: a draft sent or deleted in Gmail stays here
-    (risk of re-sending its old text); drafts that existed before the first sync are not
-    imported; Gmail attachments of imported drafts are not imported; one `new` slot.
+    file cap is min(provider cap, 25 MB). fix3 lifts the old gaps (scan before the first
+    sync, attachments, more `new` slots, UI events): see "Drafts, keys, paging (fix3)".
 - Resend files: `GET /outbox/{id}/resend` renders each file of the failed mail with a remove
   button (`li[data-resend-file]`, `[data-resend-remove]`); removed ids go in `resend_drop`
   (comma). `POST /send` moves only the kept files; removed ones stay on the failed row's id so an
@@ -1139,6 +1138,45 @@ One key table: `web/src/keymap.json` (rows `{id, keys, label, group, when, remap
 - Browser: `settings.ts` mirrors it to `localStorage` `pref:keymap`; `islands/keys.ts` translates the pressed key (`keymap-core.ts::translateKey`): a target acts as the original, a freed original does nothing; not inside `g` / `*` chords. Calendar / composer / `f` chord keys are not remapped. Settings page: section "Keyboard" (Save keys, Reset keys).
 
 fix2 keys: ids also cover calendar single keys (`calendar:d` … `calendar:r`), the composer letter of Ctrl/⌘ Shift D / L / I (`compose:Ctrl/⌘ Shift D` …, stored lower-case, letters and digits) and the second key of `f` chords (`filter-unread` … `search-gmail`, lower-case). Each of these is its own namespace: `POST /settings` checks uniqueness and prefixes only against keys of the same namespace (calendar: also not `g` / `f` / `*`), so `d` may be Done in lists and Day view in the calendar.
+
+## Drafts, keys, paging (fix3)
+
+- Drafts scan: after the first sync (`Syncer::scan_drafts`, after `initial()`) the worker searches
+  All Mail for `DRAFT` once and imports the newest 100 through `draft_import::import`; marker
+  `app_kv['drafts_scan_v1']`. Connection / timeout errors end the session (retry on reconnect);
+  other errors and failed imports are logged, counted in `drafts_scan_tries`, and the marker is set
+  after 3 tries; a draft skipped on purpose counts as done.
+- Imported files: a Gmail-written draft's attachments become held uploads
+  (`outbox_attachments.draft_key`, ids in `fields.atts`) up to `draft_mime::limit_for(cfg, from)`
+  = min(provider cap, 25 MB); a file over the remaining cap is skipped (logged). A re-save of the
+  same Gmail draft replaces the files of its earlier import. An import with skipped files or a
+  stubbed body (> 25 MB) is partial (`app_kv['draft_partial:<message-id>']`): exporting an edit
+  never trashes its Gmail original.
+- Keys: a Gmail draft whose slot (`<thrid>` or `new`) holds another non-empty or unmirrored draft
+  goes to `<slot>:<gm_msgid>` (e.g. `new:1790…`, `77:1790…`); a slot is never overwritten by a
+  different Gmail draft. `GET /drafts` = JSON `[{key, subject, to, updated_at, origin}]`
+  (`origin` `local` | `gmail`), newest first, only `new` / `new:*`, empty drafts skipped.
+  `GET /compose?draft=new:<digits>` binds the new-mail form to that key (hidden `input[name=draft]`).
+  Palette "Drafts…" lists them (`drafts-list-core.ts`).
+- SSE `event: draft-changed`, data `{"type":"draft_changed","key":"…","kind":"imported"|"dropped"}`:
+  `imported` on every import (scan and live), `dropped` when `gmail_drafts::vanished` drops an
+  unchanged local draft. An open composer on that key (`islands/drafts-remote.ts`, lazy) shows
+  "Updated from Gmail" (applied when it has no unsaved edits, else `Use Gmail's` / `Keep mine`)
+  or "Sent or deleted in Gmail" (`Discard` / `Keep`, Keep = `PUT` again).
+- Key remap, more namespaces: `reader` fold keys (`fold-next` Shift J, `fold-prev` Shift K,
+  `fold-all` Shift E, `fold-open` o / Enter), `categories` (`cat-next`, `cat-prev`, `cat-pick`,
+  `cat-accept`, `cat-clear`, `cat-search`; digits and Enter fixed), `cal-dialog` (`cal-dialog:1`
+  … `:3` scope, `:s` / `:d` guests; the dialog's `kbd` follows), `list:Shift G` remappable
+  (uppercase target shows "Shift X"). Main keys are checked per namespace (a key freed in the
+  reader does not free it in the list). `more.ts` / `fold.ts` do not translate the second key of a
+  `g` / `*` chord (`keymap-core.ts::chordTracker`). The shell's `?` Calendar column shows the
+  remapped keys for a request with a full session (others get defaults); shell responses send
+  `Cache-Control: private, no-cache` and `Vary: Cookie`.
+- Paging: a container tail with `asof` drops a thread that has a message with id > `asof` and
+  whose `last_message_at` sorts before the tail cursor (it is on page 1 after the next refresh);
+  a re-ingested old thread (new id, old date) stays in its tail. Needs-action, label and zen lists
+  render flat (no stacks), their tails carry no `asof`; keyset tails there neither skip nor repeat
+  (a thread with new mail leaves the window).
 
 ## Star sync and Sent retry (fix WP-4)
 

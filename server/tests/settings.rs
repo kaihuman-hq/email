@@ -205,7 +205,7 @@ async fn shell_is_private_and_varies_by_cookie() {
         .unwrap();
     let res = a.clone().oneshot(req).await.unwrap();
     assert_eq!(res.status(), StatusCode::OK);
-    assert_eq!(res.headers()[header::CACHE_CONTROL], "private, no-cache");
+    assert_eq!(res.headers()[header::CACHE_CONTROL], "no-store");
     let vary: Vec<_> = res.headers().get_all(header::VARY).iter().collect();
     assert!(vary.iter().any(|v| v.to_str().unwrap().contains("Cookie")));
 }

@@ -209,12 +209,10 @@ Still open:
 - Search: snapshots are per process (a restart re-ranks once); ladder steps 2 / 4 rank each word's
   newest 10000 / 3000 matches; exact `best` falls back to full ranking (~170 ms) when all matches are old;
   inner words only for stored words of 8+ letters, no typo tolerance.
-- Drafts: drafts from before the first sync and attachments of Gmail-written drafts are not imported;
-  one `new` slot; no UI event on import or on a vanished-draft drop (the open composer keeps its text);
-  the vanished check runs only through the DB tests (no fake-IMAP test of `check_vanished`).
-- Keys: not remapped in `categories.ts`, `fold.ts` / `more.ts` Shift keys, calendar dialog choices; the
-  server-rendered calendar help shows defaults. Paging: needs-action / label / zen tails are not
-  stack-aware; an `asof` tail can show a stack's new head at its end until the refresh.
+- Drafts (after fix3): a refused `SEARCH DRAFT` reads as "no drafts" (async_imap) and ends the one-time
+  scan; the scan takes the newest 100 drafts; the draft list is in the palette only.
+- Keys (after fix3): category digits / Enter, calendar dialog Cancel / Esc and the help column's `g k`
+  stay fixed. Paging: closed (fix3).
 - Speed: `g c` painted frame ~300-450 ms (100 rows of mask buttons); a send toast or palette in the first
   ~1-3 s after load waits for its chunk; real FCM / Apple delivery stays manual; iOS needs the
   home-screen app.
