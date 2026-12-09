@@ -943,6 +943,16 @@ Changes to "Search" above (`db/search.rs`, `db/search_query.rs`, `web/search_ext
 - `GET /search/recent` (`ul.recent-q`, 8 distinct, newest first; empty body when none), `POST /search/recent` form `q` (trimmed, at most 200 chars, moved to the front) -> 204. Stored in `app_kv['recent_q']`. Same session + origin guard as other routes (no client token).
 - `GET /search?gmail=1&q=`: `ImapCommand::SearchRaw` (`X-GM-RAW`; non-ASCII as `CHARSET UTF-8 X-GM-RAW {n+}`, at most 4096 bytes), 10 s timeout; thread ids shown as ordinary rows, ids not stored locally counted in a line; error block with Retry. Chord `f g`.
 
+## Search fixes (fix WP-3)
+
+Changes to "Search quality" above (`db/search.rs`, `db/search_compound.rs`, `db/search_suggest.rs`; no migration, no index growth: `messages_fts_data` stays 23.2 MB at 150k messages):
+- Compounds, step 1: two adjacent plain words (letters, 3+, queries of at most 4 words) also match as one word, joined or with a joining `s`, as a prefix: `Kunden Nummer` finds `Kundennummer` (`(... AND ...) OR ("kundennummer"* OR "kundensnummer"*)`).
+- Compounds, step 3: a word of 8+ letters that is two indexed words (each 4+ letters; longest head first; a trailing joining `s` of the head is dropped) also matches as both prefixes in one message: `Steuerbescheid` finds `Steuer ... Bescheid`, `Abrechnungszahlung` finds `Abrechnung ... Zahlung`. Checked with one FTS lookup per part, only when steps 1 and 2 are empty. Not done: a suffix (`Nummer` does not find `Kundennummer`), three-part words.
+- Ladder steps 2 and 4 order by relevance like step 1: per word the best `bm25` in the thread (among that word's newest 10000 / 3000 matches), summed, times the recency factor; step 4 still puts more matched words first. `sort:newest` / `sort:oldest` keep date order.
+- `best` ranks the newest 10000 matching messages (`RANK_CAP`); when they give fewer threads than the page needs and more messages match, all matches are ranked. Very common words (low IDF) rank almost the same, so the top page barely moves. The best message per thread is now read with `+rowid IN` (bm25 only for the page's messages).
+- "Did you mean" also for mixed letters and digits (5+ characters, 2+ letters; one edit at most): `inv0ice` -> `invoice`, `order12354` -> `order12345`. Pure numbers get nothing.
+- Bench (`bench_db`, 60k threads, release, cloud box): two common words 172 -> 52 ms, ladder miss 64 -> 45 ms, Best (8%) 21 -> 15 ms.
+
 ## Today and first run (v21 WP-B)
 
 - `GET /today?tzo=<getTimezoneOffset>` → list fragment. Local day = `[start, start+86400)` from `tzo` (clamped ±840). Sections in order: Agenda (events of the day from `calendar::store::events`, links `#calendar?v=day&d=`; absent without events), Needs you, To do, Due today (reminders `remind_at` and snoozes `snoozed_until` inside the day, row note `wakes HH:MM` / `reminder HH:MM`), No answer yet (Waiting, newest message from one of my addresses, older than 3 days, oldest first), Problems (failed sends, parked sync rows; links). Empty sections are not rendered; all empty → ordinary empty state "Nothing needs you today". Each thread appears once (first matching section). Thread sections are `section.quad[data-quad=needs|todo|due|stale]`, rows are ordinary unstacked rows; cap 20, "All N" opens the full view.

@@ -140,8 +140,8 @@ re-measure (v22: three WPs, v23: two). Plans: `docs/plans/v20-plan.md`, `v21-pla
 
 - Drafts: no attachments, no Gmail Drafts sync, two devices at once = last writer wins; an SSE resync
   drops an open inline form (draft kept); undo after send-and-Done does not reopen the full editor (R1).
-- Search: "Did you mean" only for words of letters; no compound words. Ladder steps 2 and 4 order by recency, not bm25. Two
-  common words take about 160-190 ms.
+- Search: compounds only as two parts (no suffix match: `Nummer` does not find `Kundennummer`); `best` ranks the newest
+  10000 matches of very common words (fix WP-3).
 - Keymap: `help.rs` does not read `keymap.ts` (palette hints are checked by a test). No remap.
 - Paging: an optimistic removal that keeps the thread in the list (To do / snooze from Done) or an undo
   still lowers the next tail offset by one (one row repeats); zen tails are not loaded by `Shift G`;

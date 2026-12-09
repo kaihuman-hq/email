@@ -20,6 +20,7 @@ pub mod push;
 pub mod read_state;
 pub mod rules;
 pub mod search;
+pub mod search_compound;
 pub mod search_query;
 pub mod search_suggest;
 pub mod sender_counts;

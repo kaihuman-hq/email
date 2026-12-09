@@ -12,6 +12,7 @@ use rusqlite::{Connection, params_from_iter};
 
 use super::DbResult;
 use super::categories::{self, Category};
+use super::search_compound;
 use super::search_query::{Clause, Cond, Query, Scope, Sort, fts_text};
 use super::threads::{SearchHit, THREAD_COLS, ThreadRow};
 
@@ -190,13 +191,60 @@ fn word_expr(c: &Cond) -> Option<String> {
 }
 
 /// Positive FTS words of the query joined into one `MATCH` expression (empty: no text).
+/// Two adjacent plain words may also match as one compound (`kunden nummer` ->
+/// `"kundennummer"*` or `"kundensnummer"*`).
 fn match_expr(q: &Query) -> String {
-    q.clauses
+    match_expr_split(q, &HashMap::new())
+}
+
+/// Longest query (in words) whose adjacent words are also tried as one compound.
+const MAX_JOIN_WORDS: usize = 4;
+
+/// [`match_expr`] where a word in `splits` also matches as its two parts (ladder step 3).
+fn match_expr_split(q: &Query, splits: &HashMap<String, (String, String)>) -> String {
+    let items: Vec<(String, Option<String>)> = q
+        .clauses
         .iter()
         .filter(|c| !c.neg)
-        .filter_map(|c| word_expr(&c.cond))
-        .collect::<Vec<_>>()
-        .join(" AND ")
+        .filter_map(|c| {
+            let e = word_expr(&c.cond)?;
+            let plain = match &c.cond {
+                Cond::Text { text, .. } if search_compound::joinable(text) => {
+                    Some(text.to_lowercase())
+                }
+                _ => None,
+            };
+            Some((e, plain))
+        })
+        .collect();
+    let base: Vec<String> = items
+        .iter()
+        .map(|(e, w)| match w.as_ref().and_then(|w| splits.get(w)) {
+            Some((h, t)) => format!("({e} OR (\"{h}\"* AND \"{t}\"*))"),
+            None => e.clone(),
+        })
+        .collect();
+    let mut alts = vec![base.join(" AND ")];
+    // Joins only for short queries (each pair is one more alternative of the whole query).
+    let pairs = if items.len() <= MAX_JOIN_WORDS {
+        items.len()
+    } else {
+        0
+    };
+    for j in 1..pairs {
+        if let (Some(a), Some(b)) = (&items[j - 1].1, &items[j].1) {
+            let mut v = base.clone();
+            v[j - 1] = format!("(\"{a}{b}\"* OR \"{a}s{b}\"*)");
+            v.remove(j);
+            alts.push(v.join(" AND "));
+        }
+    }
+    if alts.len() == 1 {
+        alts.remove(0)
+    } else {
+        let parts: Vec<String> = alts.iter().map(|a| format!("({a})")).collect();
+        parts.join(" OR ")
+    }
 }
 
 /// The query's conditions split by where they apply.
@@ -321,8 +369,16 @@ const BM25: &str = "bm25(messages_fts, 4, 4, 6, 1)";
 /// Phase 1: the ids of up to `limit` matching threads in result order. Words: FTS hits
 /// (`best`: bm25 times a recency factor, thread score = its best message); no words: threads
 /// in date order with `EXISTS` on their messages. No snippets here.
-fn phase1(mut s: Sql, q: &Query, me: &[String], now: i64, limit: i64) -> (String, Vec<Value>) {
-    let words = match_expr(q);
+fn phase1(
+    mut s: Sql,
+    q: &Query,
+    me: &[String],
+    now: i64,
+    limit: i64,
+    words: &str,
+    cap: bool,
+) -> (String, Vec<Value>) {
+    let words = words.to_string();
     let p = s.parts(q, me, now);
     let tw = all(&p.thread);
     let mw = all(&p.msg);
@@ -341,18 +397,23 @@ fn phase1(mut s: Sql, q: &Query, me: &[String], now: i64, limit: i64) -> (String
     } else if q.sort == Sort::Best {
         let w = s.p(words);
         let n = s.p(now);
+        let capped = if cap {
+            format!(" ORDER BY rowid DESC LIMIT {RANK_CAP}")
+        } else {
+            String::new()
+        };
         format!(
             "WITH f AS MATERIALIZED (
                 SELECT rowid AS id, {BM25} AS r FROM messages_fts
-                WHERE messages_fts MATCH {w}
+                WHERE messages_fts MATCH {w}{capped}
             ), h AS (
                 SELECT m.gm_thrid AS thr, MIN(f.r) AS r FROM f CROSS JOIN messages m INDEXED BY idx_messages_fts_cover ON m.id = f.id
                 WHERE {mw} GROUP BY m.gm_thrid
             )
             SELECT t.gm_thrid FROM h JOIN threads t ON t.gm_thrid = h.thr
             WHERE {tw}
-            ORDER BY h.r * (1.0 + 1.0 / (1.0 + max({n} - t.last_message_at, 0) / 2592000.0)),
-                     t.last_message_at DESC, t.gm_thrid DESC LIMIT {lim}",
+            ORDER BY {rank}, t.last_message_at DESC, t.gm_thrid DESC LIMIT {lim}",
+            rank = relevance("h.r", &n),
             lim = s.p(limit)
         )
     } else {
@@ -370,6 +431,17 @@ fn phase1(mut s: Sql, q: &Query, me: &[String], now: i64, limit: i64) -> (String
     };
     (sql, s.vals)
 }
+
+/// `best` order of a thread: weighted `bm25` (negative, lower is better) times a recency factor
+/// between 1 (old) and 2 (new; half after 30 days).
+fn relevance(r: &str, now: &str) -> String {
+    format!("{r} * (1.0 + 1.0 / (1.0 + max({now} - t.last_message_at, 0) / 2592000.0))")
+}
+
+/// Matching messages whose `bm25` is computed in `best` order (the newest ones). A query with
+/// more matches ranks those only and falls back to the full set when they yield too few
+/// threads; very common words rank almost the same anyway (low IDF).
+const RANK_CAP: i64 = 10_000;
 
 /// Newest messages per word that ladder step 4 looks at.
 const ANY_WORD_CAP: i64 = 3000;
@@ -396,6 +468,26 @@ fn phase1_terms(
             all(&p.msg)
         )
     };
+    // Relevance per thread: per word the best `bm25` among its newest matches, summed over
+    // the words (threads without a ranked match score 0, the worst).
+    let cap = if all_terms { RANK_CAP } else { ANY_WORD_CAP };
+    let arms: Vec<String> = terms
+        .iter()
+        .enumerate()
+        .map(|(k, t)| {
+            let w = s.p(t.clone());
+            format!(
+                "SELECT {k} AS k, f.r AS r, m.gm_thrid AS thr FROM (SELECT rowid AS id, {BM25} AS r FROM messages_fts WHERE messages_fts MATCH {w} ORDER BY rowid DESC LIMIT {cap}) f CROSS JOIN messages m INDEXED BY idx_messages_fts_cover ON m.id = f.id"
+            )
+        })
+        .collect();
+    let scored = format!(
+        "WITH u AS MATERIALIZED (SELECT k, thr, MIN(r) AS r FROM ({arms}) GROUP BY k, thr),
+         sc AS (SELECT thr, COUNT(*) AS n, SUM(r) AS r FROM u GROUP BY thr)",
+        arms = arms.join(" UNION ALL ")
+    );
+    let n = s.p(now);
+    let rank = relevance("coalesce(sc.r, 0.0)", &n);
     let set = |w: &str| {
         format!(
             "SELECT DISTINCT m.gm_thrid AS thr FROM messages_fts CROSS JOIN messages m INDEXED BY idx_messages_fts_cover ON m.id = messages_fts.rowid WHERE messages_fts MATCH {w}"
@@ -409,29 +501,26 @@ fn phase1_terms(
                 format!(" AND t.gm_thrid IN ({})", set(&w))
             })
             .collect();
+        let order = match q.sort {
+            Sort::Best => format!("{rank}, t.last_message_at DESC, t.gm_thrid DESC"),
+            other => date_order(other).to_string(),
+        };
         format!(
-            "SELECT t.gm_thrid FROM threads t WHERE {tw}{ins}{msg} ORDER BY {order} LIMIT {lim}",
+            "{scored} SELECT t.gm_thrid FROM threads t LEFT JOIN sc ON sc.thr = t.gm_thrid
+             WHERE {tw}{ins}{msg} ORDER BY {order} LIMIT {lim}",
             ins = ins.concat(),
-            order = date_order(q.sort),
             lim = s.p(limit)
         )
     } else {
         // Any-word: only each word's newest `ANY_WORD_CAP` messages are considered (a word in
-        // most of the mailbox would otherwise join every message).
-        let arms: Vec<String> = terms
-            .iter()
-            .map(|t| {
-                let w = s.p(t.clone());
-                format!(
-                    "SELECT DISTINCT m.gm_thrid AS thr FROM (SELECT rowid AS id FROM messages_fts WHERE messages_fts MATCH {w} ORDER BY rowid DESC LIMIT {ANY_WORD_CAP}) f CROSS JOIN messages m INDEXED BY idx_messages_fts_cover ON m.id = f.id"
-                )
-            })
-            .collect();
+        // most of the mailbox would otherwise join every message). More words first.
+        let order = match q.sort {
+            Sort::Best => format!("sc.n DESC, {rank}, t.last_message_at DESC, t.gm_thrid DESC"),
+            other => format!("sc.n DESC, {}", date_order(other)),
+        };
         format!(
-            "WITH u AS MATERIALIZED ({arms}), c AS (SELECT thr, COUNT(*) AS n FROM u GROUP BY thr)
-             SELECT t.gm_thrid FROM c JOIN threads t ON t.gm_thrid = c.thr
-             WHERE {tw}{msg} ORDER BY c.n DESC, t.last_message_at DESC, t.gm_thrid DESC LIMIT {lim}",
-            arms = arms.join(" UNION ALL "),
+            "{scored} SELECT t.gm_thrid FROM sc JOIN threads t ON t.gm_thrid = sc.thr
+             WHERE {tw}{msg} ORDER BY {order} LIMIT {lim}",
             lim = s.p(limit)
         )
     };
@@ -465,11 +554,14 @@ fn best_messages(
         )
     } else {
         let w = s.p(words.to_string());
+        // `+rowid`: one pass over the hit list, `bm25` only for the threads' messages.
         format!(
-            "SELECT m.gm_thrid, m.gm_msgid, m.id, {BM25}, m.received_at
-             FROM messages_fts CROSS JOIN messages m INDEXED BY idx_messages_fts_cover ON m.id = messages_fts.rowid
-             WHERE messages_fts MATCH {w}
-               AND +m.gm_thrid IN (SELECT value FROM json_each({idl})) AND {mw}"
+            "WITH x AS MATERIALIZED (
+                SELECT rowid AS id, {BM25} AS r FROM messages_fts
+                WHERE messages_fts MATCH {w} AND +rowid IN (SELECT m2.id FROM messages m2
+                  WHERE m2.gm_thrid IN (SELECT value FROM json_each({idl}))))
+             SELECT m.gm_thrid, m.gm_msgid, m.id, x.r, m.received_at
+             FROM x CROSS JOIN messages m ON m.id = x.id WHERE {mw}"
         )
     };
     let mut best: HashMap<i64, Best> = HashMap::new();
@@ -518,10 +610,21 @@ pub struct Ladder {
 
 /// How a ladder step finds its threads.
 enum Plan {
-    /// Words from the query itself (steps 1 and 3).
+    /// Words from the query itself (step 1).
     Query,
+    /// This `MATCH` expression for the query's words (step 3: prefixes, compound splits).
+    Expr(String),
     /// `MATCH` expressions per word: `true` = all of them in the thread, `false` = any.
     Terms(Vec<String>, bool),
+}
+
+/// Whether `words` match more messages than `best` ranks ([`RANK_CAP`]).
+fn over_cap(conn: &Connection, words: &str) -> DbResult<bool> {
+    Ok(conn
+        .prepare_cached(&format!(
+            "SELECT 1 FROM messages_fts WHERE messages_fts MATCH ?1 LIMIT 1 OFFSET {RANK_CAP}"
+        ))?
+        .exists([words])?)
 }
 
 /// Run one step: ids, best messages, excerpts, thread rows.
@@ -534,10 +637,25 @@ fn run(
     limit: i64,
     plan: &Plan,
 ) -> DbResult<Vec<SearchHit>> {
-    let (sql, vals, words, use_msg) = match plan {
-        Plan::Query => {
-            let (sql, vals) = phase1(base.fresh(), q, me, now, limit);
-            (sql, vals, match_expr(q), true)
+    let ids_of = |(sql, vals): (String, Vec<Value>)| -> DbResult<Vec<i64>> {
+        Ok(conn
+            .prepare(&sql)?
+            .query_map(params_from_iter(vals), |r| r.get(0))?
+            .collect::<Result<_, _>>()?)
+    };
+    let (ids, words, use_msg) = match plan {
+        Plan::Query | Plan::Expr(_) => {
+            let words = match plan {
+                Plan::Expr(e) => e.clone(),
+                _ => match_expr(q),
+            };
+            let cap = q.sort == Sort::Best && !words.is_empty();
+            let mut ids = ids_of(phase1(base.fresh(), q, me, now, limit, &words, cap))?;
+            // Too few threads among the ranked newest matches: rank them all.
+            if cap && (ids.len() as i64) < limit && over_cap(conn, &words)? {
+                ids = ids_of(phase1(base.fresh(), q, me, now, limit, &words, false))?;
+            }
+            (ids, words, true)
         }
         Plan::Terms(terms, all_terms) => {
             // A word nothing contains: all-of cannot match; any-of skips it.
@@ -557,15 +675,18 @@ fn run(
             if live.is_empty() {
                 return Ok(Vec::new());
             }
-            let (sql, vals) = phase1_terms(base.fresh(), q, me, now, limit, &live, *all_terms);
-            let words = format!("({})", live.join(" OR "));
-            (sql, vals, words, false)
+            let ids = ids_of(phase1_terms(
+                base.fresh(),
+                q,
+                me,
+                now,
+                limit,
+                &live,
+                *all_terms,
+            ))?;
+            (ids, format!("({})", live.join(" OR ")), false)
         }
     };
-    let ids: Vec<i64> = conn
-        .prepare(&sql)?
-        .query_map(params_from_iter(vals), |r| r.get(0))?
-        .collect::<Result<_, _>>()?;
     if ids.is_empty() {
         return Ok(Vec::new());
     }
@@ -661,7 +782,13 @@ pub fn search_ladder(
             return Ok(Ladder { hits, step: 2 });
         }
     }
-    if words.iter().any(|(t, p)| !p && !is_phrase(t)) {
+    let mut splits = HashMap::new();
+    for (t, _) in &words {
+        if let Some(sp) = search_compound::split(conn, t)? {
+            splits.insert(t.to_lowercase(), sp);
+        }
+    }
+    if !splits.is_empty() || words.iter().any(|(t, p)| !p && !is_phrase(t)) {
         let mut q3 = q.clone();
         for c in &mut q3.clauses {
             if !c.neg
@@ -671,7 +798,8 @@ pub fn search_ladder(
                 *prefix = true;
             }
         }
-        let hits = run(conn, &base, &q3, me, now, limit, &Plan::Query)?;
+        let expr = Plan::Expr(match_expr_split(&q3, &splits));
+        let hits = run(conn, &base, &q3, me, now, limit, &expr)?;
         if !hits.is_empty() {
             return Ok(Ladder { hits, step: 3 });
         }
@@ -1255,7 +1383,8 @@ mod tests {
         let me = ["me@home.org".to_string()];
         let pq = parse(q);
         let s = Sql::new(c, &pq, &me).unwrap();
-        let (sql, vals) = phase1(s, &pq, &me, NOW, 100);
+        let w = match_expr(&pq);
+        let (sql, vals) = phase1(s, &pq, &me, NOW, 100, &w, false);
         let mut stmt = c.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
         stmt.query_map(params_from_iter(vals), |r| r.get::<_, String>(3))
             .unwrap()
@@ -1304,7 +1433,8 @@ mod tests {
             let me = ["me@home.org".to_string()];
             for (q, rank) in [("invoice", true), ("invoice sort:newest", false)] {
                 let pq = parse(q);
-                let (sql, _) = phase1(Sql::new(c, &pq, &me)?, &pq, &me, NOW, 100);
+                let w = match_expr(&pq);
+                let (sql, _) = phase1(Sql::new(c, &pq, &me)?, &pq, &me, NOW, 100, &w, false);
                 assert!(!sql.contains("snippet("), "{q}: {sql}");
                 assert_eq!(sql.contains("bm25("), rank, "{q}: {sql}");
             }
