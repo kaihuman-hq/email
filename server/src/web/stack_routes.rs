@@ -220,7 +220,7 @@ pub async fn group_trash(
 ) -> AppResult<Response> {
     let from = scope(&f.from)?;
     let key = f.key.clone();
-    let (title, ids) =
+    let (title, ids, known) =
         s.db.call(move |c| {
             let ids = wf::group_thread_ids(c, &key, from)?;
             let mut done = Vec::new();
@@ -229,10 +229,18 @@ pub async fn group_trash(
                     done.push(id);
                 }
             }
-            Ok((title_of(c, &key)?, done))
+            let known = !done.is_empty()
+                || c.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM threads WHERE group_key = ?1)",
+                    [&key],
+                    |r| r.get::<_, bool>(0),
+                )?;
+            Ok((title_of(c, &key)?, done, known))
         })
         .await?;
-    if ids.is_empty() {
+    // A repeat (double send, stale row, stack already deleted or moved elsewhere) is not an
+    // error: the stack exists, nothing is left to delete. Only an unknown key is a 404.
+    if !known {
         return Err(AppError::not_found("stack not found"));
     }
     for &id in &ids {

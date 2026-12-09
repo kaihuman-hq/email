@@ -289,4 +289,9 @@ async fn trash_whole_stack_makes_no_rule_and_keeps_existing_ones() {
     assert_eq!(st, StatusCode::OK);
     let (st, _) = post(&c.app, "/groups/trash", "key=github%3Anone").await;
     assert_eq!(st, StatusCode::NOT_FOUND);
+    // Deleting an already deleted stack again is idempotent, not a 404.
+    post(&c.app, "/groups/trash", &format!("key={KEY}")).await;
+    let (st, v) = post(&c.app, "/groups/trash", &format!("key={KEY}")).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    assert_eq!(v["threads"], 0);
 }
