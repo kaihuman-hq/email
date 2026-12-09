@@ -4,6 +4,7 @@ import { runUndo, toast } from '../toast';
 import { threadIdOf, threads } from '../thread-cache.ts';
 import { failedPost, own, withRetry } from '../net.ts';
 import { advanceTarget } from '../advance-core.ts';
+import { composeUrl, replyPlace, replyScroll } from '../reply-slot-core.ts';
 import { dropThread, listItems } from '../prefetch';
 import { lists, shown } from '../list-cache.ts';
 
@@ -421,8 +422,39 @@ export function reply(mode: 'reply' | 'all' | 'forward' = 'reply'): void {
   const node = sel?.anchorNode;
   const el = node instanceof Element ? node : node?.parentElement;
   selection = sel && el?.closest('#pane .thread') && !el.closest('form') ? sel.toString().trim() : '';
-  const m = mode === 'reply' ? '' : `&mode=${mode}`;
-  void htmx.ajax('get', `/compose?thread=${encodeURIComponent(c.id)}${m}`, '#pane');
+  const place = replyPlace(mode, c.id, openArticle()?.dataset.thrid ?? null);
+  if (place === 'pane') { void htmx.ajax('get', composeUrl(c.id, mode, false), '#pane'); return; }
+  // v22 WP-B: the form goes under the thread, so the mail being answered stays in view.
+  if (place === 'open-then-slot') {
+    if (c.row) openRow(c.row); else openThread(c.id);
+  }
+  void whenSlot(c.id).then((slot) => {
+    if (!slot) return void htmx.ajax('get', composeUrl(c.id, mode, false), '#pane');
+    return htmx.ajax('get', composeUrl(c.id, mode, true), { target: slot, swap: 'innerHTML' }).then(() => showSlot(slot));
+  });
+}
+
+/** Scroll `.thread-body` so Send is in view while the answered mail keeps part of the screen. */
+export function showSlot(slot: HTMLElement): void {
+  const sc = slot.closest<HTMLElement>('.thread-body');
+  if (!sc) return;
+  const top = slot.getBoundingClientRect().top - sc.getBoundingClientRect().top + sc.scrollTop;
+  sc.scrollTop = replyScroll(top, slot.offsetHeight, sc.clientHeight, 220);
+}
+
+/** The open thread's `#reply-slot` once it is there (a thread being opened paints soon). */
+function whenSlot(id: string): Promise<HTMLElement | null> {
+  const find = () => document.querySelector<HTMLElement>(`#pane article[data-thrid="${CSS.escape(id)}"] #reply-slot`);
+  const now = find();
+  if (now) return Promise.resolve(now);
+  const pane = document.getElementById('pane');
+  if (!pane) return Promise.resolve(null);
+  return new Promise((done) => {
+    const mo = new MutationObserver(() => { const s = find(); if (s) { stop(); done(s); } });
+    const stop = () => { mo.disconnect(); clearTimeout(t); };
+    const t = setTimeout(() => { stop(); done(null); }, 5000);
+    mo.observe(pane, { childList: true, subtree: true });
+  });
 }
 
 export const compose = (): void => void htmx.ajax('get', '/compose', '#pane');

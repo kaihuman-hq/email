@@ -66,7 +66,10 @@ function enhance(form: HTMLFormElement): void {
     } else if (e.key === 'Escape') {
       // Closes; what was typed stays as a draft (islands/drafts.ts).
       e.preventDefault();
+      const body = form.closest<HTMLElement>('.thread-body');
       form.remove();
+      // Inline reply (v22 WP-B): the first Esc closes only the form, the reader stays.
+      if (form.classList.contains('inline')) { e.stopPropagation(); body?.focus({ preventScroll: true }); }
     }
   });
   setAfter(form);
@@ -74,7 +77,31 @@ function enhance(form: HTMLFormElement): void {
   // `c` (new mail) and forwards: an empty To gets the focus; replies keep it in the body.
   const to = form.querySelector<HTMLInputElement>('input[name=to]');
   if ((!form.querySelector('input[name=thread]') || forwarding(form)) && to && !to.value.trim()) to.focus();
-  else ta?.focus();
+  else ta?.focus({ preventScroll: form.classList.contains('inline') });
+  form.querySelector('[data-full-editor]')?.addEventListener('click', () => fullEditor(form));
+}
+
+/** "Full editor" (inline reply): the same reply in `#pane` with what was typed carried over. */
+function fullEditor(form: HTMLFormElement): void {
+  const thread = form.querySelector<HTMLInputElement>('input[name=thread]')?.value;
+  if (!thread) return;
+  const mode = form.querySelector<HTMLInputElement>('input[name=mode]:checked')?.value ?? 'reply';
+  const keep = new Map<string, string>();
+  for (const f of form.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>('[name]')) {
+    if (f.type !== 'radio' && f.type !== 'hidden' && f.type !== 'file') keep.set(f.name, f.value);
+  }
+  const m = mode === 'reply' ? '' : `&mode=${encodeURIComponent(mode)}`;
+  void htmx.ajax('get', `/compose?thread=${encodeURIComponent(thread)}${m}`, '#pane').then(() => {
+    const next = document.getElementById('compose');
+    if (!(next instanceof HTMLFormElement) || next === form) return;
+    for (const [n, v] of keep) {
+      const f = next.querySelector<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>(`[name="${CSS.escape(n)}"]`);
+      if (f && f.type !== 'radio') f.value = v;
+    }
+    // Drafts save on input; the grow handler sizes the body.
+    next.querySelector('textarea[name=body]')?.dispatchEvent(new Event('input', { bubbles: true }));
+    next.querySelector<HTMLTextAreaElement>('textarea[name=body]')?.focus();
+  });
 }
 
 export function composer(el: HTMLElement): void {
