@@ -13,7 +13,7 @@
 .np-row small { color: var(--fg2); }
 .np-row:has(input:disabled) { opacity: 0.55; cursor: default; }
 .np-test { justify-self: start; }
-.np-diag { margin: 0; padding-top: 8px; border-top: 1px solid var(--line); color: var(--fg2); font-size: 0.85em; line-height: 1.4; }
+.np-diag { margin: 0; padding-top: 8px; white-space: pre-line; border-top: 1px solid var(--line); color: var(--fg2); font-size: 0.85em; line-height: 1.4; }
 [data-notify] { position: relative; }
 [data-notify][data-state='blocked'] { color: var(--danger); }
 [data-notify][data-state='on']::after {

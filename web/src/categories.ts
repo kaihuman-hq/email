@@ -3,7 +3,7 @@
 import htmx from 'htmx.org';
 import { toast } from './toast';
 import { lists } from './list-cache.ts';
-import { clampIndex, keyAction, searchHash, setBody, toastText } from './categories-core';
+import { clampIndex, keyAction, pressedIn, searchHash, setBody, toastText } from './categories-core';
 
 const page = () => document.getElementById('categories');
 const body = () => document.getElementById('cat-body');
@@ -15,10 +15,23 @@ const typing = (t: EventTarget | null): boolean => {
 
 let idx = 0;
 
+/** fix3: a row's ten buttons are copied from `template#cat-set-tpl` when it gets the cursor or the
+ * pointer (100 rows of masked buttons were most of the `g c` paint). */
+function ensureSet(row: HTMLElement | null | undefined): void {
+  const set = row?.querySelector<HTMLElement>(':scope > .cat-set');
+  if (!row || !set || set.firstElementChild) return;
+  const t = document.getElementById('cat-set-tpl') as HTMLTemplateElement | null;
+  if (!t) return;
+  const copy = t.content.cloneNode(true) as DocumentFragment;
+  copy.querySelectorAll<HTMLElement>('[data-set]').forEach((b) => b.setAttribute('aria-pressed', String(pressedIn(b.dataset.set!, row.dataset))));
+  set.append(copy);
+}
+
 function paint(scroll = true): void {
   const r = rows();
   idx = clampIndex(idx, r.length);
   r.forEach((x, i) => x.classList.toggle('cursor', i === idx));
+  ensureSet(r[idx]);
   if (scroll) r[idx]?.scrollIntoView({ block: 'nearest' });
 }
 
@@ -143,6 +156,9 @@ function onClick(e: MouseEvent): void {
 export function initCategories(): void {
   document.addEventListener('keydown', onKey, true);
   document.addEventListener('click', onClick);
+  document.addEventListener('pointerover', (e) => {
+    if (e.pointerType !== 'touch') ensureSet((e.target as Element).closest?.<HTMLElement>('#categories li.cat-row'));
+  }, { passive: true });
   // fix2: `/categories` paints a cached copy first, then the answer morphs in. A swap into a list that
   // already showed this page keeps the cursor row and picks (by address); a new visit starts at row 1.
   let keep: { addr?: string; picked: Set<string> } | null = null;

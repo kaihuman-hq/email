@@ -36,6 +36,11 @@
 .cat-mail:hover { color: var(--acc); }
 
 .cat-set { display: inline-flex; gap: 2px; }
+/* fix3: buttons are copied in on the cursor / hovered row only (categories.ts::ensureSet); the empty
+   group keeps the width of ten 26px buttons, so columns never move. A row that keeps its copy after
+   the pointer leaves hides it again. */
+.cat-row > .cat-set { min-width: calc(10 * 26px + 9 * 2px); min-height: 26px; }
+.cat-row:not(.cursor, :hover) > .cat-set > * { visibility: hidden; }
 .cat-btn, .cat-domain { display: inline-grid; place-items: center; width: 26px; height: 26px; padding: 0; border: 1px solid transparent; border-radius: 7px; background: none; color: var(--mut); cursor: pointer; font: inherit; }
 .cat-btn:hover, .cat-domain:hover { background: color-mix(in oklab, var(--fg) 8%, transparent); color: var(--fg); }
 
@@ -62,11 +67,14 @@
 .thread-row .meta:has(.chip-cat) { padding-right: 6px; }
 .cat-current .chip-cat { gap: 5px; padding: 0; opacity: 1; }
 .cat-current .chip-cat .icon, .cat-current .chip-cat svg { width: 14px; height: 14px; }
+.cat-current .chip-cat.cat-dot { color: inherit; }
+.cat-current .chip-cat.cat-dot::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--cat, var(--mut)); }
 
 @media (max-width: 720px) {
   .cat-row { grid-template-columns: auto minmax(0, 1fr) auto; }
   .cat-row > .cat-current { grid-column: 2 / 4; }
-  .cat-row > .cat-set { grid-column: 2 / -1; flex-wrap: wrap; }
+  .cat-row > .cat-set { grid-column: 2 / -1; flex-wrap: wrap; min-width: 0; }
+  .cat-row:not(.cursor) > .cat-set { display: none; }
   .cat-row > .cat-domain, .cat-row > .cat-mail { grid-column: 2; justify-self: start; }
 }
 

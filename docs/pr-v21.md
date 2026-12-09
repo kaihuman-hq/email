@@ -215,8 +215,10 @@ Still open:
 - Keys: not remapped in `categories.ts`, `fold.ts` / `more.ts` Shift keys, calendar dialog choices; the
   server-rendered calendar help shows defaults. Paging: needs-action / label / zen tails are not
   stack-aware; an `asof` tail can show a stack's new head at its end until the refresh.
-- Speed: `g c` painted frame ~300-450 ms (100 rows of mask buttons); a send toast or palette in the first
-  ~1-3 s after load waits for its chunk; real FCM / Apple delivery stays manual; iOS needs the
+- Speed (fix3): `g c` painted frame now 162-199 ms at 4x (was ~280-340; buttons from one template on
+  the cursor / hovered row, 30 rows per page); send toast and `z` no longer wait for a chunk, the palette
+  chunk is preloaded. Real FCM / Apple delivery stays manual, now one click: "Send test notification"
+  shows each push service's HTTP status in the bell (checklist in `docs/deploy.md`); iOS needs the
   home-screen app.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)

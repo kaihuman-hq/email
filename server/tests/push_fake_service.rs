@@ -12,7 +12,7 @@ use axum::routing::any;
 use email_server::config::Config;
 use email_server::db::push::{self as store, Subscription};
 use email_server::db::{Db, now_unix};
-use email_server::push::{audience, b64url_decode, push_all, vapid};
+use email_server::push::{audience, b64url_decode, push_all, push_report, vapid};
 use email_server::sender::SenderRegistry;
 use email_server::web::AppState;
 use ring::signature::{ECDSA_P256_SHA256_FIXED, UnparsedPublicKey};
@@ -171,4 +171,36 @@ async fn gone_subscriptions_are_removed_others_kept() {
     left.sort();
     assert_eq!(left, ["201", "429", "500", "503"]);
     assert_eq!(count(&s).await, 4);
+}
+
+/// fix3: `/notify/test` reports each device's push service host and HTTP status (bell diagnostics).
+#[tokio::test]
+async fn report_names_service_and_status_per_device() {
+    let (base, _) = fake_service().await;
+    let s = state("");
+    let r = push_report(&s).await;
+    assert!(r.enabled);
+    assert!(r.devices.is_empty());
+    for code in [201, 410] {
+        subscribe(&s, &format!("{base}/{code}")).await;
+    }
+    let r = push_report(&s).await;
+    let mut got: Vec<(String, Option<u16>, bool)> = r
+        .devices
+        .iter()
+        .map(|d| (d.service.clone(), d.status, d.ok))
+        .collect();
+    got.sort_by_key(|g| g.1);
+    assert_eq!(
+        got,
+        [
+            ("127.0.0.1".to_string(), Some(201), true),
+            ("127.0.0.1".to_string(), Some(410), false)
+        ]
+    );
+    assert!(r.error.is_none());
+    // 410 drops the subscription, as `push_all` does.
+    assert_eq!(count(&s).await, 1);
+    let json = serde_json::to_value(&r).unwrap();
+    assert_eq!(json["devices"][0]["service"], "127.0.0.1");
 }

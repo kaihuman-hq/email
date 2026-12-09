@@ -163,45 +163,99 @@ fn subject(s: &AppState) -> String {
     }
 }
 
+/// One device's answer to a push (`/notify/test`, bell diagnostics).
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct DeviceResult {
+    /// Host of the push service (`fcm.googleapis.com`, `web.push.apple.com`, ...).
+    pub service: String,
+    /// HTTP status the push service answered; `None` when no request went out or it failed.
+    pub status: Option<u16>,
+    pub ok: bool,
+    pub error: Option<String>,
+}
+
+/// Result of pushing to every subscription.
+#[derive(Debug, Clone, Default, serde::Serialize)]
+pub struct PushReport {
+    /// `[push] enabled` in the config.
+    pub enabled: bool,
+    pub devices: Vec<DeviceResult>,
+    /// Failure before any device was tried (database, VAPID key).
+    pub error: Option<String>,
+}
+
 /// Sends an empty push to every subscription. Returns (successes, error messages).
 pub async fn push_all(s: &AppState) -> (usize, Vec<String>) {
-    if !s.cfg.push.enabled {
-        return (0, vec![]);
+    let r = push_report(s).await;
+    let ok = r.devices.iter().filter(|d| d.ok).count();
+    let mut errors: Vec<String> = r.error.into_iter().collect();
+    errors.extend(r.devices.into_iter().filter_map(|d| d.error));
+    (ok, errors)
+}
+
+/// [`push_all`] with one entry per device: push service host and HTTP status. A 404 / 410 drops
+/// the subscription.
+pub async fn push_report(s: &AppState) -> PushReport {
+    let mut report = PushReport {
+        enabled: s.cfg.push.enabled,
+        ..PushReport::default()
+    };
+    if !report.enabled {
+        return report;
     }
     let subs = match s.db.call(|c| store::list_subscriptions(c)).await {
         Ok(v) => v,
-        Err(e) => return (0, vec![e.to_string()]),
+        Err(e) => {
+            report.error = Some(e.to_string());
+            return report;
+        }
     };
     if subs.is_empty() {
-        return (0, vec![]);
+        return report;
     }
     let key = match vapid(s).await {
         Ok(k) => k,
-        Err(e) => return (0, vec![e]),
+        Err(e) => {
+            report.error = Some(e);
+            return report;
+        }
     };
     let client = push_client();
     let sub_claim = subject(s);
-    let (mut ok, mut errors) = (0, vec![]);
     for sub in subs {
         let now = now_unix();
         let outcome = send_one(&client, &key, &sub_claim, &sub.endpoint, now).await;
         let ep = sub.endpoint.clone();
-        match outcome {
-            Ok(()) => {
-                ok += 1;
+        let service = audience(&ep)
+            .and_then(|a| {
+                a.split("://")
+                    .nth(1)
+                    .map(|h| h.split(':').next().unwrap_or(h).to_string())
+            })
+            .unwrap_or_default();
+        let (status, error) = match outcome {
+            Ok(st) => {
                 let _ = s.db.call(move |c| store::mark_ok(c, &ep, now)).await;
+                (Some(st), None)
             }
-            Err((Some(404 | 410), msg)) => {
-                errors.push(msg);
+            Err((code @ Some(404 | 410), msg)) => {
                 let _ = s.db.call(move |c| store::delete_subscription(c, &ep)).await;
+                (code, Some(msg))
             }
-            Err((_, msg)) => {
-                errors.push(msg.clone());
-                let _ = s.db.call(move |c| store::mark_error(c, &ep, &msg)).await;
+            Err((code, msg)) => {
+                let m = msg.clone();
+                let _ = s.db.call(move |c| store::mark_error(c, &ep, &m)).await;
+                (code, Some(msg))
             }
-        }
+        };
+        report.devices.push(DeviceResult {
+            service,
+            status,
+            ok: error.is_none(),
+            error,
+        });
     }
-    (ok, errors)
+    report
 }
 
 async fn send_one(
@@ -210,7 +264,7 @@ async fn send_one(
     sub: &str,
     endpoint: &str,
     now: i64,
-) -> Result<(), (Option<u16>, String)> {
+) -> Result<u16, (Option<u16>, String)> {
     if !endpoint_allowed(endpoint) {
         return Err((None, "bad endpoint".to_string()));
     }
@@ -232,7 +286,7 @@ async fn send_one(
         .map_err(|e| (None, format!("push request failed: {}", e.without_url())))?;
     let st = res.status();
     if st.is_success() {
-        Ok(())
+        Ok(st.as_u16())
     } else {
         Err((Some(st.as_u16()), format!("push service answered {st}")))
     }

@@ -5,7 +5,7 @@ use maud::{Markup, html};
 
 use super::category_routes::ViewQuery;
 use super::templates::{empty_state, icon, url_escape};
-use crate::db::categories::{Category, Counts, SenderList, SenderRow, Source, is_free_mail};
+use crate::db::categories::{Category, Counts, SenderList, SenderRow, is_free_mail};
 
 /// Tab values in display order: (value, label, icon).
 fn tabs() -> Vec<(&'static str, &'static str, Option<&'static str>)> {
@@ -75,7 +75,6 @@ fn filter_bar(q: &ViewQuery, n: &Counts, oob: bool) -> Markup {
 
 fn row(r: &SenderRow) -> Markup {
     let free = is_free_mail(&r.domain);
-    let manual = r.current.filter(|c| c.source == Source::Manual);
     let who = if r.name.trim().is_empty() {
         r.addr.as_str()
     } else {
@@ -93,22 +92,33 @@ fn row(r: &SenderRow) -> Markup {
             span.cat-n title="emails" { (r.count) }
             span.cat-current {
                 @if let Some(c) = r.current {
-                    span.chip.chip-cat data-cat=(c.category.id()) { (icon(c.category.icon())) (c.category.label()) }
+                    // fix3: a hue dot (CSS), not the inline SVG icon: fewer elements to style on `g c`.
+                    span.chip.chip-cat.cat-dot data-cat=(c.category.id()) { (c.category.label()) }
                     span.cat-src { (c.source.label()) }
                 } @else {
                     span.muted title="Uncategorized" aria-label="Uncategorized" { "\u{2013}" }
                 }
             }
-            span.cat-set role="group" aria-label="Set category" {
-                @for c in Category::ALL {
-                    button.cat-btn type="button" data-set=(c.id()) title={(c.label()) " (" (c.key()) ")"}
-                        aria-pressed=(manual.is_some_and(|m| m.category == c)) {}
-                }
-            }
+            // fix3: filled from `template#cat-set-tpl` on the cursor / hovered row (`categories.ts`),
+            // so 100 rows do not paint 1000 masked buttons.
+            span.cat-set role="group" aria-label="Set category" {}
             @if !free {
                 button.cat-domain type="button" data-set-domain title={"Apply to @" (r.domain) " (Shift+digit)"} { "@" (r.domain) }
             }
             a.cat-mail href={"#search?q=from:" (r.addr)} { "Mail" }
+        }
+    }
+}
+
+/// The ten category buttons, once per page; `aria-pressed` is set on the copy from the row's
+/// `data-cat` / `data-source`.
+fn set_template() -> Markup {
+    html! {
+        template #cat-set-tpl {
+            @for c in Category::ALL {
+                button.cat-btn type="button" data-set=(c.id()) title={(c.label()) " (" (c.key()) ")"}
+                    aria-pressed="false" {}
+            }
         }
     }
 }
@@ -167,6 +177,7 @@ pub fn page(q: &ViewQuery, list: &SenderList, next: Option<usize>) -> Markup {
                 input type="hidden" name="cat" value=(q.cat);
             }
             div #cat-body { (body(q, list, next, false)) }
+            (set_template())
         }
     }
 }

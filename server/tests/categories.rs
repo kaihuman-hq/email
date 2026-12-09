@@ -192,19 +192,19 @@ async fn thread_rows_carry_the_chip_and_search_filters() {
 }
 
 #[tokio::test]
-async fn view_pages_100_senders_with_a_tail() {
+async fn view_pages_30_senders_with_a_tail() {
     let (app, st) = ctx();
-    for n in 1..=130 {
+    for n in 1..=50 {
         add(&st, n, &format!("p{n:03}@corp{n}.example"), Container::Feed);
     }
     let (_, _, h) = call(&app, "GET", "/categories", "", None).await;
-    assert_eq!(h.matches("class=\"cat-row").count(), 100);
+    assert_eq!(h.matches("class=\"cat-row").count(), 30);
     assert!(h.contains("class=\"cat-more\""), "tail");
-    assert!(h.contains(r#"hx-get="/categories?offset=100""#), "{h}");
+    assert!(h.contains(r#"hx-get="/categories?offset=30""#), "{h}");
     // The tail answer: the next rows and no further tail, without the page chrome.
-    let (code, _, p) = call(&app, "GET", "/categories?offset=100", "", Some("this")).await;
+    let (code, _, p) = call(&app, "GET", "/categories?offset=30", "", Some("this")).await;
     assert_eq!(code, StatusCode::OK);
-    assert_eq!(p.matches("class=\"cat-row").count(), 30);
+    assert_eq!(p.matches("class=\"cat-row").count(), 20);
     assert!(!p.contains("cat-more") && !p.contains("cat-head") && !p.contains("cat-form"));
     // Filters ride along in the tail URL.
     let (_, _, b) = call(
@@ -216,7 +216,7 @@ async fn view_pages_100_senders_with_a_tail() {
     )
     .await;
     assert!(
-        b.contains(r#"hx-get="/categories?cat=none&amp;q=corp&amp;offset=100""#),
+        b.contains(r#"hx-get="/categories?cat=none&amp;q=corp&amp;offset=30""#),
         "{b}"
     );
 }
@@ -229,7 +229,7 @@ async fn rows_carry_no_inline_svg_in_the_button_group() {
     }
     let (_, _, h) = call(&app, "GET", "/categories", "", None).await;
     let rows = h.matches("class=\"cat-row").count();
-    assert_eq!(rows, 100);
+    assert_eq!(rows, 30);
     let mut rest = h.as_str();
     while let Some(i) = rest.find("class=\"cat-set\"") {
         rest = &rest[i..];
@@ -244,4 +244,23 @@ async fn rows_carry_no_inline_svg_in_the_button_group() {
         "{} bytes per row",
         list.len() / rows
     );
+}
+
+/// fix3: the ten category buttons live once in `template#cat-set-tpl`; rows carry an empty
+/// `span.cat-set` (filled on the cursor / hovered row by `categories.ts`).
+#[tokio::test]
+async fn category_buttons_come_from_one_template() {
+    let (app, st) = ctx();
+    for n in 1..=20 {
+        add(&st, n, &format!("p{n:03}@corp{n}.example"), Container::Feed);
+    }
+    let (_, _, h) = call(&app, "GET", "/categories", "", None).await;
+    assert_eq!(h.matches("<template id=\"cat-set-tpl\">").count(), 1, "{h}");
+    assert_eq!(h.matches("class=\"cat-btn\"").count(), 10, "{h}");
+    let list = &h[h.find("<ul class=\"cat-list\"").unwrap()..];
+    let list = &list[..list.find("</ul>").unwrap()];
+    assert!(!list.contains("cat-btn"), "buttons in rows");
+    assert_eq!(list.matches("class=\"cat-set\"").count(), 20);
+    let list = list.len() / 20;
+    assert!(list < 1000, "{list} bytes per row");
 }

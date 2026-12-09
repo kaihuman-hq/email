@@ -1,5 +1,6 @@
 import { keys } from './keys';
 import { composer } from './composer';
+import { undoToast } from './undo-toast';
 import { afterFirstList } from '../after-paint';
 import '../agenda';
 
@@ -17,7 +18,6 @@ const lazy = <M>(load: () => Promise<M>, pick: (m: M) => Mount): { load: () => P
 });
 const chunks = {
   palette: lazy(() => import('./palette'), (m) => m.palette),
-  'undo-toast': lazy(() => import('./undo-toast'), (m) => m.undoToast),
   'compose-extra': lazy(() => import('./compose-extra'), (m) => m.composeExtra),
   reply: lazy(() => import('./reply'), (m) => m.replyView),
   signature: lazy(() => import('./signature'), (m) => m.signature),
@@ -25,21 +25,35 @@ const chunks = {
   // Rules page only (v21 merge); not preloaded.
   'rule-editor': lazy(() => import('./rule-editor'), (m) => m.ruleEditor),
 };
-const registry: Record<string, Mount> = { keys, composer, ...Object.fromEntries(Object.entries(chunks).map(([k, c]) => [k, c.mount])) };
+const registry: Record<string, Mount> = { keys, composer, 'undo-toast': undoToast, ...Object.fromEntries(Object.entries(chunks).map(([k, c]) => [k, c.mount])) };
 
 /** An `open-palette` before the palette island is mounted is replayed once it is (its listener is
  * registered in the island's `onMount`). */
 let paletteReady = false;
 const early: unknown[] = [];
-const hold = (e: Event) => { if (!paletteReady) early.push((e as CustomEvent).detail); };
-registry.palette = (el) => afterFirstList(() => void chunks.palette.load().then((m) => {
+let paletteEl: HTMLElement | null = null;
+let paletteStarted = false;
+/** fix3: the first early `open-palette` mounts the palette at once (the chunk is preloaded by the
+ * shell), not after the first rows. */
+const hold = (e: Event) => {
+  if (paletteReady) return;
+  early.push((e as CustomEvent).detail);
+  if (paletteEl) startPalette(paletteEl);
+};
+registry.palette = (el) => { paletteEl = el; afterFirstList(() => startPalette(el)); };
+const startPalette = (el: HTMLElement) => {
+  if (paletteStarted) return;
+  paletteStarted = true;
+  void chunks.palette.load().then((m) => mountPalette(m, el), () => { paletteStarted = false; });
+};
+const mountPalette = (m: { palette: Mount }, el: HTMLElement) => {
   m.palette(el);
   setTimeout(() => {
     paletteReady = true;
     window.removeEventListener('open-palette', hold);
     for (const detail of early.splice(0)) window.dispatchEvent(new CustomEvent('open-palette', { detail }));
   }, 0);
-}, () => undefined));
+};
 
 function scan(root: ParentNode): void {
   root.querySelectorAll<HTMLElement>('[data-island]').forEach((el) => {

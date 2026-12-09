@@ -13,8 +13,9 @@ use super::routes::my_addrs;
 use super::{AppState, category_templates as tpl};
 use crate::db::categories::{self, Category, Filter, is_free_mail};
 
-/// Rows per page (v23 S1: was 300 at once; the rest loads from a `li.cat-more` tail).
-const LIMIT: usize = 100;
+/// Rows per page (v23 S1: was 300 at once; the rest loads from a `li.cat-more` tail, which a tall
+/// screen reaches at once). fix3: 30 (was 100), about one screen: style work on `g c` scales with it.
+const LIMIT: usize = 30;
 
 pub fn router() -> Router<AppState> {
     Router::new()
