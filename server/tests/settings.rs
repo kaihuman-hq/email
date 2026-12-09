@@ -171,15 +171,18 @@ async fn shell_help_shows_remapped_calendar_keys_to_the_signed_in_user_only() {
     let a = app();
     let (st, _) = call(&a, post(r#"{"keymap":{"calendar:t":"x"}}"#), true).await;
     assert_eq!(st, StatusCode::OK);
-    let get = || Request::get("/").body(Body::empty()).unwrap();
-    let (_, authed) = call(&a, get(), true).await;
-    assert!(
-        authed.contains("<dt><kbd>x</kbd></dt><dd>Today</dd>"),
-        "calendar help follows the remap"
-    );
-    // `/` is public: without a session the shell shows the defaults (no state oracle).
-    let (_, anon) = call(&a, get(), false).await;
-    assert!(anon.contains("<dt><kbd>t</kbd></dt><dd>Today</dd>"));
+    // The shell needs the built web app (`web/dist`); CI without it checks the rest.
+    if email_server::web::Assets::get("index.html").is_some() {
+        let get = || Request::get("/").body(Body::empty()).unwrap();
+        let (_, authed) = call(&a, get(), true).await;
+        assert!(
+            authed.contains("<dt><kbd>x</kbd></dt><dd>Today</dd>"),
+            "calendar help follows the remap"
+        );
+        // `/` is public: without a session the shell shows the defaults (no state oracle).
+        let (_, anon) = call(&a, get(), false).await;
+        assert!(anon.contains("<dt><kbd>t</kbd></dt><dd>Today</dd>"));
+    }
     // Settings: the new namespaces carry a context tag.
     let (_, page) = call(
         &a,
