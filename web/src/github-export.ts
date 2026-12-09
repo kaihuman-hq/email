@@ -168,13 +168,8 @@ function connected(dlg: HTMLDialogElement, body: HTMLElement, foot: HTMLElement,
   });
 }
 
-export function initGithubExport(): void {
-  const onBulk = (e: Event) => {
-    const d = (e as CustomEvent<{ ids?: (string | number)[] }>).detail;
-    if (d?.ids?.length) void exportToGithub(d.ids);
-  };
-  window.addEventListener('bulk-export-github', onBulk);
-  // Back from the kaihuman sign-in: tidy the URL and pick the export up again.
+/** Back from the kaihuman sign-in (`?github=`): tidy the URL and pick the export up again. */
+export function resumeAfterSignIn(): void {
   const u = new URL(location.href);
   const back = u.searchParams.get('github');
   if (!back) return;

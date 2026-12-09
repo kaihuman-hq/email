@@ -36,7 +36,7 @@ const timed = (p, key, cond, arg) => p.evaluate(async ([key, cond, arg]) => {
 }, [key, cond.toString(), arg]);
 
 for (const cpu of [1, 4]) {
-  const r = { first: [], j: [], enter: [], ga: [], gf: [], go: [], e: [] };
+  const r = { first: [], j: [], enter: [], ga: [], gf: [], go: [], gh: [], ga2: [], e: [] };
   for (let i = 0; i < 5; i++) {
     const { ctx, p } = await page(cpu);
     const t0 = Date.now();
@@ -51,9 +51,9 @@ for (const cpu of [1, 4]) {
     await p.keyboard.press('Escape');
     await p.waitForTimeout(300);
     const at = () => p.evaluate(() => document.querySelector('#list [data-view], #list ul[data-container], #list')?.innerHTML.length);
-    for (const [k, key, sel] of [['gf', 'f', 'feed'], ['ga', 'a', 'needs-answer'], ['go', 'o', 'quad']]) {
+    for (const [k, key, sel] of [['gf', 'f', 'feed'], ['ga', 'a', 'needs-answer'], ['go', 'o', 'quad'], ['gh', 'h', 'today'], ['ga2', 'a', 'needs-answer']]) {
       await p.keyboard.press('g');
-      const ms = await timed(p, key, (s) => s === 'quad' ? !!document.querySelector('#list .quad') : !!document.querySelector(`#list ul#threads[data-container="${s}"] .thread-row`), sel);
+      const ms = await timed(p, key, (s) => s === 'quad' ? !!document.querySelector('#list .quad') : s === 'today' ? !!document.querySelector('#list .today-head') : !!document.querySelector(`#list ul#threads[data-container="${s}"] .thread-row`), sel);
       r[k].push(ms);
       await p.waitForTimeout(500);
     }

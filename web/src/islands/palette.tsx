@@ -13,7 +13,7 @@ import { enterZen, toggleZen } from '../zen';
 import { toggleTheme } from '../theme';
 import { toggleNotifications } from '../notify';
 import { exportContacts, exportThreads, exportView } from '../export';
-import { exportToGithub } from '../github-export';
+import { exportToGithub } from '../github-lazy';
 import { openScheduled, openSnippets, unsubscribe } from './compose-extra';
 import { openIdentities, openSignatures } from './signature';
 import { searchFrom, searchOp, searchSort } from '../search';
@@ -155,7 +155,7 @@ const threadCommands: Cmd[] = [
   { group: 'Conversation', label: 'Send to kaihuman', key: 'p', run: kaihuman },
   { group: 'Conversation', label: 'All mail from this sender', run: () => searchFrom(document.querySelector<HTMLElement>('#pane article[data-thrid]')?.dataset.from ?? currentRowFrom()) },
   { group: 'Export', label: 'Export this conversation (Markdown)', run: () => { const t = currentThread(); if (t) exportThreads([t.id], 'combined'); } },
-  { group: 'Export', label: 'Export this conversation to GitHub…', run: () => { const t = currentThread(); if (t) void exportToGithub([t.id]); } },
+  { group: 'Export', label: 'Export this conversation to GitHub…', run: () => { const t = currentThread(); if (t) exportToGithub([t.id]); } },
   ...stateThreadCommands,
   { group: 'Conversation', label: 'Unsubscribe', key: 'O', run: () => void unsubscribe() },
 ];

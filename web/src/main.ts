@@ -55,7 +55,7 @@ import { initSettings } from './settings';
 import { initSent } from './sent';
 import { initMotion, refresh, wasMorph } from './motion';
 import { initExport } from './export';
-import { initGithubExport } from './github-export';
+import { initGithubExport } from './github-lazy';
 import { initRules } from './rules';
 import { initNotify } from './notify';
 import { initOverview, overviewFirst } from './overview';
@@ -83,6 +83,14 @@ document.addEventListener('htmx:afterSettle', (e) => {
   document.getElementById('threads')?.focus({ preventScroll: true });
 }, true);
 installCascivoHtmx();
+// A swapped list keeps the keyboard: without this, cascivo's focus fallback (focus lost to <body> after a
+// swap) puts it on the first control in the list, e.g. the Screener's "Allow into" select, where list
+// keys do not work. Capture phase: runs before cascivo's own afterSettle listener.
+document.addEventListener('htmx:afterSettle', (e) => {
+  const t = (e as CustomEvent<{ target?: Element }>).detail?.target;
+  const a = document.activeElement;
+  if (t?.id === 'list' && (!a || a === document.body)) document.getElementById('threads')?.focus({ preventScroll: true });
+}, true);
 initMotion();
 initRowActions();
 initTouch();

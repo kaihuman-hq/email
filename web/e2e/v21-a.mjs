@@ -17,6 +17,8 @@ async function fresh(hash) {
   const p = await ctx.newPage();
   await p.goto(`${base}/${hash}`);
   await p.waitForSelector('#list .thread-row');
+  // theme-init.js paints boot rows before app.js runs: wait until the key handlers are mounted.
+  await p.waitForSelector('[data-island=keys][data-mounted]', { state: 'attached' });
   await p.waitForTimeout(400);
   return { ctx, p };
 }
@@ -75,6 +77,8 @@ const open2x = async (hash) => {
   const p = await ctx.newPage();
   await p.goto(`${base}/${hash}`);
   await p.waitForSelector('#list .thread-row');
+  // theme-init.js paints boot rows before app.js runs: wait until the key handlers are mounted.
+  await p.waitForSelector('[data-island=keys][data-mounted]', { state: 'attached' });
   await p.waitForTimeout(400);
   return { ctx, p };
 };
@@ -126,6 +130,7 @@ if (!only || only === 'removals') {
     await p.goto(`${base}/${view}`);
     await p.reload();
     await p.waitForSelector('#list .thread-row');
+    await p.waitForSelector('[data-island=keys][data-mounted]', { state: 'attached' });
     await settle(p, 400);
     for (const k of ks) {
       if (k === 'head') {
