@@ -490,6 +490,7 @@ pub fn on_new_message(conn: &Connection, gm_thrid: i64, own: bool) -> DbResult<N
 // ---- v20 WP-D: paging and Parked counts ----------------------------------------------
 
 use super::filters::ListFilter;
+use super::keyset::Cursor;
 use rusqlite::params_from_iter;
 use rusqlite::types::Value;
 use std::collections::HashSet;
@@ -515,16 +516,58 @@ pub fn container_page(
     limit: i64,
     offset: i64,
 ) -> DbResult<Vec<ThreadRow>> {
-    let window = threads::list_container_filtered(conn, container, f, limit, offset)?;
+    Ok(container_page_at(conn, container, f, limit, offset, None)?.rows)
+}
+
+/// A page of [`container_page_at`]: rows in list order, whether more follow and the keyset
+/// cursor of the window's last raw row (the next page starts after it).
+pub struct ContainerPage {
+    pub rows: Vec<ThreadRow>,
+    pub more: bool,
+    pub next: Option<Cursor>,
+}
+
+/// [`container_page`] from an offset or (fix WP-1) after a keyset cursor: "earlier pages" are
+/// then every thread at or before the cursor in list order, so own removals and new mail never
+/// shift the window.
+pub fn container_page_at(
+    conn: &Connection,
+    container: Container,
+    f: &ListFilter,
+    limit: i64,
+    offset: i64,
+    after: Option<Cursor>,
+) -> DbResult<ContainerPage> {
+    let mut window = threads::list_container_at(conn, container, f, limit + 1, offset, after)?;
+    let more = window.len() as i64 > limit;
+    window.truncate(limit.max(0) as usize);
+    let next = window.last().map(Cursor::of);
     let ids: Vec<i64> = window.iter().map(|t| t.gm_thrid).collect();
     let keys = keyed(conn, &ids)?;
-    let earlier: HashSet<String> = if offset > 0 {
-        let prev = threads::list_container_filtered(conn, container, f, offset, 0)?;
-        let pids: Vec<i64> = prev.iter().map(|t| t.gm_thrid).collect();
-        keyed(conn, &pids)?.into_values().collect()
-    } else {
-        HashSet::new()
+    let mut earlier: HashSet<String> = match after {
+        Some(cur) => {
+            let (extra, vals) = f.sql("t", 4);
+            let mut stmt = conn.prepare_cached(&format!(
+                "SELECT DISTINCT t.group_key FROM threads t WHERE t.container = ?1
+                 AND t.trashed_at IS NULL AND t.group_key IS NOT NULL
+                 AND (t.last_message_at, t.gm_thrid) >= (?2, ?3){extra}"
+            ))?;
+            let mut p: Vec<Value> = vec![
+                container.as_str().to_string().into(),
+                cur.at.into(),
+                cur.id.into(),
+            ];
+            p.extend(vals);
+            stmt.query_map(params_from_iter(p), |r| r.get::<_, String>(0))?
+                .collect::<Result<_, _>>()?
+        }
+        None => HashSet::new(),
     };
+    if offset > 0 {
+        let prev = threads::list_container_at(conn, container, f, offset, 0, after)?;
+        let pids: Vec<i64> = prev.iter().map(|t| t.gm_thrid).collect();
+        earlier.extend(keyed(conn, &pids)?.into_values());
+    }
     let mut out: Vec<ThreadRow> = window
         .into_iter()
         .filter(|t| keys.get(&t.gm_thrid).is_none_or(|k| !earlier.contains(k)))
@@ -554,7 +597,11 @@ pub fn container_page(
             }
         }
     }
-    Ok(out)
+    Ok(ContainerPage {
+        rows: out,
+        more,
+        next,
+    })
 }
 
 /// Sidebar "Parked": (set aside, snoozed, next snooze wake, scheduled sends, failed sends).

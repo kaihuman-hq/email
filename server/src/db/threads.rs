@@ -361,7 +361,21 @@ pub fn list_container_filtered(
     limit: i64,
     offset: i64,
 ) -> DbResult<Vec<ThreadRow>> {
+    list_container_at(conn, container, f, limit, offset, None)
+}
+
+/// [`list_container_filtered`] that starts after a keyset cursor (fix WP-1; `offset` counts
+/// from there). Order: `last_message_at DESC, gm_thrid DESC`.
+pub fn list_container_at(
+    conn: &Connection,
+    container: Container,
+    f: &ListFilter,
+    limit: i64,
+    offset: i64,
+    after: Option<super::keyset::Cursor>,
+) -> DbResult<Vec<ThreadRow>> {
     let (extra, vals) = f.sql("t", 4);
+    let (ks, kvals) = super::keyset::clause(after, 4 + vals.len());
     // The partial index already holds only live unread threads in date order; without
     // statistics the planner would prefer `idx_threads_live` plus a sort.
     let from = if extra.contains("t.unread_count > 0") {
@@ -370,8 +384,8 @@ pub fn list_container_filtered(
         "threads t"
     };
     let mut stmt = conn.prepare_cached(&format!(
-        "SELECT {THREAD_COLS} FROM {from} WHERE t.container = ?1 AND t.trashed_at IS NULL{extra}
-         ORDER BY t.last_message_at DESC LIMIT ?2 OFFSET ?3"
+        "SELECT {THREAD_COLS} FROM {from} WHERE t.container = ?1 AND t.trashed_at IS NULL{extra}{ks}
+         ORDER BY t.last_message_at DESC, t.gm_thrid DESC LIMIT ?2 OFFSET ?3"
     ))?;
     let mut p: Vec<Value> = vec![
         container.as_str().to_string().into(),
@@ -379,6 +393,7 @@ pub fn list_container_filtered(
         offset.into(),
     ];
     p.extend(vals);
+    p.extend(kvals);
     let rows = stmt.query_map(params_from_iter(p), ThreadRow::from_row)?;
     Ok(rows.collect::<Result<_, _>>()?)
 }

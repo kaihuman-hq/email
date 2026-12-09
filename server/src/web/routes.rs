@@ -280,6 +280,8 @@ pub struct FilterQuery {
 
 /// `?offset=` / `?limit=` of a paged list (v20 D4). `offset` > 0 asks for rows only;
 /// `limit` (refresh of a list that grew by scrolling) is the first page's size, at most `MAX_LIMIT`.
+/// fix WP-1: `?after=<last_message_at>.<gm_thrid>&n=<rows loaded>` is a keyset tail (rows
+/// only, never skips or repeats after own removals or new mail); `?offset=` still works.
 #[derive(Deserialize, Default)]
 pub struct PagedQuery {
     #[serde(default)]
@@ -288,12 +290,57 @@ pub struct PagedQuery {
     offset: i64,
     #[serde(default)]
     limit: i64,
+    #[serde(default)]
+    after: String,
+    #[serde(default)]
+    n: i64,
 }
 
 const MAX_LIMIT: i64 = 1000;
 
+/// Where a page starts: `before` = rows loaded ahead of it (for the next tail's `n`),
+/// `offset` / `after` = the query start, `tail` = rows only.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Win {
+    pub before: i64,
+    pub offset: i64,
+    pub size: i64,
+    pub after: Option<crate::db::keyset::Cursor>,
+    pub tail: bool,
+}
+
 impl PagedQuery {
-    /// (offset, window size).
+    fn win(&self) -> AppResult<Win> {
+        let after = if self.after.is_empty() {
+            None
+        } else {
+            Some(
+                crate::db::keyset::Cursor::parse(&self.after)
+                    .ok_or_else(|| AppError::bad("bad after cursor"))?,
+            )
+        };
+        let offset = self.offset.max(0);
+        let tail = offset > 0 || after.is_some();
+        let size = if tail {
+            PAGE
+        } else {
+            self.limit.clamp(PAGE, MAX_LIMIT)
+        };
+        let before = if after.is_some() {
+            self.n.max(0) + offset
+        } else {
+            offset
+        };
+        Ok(Win {
+            before,
+            offset,
+            size,
+            after,
+            tail,
+        })
+    }
+
+    /// (offset, window size) of an offset-only list (search).
     fn window(&self) -> (i64, i64) {
         let offset = self.offset.max(0);
         let size = if offset == 0 {
@@ -303,6 +350,21 @@ impl PagedQuery {
         };
         (offset, size)
     }
+}
+
+/// Drop rows before `w.offset` and past the page from a list read with one extra row:
+/// (more follow, keyset cursor of the last row kept).
+fn keyset_window(
+    list: &mut Vec<crate::db::workflow::ThreadInfo>,
+    w: Win,
+) -> (bool, Option<crate::db::keyset::Cursor>) {
+    list.drain(..(w.offset as usize).min(list.len()));
+    let more = list.len() as i64 > w.size;
+    list.truncate(w.size as usize);
+    let next = list
+        .last()
+        .map(|i| crate::db::keyset::Cursor::of(&i.thread));
+    (more, next)
 }
 
 /// Load the filter context (known senders only when needed) inside a db call.
@@ -329,7 +391,7 @@ pub async fn container(
     Query(fq): Query<PagedQuery>,
 ) -> AppResult<Markup> {
     let c = parse_container(&name)?;
-    let (offset, size) = fq.window();
+    let w = fq.win()?;
     let total: i64 =
         s.db.call(move |c0| {
             Ok(c0.query_row(
@@ -358,7 +420,7 @@ pub async fn container(
     }
     let me = my_addrs(&s);
     let fparam = fq.f.clone();
-    let (rows, proposed, lf, shown) =
+    let (rows, proposed, lf, shown, more, next) =
         s.db.call(move |c0| {
             let lf = list_filter(c0, &fq.f, &me)?;
             let shown = if lf.is_empty() {
@@ -366,7 +428,11 @@ pub async fn container(
             } else {
                 threads::count_container_filtered(c0, c, &lf)?
             };
-            let rows = crate::db::thread_state::container_page(c0, c, &lf, size, offset)?
+            let pg =
+                crate::db::thread_state::container_page_at(c0, c, &lf, w.size, w.offset, w.after)?;
+            let (more, next) = (pg.more, pg.next);
+            let rows = pg
+                .rows
                 .into_iter()
                 .map(|t| {
                     let m = row_meta(c0, &me, t.gm_thrid)?;
@@ -378,22 +444,23 @@ pub async fn container(
                     Ok(rows)
                 })?;
             // v16: proposals leave the list for the "To be deleted" section (first page only).
-            let (rows, proposed) = if offset == 0 {
+            let (rows, proposed) = if !w.tail {
                 super::proposal_routes::split(c0, &me, c.as_str(), rows)?
             } else {
                 (rows, Vec::new())
             };
-            Ok((rows, proposed, lf, shown))
+            Ok((rows, proposed, lf, shown, more, next))
         })
         .await?;
     let base = format!("/containers/{}", c.as_str());
     let page = templates::Page {
-        offset,
-        size,
-        more: offset + size < shown,
+        offset: w.before,
+        size: w.size,
+        more,
+        next,
     };
     let more = templates::more_tail(&base, &fparam, page);
-    if offset > 0 {
+    if w.tail {
         return Ok(templates::list_page(&rows, c.as_str(), true, more));
     }
     let b = bar(base, &lf, shown, total);
@@ -412,10 +479,10 @@ pub async fn needs_action_view(
     State(s): State<AppState>,
     Query(fq): Query<PagedQuery>,
 ) -> AppResult<Markup> {
-    let (offset, size) = fq.window();
+    let w = fq.win()?;
     let fparam = fq.f.clone();
     let me = my_addrs(&s);
-    let (rows, lf, shown, total) =
+    let (rows, lf, shown, total, more, next) =
         s.db.call(move |c| {
             let lf = list_filter(c, &fq.f, &me)?;
             let total = wf::count_needs_action(c, &ListFilter::none())?;
@@ -424,9 +491,10 @@ pub async fn needs_action_view(
             } else {
                 wf::count_needs_action(c, &lf)?
             };
-            let rows = wf::needs_action_threads_filtered(c, &lf, offset + size)?
+            let mut list = wf::needs_action_threads_after(c, &lf, w.offset + w.size + 1, w.after)?;
+            let (more, next) = keyset_window(&mut list, w);
+            let rows = list
                 .into_iter()
-                .skip(offset as usize)
                 .map(|i| {
                     let m = row_meta(c, &me, i.thread.gm_thrid)?;
                     Ok((i.thread, m))
@@ -436,16 +504,17 @@ pub async fn needs_action_view(
                     fill_sender_counts(c, &me, &mut rows)?;
                     Ok(rows)
                 })?;
-            Ok((rows, lf, shown, total))
+            Ok((rows, lf, shown, total, more, next))
         })
         .await?;
     let page = templates::Page {
-        offset,
-        size,
-        more: offset + size < shown,
+        offset: w.before,
+        size: w.size,
+        more,
+        next,
     };
     let more = templates::more_tail("/view/needs-action", &fparam, page);
-    if offset > 0 {
+    if w.tail {
         return Ok(templates::list_page(&rows, "", false, more));
     }
     let b = bar("/view/needs-action".into(), &lf, shown, total);
@@ -461,6 +530,10 @@ pub struct LabelViewQuery {
     offset: i64,
     #[serde(default)]
     limit: i64,
+    #[serde(default)]
+    after: String,
+    #[serde(default)]
+    n: i64,
 }
 
 /// `GET /view/label?label=X`: threads carrying a label.
@@ -468,16 +541,18 @@ pub async fn label_view(
     State(s): State<AppState>,
     Query(q): Query<LabelViewQuery>,
 ) -> AppResult<Markup> {
-    let (offset, size) = PagedQuery {
+    let w = PagedQuery {
         f: String::new(),
         offset: q.offset,
         limit: q.limit,
+        after: q.after.clone(),
+        n: q.n,
     }
-    .window();
+    .win()?;
     let me = my_addrs(&s);
     let name = q.label.clone();
     let f = q.f.clone();
-    let (rows, lf, shown, total) =
+    let (rows, lf, shown, total, more, next) =
         s.db.call(move |c| {
             let lf = list_filter(c, &f, &me)?;
             let total = wf::count_label_threads(c, &name, &ListFilter::none())?;
@@ -486,9 +561,10 @@ pub async fn label_view(
             } else {
                 wf::count_label_threads(c, &name, &lf)?
             };
-            let rows = wf::label_threads_filtered(c, &name, &lf, offset + size)?
+            let mut list = wf::label_threads_after(c, &name, &lf, w.offset + w.size + 1, w.after)?;
+            let (more, next) = keyset_window(&mut list, w);
+            let rows = list
                 .into_iter()
-                .skip(offset as usize)
                 .map(|i| {
                     let m = row_meta(c, &me, i.thread.gm_thrid)?;
                     Ok((i.thread, m))
@@ -498,17 +574,18 @@ pub async fn label_view(
                     fill_sender_counts(c, &me, &mut rows)?;
                     Ok(rows)
                 })?;
-            Ok((rows, lf, shown, total))
+            Ok((rows, lf, shown, total, more, next))
         })
         .await?;
     let base = format!("/view/label?label={}", templates::url_escape(&q.label));
     let page = templates::Page {
-        offset,
-        size,
-        more: offset + size < shown,
+        offset: w.before,
+        size: w.size,
+        more,
+        next,
     };
     let more = templates::more_tail(&base, &q.f, page);
-    if offset > 0 {
+    if w.tail {
         return Ok(templates::list_page(&rows, "", false, more));
     }
     let b = bar(base, &lf, shown, total);
@@ -693,6 +770,7 @@ pub async fn search(State(s): State<AppState>, Query(p): Query<SearchQuery>) -> 
         f: String::new(),
         offset: p.offset,
         limit: p.limit,
+        ..Default::default()
     }
     .window();
     let (hits, has_more, step, suggest) = {
@@ -735,6 +813,7 @@ pub async fn search(State(s): State<AppState>, Query(p): Query<SearchQuery>) -> 
         offset,
         size,
         more: has_more,
+        next: None,
     };
     let more = templates::more_tail(
         &format!("/search?q={}", templates::url_escape(&q)),

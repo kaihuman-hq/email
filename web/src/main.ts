@@ -146,6 +146,10 @@ if (boot && !sameList(boot, initialList)) {
     if (!listEl || state.listUrl !== boot.url) return;
     if (html === null) { void htmx.ajax('get', boot.url, '#list'); return; }
     if (cacheable(boot.url)) lists.put(boot.url, html);
+    // The rows theme-init.js pre-painted are emptied first: htmx matches new elements to old ones by `id`
+    // (stack heads) and re-applies the server's `class` at settle, which dropped the cursor's `selected`
+    // that `restore` had just set (C8, 1 load in 6 to 10: only when the pre-paint won the race).
+    if (boot.filled) listEl.replaceChildren();
     paint(listEl, html);
   });
   void bootText(boot.sidebar).then((html) => {

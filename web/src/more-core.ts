@@ -28,3 +28,23 @@ export function withOffset(path: string, n: number): string {
 
 /** Offset to ask for: rows removed by own actions since the last refresh are gone on the server too. */
 export const nextOffset = (loaded: number, removed: number): number => Math.max(0, loaded - removed);
+
+/** fix WP-1: a tail page request (`offset=` or keyset `after=`), not a refresh. */
+export const isTail = (path: string): boolean => /[?&](offset|after)=/.test(path);
+
+/** A keyset tail: own removals and new mail do not shift it (no offset correction). */
+export const keyset = (path: string): boolean => /[?&]after=/.test(path);
+
+/** Rows loaded once the tail page of `path` (`page` rows) has landed; null for a non-tail. */
+export function loadedBy(path: string, page: number): number | null {
+  if (keyset(path)) return (Number(/[?&]n=(\d+)/.exec(path)?.[1]) || 0) + page;
+  const off = offsetOf(path);
+  return off === null ? null : off + page;
+}
+
+/** Which rows of an offset tail to keep: not on screen, not removed since the refresh, not twice.
+ * With the offset lowered by own removals, this repeats nothing and skips nothing. */
+export function freshRows(ids: string[], seen: Set<string>): boolean[] {
+  const s = new Set(seen);
+  return ids.map((id) => (s.has(id) ? false : (s.add(id), true)));
+}

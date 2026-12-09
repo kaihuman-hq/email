@@ -240,12 +240,26 @@ pub fn needs_action_threads_filtered(
     f: &ListFilter,
     limit: i64,
 ) -> DbResult<Vec<ThreadInfo>> {
+    needs_action_threads_after(conn, f, limit, None)
+}
+
+/// [`needs_action_threads_filtered`] after a keyset cursor (fix WP-1).
+pub fn needs_action_threads_after(
+    conn: &Connection,
+    f: &ListFilter,
+    limit: i64,
+    after: Option<super::keyset::Cursor>,
+) -> DbResult<Vec<ThreadInfo>> {
     let (extra, vals) = f.sql("t", 2);
+    let (ks, kvals) = super::keyset::clause(after, 2 + vals.len());
     let mut p: Vec<Value> = vec![limit.into()];
     p.extend(vals);
+    p.extend(kvals);
     query_infos(
         conn,
-        &format!("WHERE {NEEDS_WHERE}{extra} ORDER BY t.last_message_at DESC LIMIT ?1"),
+        &format!(
+            "WHERE {NEEDS_WHERE}{extra}{ks} ORDER BY t.last_message_at DESC, t.gm_thrid DESC LIMIT ?1"
+        ),
         params_from_iter(p),
     )
 }
@@ -464,12 +478,27 @@ pub fn label_threads_filtered(
     f: &ListFilter,
     limit: i64,
 ) -> DbResult<Vec<ThreadInfo>> {
+    label_threads_after(conn, label, f, limit, None)
+}
+
+/// [`label_threads_filtered`] after a keyset cursor (fix WP-1).
+pub fn label_threads_after(
+    conn: &Connection,
+    label: &str,
+    f: &ListFilter,
+    limit: i64,
+    after: Option<super::keyset::Cursor>,
+) -> DbResult<Vec<ThreadInfo>> {
     let (extra, vals) = f.sql("t", 3);
+    let (ks, kvals) = super::keyset::clause(after, 3 + vals.len());
     let mut p: Vec<Value> = vec![label.to_string().into(), limit.into()];
     p.extend(vals);
+    p.extend(kvals);
     query_infos(
         conn,
-        &format!("WHERE {LABEL_WHERE}{extra} ORDER BY t.last_message_at DESC LIMIT ?2"),
+        &format!(
+            "WHERE {LABEL_WHERE}{extra}{ks} ORDER BY t.last_message_at DESC, t.gm_thrid DESC LIMIT ?2"
+        ),
         params_from_iter(p),
     )
 }

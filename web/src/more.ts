@@ -2,12 +2,14 @@
 // next page when it scrolls into view. Here: keep the loaded size across refreshes, restore list
 // state after a page lands, and `Shift G` = jump to the end (loads every remaining page first).
 import htmx from 'htmx.org';
-import { removedSinceRefresh, resetRemoved, restore, rows, setCursor } from './list';
-import { nextOffset, offsetOf, withLimit, withOffset } from './more-core';
+import { removedIds, removedSinceRefresh, resetRemoved, restore, rows, setCursor } from './list';
+import { freshRows, isTail, keyset, loadedBy, nextOffset, offsetOf, withLimit, withOffset } from './more-core';
 
 const PAGE = 100;
 const typing = (t: EventTarget | null): boolean => t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
 const tail = (): HTMLElement | null => document.querySelector<HTMLElement>('#threads > li.more');
+/** First tail anywhere in the list: zen groups keep theirs inside the group (fix WP-1). */
+const anyTail = (): HTMLElement | null => document.querySelector<HTMLElement>('#threads li.more');
 
 /** Raw rows loaded so far: the next tail's offset, else what the list was refreshed with. */
 function loaded(): number {
@@ -16,7 +18,7 @@ function loaded(): number {
 }
 
 async function loadAll(): Promise<void> {
-  for (let t = tail(), guard = 0; t && guard < 100; t = tail(), guard++) {
+  for (let t = anyTail(), guard = 0; t && guard < 100; t = anyTail(), guard++) {
     const url = t.getAttribute('hx-get');
     if (!url) break;
     await htmx.ajax('get', url, { source: t, target: t, swap: 'outerHTML' });
@@ -33,6 +35,9 @@ function watchTails(io: IntersectionObserver): void {
     io.observe(t);
   });
 }
+
+/** Removals already subtracted from an earlier offset tail since the last refresh. */
+let consumed = 0;
 
 export function initMore(): void {
   const io = new IntersectionObserver(
@@ -64,14 +69,14 @@ export function initMore(): void {
   document.body.addEventListener('htmx:configRequest', (e) => {
     const d = (e as CustomEvent).detail as { target?: Element; elt?: Element; path: string; verb: string; parameters: Record<string, unknown> };
     if (d.verb !== 'get') return;
-    const off = offsetOf(d.path);
-    if (off !== null) {
-      // A tail: rows removed by own actions since the refresh are gone on the server too (C3).
-      if (!tailUrl(d.elt)) return;
-      // `/zen` tails page each group on its own; one page-wide count would shift them (review).
-      if (d.path.startsWith('/zen')) return;
-      const n = removedSinceRefresh();
-      if (n) { d.path = withOffset(d.path, nextOffset(off, n)); resetRemoved(); }
+    if (isTail(d.path)) {
+      // Keyset tails (`after=`, fix WP-1) start after the last row seen: nothing to correct.
+      // Offset tails (search, old pages): step back by the rows removed since the refresh so
+      // none is skipped; `beforeSwap` drops the rows that then come again (C3).
+      const off = offsetOf(d.path);
+      if (keyset(d.path) || off === null || !tailUrl(d.elt) || d.path.startsWith('/zen')) return;
+      const n = removedSinceRefresh() - consumed;
+      if (n > 0) { d.path = withOffset(d.path, nextOffset(off, n)); consumed += n; }
       return;
     }
     // A refresh (`list-stale`) re-fetches the first page: ask for as many rows as are on screen, so
@@ -93,13 +98,31 @@ export function initMore(): void {
     d.shouldSwap = false;
     if (el.isConnected) { seen.delete(el); watchTails(io); }
   });
+  // Offset tails: drop rows already on screen or removed by own actions (fix WP-1).
+  document.body.addEventListener('htmx:beforeSwap', (e) => {
+    const d = (e as CustomEvent).detail as { elt?: Element; shouldSwap: boolean; serverResponse?: string; requestConfig?: { path?: string } };
+    const path = d.requestConfig?.path ?? '';
+    if (!d.shouldSwap || !tailUrl(d.elt) || keyset(path) || offsetOf(path) === null || typeof d.serverResponse !== 'string') return;
+    const tpl = document.createElement('template');
+    tpl.innerHTML = d.serverResponse;
+    const row = (c: Element): HTMLElement | null => (c.matches('[data-thrid]') ? c as HTMLElement : c.querySelector<HTMLElement>('[data-thrid]'));
+    const items = [...tpl.content.children].filter((c): c is HTMLElement => c instanceof HTMLElement && !!row(c));
+    const ids = items.map((li) => row(li)!.dataset.thrid!);
+    const onScreen = new Set([...document.querySelectorAll<HTMLElement>('#threads [data-thrid]')].map((r) => r.dataset.thrid!));
+    removedIds().forEach((id) => onScreen.add(id));
+    const keep = freshRows(ids, onScreen);
+    if (keep.every(Boolean)) return;
+    items.forEach((li, i) => { if (!keep[i]) li.remove(); });
+    d.serverResponse = tpl.innerHTML;
+  });
   document.body.addEventListener('htmx:afterSwap', (e) => {
     const d = (e as CustomEvent).detail as { requestConfig?: { path?: string }; target?: Element };
-    if (d.target?.id === 'list') { resetRemoved(); return; }
-    const off = offsetOf(d.requestConfig?.path ?? '');
+    if (d.target?.id === 'list') { resetRemoved(); consumed = 0; return; }
+    const n = loadedBy(d.requestConfig?.path ?? '', PAGE);
     const ul = document.getElementById('threads');
-    if (off === null || !ul) return;
-    ul.dataset.loaded = String(off + PAGE);
+    if (n === null || !ul) return;
+    // Zen tails page one group: the page-wide size stays (it drives the list refresh `limit`).
+    if (!(d.requestConfig?.path ?? '').startsWith('/zen')) ul.dataset.loaded = String(n);
     restore(false);
   });
   document.addEventListener('keydown', (e) => {
