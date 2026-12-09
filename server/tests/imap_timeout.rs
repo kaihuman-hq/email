@@ -104,6 +104,7 @@ fn fast() -> Timing {
         login: Duration::from_millis(200),
         command: Duration::from_millis(200),
         fetch: Duration::from_millis(200),
+        ..Timing::default()
     }
 }
 

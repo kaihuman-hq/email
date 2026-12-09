@@ -175,6 +175,33 @@ pub fn files(
     Ok(out)
 }
 
+/// The data of `metas` (from [`files`]), in that order.
+pub fn load_files(
+    conn: &Connection,
+    key: &str,
+    metas: &[super::outbox_attachments::Meta],
+) -> DbResult<Vec<crate::sender::Attachment>> {
+    let mut out = Vec::new();
+    for m in metas {
+        let data: Option<Vec<u8>> = conn
+            .query_row(
+                "SELECT data FROM outbox_attachments
+                 WHERE id = ?1 AND draft_key = ?2 AND outbox_id IS NULL",
+                params![m.id, key],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(data) = data {
+            out.push(crate::sender::Attachment {
+                filename: m.filename.clone(),
+                content_type: m.content_type.clone(),
+                data,
+            });
+        }
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

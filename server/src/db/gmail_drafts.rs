@@ -36,8 +36,6 @@ pub const QUIET_SECS: i64 = 30;
 pub const MAX_JOBS: usize = 10;
 /// Tries before a job is parked: it then retries once a day (`PARKED_SECS`) instead of never.
 pub const MAX_TRIES: i64 = 5;
-/// While any draft exists the worker leaves IDLE at least this often (a PUT sends no Wake).
-pub const WATCH_SECS: i64 = 60;
 const PARKED_SECS: i64 = 86_400;
 
 /// One piece of mirror work.
@@ -93,9 +91,112 @@ pub fn due(conn: &Connection, now: i64, quiet_secs: i64) -> DbResult<Vec<Job>> {
     Ok(jobs)
 }
 
-/// True when any draft row exists.
-pub fn any_draft(conn: &Connection) -> DbResult<bool> {
-    Ok(conn.query_row("SELECT EXISTS(SELECT 1 FROM drafts)", [], |r| r.get(0))?)
+/// Nothing worth a Gmail copy: no text, no recipients, no subject, no files.
+pub fn is_empty(body: &str, fields: &str) -> bool {
+    let f: serde_json::Value = serde_json::from_str(fields).unwrap_or(serde_json::Value::Null);
+    let blank = |k: &str| f[k].as_str().is_none_or(|v| v.trim().is_empty());
+    body.trim().is_empty()
+        && ["to", "cc", "bcc", "subject"].iter().all(|k| blank(k))
+        && super::drafts::att_ids(&f).is_empty()
+}
+
+/// Emptied drafts (changed since their last mirror, quiet for `quiet_secs`) are not exported:
+/// their Gmail copy, if any, goes to the trash list and the draft counts as mirrored at its
+/// revision (a later edit exports it again). The drafts row stays.
+pub fn retire_emptied(conn: &Connection, now: i64, quiet_secs: i64) -> DbResult<usize> {
+    let rows: Vec<(String, i64, String, String)> = {
+        let mut st = conn.prepare(
+            "SELECT d.key, d.rev, d.body, d.fields FROM drafts d
+             LEFT JOIN gmail_drafts g ON g.key = d.key
+             WHERE d.rev != COALESCE(g.synced_rev, -1) AND d.saved_at <= ?1",
+        )?;
+        st.query_map([now - quiet_secs], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+        })?
+        .collect::<Result<_, _>>()?
+    };
+    let mut n = 0;
+    for (key, rev, body, fields) in rows {
+        if !is_empty(&body, &fields) {
+            continue;
+        }
+        conn.execute(
+            "INSERT OR IGNORE INTO gmail_drafts_trash (message_id)
+             SELECT message_id FROM gmail_drafts WHERE key = ?1 AND message_id IS NOT NULL",
+            params![key],
+        )?;
+        conn.execute(
+            "INSERT INTO gmail_drafts (key, message_id, synced_rev, tries, next_at, error)
+             VALUES (?1, NULL, ?2, 0, 0, NULL)
+             ON CONFLICT(key) DO UPDATE SET message_id = NULL, synced_rev = ?2,
+                 tries = 0, next_at = 0, error = NULL, origin = 'ours', gm_msgid = NULL",
+            params![key, rev],
+        )?;
+        n += 1;
+    }
+    Ok(n)
+}
+
+/// A draft written in Gmail was imported into `drafts` at `rev`: its Gmail copy is
+/// `message_id` (X-GM-MSGID `gm_msgid`) and counts as mirrored, so it is not exported again
+/// until edited here. A copy of ours it replaces goes to the trash list.
+pub fn imported(
+    conn: &Connection,
+    key: &str,
+    rev: i64,
+    message_id: &str,
+    gm_msgid: u64,
+) -> DbResult<()> {
+    conn.execute(
+        "INSERT OR IGNORE INTO gmail_drafts_trash (message_id)
+         SELECT message_id FROM gmail_drafts
+         WHERE key = ?1 AND origin = 'ours' AND message_id IS NOT NULL AND message_id != ?2",
+        params![key, message_id],
+    )?;
+    conn.execute(
+        "INSERT INTO gmail_drafts (key, message_id, synced_rev, tries, next_at, error, origin, gm_msgid)
+         VALUES (?1, ?2, ?3, 0, 0, NULL, 'gmail', ?4)
+         ON CONFLICT(key) DO UPDATE SET message_id = ?2, synced_rev = ?3, tries = 0,
+             next_at = 0, error = NULL, origin = 'gmail', gm_msgid = ?4",
+        params![key, message_id, rev, gm_msgid as i64],
+    )?;
+    Ok(())
+}
+
+/// The imported Gmail draft with this Message-ID: `(key, gm_msgid of the imported copy)`.
+pub fn imported_copy(conn: &Connection, message_id: &str) -> DbResult<Option<(String, i64)>> {
+    Ok(conn
+        .query_row(
+            "SELECT key, COALESCE(gm_msgid, 0) FROM gmail_drafts
+             WHERE origin = 'gmail' AND message_id = ?1",
+            params![message_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?)
+}
+
+/// `rev` the Gmail copy of `key` holds (`None` = never mirrored).
+pub fn synced_rev(conn: &Connection, key: &str) -> DbResult<Option<i64>> {
+    Ok(conn
+        .query_row(
+            "SELECT synced_rev FROM gmail_drafts WHERE key = ?1",
+            params![key],
+            |r| r.get(0),
+        )
+        .optional()?)
+}
+
+/// True when `message_id` is one this server generated: an exported copy, a copy waiting for
+/// the trash, or a queued APPEND. Imported Gmail drafts are not ours.
+pub fn is_ours(conn: &Connection, message_id: &str) -> DbResult<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM gmail_drafts WHERE message_id = ?1 AND origin = 'ours')
+             OR EXISTS(SELECT 1 FROM gmail_drafts_trash WHERE message_id = ?1)
+             OR EXISTS(SELECT 1 FROM imap_jobs WHERE key LIKE 'draft:%'
+                       AND json_extract(job, '$.message_id') = ?1)",
+        params![message_id],
+        |r| r.get(0),
+    )?)
 }
 
 /// Unix time the next job falls due (a draft's quiet period ending, a backoff ending), if any.
@@ -156,7 +257,7 @@ pub fn appended(conn: &Connection, key: &str, rev: i64, new_message_id: &str) ->
         "INSERT INTO gmail_drafts (key, message_id, synced_rev, tries, next_at, error)
          VALUES (?1, ?2, ?3, 0, 0, NULL)
          ON CONFLICT(key) DO UPDATE SET message_id = ?2, synced_rev = ?3,
-             tries = 0, next_at = 0, error = NULL",
+             tries = 0, next_at = 0, error = NULL, origin = 'ours', gm_msgid = NULL",
         params![key, new_message_id, rev],
     )?;
     Ok(())
@@ -288,6 +389,65 @@ mod tests {
         assert_eq!(jobs.len(), 2);
         trashed(&c, "<a@x>").unwrap();
         assert_eq!(trash_ids(&c), ["<b@x>"]);
+    }
+
+    #[test]
+    fn emptied_draft_trashes_its_copy_and_is_not_exported() {
+        let c = db();
+        draft(&c, "7", 1, 0);
+        appended(&c, "7", 1, "<a@x>").unwrap();
+        c.execute(
+            "UPDATE drafts SET body = '  ', rev = 2, saved_at = 100 WHERE key = '7'",
+            [],
+        )
+        .unwrap();
+        // Still inside the quiet period: nothing happens yet.
+        assert_eq!(retire_emptied(&c, 120, 30).unwrap(), 0);
+        assert_eq!(retire_emptied(&c, 130, 30).unwrap(), 1);
+        assert_eq!(trash_ids(&c), ["<a@x>"]);
+        assert_eq!(synced_rev(&c, "7").unwrap(), Some(2));
+        assert!(
+            due(&c, 1000, 30)
+                .unwrap()
+                .iter()
+                .all(|j| !matches!(j, Job::Append { .. }))
+        );
+        // Typing again exports it.
+        c.execute("UPDATE drafts SET body = 'hi', rev = 3 WHERE key = '7'", [])
+            .unwrap();
+        assert!(matches!(
+            &due(&c, 1000, 30).unwrap()[..],
+            [Job::Append { rev: 3, .. }, ..]
+        ));
+        assert!(is_empty(" \n", r#"{"to":" ","subject":""}"#));
+        assert!(!is_empty("", r#"{"atts":"abc"}"#));
+        assert!(!is_empty("", r#"{"subject":"s"}"#));
+    }
+
+    #[test]
+    fn ours_by_mirror_row_trash_or_queued_append() {
+        let c = db();
+        draft(&c, "7", 1, 0);
+        appended(&c, "7", 1, "<a@x>").unwrap();
+        c.execute(
+            "INSERT INTO gmail_drafts_trash (message_id) VALUES ('<t@x>')",
+            [],
+        )
+        .unwrap();
+        assert!(is_ours(&c, "<a@x>").unwrap() && is_ours(&c, "<t@x>").unwrap());
+        assert!(!is_ours(&c, "<other@x>").unwrap());
+        imported(&c, "8", 4, "<g@x>", 9).unwrap();
+        assert!(!is_ours(&c, "<g@x>").unwrap());
+        assert_eq!(imported_copy(&c, "<g@x>").unwrap(), Some(("8".into(), 9)));
+        // Edited here and exported: the copy is ours again, the Gmail one goes to the trash.
+        draft(&c, "8", 5, 0);
+        appended(&c, "8", 5, "<n@x>").unwrap();
+        assert!(is_ours(&c, "<n@x>").unwrap());
+        assert!(trash_ids(&c).contains(&"<g@x>".to_string()));
+        // An imported copy replacing one of ours trashes ours.
+        imported(&c, "8", 6, "<g2@x>", 10).unwrap();
+        assert!(trash_ids(&c).contains(&"<n@x>".to_string()));
+        assert_eq!(synced_rev(&c, "8").unwrap(), Some(6));
     }
 
     #[test]

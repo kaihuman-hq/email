@@ -1,6 +1,7 @@
 //! Gmail IMAP: TLS client, sync/IDLE worker, MIME parsing.
 
 pub mod client;
+pub mod draft_import;
 pub mod draft_mime;
 pub mod labels;
 pub mod parse;

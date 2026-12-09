@@ -172,9 +172,8 @@ Still open:
 - Search (after fix2): snapshots are per process (a restart re-ranks once); ladder steps 2 / 4 rank each word's newest 10000 / 3000 matches.
 - Paging: a new mail joining a stack not yet paged in hides that stack's older members until the next
   refresh.
-- Drafts: no import of drafts written in Gmail; Gmail copies carry no attachments; an emptied draft stays
-  mirrored until deleted; the idle worker polls every 60 s while any draft exists; an undone send gives
-  the text back without its file chips.
+- Drafts (after fix2, branch `claude/fix2-drafts`): a draft sent or deleted in Gmail stays here; drafts
+  from before the first sync and attachments of Gmail-written drafts are not imported; one `new` slot.
 - Keymap: remap not applied in `calendar.ts`, the composer and `f` chords. Gmail star: a newly starred
   message does not pin until the next star change.
 - Speed (fix2 closed: `g z` / `g c` 204 / 312 -> 124 / 122 ms median at 4x, app.js 290 -> 243 KB, `g f`

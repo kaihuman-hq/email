@@ -92,6 +92,7 @@ async fn write(
     let r =
         s.db.call(move |c| drafts::put(c, &d, base, &atts, crate::db::now_unix()))
             .await?;
+    wake(&s);
     Ok(match r {
         Put::Saved(rev) => Json(serde_json::json!({ "rev": rev })).into_response(),
         Put::Stale(old) => (StatusCode::CONFLICT, Json(out(&old))).into_response(),
@@ -101,7 +102,14 @@ async fn write(
 async fn remove(State(s): State<AppState>, Path(key): Path<String>) -> AppResult<StatusCode> {
     key_ok(&key)?;
     s.db.call(move |c| drafts::delete(c, &key)).await?;
+    wake(&s);
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Tell the IMAP worker a draft changed: it leaves IDLE and plans the Gmail copy (written once
+/// the draft has been quiet). A full channel or a stopped worker is harmless.
+fn wake(s: &AppState) {
+    let _ = s.imap_tx.try_send(crate::imap::ImapCommand::Wake);
 }
 
 fn out(d: &Draft) -> Value {
