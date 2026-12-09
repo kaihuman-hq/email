@@ -39,3 +39,21 @@ test('icon kind by extension, then type', () => {
   assert.equal(iconKind('noext', 'image/png'), 'image');
   assert.equal(iconKind('a.bin', 'application/octet-stream'), 'file');
 });
+
+test('sent files are remembered per outbox id and come back once', async () => {
+  const { parseMeta, SentFiles } = await import('./attach-core.ts');
+  const a = { id: 'u1', name: 'a.pdf', size: 5, type: 'application/pdf' };
+  assert.deepEqual(parseMeta(JSON.stringify([a])), [a]);
+  assert.deepEqual(parseMeta(undefined), []);
+  assert.deepEqual(parseMeta('nope'), []);
+  assert.deepEqual(parseMeta('{"a":1}'), []);
+  const s = new SentFiles();
+  s.remember('o1', [a]);
+  s.remember('o2', []);
+  assert.deepEqual(s.take('o1'), [a]);
+  assert.deepEqual(s.take('o1'), []);
+  assert.deepEqual(s.take('o2'), []);
+  s.remember('o3', [a]);
+  s.forget('o3');
+  assert.deepEqual(s.take('o3'), []);
+});

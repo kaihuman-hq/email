@@ -6,6 +6,7 @@ import { advanceTarget } from './advance-core';
 import { listItems } from './prefetch';
 import { removeRows, setCursor } from './list';
 import { toast } from './toast';
+import { SentFiles, parseMeta, type Att } from './attach-core';
 import { fullEditor } from './islands/composer';
 import { afterSend, restorePlace } from './reply-slot-core';
 import './v22-b.css';
@@ -14,6 +15,13 @@ interface Detail { elt?: Element; target?: Element; successful?: boolean; xhr?: 
 
 let before = ''; // thread open in the pane when compose replaced it ('' = the list)
 const drafts = new Map<string, HTMLFormElement>(); // outbox id → form of a send that can still be undone
+
+const files = new SentFiles(); // outbox id → files the form listed when it was sent
+const snap = new WeakMap<Element, Att[]>();
+const restoreFiles = (form: Element, id: string): void => {
+  const list = files.take(id);
+  if (list.length) form.dispatchEvent(new CustomEvent('draft-atts', { detail: list }));
+};
 
 const pane = () => document.getElementById('pane');
 const back = (): void => (before ? openThread(before) : closeReader());
@@ -38,13 +46,18 @@ export function initSent(): void {
     if (d.target?.id !== 'pane' || d.target.querySelector(':scope > #compose')) return; // an inline form keeps the thread
     before = d.target.querySelector<HTMLElement>('article[data-thrid]')?.dataset.thrid ?? '';
   });
+  // Capture phase: runs before the form's own listener in islands/attachments.ts clears its chips.
+  document.body.addEventListener('htmx:afterRequest', (e) => {
+    const f = (e as CustomEvent<Detail>).detail.elt;
+    if (f instanceof HTMLFormElement && f.id === 'compose') snap.set(f, parseMeta(f.querySelector<HTMLInputElement>('input[name=atts]')?.dataset.meta));
+  }, true);
   document.body.addEventListener('htmx:afterRequest', (e) => {
     const d = (e as CustomEvent<Detail>).detail;
     const form = d.elt;
     if (!(form instanceof HTMLFormElement) || form.id !== 'compose') return;
     if (!d.successful) return toast(d.xhr?.status === 400 ? 'Check the recipients: the message was not sent.' : 'The message could not be sent.');
     const id = /data-outbox-id="([^"]+)"/.exec(d.xhr?.responseText ?? '')?.[1];
-    if (id) drafts.set(id, form);
+    if (id) { drafts.set(id, form); files.remember(id, snap.get(form) ?? []); }
     // A reply under the thread (v22 WP-B) knows its thread; a pane form uses what it replaced.
     const inline = form.classList.contains('inline');
     const thread = inline ? (form.querySelector<HTMLInputElement>('input[name=thread]')?.value ?? '') : before;
@@ -66,7 +79,7 @@ export function initSent(): void {
     const form = drafts.get(id);
     const p = pane();
     drafts.delete(id);
-    if (!form || !p) return;
+    if (!form || !p) { files.forget(id); return; }
     // The server moved the thread back (send and Done undone): the list shows it again.
     if (form.querySelector<HTMLInputElement>('input[name=after]')?.value !== 'stay') refresh();
     const thread = form.querySelector<HTMLInputElement>('input[name=thread]')?.value ?? '';
@@ -75,6 +88,7 @@ export function initSent(): void {
     if (slot && form.classList.contains('inline') && restorePlace(thread, open, true) === 'slot') {
       slot.replaceChildren(form);
       showSlot(slot);
+      restoreFiles(form, id);
       form.dispatchEvent(new Event('draft-restored'));
       form.querySelector<HTMLTextAreaElement>('textarea[name=body]')?.focus({ preventScroll: true });
       return;
@@ -82,10 +96,15 @@ export function initSent(): void {
     // An inline reply whose thread is no longer open (send and Done advanced): the full editor
     // with its context card, what was typed carried over (fix WP-2, R1).
     if (form.classList.contains('inline')) {
-      void fullEditor(form).then((next) => next?.dispatchEvent(new Event('draft-restored')));
+      void fullEditor(form).then((next) => {
+        if (!next) return;
+        restoreFiles(next, id);
+        next.dispatchEvent(new Event('draft-restored'));
+      });
       return;
     }
     p.replaceChildren(form);
+    restoreFiles(form, id);
     form.dispatchEvent(new Event('draft-restored'));
     document.getElementById('app')?.classList.add('has-pane');
     document.getElementById('list')?.setAttribute('inert', '');
@@ -93,6 +112,6 @@ export function initSent(): void {
   });
   window.addEventListener('outbox-status', (e) => {
     const d = (e as CustomEvent<{ id?: string; status?: string }>).detail;
-    if (d?.id && d.status !== 'queued') drafts.delete(d.id);
+    if (d?.id && d.status !== 'queued') { drafts.delete(d.id); files.forget(d.id); }
   });
 }
