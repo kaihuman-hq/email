@@ -3,6 +3,8 @@
 // Checks: a search with 800+ results pages through `snap=` tails (no `offset=`); `#` (delete) on
 // page-1 rows, then `Shift G`: no repeated row, none skipped (rows = all results minus deleted);
 // inner word: `terly` finds `quarterly` (ladder step 3).
+// fix3: a tail whose snapshot is gone answers `HX-Trigger: list-stale` (no rows); a word one edit
+// off (`invocie`) shows results for the corrected word (step 5) and names it.
 import { chromium } from 'playwright';
 
 const base = process.argv.find((a) => a.startsWith('http')) ?? 'http://127.0.0.1:8097';
@@ -49,6 +51,20 @@ const inner = await page.evaluate(async () => {
   return [(h.match(/data-thrid="/g) ?? []).length, h.includes('search-notice')];
 });
 ok('inner word finds the longer word (looser step)', inner[0] > 0 && inner[1], `rows=${inner[0]}`);
+
+// fix3: unknown snapshot key on a tail -> empty answer + list-stale (client refreshes the list).
+const stale = await page.evaluate(async () => {
+  const r = await fetch('/search?q=quarterly&snap=0000000000000000&n=100', { headers: { 'HX-Request': 'true' } });
+  return [r.headers.get('HX-Trigger'), (await r.text()).length];
+});
+ok('gone snapshot tail asks for a refresh', stale[0] === 'list-stale' && stale[1] === 0, JSON.stringify(stale));
+
+// fix3: typo step.
+const typo = await page.evaluate(async () => {
+  const h = await (await fetch('/search?q=invocie', { headers: { 'HX-Request': 'true' } })).text();
+  return [(h.match(/data-thrid="/g) ?? []).length, h.includes('data-step="5"'), h.includes('data-fixed="invoice"')];
+});
+ok('typo step finds the corrected word', typo[0] > 0 && typo[1] && typo[2], JSON.stringify(typo));
 await browser.close();
 console.log(JSON.stringify(out, null, 1));
 if (Object.values(out).some((v) => v.startsWith('FAIL'))) process.exitCode = 1;

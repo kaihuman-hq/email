@@ -655,54 +655,74 @@ fn top_bound(
     now: i64,
     limit: i64,
     words: &str,
-) -> DbResult<Option<Vec<i64>>> {
-    let newest: Option<i64> =
-        conn.query_row("SELECT max(last_message_at) FROM threads", [], |r| r.get(0))?;
-    let Some(newest) = newest else {
-        return Ok(Some(Vec::new()));
-    };
-    let f_max = 1.0 + 1.0 / (1.0 + (now - newest).max(0) as f64 / 2_592_000.0);
+) -> DbResult<Option<(Vec<i64>, HashMap<i64, i64>)>> {
+    let f_max = newest_factor(conn, now)?;
     let mut l = TOP_L.max(limit * if cfg!(test) { 2 } else { 20 });
     while l <= TOP_MAX {
+        // The `l` best messages straight from the index (own statement: as a CTE of the query
+        // below, SQLite spent ~45 ms more on the same rows).
+        let top: Vec<(i64, f64)> = conn
+            .prepare_cached(&format!(
+                "SELECT rowid, {BM25} FROM messages_fts WHERE messages_fts MATCH ?1 ORDER BY 2 LIMIT ?2"
+            ))?
+            .query_map(rusqlite::params![words, l], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<Result<_, _>>()?;
+        let exhausted = (top.len() as i64) < l;
+        let r_l = top.last().map_or(0.0, |t| t.1);
+        let pairs: Vec<String> = top.iter().map(|(id, r)| format!("[{id},{r:e}]")).collect();
         let mut s = base.fresh();
         let p = s.parts(q, me, now);
         let (tw, mw) = (all(&p.thread), all(&p.msg));
-        let w = s.p(words.to_string());
+        let fj = s.p(format!("[{}]", pairs.join(",")));
         let n = s.p(now);
         let rank = relevance("h.r", &n);
         let sql = format!(
             "WITH f AS MATERIALIZED (
-                SELECT rowid AS id, {BM25} AS r FROM messages_fts
-                WHERE messages_fts MATCH {w} ORDER BY {BM25} LIMIT {l}
-            ), lo AS (SELECT max(r) AS r, count(*) AS c FROM f),
-            h AS (
-                SELECT m.gm_thrid AS thr, MIN(f.r) AS r FROM f CROSS JOIN messages m INDEXED BY idx_messages_fts_cover ON m.id = f.id
-                WHERE {mw} GROUP BY m.gm_thrid
+                SELECT value ->> 0 AS id, value ->> 1 AS r FROM json_each({fj})
+            ), h AS (
+                SELECT thr, r, id FROM (
+                    SELECT m.gm_thrid AS thr, f.r AS r, f.id AS id, row_number() OVER (
+                        PARTITION BY m.gm_thrid ORDER BY f.r, m.received_at DESC, m.gm_msgid DESC) AS k
+                    FROM f CROSS JOIN messages m ON m.id = f.id WHERE {mw}
+                ) WHERE k = 1
             )
-            SELECT t.gm_thrid, {rank}, lo.r, lo.c FROM h JOIN threads t ON t.gm_thrid = h.thr, lo
+            SELECT t.gm_thrid, {rank}, h.id FROM h JOIN threads t ON t.gm_thrid = h.thr
             WHERE {tw}
             ORDER BY {rank}, t.last_message_at DESC, t.gm_thrid DESC LIMIT {lim}",
             lim = s.p(limit)
         );
-        let rows: Vec<(i64, f64, f64, i64)> = conn
+        let rows: Vec<(i64, f64, i64)> = conn
             .prepare(&sql)?
             .query_map(params_from_iter(s.vals), |r| {
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
             })?
             .collect::<Result<_, _>>()?;
-        let ids = rows.iter().map(|r| r.0).collect();
-        match rows.last() {
-            // Every match was read: nothing is unseen.
-            Some(&(_, _, _, c)) if c < l => return Ok(Some(ids)),
-            Some(&(_, score, r_l, _)) if rows.len() as i64 == limit && score < r_l * f_max => {
-                return Ok(Some(ids));
-            }
-            None if !over(conn, words, l)? => return Ok(Some(ids)),
-            _ => l *= 4,
+        // Every match was read (nothing is unseen), or the `limit`-th thread beats any unseen one.
+        let decided = exhausted
+            || (rows.len() as i64 == limit && rows.last().is_some_and(|r| r.1 < r_l * f_max));
+        if decided {
+            return Ok(Some((
+                rows.iter().map(|r| r.0).collect(),
+                rows.iter().map(|r| (r.0, r.2)).collect(),
+            )));
         }
+        l *= 4;
     }
     Ok(None)
 }
+
+/// Recency factor ([`relevance`]) of the newest thread: no thread scores above it (1 when empty).
+fn newest_factor(conn: &Connection, now: i64) -> DbResult<f64> {
+    let newest: Option<i64> =
+        conn.query_row("SELECT max(last_message_at) FROM threads", [], |r| r.get(0))?;
+    Ok(newest.map_or(1.0, |t| {
+        1.0 + 1.0 / (1.0 + (now - t).max(0) as f64 / 2_592_000.0)
+    }))
+}
+
+/// [`since_bound`] is tried only when the newest thread's recency factor reaches this (newest
+/// mail younger than about 4 months); below, [`top_bound`] alone decides.
+const SINCE_FROM: f64 = if cfg!(test) { 1.0 } else { 1.2 };
 
 /// Whether `words` match more than `n` messages.
 fn over(conn: &Connection, words: &str, n: i64) -> DbResult<bool> {
@@ -888,6 +908,22 @@ fn best_messages(
     Ok(best)
 }
 
+/// [`Best`] rows for messages phase 1 already picked ([`Ranked::best`]).
+fn known_best(
+    conn: &Connection,
+    ids: &[i64],
+    known: &HashMap<i64, i64>,
+) -> DbResult<HashMap<i64, Best>> {
+    let rowids: Vec<i64> = ids.iter().filter_map(|id| known.get(id).copied()).collect();
+    let mut st = conn.prepare_cached(
+        "SELECT gm_thrid, gm_msgid, id, received_at FROM messages WHERE id IN (SELECT value FROM json_each(?1))",
+    )?;
+    let rows = st.query_map([json_ids(&rowids)], |r| {
+        Ok((r.get::<_, i64>(0)?, (0.0, r.get(3)?, r.get(1)?, r.get(2)?)))
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
 /// Phase 2b: `snippet()` for the given message rowids only, hits wrapped in `\u{1}` / `\u{2}`.
 /// `+rowid`: one pass over the hit list; a pushed-down `rowid IN` re-runs the MATCH per id.
 fn excerpts(conn: &Connection, words: &str, rowids: &[i64]) -> DbResult<HashMap<i64, String>> {
@@ -933,6 +969,10 @@ pub struct Ranked {
     use_msg: bool,
     /// Step 5 (fix3): (typed word, word searched instead), one edit each.
     pub fixed: Vec<(String, String)>,
+    /// fix3: thread -> its best message rowid, when phase 1 already knew it ([`top_bound`]);
+    /// [`hydrate`] then skips [`best_messages`]. Not stored with a snapshot.
+    #[serde(skip)]
+    best: HashMap<i64, i64>,
 }
 
 impl Ranked {
@@ -943,6 +983,7 @@ impl Ranked {
             words: String::new(),
             use_msg: true,
             fixed: Vec::new(),
+            best: HashMap::new(),
         }
     }
 }
@@ -975,17 +1016,22 @@ fn best_ids(
     limit: i64,
     words: &str,
     ids_of: &dyn Fn((String, Vec<Value>)) -> DbResult<Vec<i64>>,
-) -> DbResult<Vec<i64>> {
+) -> DbResult<(Vec<i64>, HashMap<i64, i64>)> {
     let mut since = None;
     if q.sort == Sort::Best && !words.is_empty() && over_cap(conn, words)? {
-        since = since_bound(conn, base, q, me, now, limit, words)?;
+        let f_max = newest_factor(conn, now)?;
+        // A date cutoff needs recent mail (recency factor well above 1); without it the probe
+        // of [`since_bound`] only costs time.
+        if f_max >= SINCE_FROM {
+            since = since_bound(conn, base, q, me, now, limit, words)?;
+        }
         if since.is_none()
-            && let Some(ids) = top_bound(conn, base, q, me, now, limit, words)?
+            && let Some(found) = top_bound(conn, base, q, me, now, limit, words)?
         {
-            return Ok(ids);
+            return Ok(found);
         }
     }
-    ids_of(phase1(
+    let ids = ids_of(phase1(
         base.fresh(),
         q,
         me,
@@ -993,7 +1039,8 @@ fn best_ids(
         limit,
         words,
         since.as_ref(),
-    ))
+    ))?;
+    Ok((ids, HashMap::new()))
 }
 
 /// One step's thread ids (phase 1), with the words and message rule for [`hydrate`].
@@ -1014,13 +1061,15 @@ fn rank_step(
             .query_map(params_from_iter(vals), |r| r.get(0))?
             .collect::<Result<_, _>>()?)
     };
+    let mut known = HashMap::new();
     let (ids, words, use_msg) = match plan {
         Plan::Query | Plan::Expr(_) => {
             let words = match plan {
                 Plan::Expr(e) => e.clone(),
                 _ => query_expr(conn, q)?,
             };
-            let ids = best_ids(conn, base, q, me, now, limit, &words, &ids_of)?;
+            let (ids, best) = best_ids(conn, base, q, me, now, limit, &words, &ids_of)?;
+            known = best;
             (ids, words, true)
         }
         Plan::Terms(terms, all_terms) => {
@@ -1041,17 +1090,45 @@ fn rank_step(
             if live.is_empty() {
                 return Ok(Ranked::none());
             }
+            // fix3: any-of: words in more than half of all messages get no weight from `bm25`
+            // (FTS5 clamps their IDF to ~0) and only inflate the matched-word count; they are
+            // dropped while a rarer word is left (all common: the rarest one stays).
+            if !*all_terms && live.len() > 1 {
+                let total: i64 =
+                    conn.query_row("SELECT count(*) FROM messages", [], |r| r.get(0))?;
+                let mut rare = Vec::new();
+                for t in &live {
+                    if !over(conn, t, total / 2)? {
+                        rare.push(t.clone());
+                    }
+                }
+                if rare.is_empty() {
+                    let mut by_n = Vec::new();
+                    for t in &live {
+                        let n: i64 = conn
+                            .prepare_cached(
+                                "SELECT count(*) FROM messages_fts WHERE messages_fts MATCH ?1",
+                            )?
+                            .query_row([t], |r| r.get(0))?;
+                        by_n.push((n, t.clone()));
+                    }
+                    by_n.sort();
+                    rare.push(by_n.remove(0).1);
+                }
+                live = rare;
+            }
             // fix3: any-of with one live word and no message conditions = that word's `best`
             // ranking (thread score = its best message), so the step-1 cutoffs apply.
             if !*all_terms && live.len() == 1 && base.fresh().parts(q, me, now).msg.is_empty() {
                 let words = format!("({})", live[0]);
-                let ids = best_ids(conn, base, q, me, now, limit, &words, &ids_of)?;
+                let (ids, best) = best_ids(conn, base, q, me, now, limit, &words, &ids_of)?;
                 return Ok(Ranked {
                     ids,
                     step,
                     words,
                     use_msg: false,
                     fixed: Vec::new(),
+                    best,
                 });
             }
             let ids = ids_of(phase1_terms(
@@ -1072,6 +1149,7 @@ fn rank_step(
         words,
         use_msg,
         fixed: Vec::new(),
+        best: known,
     })
 }
 
@@ -1109,7 +1187,11 @@ pub fn hydrate(
         ids_json = json_ids(&ids);
     }
     let words = &r.words;
-    let best = best_messages(conn, base.fresh(), q, me, now, &ids_json, words, r.use_msg)?;
+    let best = if !words.is_empty() && ids.iter().all(|id| r.best.contains_key(id)) {
+        known_best(conn, &ids, &r.best)?
+    } else {
+        best_messages(conn, base.fresh(), q, me, now, &ids_json, words, r.use_msg)?
+    };
     let mut excerpts = if words.is_empty() {
         HashMap::new()
     } else {
@@ -2005,7 +2087,7 @@ mod tests {
                             .query_map(params_from_iter(vals), |r| r.get(0))?
                             .collect::<Result<_, _>>()?;
                         if let Some(ids) = top_bound(c, &base, &pq, &me, now, limit, &w)? {
-                            assert_eq!(ids, full, "{q} limit {limit} now {now}");
+                            assert_eq!(ids.0, full, "{q} limit {limit} now {now}");
                             decided += 1;
                         }
                     }
