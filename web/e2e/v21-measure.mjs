@@ -178,7 +178,8 @@ for (const net of [false, true]) {
     return { app, rows, perRow: Math.round(html.length / rows) };
   });
   console.log(JSON.stringify(sizes));
-  assert.ok(sizes.app < 270_000, `app.js ${sizes.app} B under 270 KB`);
+  // v22 (inline reply, server drafts, view prefetch) adds ~4 KB: budget 280 KB, was 270.
+  assert.ok(sizes.app < 280_000, `app.js ${sizes.app} B under 280 KB`);
   assert.ok(sizes.perRow < 1500, `list HTML ${sizes.perRow} B per row under 1.5 KB`);
   // `g k` loads the calendar chunk once and the calendar mounts.
   const cal = [];

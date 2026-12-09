@@ -92,3 +92,9 @@ test('z undoes a send while its toast counts down, else the list undo; f g is li
   assert.match(src('islands/keys.ts'), /case 'z': if \(!undoLastSend\(\)\) undo\(\)/);
   assert.ok(KEYMAP.some((x) => x.keys === 'f g' && x.when === 'search'));
 });
+
+test('Esc closes an inline reply form before the reader, also with focus outside the form', () => {
+  const k = src('islands/keys.ts');
+  assert.ok(k.indexOf("escStep(!!inlineReply(), reading()) === 'form'") < k.indexOf('else if (reading()) closeReader()'));
+  assert.match(k, /#reply-slot > #compose\.inline/);
+});

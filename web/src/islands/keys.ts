@@ -1,4 +1,8 @@
 import { undoLastSend } from './undo-toast';
+import { escStep } from '../reply-slot-core';
+
+/** Open reply form under the thread (v22 WP-B); Esc closes it before the reader, draft kept. */
+const inlineReply = () => document.querySelector<HTMLElement>('#reply-slot > #compose.inline');
 import { GOTO, archive, armAdvance, closeReader, compose, disarmAdvance, goDev, goList, kaihuman, markStackRead, openCursor, pref, reply, toggleNeeds, trash, undo, waiting } from './actions';
 import { clearPicks, cursor, extendPick, isHead, move, moveQuad, pickAll, pickRead, quads, rows, setCursor, stackOf, stepQuad, toggleStack, togglePick } from '../list';
 import { remindPicker, snoozePicker, toggleMute, togglePin, toggleTodo } from './state';
@@ -64,6 +68,7 @@ export function keys(): void {
       disarmAdvance();
       if (typing(e.target)) (e.target as HTMLElement).blur();
       else if (clearPicks()) { /* picks cleared */ }
+      else if (escStep(!!inlineReply(), reading()) === 'form') inlineReply()?.remove();
       else if (reading()) closeReader();
       // Zen: peek closes first, then zen itself.
       else if (zenOn()) { if (peeking()) togglePeek(); else exitZen(); }

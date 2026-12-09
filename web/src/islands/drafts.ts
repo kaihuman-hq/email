@@ -68,7 +68,8 @@ export function drafts(form: HTMLFormElement): void {
     onServer = false;
     void fetch(url, { method: 'DELETE', keepalive }).catch(() => { /* next open drops or pushes */ });
   };
-  const sync = debounce(() => { if (form.isConnected) push(); }, 2000);
+  // No `isConnected` guard: a form closed (Esc, other thread) within 2 s still sends its last edit.
+  const sync = debounce(() => push(), 2000);
 
   /** A newer copy from another device: show it unless the user is typing here. */
   const offer = (srv: Draft) => {
@@ -108,7 +109,6 @@ export function drafts(form: HTMLFormElement): void {
     dirty = true;
     clearTimeout(timer);
     timer = window.setTimeout(() => {
-      if (!form.isConnected) return;
       persist();
       sync.call();
     }, 400);

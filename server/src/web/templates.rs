@@ -1093,7 +1093,7 @@ pub fn screener_list(rows: &[ScreenerRow], total: i64) -> Markup {
                 (decide_buttons())
             }
         }
-        ul #threads.screener data-container="screener" {
+        ul #threads.screener tabindex="-1" data-container="screener" {
             @for r in rows { (screener_row(r, now)) }
         }
     }
@@ -1371,7 +1371,7 @@ pub fn dev_list(rows: &[(ThreadRow, RowMeta)]) -> Markup {
         @if rows.is_empty() {
             (super::empty::view("dev", "github", "No dev mail", "GitHub, CI, deploy and package notifications collect here."))
         }
-        ul #threads data-container="" { (list_items(rows, "", true, now)) }
+        ul #threads role="listbox" aria-label="Dev" tabindex="0" data-container="" { (list_items(rows, "", true, now)) }
     }
 }
 
@@ -2064,6 +2064,18 @@ pub fn note(msg: &str) -> Markup {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn list_boxes_take_focus_so_list_keys_work() {
+        // Without a tabindex the focus guard in main.ts fails and cascivo puts focus on the
+        // Screener's "Allow into" select, where y / b / e do nothing (v22 merge).
+        let s = screener_list(&[], 0).into_string();
+        assert!(
+            s.contains(r#"<ul class="screener" id="threads" tabindex="-1""#),
+            "{s}"
+        );
+        assert!(dev_list(&[]).into_string().contains(r#"tabindex="0""#));
+    }
 
     #[test]
     fn message_doc_drops_tracker_sources_and_chip_names_hosts() {

@@ -1,9 +1,9 @@
-# v20 + v21: scale, sync reliability, speed, Today, search, phone, flow edges
+# v20 + v21 + v22: scale, sync, speed, Today, search, phone, flow edges, reply under the thread, server drafts
 
-Two rounds on one branch (`claude/eloquent-curie-njh0jh`). Each round: study (r1), evaluation (r2),
+Three rounds on one branch (`claude/eloquent-curie-njh0jh`). Each round: study (r1), evaluation (r2),
 design (r3), plan, five work packages (WPs) on their own branches, then a merge with fixes, a review and a
-re-measure. Plans: `docs/plans/v20-plan.md`, `docs/plans/v21-plan.md`. Numbers: `docs/plans/v20-r1.md`
-"v20 result", `docs/plans/v21-r1.md` "v21 result". Per-WP notes: `docs/agents/project.md`.
+re-measure (v22: three WPs). Plans: `docs/plans/v20-plan.md`, `v21-plan.md`, `v22-plan.md`. Numbers:
+`docs/plans/v20-r1.md` "v20 result", `v21-r1.md` "v21 result", `v22-r1.md` "v22 result". Per-WP notes: `docs/agents/project.md`.
 
 ## v20
 
@@ -60,19 +60,35 @@ re-measure. Plans: `docs/plans/v20-plan.md`, `docs/plans/v21-plan.md`. Numbers: 
     Screener's select, so `y` / `b` / `e` did nothing.
   - The v20 / v21 acceptance scripts were fixed.
 
+## v22
+
+- **WP-A browser cost**: list cache holds 10 views and Today; idle prefetch of Overview, Today, Feed and
+  Needs answer; an answer equal to the painted copy is not swapped; overview quads 12 items (were 40);
+  notify / zero / proposals start after the first rows.
+- **WP-B reply under the thread**: `r` / `a` open the reply form in `#reply-slot` at the end of the
+  thread (`/compose?inline=1`); "Full editor" moves it to the pane; Esc closes the form, then the reader;
+  undo puts it back into the slot.
+- **WP-C drafts on the server** (migrations 026, 027): `GET|PUT|DELETE /drafts/{key}` (409 for older
+  copies), localStorage first then debounced sync; `z` undoes a send while its toast counts down; search
+  "Did you mean" from a `messages_fts` vocabulary.
+- **Merge fixes**: Screener list focusable again (cascivo moved focus to its select after an equal-answer
+  paint; `y` / `b` / `e` did nothing); Esc outside the inline form closes the form first; a draft closed
+  within 2 s still syncs; "Full editor" / forward after an inline form go back to the right thread;
+  `DEMO_BULK=<n>` fills the overview quads for measuring.
+
 ## Numbers (mock demo, cloud box, release build, 1280x800, median of 5)
 
-| Metric (1x / 4x CPU) | v19 | v20 | v21 (merged) |
-|---|---|---|---|
-| First row visible, warm | 189 / 505 ms | 219 / 843 | 208 / 805 |
-| First row, cold in page, 4x, 40 ms link | - | 901 | 459 |
-| `j` | 7 / 14 | 3 / 14 | 3 / 13 |
-| Enter (open thread) | 53 / 91, 4-5 requests | 16 / 72, 0 before paint | 15 / 65 |
-| `g a` / `g f` / `g o`, 4x | - | 192 / 250 / 408 | 130 / 176 / 292 |
-| `g h` Today, 4x | - | - | 143 |
-| `e` in the list | 218 / 267, full list refetch | 189 / 229, no refetch | 187 / 219 |
-| `app.js` | 341 KB | 341 KB | 266 KB (+ lazy chunks) |
-| List HTML per row | 2.5-2.9 KB | 2.5-2.9 KB | 0.78 KB |
+| Metric (1x / 4x CPU) | v19 | v20 | v21 (merged) | v22 (merged) |
+|---|---|---|---|---|
+| First row visible, warm | 189 / 505 ms | 219 / 843 | 208 / 805 | 195 / 746 |
+| First row, cold in page, 4x, 40 ms link | - | 901 | 459 | - |
+| `j` | 7 / 14 | 3 / 14 | 3 / 13 | 3 / 13 |
+| Enter (open thread) | 53 / 91, 4-5 requests | 16 / 72, 0 before paint | 15 / 65 | 15 / 61 |
+| `g a` / `g f` / `g o`, 4x | - | 192 / 250 / 408 | 130 / 176 / 292 | 127 / 93 / 96 |
+| `g h` Today, 4x | - | - | 143 | 58 |
+| `e` in the list | 218 / 267, full list refetch | 189 / 229, no refetch | 187 / 219 | 185 / 230 |
+| `app.js` | 341 KB | 341 KB | 266 KB (+ lazy chunks) | 272 KB |
+| List HTML per row | 2.5-2.9 KB | 2.5-2.9 KB | 0.78 KB | 0.78 KB |
 
 | 60k threads / 150k messages (`bench_db`) | v19 | v20 | v21 |
 |---|---|---|---|
@@ -86,44 +102,31 @@ re-measure. Plans: `docs/plans/v20-plan.md`, `docs/plans/v21-plan.md`. Numbers: 
 | Screener allow / block | no key | `y` / `b` |
 | Label an existing label | 6-7 keys; creates a stray label | `l` Fin Enter |
 | Reply, then next mail | `r`, text, Ctrl+Enter, +3 keys | `r`, text, Ctrl+Enter |
+| Undo a send | click the toast | `z` (v22) |
 
-## Tests
+## Tests (after the v22 merge)
 
 - `cargo fmt --check` and `cargo clippy --workspace --all-targets --locked -D warnings` are clean.
-- `cargo test --workspace --locked`: 838 passed, 0 failed, 2 ignored (one 61 s frozen-server
-  acceptance test). `cargo-nextest` and `cargo-deny` are not installed in the cloud box, so plain
-  `cargo test` was run, and `scripts/deny.mjs` was not run. No dependency changed in v21.
-- `node --test web/src/*.test.ts`: 118 passed. `pnpm build` (tsc + vite) is clean.
-  `scripts/agents-index.mjs --check` passes.
-- Playwright on a fresh mock demo per script: all pass.
-  - `web/e2e/v21-measure.mjs` (includes the v20 smoke: fold, Parked, auto-advance; app.js < 270 KB;
-    row < 1.5 KB; calendar chunk loaded once; hover actions)
-  - `v21-a.mjs`
-  - `v21-d-phone.mjs`
-  - `v21-d-hover.mjs`
-  - `v21-c-shots.mjs`
-  - `v20-measure.mjs` (fold assert passes)
-  - `wp-e.mjs`
-- New tests from the merge fixes:
-  - `outbox_resend::undo_of_a_resend_puts_the_failed_row_and_its_files_back`
-  - `today::sync_state_follows_the_worker_marker`
-  - `client::raw_search_sends_utf8_as_a_literal`
-  - a non-ASCII Gmail search through the fake IMAP server
-  - the draft key for the resend form
-  - Today in the boot table
+- `cargo test --workspace --locked`: 851 passed, 0 failed, 2 ignored, also with `web/dist` moved away
+  (CI has no web build). `cargo-nextest` / `cargo-deny` are not installed in the cloud box, so plain
+  `cargo test`; `scripts/deny.mjs` not run (no dependency changed in v22). Doc tests pass.
+- `node --test web/src/*.test.ts`: 136 passed. `pnpm build` clean. `scripts/agents-index.mjs` clean.
+- Playwright on a fresh mock demo per script, all pass: `v22-measure.mjs` (all targets PASS), `v22-b.mjs`,
+  `v22-c.mjs`, `v21-a.mjs` (T5 cursor check flaked once in 4 runs), `v21-measure.mjs` (app.js < 280 KB).
+  Earlier rounds: `v21-d-phone.mjs`, `v21-d-hover.mjs`, `v21-c-shots.mjs`, `v20-measure.mjs`, `wp-e.mjs`.
 
-## Gaps (deferred to v22)
+## Gaps
 
-- Reply box under the thread (needs a composer rewrite). No Gmail Drafts sync; drafts are kept per
-  browser.
-- Search: no typo tolerance and no compound words. Ladder steps 2 and 4 order by recency, not bm25. Two
+- Drafts: no attachments, no Gmail Drafts sync, two devices at once = last writer wins. Reply all reload
+  shows Reply when a Reply draft exists; an SSE resync drops an open inline form (draft kept).
+- Search: "Did you mean" only for words of letters; no compound words. Ladder steps 2 and 4 order by recency, not bm25. Two
   common words take about 160-190 ms.
 - Keymap: palette `key:` hints and `help.rs` do not read `keymap.ts` yet. No remap, no long-press menu.
-- Undo send only from the toast (not `z`). Discarding a failed send does not move its thread back.
+- Discarding a failed send does not move its thread back.
   Resent files cannot be removed in the form. Retry of "not filed" waits for the next worker pass (about
   30 s).
-- Speed: `g o` at 4x is 292 ms (target 180). The warm first row at 4x stays about 800 ms on the cloud box;
-  the boot fetch helps only with link latency.
+- Speed: no Chrome profile taken; startup modules still evaluated eagerly. Prefetched views can be up to
+  the last refresh old (painted, then morphed).
 - No `forced-colors` support. Unused `@cascivo/elements` CSS is not removed. Web Push cannot be verified
   headless.
 

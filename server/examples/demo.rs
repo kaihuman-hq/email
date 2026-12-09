@@ -8,6 +8,8 @@ use std::sync::Arc;
 
 #[path = "demo/attachments.rs"]
 mod attachments;
+#[path = "demo/bulk.rs"]
+mod bulk;
 #[path = "demo/calendar.rs"]
 mod calendar;
 #[path = "demo/empty.rs"]
@@ -1032,6 +1034,7 @@ async fn main() -> anyhow::Result<()> {
     sync::seed(&db)?;
     failed::seed(&db)?;
     today::seed(&db)?;
+    bulk::seed(&db)?;
     empty::seed(&db)?; // last: wipes the threads
     if mock_mode() {
         security::seed(&db)?;

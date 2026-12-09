@@ -34,7 +34,7 @@ function advanceFrom(id: string, to: string): void {
 export function initSent(): void {
   document.body.addEventListener('htmx:beforeSwap', (e) => {
     const d = (e as CustomEvent<Detail>).detail;
-    if (d.target?.id !== 'pane' || d.target.querySelector('#compose')) return;
+    if (d.target?.id !== 'pane' || d.target.querySelector(':scope > #compose')) return; // an inline form keeps the thread
     before = d.target.querySelector<HTMLElement>('article[data-thrid]')?.dataset.thrid ?? '';
   });
   document.body.addEventListener('htmx:afterRequest', (e) => {
