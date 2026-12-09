@@ -343,6 +343,82 @@ async fn new_mail_in_an_unpaged_stack_does_not_hide_its_older_members() {
     assert_eq!(below.len(), 27);
 }
 
+/// fix3: a tail never shows threads with mail newer than page 1's read (a stack's new head, or an
+/// old member that got new mail); they come back on top at the next refresh. Everything else
+/// appears exactly once across page 1 and the tails.
+#[tokio::test]
+async fn asof_tail_drops_threads_with_newer_mail() {
+    let (app, state) = ctx();
+    for i in 1..=130 {
+        add(
+            &state,
+            i,
+            Container::Feed,
+            &format!("s{i}@x.com"),
+            1_700_000_000 + i,
+        );
+    }
+    stack(&state, &[20, 10, 5]);
+    let (_, p1) = get(&app, "/containers/feed").await;
+    let tail = tail_url(&p1).expect("tail");
+    add(&state, 200, Container::Feed, "n@x.com", 1_700_001_000);
+    stack(&state, &[200]);
+    add_message(&state, 10, 9002, 1_700_001_001, Container::Feed);
+    let (_, p2) = get(&app, &tail).await;
+    let ids = thrids(&p2);
+    assert!(!ids.contains(&200), "new head in tail: {ids:?}");
+    assert!(!ids.contains(&10), "thread with new mail in tail: {ids:?}");
+    for i in [20, 5] {
+        assert!(ids.contains(&i), "{i} missing: {ids:?}");
+    }
+    let mut all = thrids(&p1);
+    all.extend(ids);
+    let n = all.len();
+    all.sort_unstable();
+    all.dedup();
+    assert_eq!(n, all.len(), "a thread repeated");
+    // Everything old except the thread with new mail is shown once.
+    assert_eq!(all.len(), 129);
+}
+
+/// fix3: needs-action / label / zen lists are flat (no stack heads), so their keyset tails need
+/// no `asof`: a thread with new mail only leaves the window, nothing is repeated or hidden.
+#[tokio::test]
+async fn needs_action_label_zen_tails_are_flat_without_asof() {
+    let (app, state) = ctx();
+    for i in 1..=130 {
+        add(
+            &state,
+            i,
+            Container::Feed,
+            &format!("s{i}@x.com"),
+            1_700_000_000 + i,
+        );
+    }
+    stack(&state, &(1..=130).collect::<Vec<_>>());
+    state
+        .db
+        .with_conn(|c| {
+            c.execute("UPDATE threads SET needs_action = 1", [])?;
+            c.execute(
+                "INSERT INTO thread_labels (gm_thrid, label) SELECT gm_thrid, 'L' FROM threads",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    for first in ["/view/needs-action", "/view/label?label=L", "/zen"] {
+        let (ids, urls) = walk(&app, first).await;
+        assert_eq!(ids.len(), 130, "{first}");
+        assert!(
+            urls.iter().all(|u| !u.contains("asof=")),
+            "{first}: {urls:?}"
+        );
+        let (_, h) = get(&app, first).await;
+        assert!(!h.contains("stack-head"), "{first} grouped");
+    }
+}
+
 /// The other way round: the stack was on page 1 (its newest member), then an old member of it
 /// gets new mail. The tail must not show the stack's older members again.
 #[tokio::test]
