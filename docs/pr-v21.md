@@ -1,6 +1,7 @@
-# v20 + v21 + v22 + v23: scale, sync, speed, Today, search, phone, flow edges, reply under the thread, server drafts, paging and loose ends
+# v20 + v21 + v22 + v23 + fix round: scale, sync, speed, Today, search, phone, flow edges, reply under the thread, server drafts, paging, loose ends and the gap fixes
 
-Four rounds on one branch (`claude/eloquent-curie-njh0jh`). Each round: study (r1), evaluation (r2),
+Four rounds and a fix round on one branch (`claude/eloquent-curie-njh0jh`). The fix round closes most of
+the v23 gaps below with six WPs (fix WP-1..6) merged together, plus merge fixes and a review. Each round: study (r1), evaluation (r2),
 design (r3), plan, five work packages (WPs) on their own branches, then a merge with fixes, a review and a
 re-measure (v22: three WPs, v23: two). Plans: `docs/plans/v20-plan.md`, `v21-plan.md`, `v22-plan.md`, `v23-plan.md`. Numbers:
 `docs/plans/v20-r1.md` "v20 result", `v21-r1.md` "v21 result", `v22-r1.md` "v22 result", `v23-r1.md` "v23 result". Per-WP notes: `docs/agents/project.md`.
@@ -91,6 +92,29 @@ re-measure (v22: three WPs, v23: two). Plans: `docs/plans/v20-plan.md`, `v21-pla
 - **Merge fixes**: `g k` after `g c` opens the calendar (Categories took `k` as cursor up; C9); `/zen`
   tails page each group on its own (review finding: one page-wide removal count shifted them).
 
+## Fix round
+
+- **WP-1 paging**: keyset tails (`?after=<time>.<thrid>`) for containers, needs-action, labels and zen; no
+  row repeats after To do / snooze / undo; `Shift G` loads zen tails; prefetch marks stale copies; C8 boot
+  flake fixed (0 fails in 64 runs).
+- **WP-2 drafts** (migration 028): draft `rev` (409 -> "Use theirs / Keep mine"), drafts keep uploads,
+  Gmail Drafts export, live reload keeps an inline reply, undo of send-and-Done opens the full editor,
+  resent files removable.
+- **WP-3 search**: compounds without an index (adjacent words joined, long words split), ranked ladder
+  steps, `best` capped ranking (two common words 172 -> 52 ms), "Did you mean" for letter/digit tokens.
+- **WP-4 star, keys, jobs** (migration 029): Gmail star per message, single-flight "not filed" Retry, one
+  key table `keymap.json` (help and palette read it), key remap in Settings, write-ahead `imap_jobs` for
+  MoveOut / Sent APPEND.
+- **WP-5 / WP-6 look and speed**: `forced-colors` support, unused elements CSS dropped (app.css 243 -> 164
+  KB), no forced layout at startup, view swap without htmx cleanup (`g z` 383-421 -> 147-178 ms at 4x),
+  Web Push tests with a mocked PushManager, `calendar-edit` dates from the demo's today.
+- **Merge fixes**: Gmail Drafts APPEND runs as an `imap_jobs` row (survives a restart, never duplicates);
+  `trash::move_out` no longer waits on a full IMAP channel (returns Queued, the next sweep finishes);
+  `v22-b` phone check taps a plain row (the first row is a stack head; script bug, also on 187f782).
+- **Review fixes**: a sent / discarded draft drops its pending APPEND row (a new draft reusing the key got
+  the old text); a released or undone move row never runs (re-check before execute); a local set-aside
+  survives a star echo from another message; a failing draft build backs off instead of reconnecting.
+
 ## Numbers (mock demo, cloud box, release build, 1280x800, median of 5)
 
 | Metric (1x / 4x CPU) | v19 | v20 | v21 (merged) | v22 (merged) |
@@ -119,40 +143,44 @@ re-measure (v22: three WPs, v23: two). Plans: `docs/plans/v20-plan.md`, `v21-pla
 | Reply, then next mail | `r`, text, Ctrl+Enter, +3 keys | `r`, text, Ctrl+Enter |
 | Undo a send | click the toast | `z` (v22) |
 
-## Tests (after the v23 merge)
+## Tests (after the fix round)
 
 - `cargo fmt --check` and `cargo clippy --workspace --all-targets --locked -D warnings` are clean.
-- `cargo test --workspace --locked`: 860 passed, 0 failed, 2 ignored (859 with `web/dist` moved away; CI
-  has no web build). `cargo-nextest` / `cargo-deny` are not installed in the cloud box, so plain
-  `cargo test`; `scripts/deny.mjs` not run (no dependency changed in v22 or v23). Doc tests pass.
-- `node --test web/src/*.test.ts`: 145 passed. `pnpm build` clean. `scripts/agents-index.mjs` clean.
-- Playwright, fresh mock demo per script (debug build): all 14 scripts pass except `v23-b` `g z` 533 ms
-  (target 500, release-build target) and `calendar-edit` (hardcoded date, pre-existing). Table:
-  `docs/plans/v23-r1.md`, "v23 result".
+- `cargo nextest run --workspace --locked --profile ci`: 898 passed, 2 skipped (also with `web/dist`
+  moved away). Doc tests pass. `node scripts/deny.mjs`: advisories, bans, licenses, sources ok
+  (cargo-nextest 0.9.148 and cargo-deny 0.20.2 installed in the cloud box).
+- `node --test web/src/*.test.ts`: 171 passed. `pnpm build` clean. `scripts/agents-index.mjs` clean.
+- Playwright, fresh release mock demo per script: all 19 scripts in `web/e2e/` pass (`fix-shots` with an
+  output dir). `v21-measure` app.js budget raised 280 -> 300 KB (290 KB now).
 
 ## Owner steps
 
-- None new. Migrations 023-027 run at start (v23 adds none; next free 028); first start after deploy
+- Migrations 023-029 run at start (fix round adds 028 drafts rev / Gmail Drafts, 029 star / `imap_jobs`; next free 030); first start after deploy
   rebuilds `sender_stats` / `contacts` once. Deploy as usual (`docs/deploy.md`); merge with auto-merge
   after review.
 
 ## Gaps
 
-- Drafts: no attachments, no Gmail Drafts sync, two devices at once = last writer wins; an SSE resync
-  drops an open inline form (draft kept); undo after send-and-Done does not reopen the full editor (R1).
-- Search: compounds only as two parts (no suffix match: `Nummer` does not find `Kundennummer`); `best` ranks the newest
-  10000 matches of very common words (fix WP-3).
-- Keymap: `help.rs` does not read `keymap.ts` (palette hints are checked by a test). No remap.
-- Paging: an optimistic removal that keeps the thread in the list (To do / snooze from Done) or an undo
-  still lowers the next tail offset by one (one row repeats); zen tails are not loaded by `Shift G`;
-  keyset paging left for later.
-- Gmail star: unpins only when one sync batch covers every message; a STORE finishing during a
-  CHANGEDSINCE fetch can echo a stale unpin. Retry of "not filed" may overlap the worker's own pass.
-- Boot flake C8: on a boot-painted Done list about 1 load in 6-10 ends without cursor (`main.ts` boot
-  paint); `calendar-edit.mjs` hardcodes 2026-12-15. Resent files cannot be removed in the form.
-- Speed: no Chrome profile taken; startup modules still evaluated eagerly. Prefetched views can be up to
-  the last refresh old (painted, then morphed).
-- No `forced-colors` support. Unused `@cascivo/elements` CSS is not removed. Web Push cannot be verified
-  headless.
+Closed by the fix round: drafts without attachments / Gmail sync / conflict handling, SSE resync dropping an
+inline form, undo after send-and-Done (R1), two-part compounds, `help.rs` vs `keymap.ts`, no remap, paging
+repeats and zen `Shift G`, Gmail star per batch and stale echo, Retry overlap, boot flake C8,
+`calendar-edit` date, resent files, Chrome profile, `forced-colors`, unused elements CSS, Web Push tests
+(mocked).
+
+Still open:
+
+- Search paging stays offset-based (rank depends on time). Search: no suffix match (`Nummer` does not find
+  `Kundennummer`), no three-part compounds, joins only for up to 4 words; `best` ranks the newest 10000
+  matches of very common words.
+- Paging: a new mail joining a stack not yet paged in hides that stack's older members until the next
+  refresh.
+- Drafts: no import of drafts written in Gmail; Gmail copies carry no attachments; an emptied draft stays
+  mirrored until deleted; the idle worker polls every 60 s while any draft exists; an undone send gives
+  the text back without its file chips.
+- Keymap: remap not applied in `calendar.ts`, the composer and `f` chords. Gmail star: a newly starred
+  message does not pin until the next star change.
+- Speed: `g z` / `g c` ~150-250 ms at 4x is the fixed view swap; app.js 290 KB (Settings "Keyboard" could
+  be a lazy chunk); `v22-measure` `g f` reads -1 (script condition). Web Push: real FCM delivery
+  unverified headless; iOS needs the home-screen app.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
