@@ -1827,6 +1827,8 @@ pub fn thread_view(
             div.ai-slot hx-get={"/threads/" (t.gm_thrid) "/ai"} hx-trigger="load" {}
             div.state-slot { (PreEscaped("<!--slot:state-->")) }
             div.unsub-slot { (PreEscaped("<!--slot:unsub-->")) }
+            // Reply under the thread (v22 WP-B, `islands/actions.ts::reply`).
+            div #reply-slot {}
             }
         }
     }
@@ -1900,6 +1902,9 @@ pub struct ComposeInit<'a> {
     /// Attachments of the message a forward would carry (download order); chips the user can
     /// remove, shown by the attachments island in forward mode only.
     pub fwd_files: &'a [crate::db::attachments::AttachmentRow],
+    /// Reply under the thread (v22 WP-B): `form#compose.inline`, no pane head, no context card,
+    /// a "Full editor" button. Ignored without `reply`.
+    pub inline: bool,
 }
 
 /// "Sends via Gmail SMTP as x; lands in Gmail Sent" for one identity.
@@ -1978,6 +1983,7 @@ pub fn compose(
             .any(|i| i.email.eq_ignore_ascii_case(r.last.from_addr.trim()));
         rt::whose(r, own)
     });
+    let inline = init.inline && init.reply.is_some();
     let summary = rt::summary(
         init.reply.map_or(Mode::Reply, |r| r.mode),
         Quote::Below,
@@ -1985,14 +1991,16 @@ pub fn compose(
         init.reply.is_some_and(|r| r.last.has_attachments),
     );
     html! {
-        form #compose.pane-page hx-post="/send" hx-target="#toast-root" hx-swap="innerHTML" {
-            header.pane-head {
-                (back_button())
-                div.pane-title { h1 { (title) } }
+        form #compose.pane-page.inline[inline] hx-post="/send" hx-target="#toast-root" hx-swap="innerHTML" {
+            @if !inline {
+                header.pane-head {
+                    (back_button())
+                    div.pane-title { h1 { (title) } }
+                }
             }
             div.sheet {
                 @if let Some(t) = init.thread { input type="hidden" name="thread" value=(t); }
-                @if let (Some(r), Some(w)) = (init.reply, &whose) { (rt::head(r, w)) }
+                @if let (Some(r), Some(w)) = (init.reply, &whose) { (rt::head(r, w, inline)) }
                 label.row { span { "From" }
                     select name="from" {
                         @for i in identities {
@@ -2019,7 +2027,7 @@ pub fn compose(
                 label.row { span { "Bcc" } input name="bcc" type="text" autocomplete="off" data-recipients; }
                 label.row { span { "Subject" } input name="subject" type="text" value=(init.subject); }
                 @if init.thread.is_some() { (super::state_templates::remind_row()) }
-                textarea name="body" rows="14" placeholder="Write your message. Markdown works." aria-label="Message" data-island="composer" {}
+                textarea name="body" rows=(if inline { 6 } else { 14 }) placeholder="Write your message. Markdown works." aria-label="Message" data-island="composer" {}
                 (attach_block(init.fwd_files))
                 // Signature slot (UI): a signature block goes here, between the body and the quote.
                 @if let Some(r) = init.reply { (rt::quote_box(r)) }
@@ -2027,6 +2035,9 @@ pub fn compose(
                     button.btn.btn-primary type="submit" { (icon("send")) "Send" }
                     (super::compose_extra_templates::send_later())
                     (rt::summary_line(&summary))
+                    @if inline {
+                        button.btn.btn-ghost.btn-sm type="button" data-full-editor title="Open this reply in the full editor" { (icon("out")) "Full editor" }
+                    }
                     span.muted.small { kbd { "Ctrl/⌘ ↵" } " send · " kbd { "Esc" } " close (draft kept) · undo for a few seconds after sending" }
                 }
             }
@@ -2097,6 +2108,7 @@ mod tests {
             thread: None,
             reply: None,
             fwd_files: &[],
+            inline: false,
         };
         let h = compose(&cfg.identities, &cfg.providers, &init).into_string();
         assert!(h.contains("me@gmail.com&gt; · via Gmail"), "{h}");

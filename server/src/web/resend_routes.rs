@@ -70,6 +70,7 @@ async fn resend(State(s): State<AppState>, Path(id): Path<String>) -> AppResult<
         thread,
         reply: None,
         fwd_files: &[],
+        inline: false,
     };
     let form = templates::compose(&s.cfg.identities, &s.cfg.providers, &init).into_string();
     let extra = resend_block(&id, &files, thread.is_some()).into_string();

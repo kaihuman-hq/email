@@ -1,0 +1,20 @@
+/* v22 WP-B: reply under the thread. `form#compose.inline` sits in `#reply-slot` at the end of
+   `.thread-body` (the one scroller), so the answered mail stays above it. Compact rows; the footer
+   sticks to the bottom of the scroller (above the phone tab bar, which is outside it). */
+#reply-slot:empty { display: none; }
+#reply-slot { margin: 12px 0 24px; scroll-margin-bottom: 8px; }
+#compose.inline { max-width: none; margin: 0; padding: 0; }
+#compose.inline .sheet { box-shadow: none; overflow: visible; }
+#compose.inline .reply-bar { padding-top: 6px; padding-bottom: 6px; }
+#compose.inline .sheet input, #compose.inline .sheet select { height: 32px; }
+#compose.inline .sheet .from-hint { display: none; }
+#compose.inline .sheet .row:has(+ .from-hint) { border-bottom: 1px solid var(--line); }
+#compose.inline .sheet textarea { min-height: 140px; }
+#compose.inline .sheet-foot { position: sticky; bottom: 0; z-index: 1; }
+#compose.inline [data-full-editor] { height: 28px; padding: 0 10px; }
+@media (max-width: 720px) {
+  #reply-slot { margin: 8px 0 16px; }
+  #compose.inline .sheet input, #compose.inline .sheet select { height: 44px; }
+  #compose.inline .sheet textarea { min-height: 120px; }
+  #compose.inline .sheet-foot { padding-bottom: calc(8px + env(safe-area-inset-bottom)); }
+}

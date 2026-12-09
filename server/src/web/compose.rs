@@ -76,6 +76,10 @@ pub struct ComposeQuery {
     /// `reply` (default), `all` or `forward`.
     #[serde(default)]
     mode: String,
+    /// `1`: the form goes under the open thread (`#reply-slot`, v22 WP-B): class `inline`, no
+    /// pane head, no context card (the mail is above it). Replies only.
+    #[serde(default)]
+    inline: Option<u8>,
 }
 
 /// Recipients per reply mode: (reply To, reply-all To, reply-all Cc).
@@ -134,6 +138,7 @@ pub async fn compose_form(
             thread: None,
             reply: None,
             fwd_files: &[],
+            inline: false,
         };
         return Ok(templates::compose(
             &s.cfg.identities,
@@ -187,6 +192,7 @@ pub async fn compose_form(
         thread: Some(id),
         reply: Some(&ctx),
         fwd_files: &fwd_files,
+        inline: q.inline == Some(1),
     };
     Ok(templates::compose(
         &s.cfg.identities,
