@@ -115,6 +115,57 @@ pub fn put(
     Ok(Put::Saved(rev))
 }
 
+/// One line of the new-message draft list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Listed {
+    pub key: String,
+    pub subject: String,
+    pub to: String,
+    pub updated_at: i64,
+    /// `local` (written here), `gmail` (imported from a draft written in Gmail).
+    pub origin: String,
+}
+
+/// Non-empty drafts of new messages (keys `new` and `new:*`), newest first.
+pub fn list_new(conn: &Connection) -> DbResult<Vec<Listed>> {
+    let mut st = conn.prepare(
+        "SELECT d.key, d.body, d.fields, d.updated_at, g.origin FROM drafts d
+         LEFT JOIN gmail_drafts g ON g.key = d.key
+         WHERE d.key = 'new' OR d.key LIKE 'new:%'
+         ORDER BY d.updated_at DESC, d.key",
+    )?;
+    let rows = st.query_map([], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, String>(2)?,
+            r.get::<_, i64>(3)?,
+            r.get::<_, Option<String>>(4)?,
+        ))
+    })?;
+    let mut out = Vec::new();
+    for row in rows {
+        let (key, body, fields, updated_at, origin) = row?;
+        if super::gmail_drafts::is_empty(&body, &fields) {
+            continue;
+        }
+        let f: serde_json::Value = serde_json::from_str(&fields).unwrap_or_default();
+        let text = |k: &str| f[k].as_str().unwrap_or_default().to_string();
+        out.push(Listed {
+            key,
+            subject: text("subject"),
+            to: text("to"),
+            updated_at,
+            origin: if origin.as_deref() == Some("gmail") {
+                "gmail".into()
+            } else {
+                "local".into()
+            },
+        });
+    }
+    Ok(out)
+}
+
 /// Row, held pending uploads and the Gmail copy (to the trash list) of `key`.
 fn remove(conn: &Connection, key: &str) -> DbResult<bool> {
     conn.execute(

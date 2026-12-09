@@ -1919,6 +1919,8 @@ pub struct ComposeInit<'a> {
     /// Reply under the thread (v22 WP-B): `form#compose.inline`, no pane head, no context card,
     /// a "Full editor" button. Ignored without `reply`.
     pub inline: bool,
+    /// New mail opened from the Drafts list: the server draft key (`new:<id>`), else empty.
+    pub draft: &'a str,
 }
 
 /// "Sends via Gmail SMTP as x; lands in Gmail Sent" for one identity.
@@ -2014,6 +2016,7 @@ pub fn compose(
             }
             div.sheet {
                 @if let Some(t) = init.thread { input type="hidden" name="thread" value=(t); }
+                @if init.thread.is_none() && !init.draft.is_empty() { input type="hidden" name="draft" value=(init.draft); }
                 @if let (Some(r), Some(w)) = (init.reply, &whose) { (rt::head(r, w, inline)) }
                 label.row { span { "From" }
                     select name="from" {
@@ -2135,6 +2138,7 @@ mod tests {
             reply: None,
             fwd_files: &[],
             inline: false,
+            draft: "",
         };
         let h = compose(&cfg.identities, &cfg.providers, &init).into_string();
         assert!(h.contains("me@gmail.com&gt; · via Gmail"), "{h}");

@@ -163,17 +163,21 @@ fn keyboard(p: &Prefs) -> Markup {
             p.muted.small {
                 "Move a single-key shortcut to another key: one character each, not g, f or * "
                 "(they start sequences) and not a key another action uses. The old key then does "
-                "nothing. Calendar, composer (Ctrl/⌘ Shift + letter) and filter (f then …) keys are moved "
-                "among their own kind, so one key may be used in each."
+                "nothing. Calendar, calendar dialog, sender categories, composer (Ctrl/⌘ Shift + letter) and "
+                "filter (f then …) keys are moved among their own kind, so one key may be used in each. "
+                "Keys for reading a thread must also differ from the list keys."
             }
             @for r in keymap::rows().iter().filter(|r| r.remap) {
                 @let def = r.keys.split(" / ").next().and_then(|a| a.rsplit(' ').next()).unwrap_or("");
-                @let def = if r.when == "compose" || r.keys.starts_with("f ") { def.to_lowercase() } else { def.to_string() };
+                @let def = if keymap::ns(r) == "compose" || r.keys.starts_with("f ") { def.to_lowercase() } else { def.to_string() };
                 @let def = def.as_str();
                 div.set-row {
                     label.set-label for={"key-" (r.id)} {
                         strong { (r.label) }
                         @if r.when == "calendar" { " " span.muted.small { "(calendar)" } }
+                        @else if keymap::ns(r) == "reader" { " " span.muted.small { "(reading a thread)" } }
+                        @else if keymap::ns(r) == "categories" { " " span.muted.small { "(sender categories)" } }
+                        @else if keymap::ns(r) == "cal-dialog" { " " span.muted.small { "(calendar dialogs)" } }
                         @else if r.when == "compose" { " " span.muted.small { "(composer, Ctrl/⌘ Shift)" } }
                         @else if r.keys.starts_with("f ") { " " span.muted.small { "(f then …)" } }
                     }

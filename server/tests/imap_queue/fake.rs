@@ -53,6 +53,8 @@ struct State {
     /// Connections with an id below this stop answering.
     silent_below: usize,
     reject_store: Option<String>,
+    /// A `UID FETCH <set> ...` with exactly this set answers `NO` while set.
+    reject_fetch_set: Option<String>,
     /// Upper-case text: the next command containing it gets no answer, and every current
     /// connection goes silent (one-shot).
     silent_on: Option<String>,
@@ -133,6 +135,11 @@ impl Fake {
         st.msgs.sort_by_key(|m| m.uid);
     }
 
+    /// Remove a message (gone from Gmail).
+    pub fn remove_message(&self, uid: u32) {
+        self.lock().msgs.retain(|m| m.uid != uid);
+    }
+
     /// Snapshot of a stored message.
     pub fn message(&self, uid: u32) -> Option<Msg> {
         self.lock().msgs.iter().find(|m| m.uid == uid).cloned()
@@ -171,6 +178,11 @@ impl Fake {
     /// A UID STORE whose line contains `text` gets `NO [CANNOT] rejected`; `None` clears.
     pub fn reject_store_matching(&self, text: Option<String>) {
         self.lock().reject_store = text;
+    }
+
+    /// A `UID FETCH <set> ...` for exactly `set` gets `NO [CANNOT] rejected`; `None` clears.
+    pub fn reject_fetch_matching(&self, set: Option<String>) {
+        self.lock().reject_fetch_set = set;
     }
 
     /// Current connections stop answering (socket stays open, no FIN).
@@ -535,8 +547,8 @@ impl Conn {
     }
 
     async fn search(&mut self, tag: &str, args: &str) -> std::io::Result<()> {
-        let msgs = self.visible();
         let upper = args.to_ascii_uppercase();
+        let msgs = self.visible();
         let hits: Vec<u32> = if let Some(set) = upper.strip_prefix("UID ") {
             let max = msgs.iter().map(|m| m.uid).max().unwrap_or(0);
             let set = set.split_whitespace().next().unwrap_or("");
@@ -553,12 +565,19 @@ impl Conn {
         } else if upper.starts_with("HEADER MESSAGE-ID ") {
             let id = unquote_first(&args[18..]);
             let want_sent = upper.contains("X-GM-LABELS \\SENT");
+            let want_draft = upper.trim_end().ends_with(" DRAFT");
             msgs.iter()
                 .filter(|m| {
                     let hdr = String::from_utf8_lossy(&m.raw).to_ascii_lowercase();
                     hdr.contains(&id.to_ascii_lowercase())
                         && (!want_sent || m.labels.iter().any(|l| l == "\\Sent"))
+                        && (!want_draft || m.flags.iter().chain(&m.labels).any(|l| l == "\\Draft"))
                 })
+                .map(|m| m.uid)
+                .collect()
+        } else if upper.trim() == "DRAFT" {
+            msgs.iter()
+                .filter(|m| m.flags.iter().chain(&m.labels).any(|l| l == "\\Draft"))
                 .map(|m| m.uid)
                 .collect()
         } else {
@@ -574,6 +593,9 @@ impl Conn {
 
     async fn fetch(&mut self, tag: &str, args: &str) -> std::io::Result<()> {
         let (set, items) = args.split_once(' ').unwrap_or((args, ""));
+        if self.fake.lock().reject_fetch_set.as_deref() == Some(set) {
+            return self.send(&format!("{tag} NO [CANNOT] rejected\r\n")).await;
+        }
         let up = items.to_ascii_uppercase();
         let changed_since: Option<u64> = up
             .split("CHANGEDSINCE ")

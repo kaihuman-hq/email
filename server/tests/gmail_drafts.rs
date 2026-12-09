@@ -498,3 +498,315 @@ async fn a_second_new_gmail_draft_does_not_replace_the_first() {
     );
     worker.abort();
 }
+
+fn keys(s: &AppState) -> Vec<String> {
+    s.db.with_conn(|c| {
+        let mut st = c.prepare("SELECT key FROM drafts ORDER BY key")?;
+        Ok(st.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?)
+    })
+    .unwrap()
+}
+
+#[tokio::test]
+async fn drafts_that_existed_before_the_first_sync_are_imported_once() {
+    let srv = fake::Fake::start().await;
+    let (state, rx) = state();
+    srv.add_message(1, 1, 77, &["\\Inbox"], RAW_PLAIN);
+    srv.add_message(
+        2,
+        2,
+        77,
+        &["\\Draft"],
+        &gmail_draft("o1", true, "Re", "old reply"),
+    );
+    srv.add_message(
+        3,
+        3,
+        500,
+        &["\\Draft"],
+        &gmail_draft("o2", false, "Old", "old new"),
+    );
+    let client = ImapClient::plain("127.0.0.1", srv.addr().port(), "me@gmail.com");
+    let worker = tokio::spawn(run_sync_with(state.clone(), rx, client, fast()));
+    wait_for("both imported", || {
+        stored(&state, "77").is_some() && stored(&state, "new").is_some()
+    })
+    .await;
+    assert_eq!(stored(&state, "77").unwrap().body, "old reply");
+    let marker: Option<String> = state
+        .db
+        .with_conn(|c| {
+            use rusqlite::OptionalExtension;
+            Ok(c.query_row(
+                "SELECT value FROM app_kv WHERE key = 'drafts_scan_v1'",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?)
+        })
+        .unwrap();
+    assert!(marker.is_some());
+    // Once only: a draft discarded here is not fetched again by a later connection.
+    state
+        .db
+        .with_conn(|c| {
+            drafts::delete(c, "77")?;
+            Ok(())
+        })
+        .unwrap();
+    srv.drop_all();
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert!(stored(&state, "77").is_none());
+    worker.abort();
+}
+
+fn gmail_draft_with_file(id: &str, name: &str, data: &str) -> Vec<u8> {
+    format!(
+        "From: me@gmail.com\r\nTo: bob@x.example\r\nSubject: With file\r\n\
+Message-ID: <{id}@mail.gmail.com>\r\nMIME-Version: 1.0\r\n\
+Content-Type: multipart/mixed; boundary=\"B\"\r\n\r\n--B\r\nContent-Type: text/plain\r\n\r\nsee file\r\n\
+--B\r\nContent-Type: text/plain; name=\"{name}\"\r\nContent-Disposition: attachment; filename=\"{name}\"\r\n\r\n{data}\r\n--B--\r\n"
+    )
+    .into_bytes()
+}
+
+fn held(s: &AppState, key: &str) -> Vec<(String, i64)> {
+    s.db.with_conn(|c| {
+        let mut st = c.prepare(
+            "SELECT filename, size FROM outbox_attachments
+             WHERE draft_key = ?1 AND outbox_id IS NULL ORDER BY filename",
+        )?;
+        Ok(st
+            .query_map([key], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<Result<_, _>>()?)
+    })
+    .unwrap()
+}
+
+#[tokio::test]
+async fn files_of_a_gmail_draft_are_held_and_replaced_on_a_resave() {
+    let srv = fake::Fake::start().await;
+    let (state, worker) = running(&srv, fast()).await;
+    srv.add_message(
+        2,
+        2,
+        500,
+        &["\\Draft"],
+        &gmail_draft_with_file("f1", "a.txt", "AAAA"),
+    );
+    wait_for("import", || stored(&state, "new").is_some()).await;
+    assert_eq!(held(&state, "new"), [("a.txt".to_string(), 4)]);
+    let d = stored(&state, "new").unwrap();
+    let f: serde_json::Value = serde_json::from_str(&d.fields).unwrap();
+    assert_eq!(drafts::att_ids(&f).len(), 1);
+    // Re-saved in Gmail with another file: the old one is gone.
+    srv.add_message(
+        3,
+        3,
+        500,
+        &["\\Draft"],
+        &gmail_draft_with_file("f1", "b.txt", "BBBBBB"),
+    );
+    wait_for("second file", || {
+        held(&state, "new") == [("b.txt".to_string(), 6)]
+    })
+    .await;
+    let n: i64 = state
+        .db
+        .with_conn(
+            |c| Ok(c.query_row("SELECT COUNT(*) FROM outbox_attachments", [], |r| r.get(0))?),
+        )
+        .unwrap();
+    assert_eq!(n, 1, "the replaced file is deleted, not orphaned");
+    // Not mirrored back (it is Gmail's own copy).
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    assert_eq!(appends(&srv), 0);
+    worker.abort();
+}
+
+#[tokio::test]
+async fn a_busy_new_slot_sends_further_gmail_drafts_to_their_own_keys() {
+    let srv = fake::Fake::start().await;
+    let (state, worker) = running(&srv, fast()).await;
+    srv.add_message(
+        2,
+        2,
+        500,
+        &["\\Draft"],
+        &gmail_draft("n1", false, "A", "first"),
+    );
+    wait_for("first", || stored(&state, "new").is_some()).await;
+    srv.add_message(
+        3,
+        3,
+        501,
+        &["\\Draft"],
+        &gmail_draft("n2", false, "B", "second"),
+    );
+    wait_for("second", || stored(&state, "new:3").is_some()).await;
+    assert_eq!(stored(&state, "new").unwrap().body, "first");
+    assert_eq!(stored(&state, "new:3").unwrap().body, "second");
+    // A re-save of the second one stays in its key.
+    srv.add_message(
+        4,
+        4,
+        501,
+        &["\\Draft"],
+        &gmail_draft("n2", false, "B", "second v2"),
+    );
+    wait_for("resave", || {
+        stored(&state, "new:3").is_some_and(|d| d.body == "second v2")
+    })
+    .await;
+    assert_eq!(keys(&state), ["new", "new:3"]);
+    worker.abort();
+}
+
+#[tokio::test]
+async fn import_and_vanish_send_draft_changed_events() {
+    let srv = fake::Fake::start().await;
+    let (state, worker) = running(&srv, fast()).await;
+    let mut rx = state.ui_tx.subscribe();
+    srv.add_message(2, 2, 77, &["\\Draft"], &gmail_draft("e1", true, "Re", "x"));
+    wait_for("import", || stored(&state, "77").is_some()).await;
+    let ev = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Ok(email_server::web::UiEvent::DraftChanged { key, kind }) = rx.recv().await {
+                return (key, kind);
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(ev, ("77".to_string(), "imported".to_string()));
+    let e = email_server::web::UiEvent::DraftChanged {
+        key: "77".into(),
+        kind: "dropped".into(),
+    };
+    assert_eq!(e.name(), "draft-changed");
+    assert_eq!(
+        serde_json::to_value(&e).unwrap()["kind"],
+        serde_json::json!("dropped")
+    );
+    worker.abort();
+}
+
+fn check_timing() -> Timing {
+    Timing {
+        draft_check: 1,
+        ..fast()
+    }
+}
+
+#[tokio::test]
+async fn a_mirrored_copy_gone_from_gmail_drops_unchanged_drafts_and_reexports_edited_ones() {
+    let srv = fake::Fake::start().await;
+    let (state, worker) = running(&srv, check_timing()).await;
+    let mut rx = state.ui_tx.subscribe();
+    put(&state, "55", 1);
+    put(&state, "56", 1);
+    wait_for("both mirrored", || {
+        synced(&state, "55").is_some() && synced(&state, "56").is_some()
+    })
+    .await;
+    let first56 = synced(&state, "56").unwrap().1.unwrap();
+    // Old enough to be looked for; 56 edited here (held back by a far-future save time).
+    state
+        .db
+        .with_conn(|c| {
+            c.execute("UPDATE gmail_drafts SET appended_at = 0", [])?;
+            c.execute(
+                "UPDATE drafts SET rev = 2, body = 'edited', saved_at = 4102444800
+                 WHERE key = '56'",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    for m in drafts_in_gmail(&srv) {
+        srv.remove_message(m.uid);
+    }
+    wait_for("55 dropped", || stored(&state, "55").is_none()).await;
+    wait_for("56 forgotten", || {
+        synced(&state, "56").is_some_and(|s| s.1.is_none())
+    })
+    .await;
+    assert_eq!(stored(&state, "56").unwrap().body, "edited");
+    let ev = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Ok(email_server::web::UiEvent::DraftChanged { key, kind }) = rx.recv().await {
+                return (key, kind);
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(ev, ("55".to_string(), "dropped".to_string()));
+    // Released for export: a new copy with the edit is appended.
+    state
+        .db
+        .with_conn(|c| {
+            c.execute("UPDATE drafts SET saved_at = 1 WHERE key = '56'", [])?;
+            Ok(())
+        })
+        .unwrap();
+    wait_for("56 exported again", || {
+        synced(&state, "56").is_some_and(|s| s.0 == 2 && s.1.as_deref() != Some(&first56))
+    })
+    .await;
+    let raw = drafts_in_gmail(&srv)
+        .iter()
+        .map(|m| String::from_utf8_lossy(&m.raw).into_owned())
+        .find(|r| r.starts_with("X-Kaihuman-Draft: 56"))
+        .unwrap();
+    assert!(raw.contains("edited"));
+    worker.abort();
+}
+
+#[tokio::test]
+async fn a_refused_drafts_scan_does_not_block_sync_and_is_retried() {
+    let srv = fake::Fake::start().await;
+    srv.reject_fetch_matching(Some("2".into()));
+    let (state, rx) = state();
+    srv.add_message(1, 1, 77, &["\\Inbox"], RAW_PLAIN);
+    srv.add_message(
+        2,
+        2,
+        77,
+        &["\\Draft"],
+        &gmail_draft("o1", true, "Re", "old reply"),
+    );
+    let client = ImapClient::plain("127.0.0.1", srv.addr().port(), "me@gmail.com");
+    let worker = tokio::spawn(run_sync_with(state.clone(), rx, client, fast()));
+    wait_for("first message", || {
+        state
+            .db
+            .with_conn(|c| {
+                Ok(c.query_row("SELECT COUNT(*) FROM messages", [], |r| r.get::<_, i64>(0))? == 1)
+            })
+            .unwrap()
+    })
+    .await;
+    // Sync goes on: a new mail arrives although the scan was refused.
+    srv.add_message(3, 3, 78, &["\\Inbox"], RAW_PLAIN);
+    srv.push_exists();
+    wait_for("later mail synced", || {
+        state
+            .db
+            .with_conn(|c| {
+                Ok(c.query_row(
+                    "SELECT COUNT(*) FROM messages WHERE gm_thrid = 78",
+                    [],
+                    |r| r.get::<_, i64>(0),
+                )? == 1)
+            })
+            .unwrap()
+    })
+    .await;
+    assert!(stored(&state, "77").is_none());
+    // The next connection scans again, and the marker is set only once it worked.
+    srv.reject_fetch_matching(None);
+    srv.drop_all();
+    wait_for("draft imported on retry", || stored(&state, "77").is_some()).await;
+    worker.abort();
+}

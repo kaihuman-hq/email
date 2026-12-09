@@ -22,7 +22,7 @@ const own = (b: string): string => { const s = span(b); return s ? b.slice(0, s[
 
 export function drafts(form: HTMLFormElement): void {
   const val = (n: string) => form.querySelector<HTMLInputElement>(`input[name=${n}]`)?.value ?? '';
-  const key = draftKey(val('thread'), val('resend'));
+  const key = draftKey(val('thread'), val('resend'), val('draft'));
   const field = (n: string) => form.querySelector<HTMLInputElement | HTMLTextAreaElement>(`[name=${n}]`);
   const initSubject = field('subject')?.value ?? '';
   const from = () => form.querySelector<HTMLSelectElement>('select[name=from]');
@@ -66,6 +66,7 @@ export function drafts(form: HTMLFormElement): void {
   const url = '/drafts/' + encodeURIComponent(sk);
   let typed = false;
   let dirty = false; // a user edit not yet sent to the server
+  let pending = false; // an edit typed here since the last server sync (before the 400 ms save too)
   let onServer = false;
 
   const saved = read(key);
@@ -76,6 +77,7 @@ export function drafts(form: HTMLFormElement): void {
   /** Server write of what localStorage holds now (or a delete when nothing is worth keeping). */
   const push = (keepalive = false) => {
     dirty = false;
+    pending = false;
     const d = read(key);
     if (!d) { if (onServer) remove(keepalive); return; }
     const at = d.at;
@@ -170,7 +172,21 @@ export function drafts(form: HTMLFormElement): void {
       sync.call();
     }, 400);
   };
-  const user = (e: Event) => { if (e.isTrusted) typed = true; save(); };
+  const user = (e: Event) => { if (e.isTrusted) { typed = true; pending = true; } save(); };
+  // fix3: the Gmail copy of this draft was imported / dropped (SSE `draft-changed` -> window event);
+  // the reaction lives in drafts-remote.ts (loaded on demand).
+  const onRemote = (e: Event) => {
+    if (!form.isConnected) { window.removeEventListener('draft-changed', onRemote); return; }
+    const ev = (e as CustomEvent<{ key: string; kind: 'imported' | 'dropped' }>).detail;
+    if (ev.key !== sk) return;
+    void import('./drafts-remote').then((m) => m.remote({
+      form, ev, url, unsaved: () => pending || dirty,
+      cancel: () => sync.cancel(), fill, snap, read: () => read(key), write: (d) => write(key, d), push: () => push(),
+      state: (r, srv) => { rev = r; if (srv) { pending = dirty = false; onServer = true; } },
+      gone: () => { onServer = false; rev = undefined; pending = dirty = false; },
+    }));
+  };
+  window.addEventListener('draft-changed', onRemote);
   form.addEventListener('input', user);
   form.addEventListener('change', user);
   form.addEventListener('htmx:afterRequest', (e) => {

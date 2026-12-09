@@ -38,10 +38,10 @@ pub async fn healthz(State(state): State<AppState>) -> Response {
 }
 
 /// App shell HTML: embedded `index.html` (web build) or the maud fallback.
-fn shell_html() -> String {
+fn shell_html(remap: &std::collections::BTreeMap<String, String>) -> String {
     match Assets::get("index.html") {
         Some(f) => super::version_shell_assets(
-            &super::help::inject_calendar_keys(&String::from_utf8_lossy(&f.data)),
+            &super::help::inject_calendar_keys(&String::from_utf8_lossy(&f.data), remap),
             super::asset_url,
         ),
         None => templates::shell().into_string(),
@@ -59,13 +59,45 @@ fn vary_hx(mut r: Response) -> Response {
     r
 }
 
+/// The shell depends on the session (key remap): browsers and proxies must not share it.
+fn private_shell(mut r: Response) -> Response {
+    let h = r.headers_mut();
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    h.append(header::VARY, HeaderValue::from_static("Cookie"));
+    r
+}
+
 /// `GET /`: the app shell. Identical whatever the mailbox holds (no state oracle).
-pub async fn index() -> Response {
-    html_response(shell_html())
+pub async fn index(State(s): State<AppState>, headers: HeaderMap) -> Response {
+    private_shell(html_response(shell_html(&key_remap(&s, &headers).await)))
+}
+
+/// The signed-in user's key remap (pref `keymap`) for the help dialog's calendar column. `/` is
+/// public, so the shell shows it only to a request with a valid full session; others get defaults.
+async fn key_remap(
+    s: &AppState,
+    headers: &HeaderMap,
+) -> std::collections::BTreeMap<String, String> {
+    let Some(raw) =
+        super::session::from_headers(headers, &s.cfg.server.base_url).map(str::to_owned)
+    else {
+        return Default::default();
+    };
+    s.db.call(move |c| {
+        let full = super::session::lookup(c, &raw, crate::db::now_unix())?
+            .is_some_and(|cur| cur.scope == "full");
+        Ok(if full {
+            crate::db::prefs::load(c)?.keymap
+        } else {
+            Default::default()
+        })
+    })
+    .await
+    .unwrap_or_default()
 }
 
 /// Embedded asset, else the index (client-side fallback, direct navigation only).
-pub async fn static_asset(uri: Uri, headers: HeaderMap) -> Response {
+pub async fn static_asset(State(s): State<AppState>, uri: Uri, headers: HeaderMap) -> Response {
     let path = uri.path().trim_start_matches('/');
     // A fragment request (htmx) for an unknown path must not get the shell: it would be
     // swapped into the page and nest a second app inside it.
@@ -102,7 +134,9 @@ pub async fn static_asset(uri: Uri, headers: HeaderMap) -> Response {
                 .into_response()
         }
         None if path.contains('.') => StatusCode::NOT_FOUND.into_response(),
-        None => vary_hx(html_response(shell_html())),
+        None => private_shell(vary_hx(html_response(shell_html(
+            &key_remap(&s, &headers).await,
+        )))),
     }
 }
 
@@ -630,10 +664,8 @@ pub async fn thread(
                 .await?
                 .ok_or_else(|| AppError::not_found("thread not found"))?;
         let c = parse_container(&t.container).unwrap_or(Container::NeedsAnswer);
-        return Ok(vary_hx(html_response(templates::deep_link_shell(
-            &shell_html(),
-            c,
-            id,
+        return Ok(private_shell(vary_hx(html_response(
+            templates::deep_link_shell(&shell_html(&key_remap(&s, &headers).await), c, id),
         ))));
     }
     if !q.preview.is_empty() && q.preview != "0" {

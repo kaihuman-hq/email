@@ -193,3 +193,59 @@ async fn rev_conflict_and_held_files() {
         .unwrap();
     assert_eq!(call(&a, gone, true).await.0, StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn list_shows_new_message_drafts_only() {
+    let a = app();
+    assert_eq!(
+        call(
+            &a,
+            Request::get("/drafts").body(Body::empty()).unwrap(),
+            true
+        )
+        .await,
+        (StatusCode::OK, "[]".to_string())
+    );
+    for (k, at) in [("new", 1), ("new:77", 3), ("12345", 2)] {
+        assert_eq!(call(&a, put(k, "text", at), true).await.0, StatusCode::OK);
+    }
+    // An empty draft is not listed.
+    let empty = serde_json::json!({"body": "", "fields": {}, "updated_at": 9});
+    let r = Request::put("/drafts/new:5")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(empty.to_string()))
+        .unwrap();
+    assert_eq!(call(&a, r, true).await.0, StatusCode::OK);
+    let (st, body) = call(
+        &a,
+        Request::get("/drafts").body(Body::empty()).unwrap(),
+        true,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let v: Value = serde_json::from_str(&body).unwrap();
+    let keys: Vec<&str> = v
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| d["key"].as_str().unwrap())
+        .collect();
+    assert_eq!(keys, ["new:77", "new"], "newest first: {body}");
+    assert_eq!(v[0]["subject"], "Hi");
+    assert_eq!(v[0]["to"], "a@x.example");
+    assert_eq!(v[0]["origin"], "local");
+    assert_eq!(v[0]["updated_at"], 3);
+    // Not logged in: refused.
+    let (st, _) = call(
+        &a,
+        Request::get("/drafts").body(Body::empty()).unwrap(),
+        false,
+    )
+    .await;
+    assert_ne!(st, StatusCode::OK);
+    // A single missing draft is still 204.
+    assert_eq!(
+        call(&a, get("new:nope"), true).await.0,
+        StatusCode::NO_CONTENT
+    );
+}

@@ -3,6 +3,8 @@
 // messages: `J` / `K` move the cursor, `o` / Enter open the folded one, `Shift E` opens all.
 import { sizeFrames } from './images';
 import { stepCursor } from './fold-core';
+import { KEYMAP, remap } from './keymap';
+import { chordTracker, translateKey } from './keymap-core';
 
 const messages = (): HTMLElement[] => [...document.querySelectorAll<HTMLElement>('#pane article.thread li.message')];
 const reading = (): boolean => !!document.getElementById('app')?.classList.contains('has-pane');
@@ -40,18 +42,23 @@ export function initFold(): void {
     openFolded(li);
     setCur(li);
   });
+  const chord = chordTracker();
   document.addEventListener('keydown', (e) => {
     if (!reading() || typing(e.target) || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (chord.step(e.key, Date.now())) return; // second key of `g x` / `* x` is not ours
     if (document.querySelector('dialog[open], .palette')) return;
     const all = messages();
     if (!all.length) return;
-    if (e.key === 'J' || e.key === 'K') {
+    // Key remap (namespace `reader`, rows fold-*): a target acts as the original key, a freed original is dead.
+    const key = e.key.length === 1 ? translateKey(e.key, remap(), KEYMAP, 'reader') : e.key;
+    if (key === 'dead') return;
+    if (key === 'J' || key === 'K') {
       e.preventDefault();
-      setCur(all[stepCursor(curIndex(), all.length, e.key === 'J' ? 1 : -1)]);
-    } else if (e.key === 'E') {
+      setCur(all[stepCursor(curIndex(), all.length, key === 'J' ? 1 : -1)]);
+    } else if (key === 'E') {
       e.preventDefault();
       all.forEach(openFolded);
-    } else if (e.key === 'o' || (e.key === 'Enter' && !(e.target as HTMLElement | null)?.closest('button, a, input, select, textarea'))) {
+    } else if (key === 'o' || (key === 'Enter' && !(e.target as HTMLElement | null)?.closest('button, a, input, select, textarea'))) {
       const cur = all[curIndex()];
       if (cur?.classList.contains('folded')) {
         e.preventDefault();

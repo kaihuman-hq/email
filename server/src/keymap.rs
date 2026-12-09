@@ -17,6 +17,9 @@ pub struct Row {
     pub when: String,
     #[serde(default)]
     pub remap: bool,
+    /// Explicit namespace (reader, categories, cal-dialog); else derived from `when` / `keys`.
+    #[serde(default)]
+    pub ns: Option<String>,
 }
 
 const TABLE: &str = include_str!("../../web/src/keymap.json");
@@ -53,7 +56,13 @@ fn single(s: &str) -> Option<char> {
 
 /// Namespace of a row: a remap only competes with keys of its own namespace (calendar and composer
 /// keys and the second key of an `f` chord have their own handlers).
-fn ns(r: &Row) -> &'static str {
+pub fn ns(r: &Row) -> &'static str {
+    match r.ns.as_deref() {
+        Some("reader") => return "reader",
+        Some("categories") => return "categories",
+        Some("cal-dialog") => return "cal-dialog",
+        _ => {}
+    }
     match r.when.as_str() {
         "calendar" => "calendar",
         "compose" => "compose",
@@ -121,10 +130,11 @@ pub fn validate(map: &Map<String, Value>) -> Result<BTreeMap<String, String>, St
                 prefixes.insert(c);
             }
             let c = match (n, alt.as_slice()) {
-                ("main" | "calendar", [k]) => single(k),
-                ("main" | "calendar", [s, k]) if s == "Shift" => single(k),
                 ("f", [f, k]) if f == "f" => single(k),
                 ("compose", [m, s, k]) if m.starts_with("Ctrl") && s == "Shift" => single(k),
+                ("compose" | "f", _) => None,
+                (_, [k]) => single(k),
+                (_, [s, k]) if s == "Shift" => single(k),
                 _ => None,
             };
             if let Some(c) = c {
@@ -136,7 +146,7 @@ pub fn validate(map: &Map<String, Value>) -> Result<BTreeMap<String, String>, St
     let mut used: HashMap<(&str, char), &str> = HashMap::new();
     for (id, (n, _, t)) in &want {
         let label = table.iter().find(|r| &r.id == id).map_or("", |r| &r.label);
-        if matches!(*n, "main" | "calendar") && prefixes.contains(t) {
+        if !matches!(*n, "compose" | "f") && prefixes.contains(t) {
             return Err(format!(
                 "'{t}' starts a shortcut sequence; pick another key"
             ));
@@ -144,10 +154,21 @@ pub fn validate(map: &Map<String, Value>) -> Result<BTreeMap<String, String>, St
         if let Some(other) = used.insert((n, *t), label) {
             return Err(format!("'{t}' is used twice ({other} and {label})"));
         }
-        if !vacated.contains(&(*n, *t))
-            && let Some(other) = taken.get(&(*n, *t))
-        {
-            return Err(format!("'{t}' is already used by: {other}"));
+        // Reader keys (fold) share the screen with the main keys, so they compete with each other.
+        let group: &[&str] = match *n {
+            "main" | "reader" => &["main", "reader"],
+            other => &[other],
+        };
+        // A reader key swaps within the reader (its freed key is free for the list-only main keys
+        // too); a main key must be vacated in each namespace that still uses it.
+        let reader_freed = *n == "reader" && vacated.contains(&("reader", *t));
+        for g in group {
+            if reader_freed || vacated.contains(&(*g, *t)) {
+                continue;
+            }
+            if let Some(other) = taken.get(&(*g, *t)) {
+                return Err(format!("'{t}' is already used by: {other}"));
+            }
         }
     }
     Ok(want
@@ -218,7 +239,32 @@ mod tests {
     }
 
     #[test]
+    fn remap_reader_categories_dialog_and_shift_g() {
+        // Fold keys: swap J / K is fine; a main key is not free for them; Shift G moves in the lists.
+        assert!(validate(&m(json!({"fold-next": "K", "fold-prev": "J"}))).is_ok());
+        assert!(validate(&m(json!({"fold-next": "e"}))).is_err()); // Done in the reader
+        assert_eq!(
+            validate(&m(json!({"fold-next": "q"}))).unwrap()["fold-next"],
+            "q"
+        );
+        assert_eq!(
+            validate(&m(json!({"list:Shift G": "q"}))).unwrap()["list:Shift G"],
+            "q"
+        );
+        assert!(validate(&m(json!({"list:Shift G": "E"}))).is_err()); // fold Shift E
+        // Categories and dialog keys have their own namespace (`a` is Reply all in the lists).
+        assert!(validate(&m(json!({"cat-pick": "p", "cat-next": "n"}))).is_ok());
+        assert!(validate(&m(json!({"cat-pick": "j"}))).is_err()); // next sender
+        assert!(validate(&m(json!({"cat-pick": "1"}))).is_err()); // category digits
+        assert!(validate(&m(json!({"cal-dialog:1": "d"}))).is_err()); // don't send
+        assert!(validate(&m(json!({"cal-dialog:1": "2", "cal-dialog:2": "1"}))).is_ok());
+        assert!(validate(&m(json!({"cal-dialog:s": "g"}))).is_err()); // chord prefix
+    }
+
+    #[test]
     fn remap_other_namespaces() {
+        // A key freed in one namespace is not free in the other (reader `o` freed, list `o` still taken).
+        assert!(validate(&m(json!({"fold-open": "p", "images": "o"}))).is_err());
         // Calendar keys compete only with calendar keys (`d` is Done in the lists, Day here).
         assert_eq!(
             validate(&m(json!({"calendar:t": "x"}))).unwrap()["calendar:t"],

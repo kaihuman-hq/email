@@ -432,6 +432,14 @@ async fn session_loop(
         drafts_checked: now_unix(),
     };
     sync.initial(&mut s, mailbox_modseq).await?;
+    // Only a lost connection ends the session here; a refused command is counted and logged.
+    if let Err(e) = sync.scan_drafts(&mut s).await {
+        if is_connection_error(&e) {
+            return Err(e);
+        }
+        tracing::warn!(error = %e, "Gmail drafts scan failed; sync continues");
+        sync.scan_failed().await?;
+    }
 
     loop {
         // 1. Run queued commands (before refresh, so Gmail reflects local moves).
@@ -553,6 +561,12 @@ pub fn sent_copy_query(message_id: &str) -> Option<String> {
 
 /// Default for [`Timing::draft_check`].
 const DRAFT_CHECK_SECS: i64 = 300;
+/// `app_kv` key set once the one-time scan for old Gmail drafts has run.
+const DRAFTS_SCAN_KEY: &str = "drafts_scan_v1";
+/// Unfinished scans before the marker is set anyway.
+const DRAFTS_SCAN_TRIES: i64 = 3;
+/// Newest drafts the one-time scan imports.
+const DRAFTS_SCAN_MAX: usize = 100;
 /// Mirrored copies looked up per check.
 const DRAFT_CHECK_MAX: usize = 20;
 
@@ -794,9 +808,15 @@ impl Syncer<'_> {
                     let out = self
                         .state
                         .db
-                        .call(move |c| gmail_drafts::vanished(c, &key, &message_id))
+                        .call(move |c| Ok((gmail_drafts::vanished(c, &key, &message_id)?, key)))
                         .await?;
                     tracing::info!(?out, "Gmail draft copy is gone");
+                    if out.0 == gmail_drafts::Outcome::Dropped {
+                        let _ = self.state.ui_tx.send(UiEvent::DraftChanged {
+                            key: out.1,
+                            kind: "dropped".into(),
+                        });
+                    }
                 }
                 Ok(_) => {}
                 Err(e) if is_connection_error(&e) => return Err(e),
@@ -1213,17 +1233,114 @@ impl Syncer<'_> {
         Ok(())
     }
 
+    /// Once per account (`app_kv` `drafts_scan_v1`), after the first sync: import the newest
+    /// drafts that were already in Gmail (backfill skips drafts; live sync only sees new ones).
+    async fn scan_drafts(&mut self, s: &mut ImapSession) -> anyhow::Result<()> {
+        let done = self
+            .state
+            .db
+            .call(|c| {
+                Ok(c.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM app_kv WHERE key = ?1)",
+                    [DRAFTS_SCAN_KEY],
+                    |r| r.get::<_, bool>(0),
+                )?)
+            })
+            .await?;
+        if done {
+            return Ok(());
+        }
+        let mut uids = bounded(self.timing, Bound::Command, client::uid_search(s, "DRAFT")).await?;
+        uids.sort_unstable();
+        let from = uids.len().saturating_sub(DRAFTS_SCAN_MAX);
+        let items = self.items(FETCH_FULL);
+        let mut n = 0;
+        let mut failed = 0;
+        for chunk in uids[from..].chunks(FETCH_CHUNK) {
+            let fetched = client::uid_fetch_capped_each(
+                s,
+                chunk,
+                &items,
+                Some(self.timing.limit(Bound::Fetch)),
+            )
+            .await?;
+            for f in fetched.into_iter().filter(is_draft) {
+                if !self.import_draft(f).await {
+                    failed += 1;
+                }
+                n += 1;
+            }
+        }
+        tracing::info!(found = n, failed, "Gmail drafts scanned");
+        if failed > 0 {
+            // Marker stays unset: the next connection scans again (see `scan_failed`).
+            self.scan_failed().await?;
+            return Ok(());
+        }
+        self.state
+            .db
+            .call(|c| {
+                c.execute(
+                    "INSERT OR REPLACE INTO app_kv (key, value) VALUES (?1, '1')",
+                    [DRAFTS_SCAN_KEY],
+                )?;
+                Ok(())
+            })
+            .await?;
+        Ok(())
+    }
+
+    /// A scan that did not finish: counted in `app_kv`; after `DRAFTS_SCAN_TRIES` tries the
+    /// marker is set anyway so a lasting refusal does not repeat on every connection.
+    async fn scan_failed(&mut self) -> anyhow::Result<()> {
+        self.state
+            .db
+            .call(|c| {
+                let seen: i64 = c.query_row(
+                    "SELECT COALESCE((SELECT CAST(value AS INTEGER) FROM app_kv WHERE key = 'drafts_scan_tries'), 0)",
+                    [],
+                    |r| r.get(0),
+                )?;
+                let tries = seen + 1;
+                c.execute(
+                    "INSERT OR REPLACE INTO app_kv (key, value) VALUES ('drafts_scan_tries', ?1)",
+                    [tries.to_string()],
+                )?;
+                if tries >= DRAFTS_SCAN_TRIES {
+                    c.execute(
+                        "INSERT OR REPLACE INTO app_kv (key, value) VALUES (?1, '1')",
+                        [DRAFTS_SCAN_KEY],
+                    )?;
+                }
+                Ok(())
+            })
+            .await?;
+        Ok(())
+    }
+
     /// Import a Gmail-written draft (`draft_import`); a failure is logged, never fatal.
-    async fn import_draft(&mut self, f: FetchedMessage) {
+    /// Returns false when it failed (a draft skipped on purpose counts as done).
+    async fn import_draft(&mut self, f: FetchedMessage) -> bool {
+        let cfg = Arc::clone(&self.state.cfg);
         let r = self
             .state
             .db
-            .call(move |c| Ok(super::draft_import::import(c, &f, now_unix() * 1000)))
+            .call(move |c| Ok(super::draft_import::import(c, &cfg, &f, now_unix() * 1000)))
             .await;
         match r {
-            Ok(Ok(Some(key))) => tracing::info!(%key, "Gmail draft imported"),
-            Ok(Ok(None)) => {}
-            Ok(Err(e)) | Err(e) => tracing::warn!(error = %e, "Gmail draft import failed"),
+            Ok(Ok(Some(key))) => {
+                tracing::info!(%key, "Gmail draft imported");
+                let _ = self.state.ui_tx.send(UiEvent::DraftChanged {
+                    key,
+                    kind: "imported".into(),
+                });
+                true
+            }
+            Ok(Ok(None)) => true,
+            Ok(Err(e)) | Err(e) => {
+                tracing::warn!(error = %e, "Gmail draft import failed");
+                false
+            }
         }
     }
 

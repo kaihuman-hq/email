@@ -23,8 +23,8 @@ export const draftMode = (opened: string, saved: string): string =>
 export const MAX_AGE = 30 * 24 * 3600 * 1000;
 
 /** localStorage key: one draft per new message and one per thread. */
-export const draftKey = (thread: string, resend = ''): string =>
-  resend ? `draft:resend:${resend}` : `draft:${thread || 'new'}`;
+export const draftKey = (thread: string, resend = '', named = ''): string =>
+  resend ? `draft:resend:${resend}` : thread ? `draft:${thread}` : /^new:\d+$/.test(named) ? `draft:${named}` : 'draft:new';
 
 /** Worth keeping: a subject or body that differs from what the form opened with ("Re: …", signature). */
 export const worthSaving = (d: Draft, init: { body: string; subject: string }): boolean =>

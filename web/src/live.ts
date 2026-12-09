@@ -137,6 +137,11 @@ export function initLiveUpdates(): void {
     });
     // v18: a calendar write in any tab -> the calendar view refetches (`calendar/view.ts`).
     src.addEventListener('cal-changed', () => window.dispatchEvent(new CustomEvent('cal-remote')));
+    // fix3: a Gmail draft was imported / dropped; an open composer with that key reacts (islands/drafts.ts).
+    src.addEventListener('draft-changed', (e) => {
+      seen();
+      window.dispatchEvent(new CustomEvent('draft-changed', { detail: parse(e) }));
+    });
     src.addEventListener('thread_updated', (e) => { seen(); schedule(e); });
     // WP-B: the server dropped events (lagged): every copy may be stale.
     src.addEventListener('resync', () => { seen(); threads.clear(); lists.clear(); resync = true; schedule(); });
