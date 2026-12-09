@@ -682,11 +682,24 @@ impl Syncer<'_> {
                 } => {
                     let cfg = std::sync::Arc::clone(&self.state.cfg);
                     let k = key.clone();
-                    let (mid, raw) = self
+                    let built = self
                         .state
                         .db
                         .call(move |c| draft_mime::build(c, &cfg, &k, &body, &fields))
-                        .await?;
+                        .await;
+                    let (mid, raw) = match built {
+                        Ok(v) => v,
+                        Err(e) => {
+                            // A bad draft must not end the IMAP session: back it off, go on.
+                            tracing::warn!(%key, error = %e, "draft MIME build failed");
+                            let (k, err) = (key.clone(), e.to_string());
+                            self.state
+                                .db
+                                .call(move |c| gmail_drafts::failed_append(c, &k, now_unix(), &err))
+                                .await?;
+                            continue;
+                        }
+                    };
                     // Write-ahead: the row (with the MIME) exists before the APPEND, so a crash
                     // after Gmail's OK re-runs it, finds the copy and does not duplicate it.
                     let job = imap_jobs::Job::AppendDraft {
@@ -837,6 +850,17 @@ impl Syncer<'_> {
         let waiting: Vec<String> = self.pending.iter().filter_map(job_key).collect();
         for row in rows {
             if waiting.contains(&row.key) {
+                continue;
+            }
+            // Listed a while ago: a row released or replaced since (undo after a timeout)
+            // must not run now.
+            let check = row.clone();
+            if !self
+                .state
+                .db
+                .call(move |c| imap_jobs::still_current(c, &check))
+                .await?
+            {
                 continue;
             }
             // Nobody waits for this answer; the receiver lives until the command ran so the
@@ -3165,6 +3189,27 @@ mod tests {
             let later = imap_queue::now_ms() + 1;
             apply_flag_changes_since(c, &[star_of(1, 11, false)], &Default::default(), later)?;
             assert!(!is_pinned(c)?);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    /// Set aside, then a Gmail star change on another message arrives before the STORE ran:
+    /// the recompute keeps the pin because the local star is on the newest message.
+    #[test]
+    fn local_set_aside_survives_other_message_star_change() {
+        let db = Db::open_in_memory().unwrap();
+        let cfg = cfg();
+        db.with_conn(|c| {
+            ingest(c, &cfg, &fetched(1, 11, 100, "x@a.com", &["\\Inbox"]), true)?;
+            ingest(c, &cfg, &fetched(2, 12, 100, "x@a.com", &["\\Inbox"]), true)?;
+            for o in crate::db::thread_state::set_pinned(c, 100, true)?.unwrap() {
+                imap_queue::push_gmail_op(c, o, 0)?;
+            }
+            // Gmail: the older message starred, then unstarred (queued row skips only uid 2).
+            apply_flag_changes(c, &[star_of(1, 11, true)], &Default::default())?;
+            apply_flag_changes(c, &[star_of(1, 11, false)], &Default::default())?;
+            assert!(is_pinned(c)?, "local set-aside kept");
             Ok(())
         })
         .unwrap();

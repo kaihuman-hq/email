@@ -305,6 +305,14 @@ pub fn set_pinned(conn: &Connection, gm_thrid: i64, on: bool) -> DbResult<Option
     } else {
         threads::thread_uids(conn, gm_thrid)?
     };
+    // Mirror the star locally on exactly those messages, so a Gmail star change on another
+    // message of the thread arriving before the STORE succeeds recomputes the same pin.
+    for u in &uids {
+        conn.execute(
+            "UPDATE messages SET flagged = ?3 WHERE gm_thrid = ?1 AND imap_uid = ?2",
+            params![gm_thrid, u, on],
+        )?;
+    }
     Ok(Some(if uids.is_empty() {
         Vec::new()
     } else {

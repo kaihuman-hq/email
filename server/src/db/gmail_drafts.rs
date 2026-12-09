@@ -14,6 +14,19 @@ pub fn forget(conn: &Connection, key: &str) -> DbResult<()> {
         params![key],
     )?;
     conn.execute("DELETE FROM gmail_drafts WHERE key = ?1", params![key])?;
+    // A queued APPEND of the old text must not run (revs restart at 1 for a recreated key).
+    // It may already have landed before its row was deleted: trash that copy too (a no-op
+    // when none is found).
+    conn.execute(
+        "INSERT OR IGNORE INTO gmail_drafts_trash (message_id)
+         SELECT json_extract(job, '$.message_id') FROM imap_jobs
+         WHERE key = 'draft:' || ?1 AND json_extract(job, '$.message_id') IS NOT NULL",
+        params![key],
+    )?;
+    conn.execute(
+        "DELETE FROM imap_jobs WHERE key = 'draft:' || ?1",
+        params![key],
+    )?;
     Ok(())
 }
 
@@ -275,6 +288,24 @@ mod tests {
         assert_eq!(jobs.len(), 2);
         trashed(&c, "<a@x>").unwrap();
         assert_eq!(trash_ids(&c), ["<b@x>"]);
+    }
+
+    #[test]
+    fn forget_drops_the_queued_append_and_trashes_its_copy() {
+        use crate::db::imap_jobs;
+        let c = db();
+        draft(&c, "new", 1, 0);
+        let job = imap_jobs::Job::AppendDraft {
+            key: "new".into(),
+            rev: 1,
+            message_id: "<old@x>".into(),
+        };
+        imap_jobs::put(&c, &job, Some(b"RAW"), 1).unwrap();
+        c.execute("DELETE FROM drafts WHERE key = 'new'", [])
+            .unwrap();
+        forget(&c, "new").unwrap();
+        assert_eq!(imap_jobs::count(&c).unwrap(), 0);
+        assert_eq!(trash_ids(&c), ["<old@x>"]);
     }
 
     #[test]

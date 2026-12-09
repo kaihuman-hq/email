@@ -99,6 +99,32 @@ pub fn list(conn: &Connection, limit: usize) -> DbResult<Vec<Stored>> {
         .collect())
 }
 
+/// The row stored under `key` now (None when gone or unreadable).
+pub fn get(conn: &Connection, key: &str) -> DbResult<Option<Stored>> {
+    use rusqlite::OptionalExtension;
+    let row: Option<(String, Option<Vec<u8>>)> = conn
+        .query_row(
+            "SELECT job, raw FROM imap_jobs WHERE key = ?1",
+            [key],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    Ok(row.and_then(|(job, raw)| {
+        serde_json::from_str(&job).ok().map(|job| Stored {
+            key: key.to_string(),
+            job,
+            raw,
+        })
+    }))
+}
+
+/// Re-check `row` right before it runs: true while the same job is still stored (a row
+/// removed meanwhile, e.g. by a released trash claim, must not run; a replaced one is picked
+/// up by the next pass).
+pub fn still_current(conn: &Connection, row: &Stored) -> DbResult<bool> {
+    Ok(get(conn, &row.key)?.is_some_and(|now| now.job == row.job))
+}
+
 /// Rows waiting.
 pub fn count(conn: &Connection) -> DbResult<i64> {
     Ok(conn.query_row("SELECT COUNT(*) FROM imap_jobs", [], |r| r.get(0))?)
@@ -128,6 +154,33 @@ mod tests {
                 (l[0].key.as_str(), l[0].raw.as_deref()),
                 ("draft:new", Some(&b"RAW"[..]))
             );
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn still_current_sees_removed_and_replaced_rows() {
+        let db = Db::open_in_memory().unwrap();
+        db.with_conn(|c| {
+            let a = Job::MoveOut {
+                gm_thrid: 7,
+                uids: vec![1],
+                dest: MoveDest::Trash,
+            };
+            put(c, &a, None, 1)?;
+            let row = list(c, 5)?.remove(0);
+            assert!(still_current(c, &row)?);
+            let b = Job::MoveOut {
+                gm_thrid: 7,
+                uids: vec![1, 2],
+                dest: MoveDest::Trash,
+            };
+            put(c, &b, None, 2)?;
+            assert!(!still_current(c, &row)?, "replaced");
+            crate::db::trash::release(c, 7)?;
+            assert!(!still_current(c, &row)?, "released");
+            assert!(get(c, "move:7")?.is_none());
             Ok(())
         })
         .unwrap();
