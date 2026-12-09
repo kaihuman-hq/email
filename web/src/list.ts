@@ -1,12 +1,14 @@
 // List state that must survive fragment swaps: cursor row, picked rows, open stacks.
 import { leave } from './motion';
 import { afterRemoval, restoredCursor } from './cursor-core';
+import { rowShown } from './rows-core';
 
 const list = () => document.getElementById('list');
 
-/** Rows the cursor can land on: visible thread rows and stack heads (not rows on their way out). */
+/** Rows the cursor can land on: visible thread rows and stack heads (not rows on their way out).
+ *  Visibility comes from classes (`rows-core.ts`), not `offsetParent`: no forced layout (fix WP-6). */
 export const rows = (): HTMLElement[] =>
-  [...(focusedQuad() ?? list() ?? document).querySelectorAll<HTMLElement>('.thread-row')].filter((r) => r.offsetParent !== null && !r.closest('.leaving'));
+  [...(focusedQuad() ?? list() ?? document).querySelectorAll<HTMLElement>('.thread-row')].filter(rowShown);
 
 // Overview grid (`/overview`): four lists on one page. The cursor lives in the focused quadrant;
 // each quadrant remembers its own row.
@@ -111,7 +113,7 @@ export function toggleStack(li: HTMLElement | null, open?: boolean): void {
   if (btn) btn.title = on ? 'Collapse (←)' : 'Expand (→)';
   // A cursor on a row that just got hidden moves up to the stack head.
   const c = cursor();
-  if (!on && c && c.offsetParent === null && head) setCursor(head as HTMLElement);
+  if (!on && c && !rowShown(c) && head) setCursor(head as HTMLElement);
 }
 
 const LIVE = '.stack-items li:not(.leaving) .thread-row';
@@ -274,6 +276,10 @@ export function cursorToRestored(): void {
 }
 
 /** Re-apply state after the list fragment was swapped. `fresh` = another view: start at the top. */
+let topSet = false;
+/** The list was scrolled to the top before a view swap (main.ts `dropRows`): `restore` skips that. */
+export const atTop = (): void => { topSet = true; };
+
 export function restore(fresh: boolean): void {
   const l = list();
   if (!l) return;
@@ -284,8 +290,11 @@ export function restore(fresh: boolean): void {
     cursorKey = '';
     cursorIndex = 0;
     lastOrder = [];
-    l.scrollTop = 0;
+    // fix WP-6: after `atTop()` the old rows were dropped at scroll 0; setting it again here would
+    // force a layout of all new rows.
+    if (!topSet) l.scrollTop = 0;
   }
+  topSet = false;
   // Overview: back in the quadrant that had the cursor, else the first one with mail.
   const q = quads();
   if (q.length && !focusedQuad()) {

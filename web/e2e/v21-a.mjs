@@ -15,6 +15,8 @@ const check = (name, ok, info = '') => { results[name] = ok ? 'ok' : `FAIL ${inf
 async function fresh(hash) {
   const ctx = await b.newContext({ viewport: { width: 1400, height: 900 }, deviceScaleFactor: 1 });
   const p = await ctx.newPage();
+  if (process.env.APPJS) await p.route('**/assets/app.js', (r) => r.fulfill({ path: process.env.APPJS, contentType: 'text/javascript' }));
+  if (process.env.APPCSS) await p.route('**/assets/app.css', (r) => r.fulfill({ path: process.env.APPCSS, contentType: 'text/css' }));
   await p.goto(`${base}/${hash}`);
   await p.waitForSelector('#list .thread-row');
   // theme-init.js paints boot rows before app.js runs: wait until the key handlers are mounted.

@@ -42,7 +42,7 @@ import { cacheable, lists, shown } from './list-cache.ts';
 import { threadIdOf, threads } from './thread-cache.ts';
 import { initPrefetch } from './prefetch';
 import { bulkAll, exportSelected, exportSelectedToGithub, markRead, reportSpam } from './islands/bulk';
-import { clearPicks, isHead, pickAll, restore, setCursor, stackOf, toggleStack, togglePick } from './list';
+import { clearPicks, isHead, pickAll, restore, atTop, setCursor, stackOf, toggleStack, togglePick } from './list';
 import { initView } from './view';
 import { initShellGuard } from './guard';
 import { fromHash, initFilters, remember, toHash, withoutF } from './filters';
@@ -213,6 +213,9 @@ document.body.addEventListener('htmx:beforeSwap', (e) => {
       paintedHtml = '';
     }
   }
+  // fix WP-6: a view change replaces every row. htmx's per-node cleanup of the old rows (removeChild
+  // + cleanup events per node) was ~40% of `g z` at 4x; islands still get their dispose event.
+  if (d.target?.id === 'list' && fresh && d.swapOverride !== 'morph' && (d as { shouldSwap?: boolean }).shouldSwap !== false) dropRows(d.target);
   const id = threadIdOf(url);
   if (d.target?.id === 'pane' && id && /^\/threads\/\d+$/.test(url)) {
     threads.put(id, d.serverResponse);
@@ -223,6 +226,13 @@ document.body.addEventListener('htmx:beforeSwap', (e) => {
   // A reply / forward changes its thread: drop the copies.
   if (url.startsWith('/send')) threads.clear();
 });
+
+function dropRows(el: Element): void {
+  el.querySelectorAll('[data-island]').forEach((i) => i.dispatchEvent(new CustomEvent('htmx:beforeCleanupElement')));
+  el.scrollTop = 0; // layout is still clean here (cheap); `restore` then skips it
+  atTop();
+  el.replaceChildren();
+}
 
 // Any thread load into the pane (also plain `hx-get` links, e.g. on Sync problems) is the one wanted.
 document.body.addEventListener('htmx:beforeRequest', (e) => {

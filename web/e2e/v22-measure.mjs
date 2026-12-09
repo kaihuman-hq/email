@@ -14,6 +14,7 @@ async function page(cpu) {
   const p = await ctx.newPage();
   // APPJS=<file>: serve another build of app.js (A/B of a JS-only change against one server).
   if (process.env.APPJS) await p.route('**/assets/app.js', (r) => r.fulfill({ path: process.env.APPJS, contentType: 'text/javascript' }));
+  if (process.env.APPCSS) await p.route('**/assets/app.css', (r) => r.fulfill({ path: process.env.APPCSS, contentType: 'text/css' }));
   const cdp = await ctx.newCDPSession(p);
   await cdp.send('Emulation.setCPUThrottlingRate', { rate: cpu });
   const reqs = [];

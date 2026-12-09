@@ -18,6 +18,9 @@ const med = (a) => [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)];
 async function fresh(cpu = 1, hash = '#needs-answer') {
   const ctx = await b.newContext({ viewport: { width: 1400, height: 900 }, deviceScaleFactor: 1 });
   const p = await ctx.newPage();
+  // APPJS / APPCSS=<file>: serve another build (A/B of a browser-only change against one server).
+  if (process.env.APPJS) await p.route('**/assets/app.js', (r) => r.fulfill({ path: process.env.APPJS, contentType: 'text/javascript' }));
+  if (process.env.APPCSS) await p.route('**/assets/app.css', (r) => r.fulfill({ path: process.env.APPCSS, contentType: 'text/css' }));
   const errors = [];
   const bad = [];
   p.on('console', (m) => { if (m.type() === 'error') errors.push(m.text().slice(0, 160)); });
