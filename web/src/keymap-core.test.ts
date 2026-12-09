@@ -85,3 +85,22 @@ test('parseRemap ignores junk', () => {
   assert.deepEqual(parseRemap('nope'), {});
   assert.deepEqual(parseRemap(null), {});
 });
+
+test('fold, categories, dialog and Shift G rows remap in their own namespace', () => {
+  const m = { 'fold-next': 'n', 'cat-next': 'p', 'cal-dialog:1': '7', 'list:Shift G': 'q' };
+  assert.equal(translateKey('n', m, KEYMAP, 'reader'), 'J');
+  assert.equal(translateKey('J', m, KEYMAP, 'reader'), 'dead');
+  assert.equal(translateKey('K', m, KEYMAP, 'reader'), 'K');
+  assert.equal(translateKey('p', m, KEYMAP, 'categories'), 'j');
+  assert.equal(translateKey('j', m, KEYMAP, 'categories'), 'dead');
+  assert.equal(translateKey('j', m, KEYMAP), 'j'); // main keys untouched
+  assert.equal(translateKey('7', m, KEYMAP, 'cal-dialog'), '1');
+  assert.equal(translateKey('1', m, KEYMAP, 'cal-dialog'), 'dead');
+  assert.equal(translateKey('q', m, KEYMAP), 'G'); // Shift G in the lists
+  assert.equal(translateKey('G', m, KEYMAP), 'dead');
+  assert.equal(displayKeys(KEYMAP.find((r) => r.id === 'fold-next')!, m, KEYMAP), 'n');
+  assert.equal(displayKeys(KEYMAP.find((r) => r.id === 'fold-prev')!, { 'fold-prev': 'H' }, KEYMAP), 'Shift H');
+  assert.equal(displayKeys(KEYMAP.find((r) => r.id === 'cat-next')!, m, KEYMAP), 'p / ↓');
+  assert.equal(displayKeys(KEYMAP.find((r) => r.id === 'fold-open')!, { 'fold-open': 'p' }, KEYMAP), 'p / Enter');
+  assert.equal(displayKeys(KEYMAP.find((r) => r.id === 'list:Shift G')!, m, KEYMAP), 'q');
+});

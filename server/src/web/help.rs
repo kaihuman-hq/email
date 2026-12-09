@@ -1,5 +1,7 @@
 //! One source of truth for helper copy: sidebar tooltips, list subtitles, empty states.
 
+use std::collections::BTreeMap;
+
 use maud::{Markup, html};
 
 use crate::db::Container;
@@ -131,7 +133,7 @@ fn shown(part: &str) -> &str {
 
 /// The "Calendar" column of the `?` dialog, from the shared key table (`web/src/keymap.json`,
 /// group `Calendar`).
-pub fn calendar_keys() -> Markup {
+pub fn calendar_keys(remap: &BTreeMap<String, String>) -> Markup {
     html! {
         h3 { "Calendar" }
         dl {
@@ -140,7 +142,11 @@ pub fn calendar_keys() -> Markup {
                     dt {
                         @for (i, alt) in keymap::alternatives(&r.keys).iter().enumerate() {
                             @if i > 0 { " / " }
-                            @for (j, k) in alt.iter().enumerate() { @if j > 0 { " " } kbd { (shown(k)) } }
+                            @for (j, k) in alt.iter().enumerate() {
+                                @if j > 0 { " " }
+                                @let moved = remap.get(&r.id).filter(|_| r.remap && i == 0 && j + 1 == alt.len());
+                                kbd { (moved.map_or_else(|| shown(k), String::as_str)) }
+                            }
                         }
                     }
                     dd { (r.label) }
@@ -154,8 +160,8 @@ pub fn calendar_keys() -> Markup {
 const CALENDAR_KEYS_MARK: &str = "<div hidden data-calendar-keys></div>";
 
 /// Put the calendar key table into the shell's help dialog.
-pub fn inject_calendar_keys(html: &str) -> String {
-    html.replacen(CALENDAR_KEYS_MARK, &calendar_keys().into_string(), 1)
+pub fn inject_calendar_keys(html: &str, remap: &BTreeMap<String, String>) -> String {
+    html.replacen(CALENDAR_KEYS_MARK, &calendar_keys(remap).into_string(), 1)
 }
 
 #[cfg(test)]
@@ -202,7 +208,7 @@ mod tests {
 
     #[test]
     fn help_lists_the_calendar_keys() {
-        let html = calendar_keys().into_string();
+        let html = calendar_keys(&BTreeMap::new()).into_string();
         assert!(html.contains("<h3>Calendar</h3>"));
         for k in [
             "Day view",
@@ -231,7 +237,20 @@ mod tests {
         }
         assert!(html.contains("<kbd>Ctrl/⌘</kbd> <kbd>↵</kbd>"));
         let shell = format!("<dl></dl>{CALENDAR_KEYS_MARK}<p>x</p>");
-        let out = inject_calendar_keys(&shell);
+        let out = inject_calendar_keys(&shell, &BTreeMap::new());
         assert!(out.contains("Calendar") && !out.contains("data-calendar-keys"));
+    }
+
+    #[test]
+    fn calendar_help_follows_the_remap() {
+        let map = BTreeMap::from([("calendar:t".to_string(), "x".to_string())]);
+        let html = calendar_keys(&map).into_string();
+        assert!(
+            html.contains("<dt><kbd>x</kbd></dt><dd>Today</dd>"),
+            "{html}"
+        );
+        // Rows that are not remapped, and `g k`, keep their keys.
+        assert!(html.contains("<kbd>g</kbd> <kbd>k</kbd>"));
+        assert!(html.contains("<dt><kbd>d</kbd></dt><dd>Day view</dd>"));
     }
 }

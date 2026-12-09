@@ -1,5 +1,5 @@
 // Pure key-remap logic (fix WP-4): which rows can move, what a pressed key means, how keys show.
-export type When = 'any' | 'list' | 'reader' | 'compose' | 'screener' | 'zen' | 'search' | 'calendar';
+export type When = 'any' | 'list' | 'reader' | 'compose' | 'screener' | 'zen' | 'search' | 'calendar' | 'dialog' | 'categories';
 
 export interface Key {
   id: string;
@@ -8,16 +8,19 @@ export interface Key {
   group: string;
   when: When;
   remap?: boolean;
+  /** Explicit namespace (reader, categories, cal-dialog); else derived from `when` / `keys`. */
+  ns?: Ns;
 }
 
 /** Pref `keymap`: { id: key }. */
 /** Key namespace of a row: a remap only competes with keys of its own namespace. */
-export type Ns = 'main' | 'calendar' | 'compose' | 'f';
+export type Ns = 'main' | 'calendar' | 'compose' | 'f' | 'reader' | 'categories' | 'cal-dialog';
 
 export type Remap = Record<string, string>;
 
 /** Namespace of a row: calendar and composer keys and the second key of an `f` chord have their own. */
 export function nsOf(row: Key): Ns {
+  if (row.ns) return row.ns;
   if (row.when === 'calendar') return 'calendar';
   if (row.when === 'compose') return 'compose';
   return row.keys.startsWith('f ') ? 'f' : 'main';
@@ -73,12 +76,15 @@ export function mapKeys(keys: string, map: Remap, rows: Key[], ns?: Ns): string 
     const parts = alt.split(' ');
     const last = parts[parts.length - 1]!;
     if (last.length !== 1) return alt;
-    // Which namespace an alternative belongs to: `x` (main or calendar), `f x`, `Ctrl/⌘ Shift X`.
-    const shape: Ns | null = parts.length === 1 ? (ns === 'calendar' ? 'calendar' : 'main') : parts[0] === 'f' && parts.length === 2 ? 'f' : parts[0] === 'Ctrl/⌘' ? 'compose' : null;
+    // Which namespace an alternative belongs to: `x`, `Shift X` (the row's own), `f x`, `Ctrl/⌘ Shift X`.
+    const own: Ns = ns ?? 'main';
+    const shape: Ns | null = parts.length === 1 || (parts.length === 2 && parts[0] === 'Shift') ? own : parts[0] === 'f' && parts.length === 2 ? 'f' : parts[0] === 'Ctrl/⌘' ? 'compose' : null;
     if (!shape || (ns && ns !== shape)) return alt;
     const to = cm(shape).get(fold(shape, last));
     if (!to) return alt;
-    parts[parts.length - 1] = shape === 'compose' ? to.toUpperCase() : to;
+    if (shape === 'compose') parts[parts.length - 1] = to.toUpperCase();
+    else if (parts[0] === 'Shift') return /^[A-Z]$/.test(to) ? `Shift ${to}` : to;
+    else parts[parts.length - 1] = to;
     return parts.join(' ');
   }).join(' / ');
 }

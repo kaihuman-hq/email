@@ -3,6 +3,8 @@
 import htmx from 'htmx.org';
 import { toast } from './toast';
 import { lists } from './list-cache.ts';
+import { KEYMAP, remap } from './keymap';
+import { translateKey } from './keymap-core';
 import { clampIndex, keyAction, searchHash, setBody, toastText } from './categories-core';
 
 const page = () => document.getElementById('categories');
@@ -86,7 +88,10 @@ function onKey(e: KeyboardEvent): void {
   // `g` starts a go-to chord (`islands/keys.ts`); its second key (`g k` = calendar) is not ours (C9).
   if (e.key === 'g') { gAt = Date.now(); return; }
   if (Date.now() - gAt < 1500) { gAt = 0; return; }
-  const a = keyAction(e);
+  // Key remap (namespace `categories`): a target acts as the original key, a freed original is swallowed.
+  const t = e.key.length === 1 && !/^\d$/.test(e.key) ? translateKey(e.key, remap(), KEYMAP, 'categories') : e.key;
+  if (t === 'dead') { e.preventDefault(); e.stopImmediatePropagation(); return; }
+  const a = keyAction(t === e.key ? e : { key: t, code: e.code, shiftKey: false });
   if (!a) return;
   e.preventDefault();
   e.stopImmediatePropagation();
