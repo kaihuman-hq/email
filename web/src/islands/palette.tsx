@@ -45,13 +45,15 @@ const CONTAINERS: [string, string][] = [
   ['paper-trail', 'Records'],
   ['done', 'Done'],
 ];
+// KEYMAP notation: state.ts still names Shift keys as a bare capital ('M', 'H'); show 'Shift M'.
+const shift = (c: Cmd): Cmd => (c.key && /^[A-Z]$/.test(c.key) ? { ...c, key: `Shift ${c.key}` } : c);
 const GO_KEYS: Record<string, string> = Object.fromEntries(Object.entries(GOTO).map(([k, url]) => [url, `g ${k}`]));
 const commands: Cmd[] = [
   { group: 'Actions', label: 'Compose new message', key: 'c', run: compose },
   { group: 'Actions', label: 'Search mail', key: '/', run: () => document.getElementById('q')?.focus() },
-  { group: 'Search', label: 'Sort results: newest first', key: 'f s', run: () => searchSort('Newest') },
-  { group: 'Search', label: 'Sort results: oldest first', key: 'f s', run: () => searchSort('Oldest') },
-  { group: 'Search', label: 'Sort results: relevance', key: 'f s', run: () => searchSort('Relevance') },
+  { group: 'Search', label: 'Sort results: newest first', run: () => searchSort('Newest') },
+  { group: 'Search', label: 'Sort results: oldest first', run: () => searchSort('Oldest') },
+  { group: 'Search', label: 'Sort results: relevance', run: () => searchSort('Relevance') },
   { group: 'Search', label: 'Filter results: unread (is:unread)', key: 'f u', run: () => searchOp('unread', 'is:unread') },
   { group: 'Search', label: 'Filter results: attachments (has:attachment)', key: 'f a', run: () => searchOp('attach', 'has:attachment') },
   { group: 'Search', label: 'Filter results: from me (from:me)', key: 'f m', run: () => searchOp('me', 'from:me') },
@@ -90,13 +92,13 @@ const commands: Cmd[] = [
   { group: 'Export', label: 'Export recipients CSV', run: () => exportContacts('recipients') },
   { group: 'Export', label: 'Export all contacts CSV', run: () => exportContacts('all') },
   { group: 'Go to', label: 'Scheduled', run: openScheduled },
-  ...stateViews,
+  ...stateViews.map(shift),
   { group: 'Actions', label: 'Select all in list', key: '* a', run: () => pickAll() },
   { group: 'Actions', label: 'Select none', key: '* n', run: () => { clearPicks(); } },
   { group: 'Actions', label: 'Select read', key: '* r', run: () => pickRead(true) },
   { group: 'Actions', label: 'Select unread', key: '* u', run: () => pickRead(false) },
   { group: 'Go to', label: 'Label…', key: 'g l', run: () => window.dispatchEvent(new CustomEvent('open-palette', { detail: { mode: 'goto-label' } })) },
-  { group: 'Actions', label: 'Instant intro (reply all, introducer to Bcc)', key: 'Ctrl/⌘ ⇧I', run: () => { instantIntro(); } },
+  { group: 'Actions', label: 'Instant intro (reply all, introducer to Bcc)', key: 'Ctrl/⌘ Shift I', run: () => { instantIntro(); } },
   { group: 'Actions', label: 'Done all in this list…', run: () => void bulkAll('done') },
   { group: 'Actions', label: 'Delete all in this list…', run: () => void bulkAll('trash') },
   { group: 'Actions', label: 'Delete all proposed…', key: 'Shift D', run: () => void deleteAllProposed() },
@@ -140,15 +142,15 @@ const deleteCommand: Cmd = { group: 'Conversation', label: 'Delete', key: '#', r
 const bulkCommands: Cmd[] = [
   deleteCommand,
   { group: 'Conversation', label: 'Report spam', key: '!', run: () => reportSpam() },
-  { group: 'Conversation', label: 'Mark read', key: '⇧I', run: () => markRead(true) },
-  { group: 'Conversation', label: 'Mark unread', key: '⇧U', run: () => markRead(false) },
+  { group: 'Conversation', label: 'Mark read', key: 'Shift I', run: () => markRead(true) },
+  { group: 'Conversation', label: 'Mark unread', key: 'Shift U', run: () => markRead(false) },
   { group: 'Conversation', label: 'Export selected', run: () => exportSelected() },
   { group: 'Conversation', label: 'Export selected to GitHub…', run: () => exportSelectedToGithub() },
 ];
 const threadCommands: Cmd[] = [
   { group: 'Conversation', label: 'Reply', key: 'r', run: () => reply() },
   { group: 'Conversation', label: 'Reply all', key: 'a', run: () => reply('all') },
-  { group: 'Conversation', label: 'Forward', key: '⇧F', run: () => reply('forward') },
+  { group: 'Conversation', label: 'Forward', key: 'Shift F', run: () => reply('forward') },
   { group: 'Conversation', label: 'Label…', key: 'l', run: () => window.dispatchEvent(new CustomEvent('open-palette', { detail: { mode: 'label' } })) },
   { group: 'Conversation', label: 'Flag or unflag “needs you”', key: 'n', run: toggleNeeds },
   { group: 'Conversation', label: 'Move to Dev', dev: true, run: moveToDev },
@@ -156,8 +158,8 @@ const threadCommands: Cmd[] = [
   { group: 'Conversation', label: 'All mail from this sender', run: () => searchFrom(document.querySelector<HTMLElement>('#pane article[data-thrid]')?.dataset.from ?? currentRowFrom()) },
   { group: 'Export', label: 'Export this conversation (Markdown)', run: () => { const t = currentThread(); if (t) exportThreads([t.id], 'combined'); } },
   { group: 'Export', label: 'Export this conversation to GitHub…', run: () => { const t = currentThread(); if (t) exportToGithub([t.id]); } },
-  ...stateThreadCommands,
-  { group: 'Conversation', label: 'Unsubscribe', key: 'O', run: () => void unsubscribe() },
+  ...stateThreadCommands.map(shift),
+  { group: 'Conversation', label: 'Unsubscribe', key: 'Shift O', run: () => void unsubscribe() },
 ];
 
 const currentRowFrom = (): string => cursor()?.dataset.from ?? '';

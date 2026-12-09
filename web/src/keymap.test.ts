@@ -98,3 +98,12 @@ test('Esc closes an inline reply form before the reader, also with focus outside
   assert.ok(k.indexOf("escStep(!!inlineReply(), reading()) === 'form'") < k.indexOf('else if (reading()) closeReader()'));
   assert.match(k, /#reply-slot > #compose\.inline/);
 });
+
+test('palette key hints are alternatives in the table (no ⇧, no bare capitals, no per-sort chord)', () => {
+  const pal = strip(src('islands/palette.tsx'));
+  const hints = [...pal.matchAll(/\bkey: '([^']+)'/g)].map((m) => m[1]!).filter((h) => h !== '✓');
+  assert.ok(hints.length > 40);
+  const bad = hints.filter((h) => !all.has(h));
+  assert.deepEqual(bad, []);
+  assert.doesNotMatch(pal, /Sort results[^\n]*key: 'f s'/); // `f s` cycles the sort; no single entry owns it
+});

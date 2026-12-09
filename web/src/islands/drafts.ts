@@ -3,7 +3,7 @@
 // v22 WP-C: the server keeps a copy too (`/drafts/{key}`), so a draft follows to other devices.
 // localStorage stays the first write (offline safe); the server write is debounced (2 s) and
 // flushed with `keepalive` when the page is hidden. Merge rule: `reconcile` in draft-core.ts.
-import { type Draft, type ServerDraft, debounce, draftKey, fresh, fromServer, reconcile, serverKey, toServer, worthSaving } from '../draft-core';
+import { type Draft, type ServerDraft, debounce, draftKey, draftMode, fresh, fromServer, reconcile, serverKey, toServer, worthSaving } from '../draft-core';
 import { span } from './signature';
 
 const FIELDS = ['to', 'cc', 'bcc', 'subject', 'body'] as const;
@@ -27,12 +27,15 @@ export function drafts(form: HTMLFormElement): void {
     mode: form.querySelector<HTMLInputElement>('input[name=mode]:checked')?.value ?? '', at: Date.now(),
   });
 
+  const opened = form.querySelector<HTMLInputElement>('input[name=mode]:checked')?.value ?? '';
   const fill = (d: Draft) => {
-    if (d.mode) {
-      const r = form.querySelector<HTMLInputElement>(`input[name=mode][value="${CSS.escape(d.mode)}"]`);
+    // An explicit Reply all / Forward wins over the draft's mode; then only the text comes back.
+    const m = draftMode(opened, d.mode);
+    if (m !== opened) {
+      const r = form.querySelector<HTMLInputElement>(`input[name=mode][value="${CSS.escape(m)}"]`);
       if (r) r.checked = true;
     }
-    for (const n of FIELDS) { const f = field(n); if (f) f.value = d[n]; }
+    for (const n of m === d.mode ? FIELDS : (['body'] as const)) { const f = field(n); if (f) f.value = d[n]; }
   };
   const blank = snap();
   const sk = serverKey(key);
@@ -85,8 +88,9 @@ export function drafts(form: HTMLFormElement): void {
   };
 
   void fetch(url, { headers: { accept: 'application/json' } }).then(async (r) => {
+    // 204 / 404 = no draft (v23 C6: the server answers 204).
     if (!form.isConnected || (!r.ok && r.status !== 404)) return;
-    const srv = r.ok ? await r.json() as ServerDraft : null;
+    const srv = r.status === 200 ? await r.json() as ServerDraft : null;
     if (srv) onServer = true;
     switch (reconcile(read(key), srv, typed)) {
       case 'take': if (srv) offer(fromServer(srv)); break;
@@ -122,8 +126,9 @@ export function drafts(form: HTMLFormElement): void {
       clearTimeout(timer); sync.cancel(); dirty = false; write(key, null); remove();
     }
   });
-  // An undone send gives this form back (sent.ts): keep it as a draft again.
-  window.addEventListener('outbox-cancelled', () => { if (form.isConnected) { typed = true; save(); } });
+  // An undone send gives this form back (sent.ts fires `draft-restored` on it): keep it as a draft
+  // again. On the form, not on window: one window listener per open used to pile up (v23 C4).
+  form.addEventListener('draft-restored', () => { typed = true; save(); });
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'hidden' || !form.isConnected) return;
     if (!dirty) return;

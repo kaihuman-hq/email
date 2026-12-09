@@ -7,6 +7,11 @@ export interface Draft {
   sv?: number;
 }
 
+/** Mode the form shows when a draft comes back: an explicit Reply all / Forward (`a`, `Shift F`)
+ * wins; a plain reply (or new mail) takes the draft's mode. */
+export const draftMode = (opened: string, saved: string): string =>
+  opened && opened !== 'reply' ? opened : (saved || opened);
+
 /** Drafts older than this (ms) are not offered again. */
 export const MAX_AGE = 30 * 24 * 3600 * 1000;
 

@@ -240,6 +240,7 @@ export function removeRows(rs: HTMLElement[]): void {
   const nextKey = afterRemoval(before.map(keyOf), c ? keyOf(c) : null, new Set([...gone].map(keyOf)));
   const next = before.find((r) => keyOf(r) === nextKey) ?? null;
   if (c && gone.has(c)) lastRemoved = keyOf(c);
+  for (const r of gone) if (r.dataset.thrid && !isHead(r) && !r.closest('.quad')) removedRows++;
   for (const r of rs) {
     if (r.dataset.thrid) picked.delete(r.dataset.thrid);
     const st = stackOf(r);
@@ -256,6 +257,11 @@ export function removeRows(rs: HTMLElement[]): void {
   if (c && next === c && !gone.has(c)) return;
   setCursor(next?.isConnected && !next.closest('.leaving') ? next : (rows()[0] ?? null));
 }
+
+/** v23: thread rows removed by own actions since the last list swap (paging subtracts them). */
+let removedRows = 0;
+export const removedSinceRefresh = (): number => removedRows;
+export function resetRemoved(): void { removedRows = 0; }
 
 /** The row the cursor was on when it was removed: undo (`z`) puts the cursor back there. */
 let lastRemoved = '';

@@ -29,3 +29,8 @@
 .att-x .icon { width: 12px; height: 12px; }
 form.att-drop { outline: 2px dashed var(--acc); outline-offset: -4px; background: var(--acc-sub); }
 @media (pointer: coarse) { .att-x { width: 44px; height: 44px; } }
+
+/* v23 WP-A (P4): touch targets. */
+@media (pointer: coarse), (max-width: 720px) {
+  .attachments a.att, .attachments a.att-preview { min-height: 44px; display: inline-flex; align-items: center; }
+}

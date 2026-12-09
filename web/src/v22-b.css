@@ -18,3 +18,21 @@
   #compose.inline .sheet textarea { min-height: 120px; }
   #compose.inline .sheet-foot { padding-bottom: calc(8px + env(safe-area-inset-bottom)); }
 }
+
+/* v23 WP-A (P1, P2): the body comes right after the reply bar and To, so after `r` it is in view
+   above the sticky Send bar; From / Cc / Bcc / Subject / Follow up follow it (one scroll away). */
+#compose.inline .sheet { display: flex; flex-direction: column; }
+#compose.inline .sheet > * { order: 2; }
+#compose.inline .sheet > .reply-bar { order: 0; }
+#compose.inline .sheet > .row:has([name=to]), #compose.inline .sheet > textarea[name=body] { order: 1; }
+#compose.inline .sheet > textarea[name=body] { border-bottom: 1px solid var(--line); }
+#compose.inline .sheet > .sheet-foot { order: 3; }
+@media (max-width: 720px) {
+  /* Quote choice and Instant intro stay in the Full editor and the palette. */
+  #compose.inline .reply-bar > .seg + .seg, #compose.inline .reply-bar > .btn { display: none; }
+  #compose.inline .sheet-foot { flex-wrap: nowrap; gap: 8px; }
+  #compose.inline .sheet-foot .send-later { flex: 1 1 auto; min-width: 0; }
+  #compose.inline .sheet-foot .send-later .when { width: 100%; }
+  #compose.inline .sheet-foot :is(.send-summary, .after-note) { display: none; }
+  #compose.inline .sheet textarea[name=body] { min-height: 132px; }
+}

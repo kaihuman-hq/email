@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { MAX_AGE, draftKey, fresh, worthSaving, type Draft } from './draft-core.ts';
+import { MAX_AGE, draftMode, draftKey, fresh, worthSaving, type Draft } from './draft-core.ts';
 
 const d = (p: Partial<Draft>): Draft => ({ to: '', cc: '', bcc: '', subject: '', body: '', mode: '', at: 1000, ...p });
 
@@ -75,4 +75,12 @@ test('debounce: one call after the quiet time, flush runs a pending call at once
   assert.equal(n, 2);
   t.mock.timers.tick(5000);
   assert.equal(n, 2);
+});
+
+test('draftMode: explicit Reply all / Forward wins over the saved mode (v23 C5)', () => {
+  assert.equal(draftMode('all', 'reply'), 'all');
+  assert.equal(draftMode('forward', 'reply'), 'forward');
+  assert.equal(draftMode('reply', 'all'), 'all');
+  assert.equal(draftMode('reply', ''), 'reply');
+  assert.equal(draftMode('', ''), '');
 });

@@ -101,3 +101,8 @@
 @media (min-width: 721px) {
   #app { padding-left: env(safe-area-inset-left); padding-right: env(safe-area-inset-right); padding-bottom: env(safe-area-inset-bottom); box-sizing: border-box; }
 }
+
+/* v23 WP-A (P3): the Screener bulk bar only with a selection. */
+@media (max-width: 720px) {
+  body:not(:has(input.pick[form=screener-bulk]:checked)) #screener-bulk { display: none; }
+}

@@ -74,11 +74,13 @@ export function initSent(): void {
     if (slot && form.classList.contains('inline') && restorePlace(thread, open, true) === 'slot') {
       slot.replaceChildren(form);
       showSlot(slot);
+      form.dispatchEvent(new Event('draft-restored'));
       form.querySelector<HTMLTextAreaElement>('textarea[name=body]')?.focus({ preventScroll: true });
       return;
     }
     form.classList.remove('inline');
     p.replaceChildren(form);
+    form.dispatchEvent(new Event('draft-restored'));
     document.getElementById('app')?.classList.add('has-pane');
     document.getElementById('list')?.setAttribute('inert', '');
     form.querySelector<HTMLTextAreaElement>('textarea[name=body]')?.focus();

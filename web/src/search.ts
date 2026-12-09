@@ -294,6 +294,9 @@ export function initSearch(): void {
   document.body.addEventListener('htmx:afterSwap', (e) => {
     if (((e as CustomEvent).detail?.target as Element | undefined)?.id !== 'list') return;
     const bar = document.querySelector<HTMLElement>('#list nav.sfilters[data-search-q]');
-    if (bar && document.activeElement !== el) el.value = bar.dataset.searchQ ?? '';
+    if (document.activeElement === el) return;
+    if (bar) el.value = bar.dataset.searchQ ?? '';
+    // Another list (not a search answer): the box empties (v23 P5).
+    else if (!/^\/search\b/.test((e as CustomEvent).detail?.requestConfig?.path ?? '')) { el.value = ''; hide(); }
   });
 }

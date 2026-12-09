@@ -2,7 +2,8 @@
 // next page when it scrolls into view. Here: keep the loaded size across refreshes, restore list
 // state after a page lands, and `Shift G` = jump to the end (loads every remaining page first).
 import htmx from 'htmx.org';
-import { restore, rows, setCursor } from './list';
+import { removedSinceRefresh, resetRemoved, restore, rows, setCursor } from './list';
+import { nextOffset, offsetOf, withLimit, withOffset } from './more-core';
 
 const PAGE = 100;
 const typing = (t: EventTarget | null): boolean => t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
@@ -44,26 +45,59 @@ export function initMore(): void {
   );
   new MutationObserver(() => watchTails(io)).observe(document.body, { childList: true, subtree: true });
   watchTails(io);
+  // One request per tail. The mark lives here, not on the element: a refresh morph strips
+  // attributes the server did not render (v23 C2: `data-busy` was lost, the tail loaded twice).
+  const inflight = new Set<string>();
+  const asked = new WeakMap<Element, string>();
+  const tailUrl = (el: Element | undefined | null): string | null =>
+    (el instanceof HTMLElement && el.classList.contains('more') && el.getAttribute('hx-get')) || null;
   document.body.addEventListener('htmx:beforeRequest', (e) => {
-    const el = (e as CustomEvent).detail?.elt as HTMLElement | undefined;
-    if (!el?.classList.contains('more')) return;
-    if (el.dataset.busy) e.preventDefault();
-    else el.dataset.busy = '1';
+    const url = tailUrl((e as CustomEvent).detail?.elt);
+    if (!url) return;
+    if (inflight.has(url)) e.preventDefault();
+    else { inflight.add(url); asked.set((e as CustomEvent).detail.elt, url); }
   });
-  // A refresh (`list-stale`) re-fetches the first page: ask for as many rows as are on screen, so
-  // the morph does not cut pages that scrolling loaded.
+  document.body.addEventListener('htmx:afterRequest', (e) => {
+    const url = tailUrl((e as CustomEvent).detail?.elt);
+    if (url) setTimeout(() => inflight.delete(url), 0);
+  });
   document.body.addEventListener('htmx:configRequest', (e) => {
-    const d = (e as CustomEvent).detail as { target?: Element; path: string; verb: string; parameters: Record<string, unknown> };
-    if (d.verb !== 'get' || d.target?.id !== 'list' || /[?&]offset=/.test(d.path)) return;
+    const d = (e as CustomEvent).detail as { target?: Element; elt?: Element; path: string; verb: string; parameters: Record<string, unknown> };
+    if (d.verb !== 'get') return;
+    const off = offsetOf(d.path);
+    if (off !== null) {
+      // A tail: rows removed by own actions since the refresh are gone on the server too (C3).
+      if (!tailUrl(d.elt)) return;
+      const n = removedSinceRefresh();
+      if (n) { d.path = withOffset(d.path, nextOffset(off, n)); resetRemoved(); }
+      return;
+    }
+    // A refresh (`list-stale`) re-fetches the first page: ask for as many rows as are on screen, so
+    // the morph does not cut pages that scrolling loaded. Exactly one `limit` (C1).
+    if (d.target?.id !== 'list') return;
+    delete d.parameters['limit'];
     const n = loaded();
-    if (n > PAGE) d.parameters['limit'] = n;
+    if (n > PAGE || /[?&]limit=/.test(d.path)) d.path = withLimit(d.path, n > PAGE ? n : 0);
+  });
+  // A late tail answer is dropped when a refresh replaced its tail meanwhile (the refresh already
+  // holds those rows); the new tail is watched again.
+  document.body.addEventListener('htmx:beforeSwap', (e) => {
+    const d = (e as CustomEvent).detail as { elt?: Element; shouldSwap: boolean };
+    const el = d.elt;
+    if (!el || !asked.has(el)) return;
+    const url = asked.get(el);
+    asked.delete(el);
+    if (el.isConnected && tailUrl(el) === url) return;
+    d.shouldSwap = false;
+    if (el.isConnected) { seen.delete(el); watchTails(io); }
   });
   document.body.addEventListener('htmx:afterSwap', (e) => {
-    const d = (e as CustomEvent).detail as { requestConfig?: { path?: string }; elt?: Element };
-    const m = /[?&]offset=(\d+)/.exec(d.requestConfig?.path ?? '');
+    const d = (e as CustomEvent).detail as { requestConfig?: { path?: string }; target?: Element };
+    if (d.target?.id === 'list') { resetRemoved(); return; }
+    const off = offsetOf(d.requestConfig?.path ?? '');
     const ul = document.getElementById('threads');
-    if (!m || !ul) return;
-    ul.dataset.loaded = String(Number(m[1]) + PAGE);
+    if (off === null || !ul) return;
+    ul.dataset.loaded = String(off + PAGE);
     restore(false);
   });
   document.addEventListener('keydown', (e) => {
