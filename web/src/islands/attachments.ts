@@ -43,6 +43,8 @@ export function attachments(root: HTMLElement): void {
   };
   const sync = () => {
     ids.value = idsValue(uploaded());
+    // Read by islands/drafts.ts: the files are part of the draft (fix WP-2).
+    ids.dataset.meta = JSON.stringify(uploaded());
     drop.value = forwarding() ? dropValue(dropped) : '';
     if (fwd) fwd.hidden = !forwarding() || fwd.querySelectorAll('[data-fwd]').length === 0;
     const b = bytes();
@@ -106,6 +108,7 @@ export function attachments(root: HTMLElement): void {
         item.att = JSON.parse(xhr.responseText) as Att;
         item.li.dataset.id = item.att.id;
         state.textContent = fmtSize(item.att.size);
+        changed();
       } else {
         fail(item, xhr.status === 413 ? `${file.name} is too large (limit 40 MB).` : `${file.name} could not be uploaded.`);
       }
@@ -128,7 +131,39 @@ export function attachments(root: HTMLElement): void {
     items.splice(items.indexOf(item), 1);
     say('');
     sync();
+    changed();
   };
+  /** Tell the draft autosave (a hidden field fires no input event). */
+  const changed = () => { sync(); ids.dispatchEvent(new Event('change', { bubbles: true })); };
+
+  /** A restored draft (islands/drafts.ts) brings its files back as uploaded chips. */
+  const restore = (want: Att[]) => {
+    for (const i of items.splice(0)) { i.xhr?.abort(); i.li.remove(); }
+    for (const att of want) {
+      const li = row(att.name);
+      li.dataset.id = att.id;
+      li.append(Object.assign(document.createElement('span'), { className: 'att-size', textContent: fmtSize(att.size) }));
+      const item: Item = { li, size: att.size, att };
+      items.push(item);
+      li.append(removeBtn(att.name, () => cancel(item)));
+      list.append(li);
+    }
+    sync();
+  };
+  form.addEventListener('draft-atts', (e) => restore((e as CustomEvent<Att[]>).detail ?? []));
+  // The draft may have been filled before this island mounted.
+  try { if (form.dataset.draftAtts) restore(JSON.parse(form.dataset.draftAtts) as Att[]); } catch { /* bad JSON */ }
+
+  // "Edit and resend" (fix WP-2): files of the failed mail can be removed (`resend_drop`).
+  const resend = form.querySelector<HTMLElement>('[data-resend]');
+  const rdrop = resend?.querySelector<HTMLInputElement>('input[name=resend_drop]');
+  resend?.querySelectorAll<HTMLElement>('[data-resend-file]').forEach((li) => {
+    li.querySelector('[data-resend-remove]')?.addEventListener('click', () => {
+      if (!rdrop) return;
+      li.hidden = true;
+      rdrop.value = [...new Set([...rdrop.value.split(',').filter(Boolean), li.dataset.resendFile ?? ''])].join(',');
+    });
+  });
 
   pick.addEventListener('click', () => input.click());
   input.addEventListener('change', () => {

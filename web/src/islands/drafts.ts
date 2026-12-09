@@ -3,7 +3,11 @@
 // v22 WP-C: the server keeps a copy too (`/drafts/{key}`), so a draft follows to other devices.
 // localStorage stays the first write (offline safe); the server write is debounced (2 s) and
 // flushed with `keepalive` when the page is hidden. Merge rule: `reconcile` in draft-core.ts.
-import { type Draft, type ServerDraft, debounce, draftKey, draftMode, fresh, fromServer, reconcile, serverKey, toServer, worthSaving } from '../draft-core';
+// fix WP-2: writes carry the server `rev` they are based on (409 = another device wrote: "Draft
+// changed on another device · Use theirs / Keep mine"); uploaded files and From are part of the
+// draft (`draft-atts` event to islands/attachments.ts, which reports back via `atts.dataset.meta`).
+import type { Att } from '../attach-core';
+import { type Draft, type ServerDraft, debounce, draftKey, draftMode, sameDraft, fresh, fromServer, reconcile, serverKey, toServer, worthSaving } from '../draft-core';
 import { span } from './signature';
 
 const FIELDS = ['to', 'cc', 'bcc', 'subject', 'body'] as const;
@@ -21,11 +25,23 @@ export function drafts(form: HTMLFormElement): void {
   const key = draftKey(val('thread'), val('resend'));
   const field = (n: string) => form.querySelector<HTMLInputElement | HTMLTextAreaElement>(`[name=${n}]`);
   const initSubject = field('subject')?.value ?? '';
-  const snap = (): Draft => ({
-    to: field('to')?.value ?? '', cc: field('cc')?.value ?? '', bcc: field('bcc')?.value ?? '',
-    subject: field('subject')?.value ?? '', body: field('body')?.value ?? '',
-    mode: form.querySelector<HTMLInputElement>('input[name=mode]:checked')?.value ?? '', at: Date.now(),
-  });
+  const from = () => form.querySelector<HTMLSelectElement>('select[name=from]');
+  const atts = (): Att[] => {
+    try { return JSON.parse(form.querySelector<HTMLInputElement>('input[name=atts]')?.dataset.meta ?? '[]') as Att[]; } catch { return []; }
+  };
+  const snap = (): Draft => {
+    const d: Draft = {
+      to: field('to')?.value ?? '', cc: field('cc')?.value ?? '', bcc: field('bcc')?.value ?? '',
+      subject: field('subject')?.value ?? '', body: field('body')?.value ?? '',
+      mode: form.querySelector<HTMLInputElement>('input[name=mode]:checked')?.value ?? '', at: Date.now(),
+    };
+    const a = atts();
+    if (a.length) d.atts = a;
+    const f = from()?.value;
+    if (f) d.from = f;
+    if (rev !== undefined) d.rev = rev;
+    return d;
+  };
 
   const opened = form.querySelector<HTMLInputElement>('input[name=mode]:checked')?.value ?? '';
   const fill = (d: Draft) => {
@@ -36,7 +52,15 @@ export function drafts(form: HTMLFormElement): void {
       if (r) r.checked = true;
     }
     for (const n of m === d.mode ? FIELDS : (['body'] as const)) { const f = field(n); if (f) f.value = d[n]; }
+    const sel = from();
+    if (sel && d.from && d.from !== sel.value && [...sel.options].some((o) => o.value === d.from)) {
+      sel.value = d.from;
+      sel.dispatchEvent(new Event('change', { bubbles: true })); // hint, signature, size limit
+    }
+    form.dataset.draftAtts = JSON.stringify(d.atts ?? []);
+    form.dispatchEvent(new CustomEvent('draft-atts', { detail: d.atts ?? [] }));
   };
+  let rev: number | undefined; // server revision the next write is based on
   const blank = snap();
   const sk = serverKey(key);
   const url = '/drafts/' + encodeURIComponent(sk);
@@ -46,6 +70,7 @@ export function drafts(form: HTMLFormElement): void {
 
   const saved = read(key);
   const local = fresh(saved, Date.now()) ? saved : null;
+  rev = local?.rev;
   if (local) { fill(local); note(form, key, () => remove()); } else if (saved) write(key, null);
 
   /** Server write of what localStorage holds now (or a delete when nothing is worth keeping). */
@@ -54,30 +79,53 @@ export function drafts(form: HTMLFormElement): void {
     const d = read(key);
     if (!d) { if (onServer) remove(keepalive); return; }
     const at = d.at;
+    const body = toServer({ ...d, rev: rev ?? 0 });
     void fetch(url, {
-      method: 'PUT', keepalive, headers: { 'content-type': 'application/json' }, body: JSON.stringify(toServer(d)),
+      method: 'PUT', keepalive, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
     }).then(async (r) => {
       if (r.ok) {
         onServer = true;
+        const j = await r.json().catch(() => ({})) as { rev?: number };
+        if (typeof j.rev === 'number') rev = j.rev;
         const now = read(key);
-        if (now && now.at === at) write(key, { ...now, sv: at });
+        if (now && now.at === at) write(key, { ...now, sv: at, ...(rev !== undefined ? { rev } : {}) });
       } else if (r.status === 409) {
         onServer = true;
-        offer(fromServer(await r.json() as ServerDraft));
+        const srv = fromServer(await r.json() as ServerDraft);
+        const mine = read(key);
+        if (mine && mine.body === srv.body) { rev = srv.rev; write(key, { ...mine, rev, sv: mine.at }); push(); return; }
+        conflict(srv);
       }
     }).catch(() => { /* offline: localStorage has it; the next open pushes it */ });
   };
   const remove = (keepalive = false) => {
     onServer = false;
+    rev = undefined;
     void fetch(url, { method: 'DELETE', keepalive }).catch(() => { /* next open drops or pushes */ });
   };
   // No `isConnected` guard: a form closed (Esc, other thread) within 2 s still sends its last edit.
   const sync = debounce(() => push(), 2000);
 
+  /** Both devices changed the draft: the user picks. Until then nothing is written. */
+  const conflict = (srv: Draft) => {
+    sync.cancel();
+    form.querySelector('.draft-note')?.remove();
+    choose(form, () => {
+      rev = srv.rev;
+      fill(srv);
+      write(key, srv);
+    }, () => {
+      rev = srv.rev;
+      const d = { ...snap(), at: Date.now() };
+      write(key, d);
+      push();
+    });
+  };
   /** A newer copy from another device: show it unless the user is typing here. */
   const offer = (srv: Draft) => {
-    if (typed) return;
+    if (typed) return conflict(srv);
     const mine = read(key);
+    rev = srv.rev;
     fill(srv);
     write(key, srv);
     form.querySelector('.draft-note')?.remove();
@@ -94,26 +142,31 @@ export function drafts(form: HTMLFormElement): void {
     if (srv) onServer = true;
     switch (reconcile(read(key), srv, typed)) {
       case 'take': if (srv) offer(fromServer(srv)); break;
-      case 'push': push(); break;
+      case 'conflict': if (srv) conflict(fromServer(srv)); break;
+      case 'push': if (srv && srv.rev !== undefined) rev = srv.rev; push(); break;
       case 'drop':
         write(key, null);
         fill(blank);
         form.querySelector('.draft-note')?.remove();
         break;
-      case 'keep': break;
+      case 'keep': if (srv && srv.rev !== undefined && rev === undefined) rev = srv.rev; break;
     }
   }).catch(() => { /* offline: keep the local copy */ });
 
   let timer = 0;
-  const persist = () => {
+  /** Writes localStorage; false when nothing changed (the stored copy keeps its clock). */
+  const persist = (): boolean => {
     const d = snap();
+    const prev = read(key);
+    if (prev && sameDraft(prev, d)) return false;
     write(key, worthSaving({ ...d, body: own(d.body) }, { body: '', subject: initSubject }) ? d : null);
+    return true;
   };
   const save = () => {
-    dirty = true;
     clearTimeout(timer);
     timer = window.setTimeout(() => {
-      persist();
+      if (!persist()) return;
+      dirty = true;
       sync.call();
     }, 400);
   };
@@ -131,9 +184,33 @@ export function drafts(form: HTMLFormElement): void {
   form.addEventListener('draft-restored', () => { typed = true; save(); });
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'hidden' || !form.isConnected) return;
+    clearTimeout(timer);
+    if (persist()) dirty = true;
     if (!dirty) return;
-    clearTimeout(timer); sync.cancel(); persist(); push(true);
+    sync.cancel(); push(true);
   });
+}
+
+/** "Draft changed on another device · Use theirs / Keep mine" above the footer (fix WP-2). */
+function choose(form: HTMLFormElement, theirs: () => void, mine: () => void): void {
+  const foot = form.querySelector('.sheet-foot');
+  if (!foot) return;
+  const p = document.createElement('p');
+  p.className = 'draft-note muted small';
+  p.setAttribute('role', 'status');
+  p.dataset.draftConflict = '';
+  p.textContent = 'Draft changed on another device · ';
+  const btn = (text: string, data: string, fn: () => void) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'btn btn-ghost btn-sm';
+    b.dataset[data] = '';
+    b.textContent = text;
+    b.addEventListener('click', () => { fn(); p.remove(); });
+    return b;
+  };
+  p.append(btn('Use theirs', 'useTheirs', theirs), ' ', btn('Keep mine', 'keepMine', mine));
+  foot.before(p);
 }
 
 /** "Draft restored · Discard" above the footer; Discard empties the form and forgets the draft. */

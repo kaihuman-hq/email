@@ -79,21 +79,27 @@ async fn resend(State(s): State<AppState>, Path(id): Path<String>) -> AppResult<
         .ok_or_else(|| AppError::bad("compose form changed; cannot fill it"))
 }
 
-/// Hidden fields plus the (not removable) chips of the failed row's files.
+/// Hidden fields plus the chips of the failed row's files; each can be removed (fix WP-2:
+/// `resend_drop`, filled by `islands/attachments.ts`).
 fn resend_block(id: &str, files: &[Meta], thread: bool) -> Markup {
     use super::attachment_templates::{human_size, icon_kind};
     html! {
         div.resend-files data-resend {
             input type="hidden" name="resend" value=(id);
+            input type="hidden" name="resend_drop" value="";
             @if thread { input type="hidden" name="quote" value="none"; }
             @if !files.is_empty() {
                 p.muted.small { "Files of the failed message (sent again):" }
                 ul.att-list aria-label="Files of the failed message" {
                     @for f in files {
-                        li.att-item {
+                        li.att-item data-resend-file=(f.id) data-size=(f.size) {
                             (templates::icon(icon_kind(&f.filename, Some(&f.content_type))))
                             span.att-name { (f.filename) }
                             span.att-size { (human_size(f.size)) }
+                            button.att-x type="button" title="Remove"
+                                aria-label={ "Remove " (f.filename) } data-resend-remove {
+                                (templates::icon("x"))
+                            }
                         }
                     }
                 }

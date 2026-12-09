@@ -1014,7 +1014,7 @@ hint bar are rendered from (`help.ts`); `keymap.test.ts` fails on a key in `keys
 Drafts follow the user to other devices. The browser keeps writing localStorage first
 (`draft:new`, `draft:<thrid>`, `draft:resend:<id>`; works offline) and syncs a copy to the server.
 Table `drafts` (migration 026): `key` = the localStorage key without `draft:`, `body`, `fields`
-(JSON: `to`, `cc`, `bcc`, `subject`, `mode`), `updated_at` (the writer's clock, ms). Cap 256 KB
+(JSON: `to`, `cc`, `bcc`, `subject`, `mode`, `from`, `atts`), `updated_at` (the writer's clock, ms). Cap 256 KB
 (body + fields) per draft, 200 rows (oldest `updated_at` dropped). Auth and the request guard as
 on every route.
 
@@ -1035,6 +1035,43 @@ successful `/send` and Discard send `DELETE`; an undone send saves the form agai
 
 Undo send with `z`: while a "Sending… n s" toast counts down, `z` cancels the newest send (same as
 its Undo button, `undoLastSend` in `islands/undo-toast.tsx`); afterwards `z` is the list undo.
+
+### Revisions, files, Gmail Drafts, resend files (fix WP-2, migration 028)
+
+- `rev`: every accepted `PUT` bumps `drafts.rev`. `PUT` body `{body, fields, updated_at, rev}`
+  names the rev the edit started from (0 = new): another stored rev = 409 with the stored draft
+  (`{key, body, fields, updated_at, rev, atts}`); without `rev` the old clock rule applies.
+  Success = 200 `{"rev": n}` (was 204). `GET` adds `rev` and `atts`. Client: two devices on the
+  same rev, the later write (or an open that finds a newer rev with unsynced edits here) shows
+  "Draft changed on another device · Use theirs / Keep mine" (`p[data-draft-conflict]`,
+  `[data-use-theirs]` / `[data-keep-mine]`; Keep mine = `PUT` based on the shown rev). Same text
+  on both sides is taken silently. An event that changed nothing (blur `change`) does not re-save.
+- Files: `fields.atts` = comma upload ids (`POST /uploads`), `fields.from` = sending address.
+  `PUT` marks those pending uploads `outbox_attachments.draft_key = key` (kept past the 2-day
+  purge while the draft exists), unlisted ones are let go. `DELETE` and the 200-row cap delete
+  the pending uploads the draft held; files already on a queued mail stay. `GET` lists the still
+  held files `atts: [{id, name, size, type}]`; `islands/attachments.ts` rebuilds the chips
+  (`draft-atts` event / `form.dataset.draftAtts`) and reports its files in
+  `input[name=atts]` `data-meta`.
+- Gmail Drafts (export, app -> Gmail): the IMAP worker's `run_drafts` pass (after `run_queue`)
+  APPENDs each draft whose `rev` is not yet mirrored and that has been quiet for 30 s to the
+  Drafts box (special-use `\Drafts`, fallback `[Gmail]/Drafts`) with `(\Draft \Seen)`, From =
+  `fields.from` identity, replies with In-Reply-To / References (`imap/draft_mime.rs`). Table
+  `gmail_drafts` (key, Message-ID, synced rev, tries, next_at); the replaced copy, and the copy of
+  a sent / discarded / capped draft (`gmail_drafts::forget`), goes to `gmail_drafts_trash` and is
+  found by `HEADER Message-ID` and labelled `\Trash`. NO / BAD back off 30 s * 4^n, parked after
+  5 tries (retried daily); connection errors reconnect. Never on the send path. Ingest skips
+  `\Draft` messages (`sync::is_draft`), so mirrored and foreign Gmail drafts are not threads.
+  Import of drafts written in Gmail is not done (follow-up).
+- Resend files: `GET /outbox/{id}/resend` renders each file of the failed mail with a remove
+  button (`li[data-resend-file]`, `[data-resend-remove]`); removed ids go in `resend_drop`
+  (comma). `POST /send` moves only the kept files; removed ones stay on the failed row's id so an
+  undo brings them back, and are deleted once that resend is no longer queued.
+- Live reload: an update / `resync` of the open thread no longer skips or drops an inline reply:
+  the form is taken out before the swap and put into the new `#reply-slot` (text, focus, caret;
+  `reply-slot-core::reloadKeeps`, `live.ts::reloadOpen`). A pane composer still blocks it.
+- Undo of a send-and-Done whose thread is no longer open reopens the reply as the full editor
+  (`composer.ts::fullEditor`: context card, text and files carried).
 
 "Did you mean" (migration 027, `messages_vocab` = `fts5vocab(messages_fts, 'row')`,
 `db/search_suggest.rs`): when the search ladder finds nothing, each plain word that matches no

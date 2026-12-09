@@ -149,6 +149,7 @@ pub fn take_for_resend(
     failed_id: &str,
     new_id: &str,
     start: usize,
+    drop: &[String],
 ) -> DbResult<bool> {
     let Some(row) = get(conn, failed_id)?.filter(|r| r.status == OutboxStatus::Failed) else {
         return Ok(false);
@@ -156,10 +157,26 @@ pub fn take_for_resend(
     let files: Vec<String> = outbox_attachments::list(conn, failed_id)?
         .into_iter()
         .map(|m| m.id)
+        .filter(|id| !drop.contains(id))
         .collect();
-    outbox_attachments::move_files(conn, failed_id, new_id, start)?;
+    // Files removed in the form (fix WP-2) stay on the failed row's id, so an undo brings them
+    // back with it; they are deleted once that resend is no longer queued (below).
+    for (i, id) in files.iter().enumerate() {
+        conn.execute(
+            "UPDATE outbox_attachments SET outbox_id = ?2, pos = ?3 WHERE id = ?1",
+            params![id, new_id, (start + i) as i64],
+        )?;
+    }
     conn.execute("DELETE FROM outbox WHERE id = ?1", [failed_id])?;
-    // Copies of resends that are no longer queued (sent, failed, cancelled) are not needed.
+    // Copies of resends that are no longer queued (sent, failed, cancelled) are not needed,
+    // nor the files removed from them.
+    conn.execute(
+        "DELETE FROM outbox_attachments WHERE outbox_id IN (
+           SELECT json_extract(value, '$.id') FROM app_kv WHERE key LIKE 'resend_of:%'
+             AND substr(key, 11) NOT IN (SELECT id FROM outbox WHERE status = 'queued'))
+           AND outbox_id NOT IN (SELECT id FROM outbox)",
+        [],
+    )?;
     conn.execute(
         "DELETE FROM app_kv WHERE key LIKE 'resend_of:%'
            AND substr(key, 11) NOT IN (SELECT id FROM outbox WHERE status = 'queued')",

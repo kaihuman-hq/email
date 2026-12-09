@@ -12,6 +12,7 @@ pub mod contacts;
 pub mod delete_log;
 pub mod drafts;
 pub mod filters;
+pub mod gmail_drafts;
 pub mod imap_jobs;
 pub mod imap_queue;
 pub mod keyset;
@@ -86,6 +87,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (25, include_str!("../../migrations/025_outbox_append.sql")),
     (26, include_str!("../../migrations/026_drafts.sql")),
     (27, include_str!("../../migrations/027_vocab.sql")),
+    (28, include_str!("../../migrations/028_drafts_rev.sql")),
     (29, include_str!("../../migrations/029_message_star.sql")),
 ];
 

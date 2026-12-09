@@ -1,4 +1,5 @@
 import htmx from 'htmx.org';
+import { reloadKeeps } from './reply-slot-core';
 import { backoff, needsManualReconnect, type LiveState } from './live-core.ts';
 import { own } from './net.ts';
 import { threads } from './thread-cache.ts';
@@ -37,6 +38,39 @@ const seen = (): void => {
   window.dispatchEvent(new CustomEvent('live-status'));
 };
 
+/** Reload the open thread; an inline reply under it (fix WP-2) is taken out before the swap
+ * (htmx would clean up its handlers) and put into the new `#reply-slot` with its text, focus and
+ * caret. A failed load puts it back where it was. */
+function reloadOpen(open: string): void {
+  const form = document.querySelector<HTMLFormElement>('#pane #compose');
+  const thread = form?.querySelector<HTMLInputElement>('input[name=thread]')?.value ?? '';
+  const how = reloadKeeps(form ? { inline: form.classList.contains('inline'), thread } : null, open);
+  if (how === 'skip') return;
+  const slot = form?.parentElement ?? null;
+  const active = form?.contains(document.activeElement) ? document.activeElement as HTMLInputElement | HTMLTextAreaElement : null;
+  const sel = active && 'selectionStart' in active ? [active.selectionStart, active.selectionEnd] as const : null;
+  form?.remove();
+  const put = () => {
+    if (!form) return;
+    const next = document.querySelector<HTMLElement>(`#pane article[data-thrid="${CSS.escape(open)}"] #reply-slot`) ?? slot;
+    if (!next) return;
+    next.replaceChildren(form);
+    // After the swap's own focus handling (the reader focuses `.thread-body`).
+    setTimeout(() => {
+      if (!active?.isConnected) return;
+      active.focus({ preventScroll: true });
+      if (sel && sel[0] !== null) active.setSelectionRange(sel[0], sel[1]);
+    }, 60);
+  };
+  // Put back once the new thread is in (the ajax promise can settle before the swap).
+  let done = false;
+  const once = () => { if (done) return; done = true; document.body.removeEventListener('htmx:afterSettle', settled); put(); };
+  const settled = (e: Event) => { if ((e.target as Element | null)?.id === 'pane') once(); };
+  if (form) document.body.addEventListener('htmx:afterSettle', settled);
+  void htmx.ajax('get', `/threads/${encodeURIComponent(open)}`, '#pane').catch(once);
+  if (form) setTimeout(once, 5000);
+}
+
 /** Server events → debounced `list-stale` (main re-fetches the list and keeps its state). */
 export function initLiveUpdates(): void {
   const updated = new Set<string>();
@@ -62,9 +96,7 @@ export function initLiveUpdates(): void {
     htmx.trigger(document.body, 'mail-changed');
     htmx.trigger(document.body, 'list-stale');
     const open = document.querySelector<HTMLElement>('#pane article[data-thrid]')?.dataset.thrid;
-    if (open && (all || (ids.has(open) && !own.has(open))) && !document.querySelector('#pane #compose')) {
-      void htmx.ajax('get', `/threads/${encodeURIComponent(open)}`, '#pane');
-    }
+    if (open && (all || (ids.has(open) && !own.has(open)))) reloadOpen(open);
   };
   const schedule = (e?: Event) => {
     const d = e ? parse(e) : {};

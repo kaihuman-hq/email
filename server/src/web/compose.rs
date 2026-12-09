@@ -261,6 +261,9 @@ pub struct SendForm {
     /// which is dropped once that is queued.
     #[serde(default)]
     resend: String,
+    /// Comma-separated file ids of the failed row removed in the resend form (fix WP-2).
+    #[serde(default)]
+    resend_drop: String,
     /// `stay` (default) / `done` / `waiting`: where a replied-to thread goes with the send.
     #[serde(default)]
     after: String,
@@ -412,6 +415,7 @@ pub async fn send(State(s): State<AppState>, Form(f): Form<SendForm>) -> AppResu
         }
     }
     let ids = split_ids(&f.atts);
+    let resend_drop = split_ids(&f.resend_drop);
     let uploads = if ids.is_empty() {
         Vec::new()
     } else {
@@ -446,7 +450,11 @@ pub async fn send(State(s): State<AppState>, Form(f): Form<SendForm>) -> AppResu
     };
     let total: u64 = uploads.iter().map(|m| m.size).sum::<u64>()
         + forwarded.iter().map(|a| a.data.len() as u64).sum::<u64>()
-        + resent.iter().map(|m| m.size).sum::<u64>();
+        + resent
+            .iter()
+            .filter(|m| !resend_drop.contains(&m.id))
+            .map(|m| m.size)
+            .sum::<u64>();
     let (label, limit) = s
         .cfg
         .providers
@@ -502,7 +510,13 @@ pub async fn send(State(s): State<AppState>, Form(f): Form<SendForm>) -> AppResu
                 // Still failed (not resent or discarded meanwhile): its files move onto the
                 // new row, then the row goes
                 // (kept aside so an undo of the new mail puts both back).
-                if !outbox::take_for_resend(&tx, &resend, &id, ids.len() + forwarded.len())? {
+                if !outbox::take_for_resend(
+                    &tx,
+                    &resend,
+                    &id,
+                    ids.len() + forwarded.len(),
+                    &resend_drop,
+                )? {
                     return Ok(Err(resend_gone()));
                 }
             }

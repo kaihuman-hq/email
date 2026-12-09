@@ -78,30 +78,39 @@ function enhance(form: HTMLFormElement): void {
   const to = form.querySelector<HTMLInputElement>('input[name=to]');
   if ((!form.querySelector('input[name=thread]') || forwarding(form)) && to && !to.value.trim()) to.focus();
   else ta?.focus({ preventScroll: form.classList.contains('inline') });
-  form.querySelector('[data-full-editor]')?.addEventListener('click', () => fullEditor(form));
+  form.querySelector('[data-full-editor]')?.addEventListener('click', () => { void fullEditor(form); });
 }
 
-/** "Full editor" (inline reply): the same reply in `#pane` with what was typed carried over. */
-function fullEditor(form: HTMLFormElement): void {
+/** "Full editor" (inline reply): the same reply in `#pane` with what was typed carried over,
+ * files included. Also used when an undone send-and-Done gives an inline reply back while its
+ * thread is no longer open (fix WP-2, R1): the pane form has the context card. Resolves to the
+ * new form (null when it did not load). */
+export function fullEditor(form: HTMLFormElement): Promise<HTMLFormElement | null> {
   const thread = form.querySelector<HTMLInputElement>('input[name=thread]')?.value;
-  if (!thread) return;
+  if (!thread) return Promise.resolve(null);
+  const atts = form.querySelector<HTMLInputElement>('input[name=atts]')?.dataset.meta ?? '';
   const mode = form.querySelector<HTMLInputElement>('input[name=mode]:checked')?.value ?? 'reply';
   const keep = new Map<string, string>();
   for (const f of form.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>('[name]')) {
     if (f.type !== 'radio' && f.type !== 'hidden' && f.type !== 'file') keep.set(f.name, f.value);
   }
   const m = mode === 'reply' ? '' : `&mode=${encodeURIComponent(mode)}`;
-  void htmx.ajax('get', `/compose?thread=${encodeURIComponent(thread)}${m}`, '#pane').then(() => {
+  return htmx.ajax('get', `/compose?thread=${encodeURIComponent(thread)}${m}`, '#pane').then(() => {
     const next = document.getElementById('compose');
-    if (!(next instanceof HTMLFormElement) || next === form) return;
+    if (!(next instanceof HTMLFormElement) || next === form) return null;
     for (const [n, v] of keep) {
       const f = next.querySelector<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>(`[name="${CSS.escape(n)}"]`);
       if (f && f.type !== 'radio') f.value = v;
     }
     // Drafts save on input; the grow handler sizes the body.
     next.querySelector('textarea[name=body]')?.dispatchEvent(new Event('input', { bubbles: true }));
+    if (atts && atts !== '[]') {
+      next.dataset.draftAtts = atts;
+      next.dispatchEvent(new CustomEvent('draft-atts', { detail: JSON.parse(atts) as unknown }));
+    }
     next.querySelector<HTMLTextAreaElement>('textarea[name=body]')?.focus();
-  });
+    return next;
+  }, () => null);
 }
 
 export function composer(el: HTMLElement): void {

@@ -687,6 +687,18 @@ pub async fn append_sent(
     Ok(())
 }
 
+/// `APPEND <drafts mailbox> (\Draft \Seen) {raw}`.
+pub async fn append_draft(
+    session: &mut ImapSession,
+    mailbox: &str,
+    raw: &[u8],
+) -> anyhow::Result<()> {
+    session
+        .append(mailbox, Some("(\\Draft \\Seen)"), None, raw)
+        .await?;
+    Ok(())
+}
+
 /// `UID SEARCH X-GM-RAW "<query>"` (Gmail search syntax) in the selected mailbox. A non-ASCII
 /// query goes as `CHARSET UTF-8 X-GM-RAW {n+}` (non-synchronizing literal; Gmail has LITERAL-,
 /// so at most 4096 bytes).

@@ -144,6 +144,43 @@ if (!only || only === 'done') {
   await settle(p, 1200);
   const now = await openId(p);
   check('after=done: next thread opens', !!now && now !== id, JSON.stringify({ id, now }));
+  // fix WP-2 (R1): undo gives the reply back as the full editor with its context card.
+  await p.click('[data-outbox-id] button');
+  await settle(p, 1500);
+  const r1 = await p.evaluate(() => ({
+    body: document.querySelector('#pane #compose textarea[name=body]')?.value ?? null,
+    card: document.querySelectorAll('#pane #compose [data-reply-ctx]').length,
+    inline: document.querySelector('#pane #compose')?.classList.contains('inline') ?? null,
+    toast: document.querySelector('[data-outbox-id]')?.textContent ?? '',
+  }));
+  check('undo after send and Done: full editor with context card and text', !!r1.body?.includes('ok thanks') && r1.card === 1 && r1.inline === false && /Cancelled/.test(r1.toast), JSON.stringify(r1));
+  await ctx.close();
+}
+
+// fix WP-2: a live reload of the open thread (SSE resync) keeps an open inline reply and its text.
+if (!only || only === 'resync') {
+  const { ctx, p } = await fresh('#needs-answer');
+  const id = await openFirst(p);
+  await p.keyboard.press('r');
+  await inlineForm(p);
+  await settle(p, 300);
+  await p.keyboard.type('kept across a reload');
+  // Another device changes the open thread: SSE `thread_updated` -> live.ts reloads it.
+  await p.evaluate(() => { const a = document.querySelector('#pane article[data-thrid]'); if (a) a.dataset.e2e = 'old'; });
+  const other = await ctx.browser().newContext();
+  const q = await other.newPage();
+  await q.goto(base + '/');
+  await q.evaluate(async (i) => { for (const v of ['false', 'true']) await fetch(`/threads/${i}/read`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: `value=${v}` }); }, id);
+  await other.close();
+  await settle(p, 1200);
+  const r = await p.evaluate(() => ({
+    fresh: document.querySelector('#pane article[data-thrid]')?.dataset.e2e !== 'old',
+    body: document.querySelector('#reply-slot #compose textarea[name=body]')?.value ?? null,
+    focused: document.activeElement?.getAttribute('name') ?? null,
+    where: (() => { const f = document.getElementById('compose'); return f ? `${f.isConnected} ${f.parentElement?.id} ${f.closest('article')?.dataset.thrid}` : 'none'; })(),
+    slots: document.querySelectorAll('#reply-slot').length,
+  }));
+  check('resync reload: thread re-rendered, inline form and text kept', r.fresh && !!r.body?.includes('kept across a reload') && r.focused === 'body', JSON.stringify(r));
   await ctx.close();
 }
 

@@ -25,6 +25,7 @@ pub const ALL_MAIL: &str = "[Gmail]/All Mail";
 pub const SENT: &str = "[Gmail]/Sent Mail";
 pub const SPAM: &str = "[Gmail]/Spam";
 pub const TRASH: &str = "[Gmail]/Trash";
+pub const DRAFTS: &str = "[Gmail]/Drafts";
 const INTERNAL_DATE: &str = "01-Dec-2026 10:00:00 +0000";
 
 /// One stored message.
@@ -138,6 +139,11 @@ impl Fake {
     }
 
     /// Labels created with CREATE.
+    /// Every stored message.
+    pub fn messages(&self) -> Vec<Msg> {
+        self.lock().msgs.clone()
+    }
+
     pub fn created_labels(&self) -> Vec<String> {
         self.lock().labels.clone()
     }
@@ -240,6 +246,7 @@ fn in_mailbox(m: &Msg, mailbox: &str) -> bool {
         SENT => has("\\Sent"),
         SPAM => has("\\Spam"),
         TRASH => has("\\Trash"),
+        DRAFTS => has("\\Draft"),
         m if m.eq_ignore_ascii_case("INBOX") => has("\\Inbox"),
         other => has(other),
     }
@@ -466,6 +473,7 @@ impl Conn {
         let head = String::from_utf8_lossy(&raw[..head_end]).into_owned();
         let body = raw.get(head_end + 2..).unwrap_or_default().to_vec();
         let args = head.split_once(' ').map_or("", |(_, a)| a);
+        let args = args.strip_prefix("APPEND ").unwrap_or(args);
         let mailbox = unquote_first(args);
         let uid = {
             let mut st = self.fake.lock();
@@ -474,6 +482,8 @@ impl Conn {
             let mut labels = Vec::new();
             if mailbox == SENT {
                 labels.push("\\Sent".to_string());
+            } else if mailbox == DRAFTS {
+                labels.push("\\Draft".to_string());
             } else if mailbox.eq_ignore_ascii_case("INBOX") {
                 labels.push("\\Inbox".to_string());
             }
