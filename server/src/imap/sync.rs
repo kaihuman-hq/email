@@ -645,6 +645,11 @@ fn job_command(row: imap_jobs::Stored) -> (ImapCommand, oneshot::Receiver<Result
             rev,
             message_id,
         },
+        // Label jobs run in `run_label_jobs`, never as channel commands (`list` skips them).
+        imap_jobs::Job::CreateLabel { .. }
+        | imap_jobs::Job::RenameLabel { .. }
+        | imap_jobs::Job::DeleteLabel { .. }
+        | imap_jobs::Job::MergeLabel { .. } => ImapCommand::Wake,
     };
     (cmd, rx)
 }

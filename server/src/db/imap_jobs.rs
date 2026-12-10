@@ -37,6 +37,15 @@ pub enum Job {
         rev: i64,
         message_id: String,
     },
+    /// `CREATE` of a user label (projects; an existing label is OK).
+    CreateLabel { label: String },
+    /// `RENAME` of a user label (Gmail relabels every message). A NO because `to` exists
+    /// turns into [`Job::MergeLabel`].
+    RenameLabel { from: String, to: String },
+    /// `DELETE` of a user label (Gmail removes it from all mail; messages stay).
+    DeleteLabel { label: String },
+    /// Rename fallback: STORE `to` on every message carrying `from`, then `DELETE from`.
+    MergeLabel { from: String, to: String },
 }
 
 impl Job {
@@ -46,7 +55,22 @@ impl Job {
             Job::MoveOut { gm_thrid, .. } => format!("move:{gm_thrid}"),
             Job::AppendSent { outbox_id, .. } => format!("append:{outbox_id}"),
             Job::AppendDraft { key, .. } => format!("draft:{key}"),
+            Job::CreateLabel { label } => format!("label:create:{}", label.to_lowercase()),
+            Job::RenameLabel { from, .. } => format!("label:rename:{}", from.to_lowercase()),
+            Job::DeleteLabel { label } => format!("label:delete:{}", label.to_lowercase()),
+            Job::MergeLabel { from, .. } => format!("label:merge:{}", from.to_lowercase()),
         }
+    }
+
+    /// A label job (runs before queued STOREs in a pass).
+    pub fn is_label(&self) -> bool {
+        matches!(
+            self,
+            Job::CreateLabel { .. }
+                | Job::RenameLabel { .. }
+                | Job::DeleteLabel { .. }
+                | Job::MergeLabel { .. }
+        )
     }
 }
 
@@ -75,9 +99,12 @@ pub fn remove(conn: &Connection, key: &str) -> DbResult<()> {
     Ok(())
 }
 
-/// Rows left over (oldest first, at most `limit`). Unreadable rows are skipped (logged).
+/// Rows left over (oldest first, at most `limit`), label jobs excluded ([`list_label_rows`]).
+/// Unreadable rows are skipped (logged).
 pub fn list(conn: &Connection, limit: usize) -> DbResult<Vec<Stored>> {
-    let mut st = conn.prepare("SELECT key, job, raw FROM imap_jobs ORDER BY id LIMIT ?1")?;
+    let mut st = conn.prepare(
+        "SELECT key, job, raw FROM imap_jobs WHERE key NOT LIKE 'label:%' ORDER BY id LIMIT ?1",
+    )?;
     let rows = st
         .query_map([limit as i64], |r| {
             Ok((
@@ -123,6 +150,63 @@ pub fn get(conn: &Connection, key: &str) -> DbResult<Option<Stored>> {
 /// up by the next pass).
 pub fn still_current(conn: &Connection, row: &Stored) -> DbResult<bool> {
     Ok(get(conn, &row.key)?.is_some_and(|now| now.job == row.job))
+}
+
+/// Pending label jobs in id order (unreadable rows skipped).
+pub fn label_jobs(conn: &Connection) -> DbResult<Vec<Job>> {
+    let mut st =
+        conn.prepare_cached("SELECT job FROM imap_jobs WHERE key LIKE 'label:%' ORDER BY id")?;
+    let rows: Vec<String> = st
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(rows
+        .iter()
+        .filter_map(|j| serde_json::from_str::<Job>(j).ok())
+        .filter(Job::is_label)
+        .collect())
+}
+
+/// Pending label rows (full [`Stored`] rows, id order).
+pub fn list_label_rows(conn: &Connection, limit: usize) -> DbResult<Vec<Stored>> {
+    let mut st = conn.prepare_cached(
+        "SELECT key, job FROM imap_jobs WHERE key LIKE 'label:%' ORDER BY id LIMIT ?1",
+    )?;
+    let rows: Vec<(String, String)> = st
+        .query_map([limit as i64], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|(key, job)| {
+            serde_json::from_str::<Job>(&job)
+                .ok()
+                .filter(Job::is_label)
+                .map(|job| Stored {
+                    key,
+                    job,
+                    raw: None,
+                })
+        })
+        .collect())
+}
+
+/// Names Gmail may still report while label jobs are pending (`gone`: rename / merge source,
+/// deleted label) and names it may not know yet (`added`: created, rename / merge target).
+pub fn pending_label_names(conn: &Connection) -> DbResult<(Vec<String>, Vec<String>)> {
+    let (mut gone, mut added) = (Vec::new(), Vec::new());
+    for j in label_jobs(conn)? {
+        match j {
+            Job::CreateLabel { label } => added.push(label),
+            Job::RenameLabel { from, to } | Job::MergeLabel { from, to } => {
+                gone.push(from);
+                added.push(to);
+            }
+            Job::DeleteLabel { label } => gone.push(label),
+            _ => {}
+        }
+    }
+    // A name created again after its delete is added, not gone.
+    gone.retain(|g| !added.contains(g));
+    Ok((gone, added))
 }
 
 /// Rows waiting.

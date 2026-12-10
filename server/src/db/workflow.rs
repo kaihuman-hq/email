@@ -11,7 +11,7 @@ use super::filters::ListFilter;
 use super::threads::{self, THREAD_COLS, ThreadRow};
 use super::{Container, DbResult, now_unix};
 use crate::config::Config;
-use crate::imap::labels::is_user_label;
+use crate::imap::labels::{is_project, is_user_label};
 use crate::workflow::smart::Effects;
 use crate::workflow::{Facts, Group, Headers};
 
@@ -89,8 +89,10 @@ pub struct ThreadInfo {
     pub thread: ThreadRow,
     pub group: Option<Group>,
     pub needs_action: bool,
-    /// User labels (decoded), sorted.
+    /// User labels (decoded), sorted; project labels are in `projects`.
     pub labels: Vec<String>,
+    /// Project names (label `Projects/<name>`), sorted.
+    pub projects: Vec<String>,
 }
 
 const INFO_COLS: &str = "t.group_kind, t.group_key, t.group_title, t.needs_action";
@@ -112,6 +114,7 @@ fn info_from_row(r: &Row<'_>) -> rusqlite::Result<ThreadInfo> {
         },
         needs_action: r.get("needs_action")?,
         labels: Vec::new(),
+        projects: Vec::new(),
         thread,
     })
 }
@@ -128,9 +131,26 @@ fn query_infos(
         .query_map(p, info_from_row)?
         .collect::<Result<_, _>>()?;
     for t in &mut out {
-        t.labels = thread_labels(conn, t.thread.gm_thrid)?;
+        let (projects, labels) = split_projects(thread_labels(conn, t.thread.gm_thrid)?);
+        t.labels = labels;
+        t.projects = projects;
     }
     Ok(out)
+}
+
+/// Split a thread's labels into (project names, other labels); the `Projects` parent is
+/// dropped from both.
+pub fn split_projects(all: Vec<String>) -> (Vec<String>, Vec<String>) {
+    let mut projects = Vec::new();
+    let mut labels = Vec::new();
+    for l in all {
+        if let Some(n) = super::projects::name_of(&l) {
+            projects.push(n.to_string());
+        } else if !is_project(&l) {
+            labels.push(l);
+        }
+    }
+    (projects, labels)
 }
 
 pub fn thread_info(conn: &Connection, gm_thrid: i64) -> DbResult<Option<ThreadInfo>> {
@@ -352,9 +372,22 @@ pub fn group_thread_ids(
 
 // ---- labels -------------------------------------------------------------------
 
-/// Replace the known Gmail user labels (after a LIST).
+/// Replace the known Gmail user labels (after a LIST). While label jobs are pending, the
+/// local view wins: a renamed / deleted name Gmail still lists is not re-added, a created /
+/// renamed-to name it does not list yet is kept.
 pub fn replace_gmail_labels(conn: &mut Connection, labels: &[String]) -> DbResult<()> {
     let tx = conn.transaction()?;
+    let (gone, added) = super::imap_jobs::pending_label_names(&tx)?;
+    let mut labels: Vec<String> = labels
+        .iter()
+        .filter(|l| !gone.contains(l))
+        .cloned()
+        .collect();
+    for a in added {
+        if !labels.contains(&a) {
+            labels.push(a);
+        }
+    }
     tx.execute("DELETE FROM gmail_labels", [])?;
     for l in labels.iter().filter(|l| is_user_label(l)) {
         tx.execute(
@@ -392,7 +425,8 @@ pub struct LabelSummary {
     pub unread_threads: i64,
 }
 
-/// Known Gmail labels plus labels seen on stored threads, with thread counts.
+/// Known Gmail labels plus labels seen on stored threads, with thread counts. Projects
+/// (`Projects`, `Projects/*`) are not labels here (see `db::projects`).
 pub fn list_labels(conn: &Connection) -> DbResult<Vec<LabelSummary>> {
     use std::collections::HashMap;
     let mut counts: HashMap<String, (i64, i64)> = HashMap::new();
@@ -414,6 +448,7 @@ pub fn list_labels(conn: &Connection) -> DbResult<Vec<LabelSummary>> {
         .collect::<Result<_, _>>()?;
     let mut out: Vec<LabelSummary> = names
         .into_iter()
+        .filter(|name| !is_project(name))
         .map(|name| {
             let (threads, unread_threads) = counts.get(&name).copied().unwrap_or((0, 0));
             LabelSummary {

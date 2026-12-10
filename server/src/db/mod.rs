@@ -19,6 +19,7 @@ pub mod keyset;
 pub mod outbox;
 pub mod outbox_attachments;
 pub mod prefs;
+pub mod projects;
 pub mod push;
 pub mod read_state;
 pub mod rules;
@@ -99,6 +100,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     ),
     (34, include_str!("../../migrations/034_search_snaps.sql")),
     (35, include_str!("../../migrations/035_outbox_batch.sql")),
+    (36, include_str!("../../migrations/036_projects.sql")),
 ];
 
 #[derive(Debug, thiserror::Error)]
