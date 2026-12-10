@@ -1,10 +1,10 @@
 // Smart rule editor: conditions on the left, actions on the right, live dry-run count below.
 // The server renders the rule list; this island builds the form into `.rule-editor`.
 import htmx from 'htmx.org';
-import { fetchLabels } from './actions';
+import { fetchLabels, openThread } from './actions';
+import { toast } from '../toast';
+import { conditionsFor, initialChosen, labelMissing, nameFor, toggle, type Act, type Cond, type FromMail } from '../rule-mail-core';
 
-interface Cond { field: string; header?: string; op?: string; value: string; negate?: boolean }
-interface Act { type: string; label?: string; container?: string; value?: boolean }
 interface Rule { id?: number; name: string; enabled: boolean; conditions: { match?: string; conditions: Cond[] }; actions: Act[] }
 
 const FIELDS: [string, string][] = [
@@ -59,7 +59,7 @@ function actRow(a: Act): HTMLElement {
   const row = h('div', { class: 'rule-row act-row' });
   const kind = a.type === 'set_needs_action' ? (a.value === false ? 'unflag' : 'flag') : a.type;
   const type = select('type', ACTIONS, kind, 'Action');
-  const label = h('input', { class: 'input', name: 'label', type: 'text', placeholder: 'label name', list: 'rule-labels', 'aria-label': 'Label', value: a.label ?? '' });
+  const label = h('input', { class: 'input', name: 'label', type: 'text', placeholder: 'Choose or type a label', list: 'rule-labels', 'aria-label': 'Label', value: a.label ?? '' });
   const cont = select('container', CONTAINERS, a.container ?? 'feed', 'Container');
   const sync = () => {
     label.hidden = !/label/.test(type.value);
@@ -72,6 +72,10 @@ function actRow(a: Act): HTMLElement {
 }
 
 const val = (row: Element, name: string) => (row.querySelector<HTMLInputElement | HTMLSelectElement>(`[name=${name}]`)?.value ?? '').trim();
+
+function rawActs(form: HTMLFormElement): Act[] {
+  return [...form.querySelectorAll('.act-row')].map((r): Act => ({ type: val(r, 'type'), label: val(r, 'label') }));
+}
 
 function read(form: HTMLFormElement): Rule {
   const conds = [...form.querySelectorAll('.cond-row')].map((r): Cond => {
@@ -105,9 +109,11 @@ export function ruleEditor(host: HTMLElement): void {
 
   const close = () => { host.hidden = true; host.replaceChildren(); };
 
-  function open(rule: Rule): void {
+  function open(rule: Rule, mail?: FromMail): void {
     const conds = h('div', { class: 'rule-rows' });
     const acts = h('div', { class: 'rule-rows' });
+    let chosen = mail ? initialChosen(mail.candidates) : new Set<string>();
+    if (mail) rule = { ...rule, conditions: { match: 'all', conditions: conditionsFor(mail.candidates, chosen) }, actions: mail.actions?.length ? mail.actions : rule.actions };
     (rule.conditions.conditions.length ? rule.conditions.conditions : [{ field: 'from', value: '' }]).forEach((c) => conds.append(condRow(c)));
     (rule.actions.length ? rule.actions : [{ type: 'add_label' }]).forEach((a) => acts.append(actRow(a)));
     const count = h('p', { class: 'rule-count muted', 'aria-live': 'polite', text: 'Add a condition to see what it matches.' });
@@ -123,6 +129,7 @@ export function ruleEditor(host: HTMLElement): void {
         h('fieldset', {}, h('legend', { text: 'Then' }),
           acts, h('button', { type: 'button', class: 'btn btn-sm btn-ghost', 'data-add': 'act', text: '+ Action' }))),
       h('div', { class: 'rule-dry' }, count, sample),
+      ...(mail ? [h('label', { class: 'rule-apply-now' }, h('input', { type: 'checkbox', name: 'apply-now', checked: true }), h('span', { text: 'Also apply to matching mail already here' }))] : []),
       error,
       h('footer', { class: 'rule-foot' },
         h('button', { type: 'submit', class: 'btn btn-primary', text: rule.id ? 'Save changes' : 'Create rule' }),
@@ -146,22 +153,36 @@ export function ruleEditor(host: HTMLElement): void {
         if (mine !== seq) return;
         if (!res.ok) { count.textContent = plain(await res.text()) || 'This rule is not valid yet.'; sample.replaceChildren(); return; }
         const d = (await res.json()) as { matched: number; sample: { subject: string; snippet: string }[] };
+        const now = form.querySelector('.rule-apply-now span');
+        if (now) now.textContent = `Also apply to the ${d.matched} matching conversation${d.matched === 1 ? '' : 's'} already here`;
         count.replaceChildren(h('strong', { text: String(d.matched) }), d.matched === 1 ? ' stored conversation matches.' : ' stored conversations match.');
         sample.replaceChildren(...d.sample.slice(0, 5).map((t) =>
           h('li', {}, h('span', { class: 'subject', text: t.subject || '(no subject)' }), h('span', { class: 'snippet', text: t.snippet }))));
       } catch { if (mine === seq) count.textContent = 'Could not run the dry run.'; }
     };
-    const schedule = () => { clearTimeout(timer); timer = setTimeout(() => void dry(), 350); };
+    const schedule = () => {
+      clearTimeout(timer);
+      // Never show a count of the previous conditions while the new one runs.
+      seq++;
+      count.textContent = 'Counting…';
+      sample.replaceChildren();
+      timer = setTimeout(() => void dry(), 350);
+    };
+    const submit = () => form.querySelector<HTMLButtonElement>('button[type=submit]')!;
+    const gate = () => { submit().disabled = labelMissing(rawActs(form)); };
 
     form.addEventListener('input', schedule);
     form.addEventListener('change', schedule);
+    form.addEventListener('input', gate);
+    form.addEventListener('change', gate);
     form.addEventListener('click', (e) => {
       const el = e.target as Element;
       const add = el.closest<HTMLElement>('[data-add]')?.dataset.add;
       if (add === 'cond') conds.append(condRow({ field: 'from', value: '' }));
       if (add === 'act') acts.append(actRow({ type: 'add_label' }));
       const rm = el.closest('[data-remove]');
-      if (rm) { rm.closest('.rule-row')?.remove(); schedule(); }
+      if (rm) { rm.closest('.rule-row')?.remove(); schedule(); gate(); }
+      if (add === 'act') gate();
       if (el.closest('[data-cancel]')) close();
     });
     form.addEventListener('submit', (e) => {
@@ -171,21 +192,63 @@ export function ruleEditor(host: HTMLElement): void {
       if (!r.name) return fail('Give the rule a name.');
       if ([...form.querySelectorAll('.cond-row')].some((row) => !val(row, 'value'))) return fail('Fill in or remove the empty condition.');
       if (!r.conditions.conditions.length) return fail('Add at least one condition with a value.');
+      if (labelMissing(rawActs(form))) return fail('Choose or type a label.');
       if (!r.actions.length) return fail('Add at least one action.');
+      const applyNow = form.querySelector<HTMLInputElement>('[name=apply-now]')?.checked === true;
       void fetch(rule.id ? `/smart-rules/${rule.id}` : '/smart-rules', {
-        method: 'POST',
+        method: 'POST', headers: { Accept: 'application/json' },
         body: body({ name: r.name, enabled: String(rule.enabled), conditions: JSON.stringify(r.conditions), actions: JSON.stringify(r.actions) }),
       }).then(async (res) => {
         if (!res.ok) return fail(plain(await res.text()) || 'Could not save the rule.');
-        void htmx.ajax('get', '/smart-rules', '#pane');
+        if (applyNow) {
+          const { id } = (await res.json()) as { id: number };
+          const ap = await fetch(`/smart-rules/${id}/apply`, { method: 'POST', headers: { Accept: 'application/json' }, body: body({ dry_run: '0' }) });
+          if (ap.ok) {
+            const d = (await ap.json()) as { matched: number; changed: number };
+            toast(`Rule created · applied to ${d.changed} conversation${d.changed === 1 ? '' : 's'}`);
+            htmx.trigger(document.body, 'mail-changed');
+          } else toast('Rule created, but applying it failed');
+        } else if (mail) toast('Rule created');
+        // From an email: back to that email; else the rule list.
+        if (mail) openThread(String(mail.thread), false);
+        else void htmx.ajax('get', '/smart-rules', '#pane');
       }, () => fail('Could not save the rule.'));
     });
 
+    const nameIn = form.querySelector<HTMLInputElement>('[name=name]')!;
+    if (mail) {
+      let named = false;
+      const autoName = () => { if (!named) nameIn.value = nameFor(mail.candidates, chosen, read(form).actions); };
+      nameIn.addEventListener('input', () => { named = true; });
+      const boxes = mail.candidates.map((cand) =>
+        h('label', { class: 'rule-pick' }, h('input', { type: 'checkbox', name: 'pick', value: cand.id, checked: chosen.has(cand.id) }), h('span', { text: cand.label })));
+      const pick = h('fieldset', { class: 'rule-from-mail' }, h('legend', { text: mail.sender ? `From this email · ${mail.sender}` : 'From this email' }), ...boxes);
+      pick.addEventListener('change', (e) => {
+        e.stopPropagation();
+        const box = e.target as HTMLInputElement;
+        chosen = toggle(chosen, box.value, mail.candidates);
+        pick.querySelectorAll<HTMLInputElement>('[name=pick]').forEach((b) => { b.checked = chosen.has(b.value); });
+        conds.replaceChildren(...conditionsFor(mail.candidates, chosen).map(condRow));
+        autoName();
+        schedule();
+      });
+      form.addEventListener('input', (e) => { if (e.target !== nameIn) autoName(); });
+      form.addEventListener('change', (e) => { if (e.target !== nameIn) autoName(); });
+      form.prepend(pick);
+      autoName();
+    }
     host.replaceChildren(form);
     host.hidden = false;
-    form.querySelector<HTMLInputElement>('[name=name]')?.focus();
+    gate();
+    if (mail) form.querySelector<HTMLInputElement>('.act-row [name=label]')?.focus();
+    else nameIn.focus();
     host.scrollIntoView({ block: 'nearest' });
     if (rule.id || rule.conditions.conditions.length) void dry();
+  }
+
+  // "Create rule from this email" (`GET /smart-rules?thread=`): the server embeds the candidates.
+  if (host.dataset.fromMail) {
+    try { open({ name: '', enabled: true, conditions: { match: 'all', conditions: [] }, actions: [] }, JSON.parse(host.dataset.fromMail) as FromMail); } catch { /* malformed: plain page */ }
   }
 
   // Preview from the on-device "describe a rule" form: fills the form, saves nothing.

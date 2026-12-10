@@ -65,6 +65,7 @@
   {"id":"waiting","keys":"w","label":"Move to Waiting","group":"Handle mail","when":"any","remap":true},
   {"id":"move","keys":"m","label":"Move to… (type to filter, ↵ picks; Tab or Shift ↵ = always for this sender)","group":"Handle mail","when":"any","remap":true},
   {"id":"project","keys":"Shift P","label":"Add to / remove from a project… (type to filter, ↵ toggles; a stack head = the whole stack)","group":"Handle mail","when":"any","remap":true},
+  {"id":"rule-from-mail","keys":"Shift L","label":"Create rule from this email","group":"Handle mail","when":"any","remap":true},
   {"id":"label","keys":"l","label":"Label… (fuzzy pick or create)","group":"Handle mail","when":"any","remap":true},
   {"id":"delete","keys":"# / Del","label":"Delete (Gmail Trash; undo with z)","group":"Handle mail","when":"any","remap":true},
   {"id":"needs-you","keys":"n","label":"Flag / unflag \"needs you\"","group":"Handle mail","when":"any","remap":true},

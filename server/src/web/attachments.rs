@@ -25,7 +25,63 @@ const MAX_NAME_CHARS: usize = 150;
 const FALLBACK_TYPE: &str = "application/octet-stream";
 
 pub fn router() -> Router<AppState> {
-    Router::new().route("/messages/{gm_msgid}/attachments/{n}", get(download))
+    Router::new()
+        .route("/messages/{gm_msgid}/attachments/{n}", get(download))
+        .route("/messages/{gm_msgid}/cid/{cid}", get(cid_image))
+}
+
+/// Raster types an inline `cid:` image may be served as (never SVG / HTML).
+fn cid_type(stored: &str) -> Option<String> {
+    let t = serve_type(stored);
+    matches!(
+        t.as_str(),
+        "image/png"
+            | "image/jpeg"
+            | "image/gif"
+            | "image/webp"
+            | "image/avif"
+            | "image/bmp"
+            | "image/x-icon"
+            | "image/vnd.microsoft.icon"
+    )
+    .then_some(t)
+}
+
+/// `GET /messages/{gm_msgid}/cid/{cid}`: the inline image a message's `cid:` URL points at.
+async fn cid_image(
+    State(s): State<AppState>,
+    Path((gm_msgid, cid)): Path<(i64, String)>,
+) -> AppResult<Response> {
+    // Each image fetches its whole message (up to 25 MB): at most two at once on a 256 MB machine.
+    static CID_FETCHES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+    let _permit = CID_FETCHES
+        .acquire()
+        .await
+        .map_err(|_| AppError::not_found("inline image not found"))?;
+    let raw = fetch_raw(&s, gm_msgid).await?;
+    let (meta, bytes) = parse::inline_part(&raw, &cid)
+        .ok_or_else(|| AppError::not_found("inline image not found"))?;
+    let ctype = cid_type(&meta.content_type)
+        .ok_or_else(|| AppError::not_found("inline image not found"))?;
+    let mut res = Response::new(Body::from(bytes));
+    let h = res.headers_mut();
+    h.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_str(&ctype).unwrap_or(HeaderValue::from_static(FALLBACK_TYPE)),
+    );
+    h.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    h.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("private, max-age=86400"),
+    );
+    h.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static("sandbox; default-src 'none'"),
+    );
+    Ok(res)
 }
 
 /// Raw bytes of a stored message, fetched from IMAP (60 s timeout).

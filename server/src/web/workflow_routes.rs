@@ -513,9 +513,42 @@ fn rule_err(e: RuleError) -> AppError {
 }
 
 /// `GET /smart-rules`.
-pub async fn rules_list(State(s): State<AppState>, h: HeaderMap) -> AppResult<Response> {
+pub async fn rules_list(
+    State(s): State<AppState>,
+    h: HeaderMap,
+    Query(q): Query<RulesQuery>,
+) -> AppResult<Response> {
+    if let Some(thrid) = q.thread {
+        // "Create rule from this email": the editor opens with candidates from the thread.
+        let cfg = std::sync::Arc::clone(&s.cfg);
+        let facts =
+            s.db.call(move |c| smart_rules::mail_facts(c, &cfg, thrid))
+                .await?
+                .ok_or_else(|| AppError::not_found("thread not found"))?;
+        let sender = match (facts.from_name.trim(), facts.from_addr.as_str()) {
+            ("", a) => a.to_string(),
+            (n, a) => format!("{n} <{a}>"),
+        };
+        let data = serde_json::json!({
+            "thread": thrid,
+            "sender": sender,
+            "candidates": smart::mail_candidates(&facts),
+            "actions": [{"type": "add_label", "label": ""}, {"type": "archive"}],
+        });
+        if wants_json(&h) {
+            return Ok(axum::Json(data).into_response());
+        }
+        let list = s.db.call(|c| smart_rules::list(c)).await?;
+        return Ok(tpl::smart_rules(&list, Some(&data.to_string())).into_response());
+    }
     let list = s.db.call(|c| smart_rules::list(c)).await?;
-    Ok(reply(&h, &list, |l| tpl::smart_rules(l)))
+    Ok(reply(&h, &list, |l| tpl::smart_rules(l, None)))
+}
+
+/// Query of `GET /smart-rules`.
+#[derive(Debug, Deserialize)]
+pub struct RulesQuery {
+    thread: Option<i64>,
 }
 
 /// `POST /smart-rules`: create (appended last).
@@ -575,7 +608,7 @@ pub async fn rule_delete(
     if !deleted {
         return Err(AppError::not_found("rule not found"));
     }
-    Ok(changed(&h, &list, |l| tpl::smart_rules(l)))
+    Ok(changed(&h, &list, |l| tpl::smart_rules(l, None)))
 }
 
 /// `POST /smart-rules/:id/enabled` (`value=true|false`).
@@ -621,7 +654,7 @@ pub async fn rule_position(
     if !moved {
         return Err(AppError::not_found("rule not found"));
     }
-    Ok(changed(&h, &list, |l| tpl::smart_rules(l)))
+    Ok(changed(&h, &list, |l| tpl::smart_rules(l, None)))
 }
 
 /// Result of a dry run / apply.
@@ -630,6 +663,8 @@ pub struct ApplyResult {
     pub dry_run: bool,
     pub matched: usize,
     pub changed: usize,
+    /// Every matching thread (`gm_thrid`), in match order.
+    pub threads: Vec<i64>,
     /// Up to 20 matching threads.
     pub sample: Vec<wf::ThreadInfo>,
 }
@@ -669,6 +704,7 @@ async fn run_rule(
         dry_run,
         matched: report.matched.len(),
         changed: report.changed.len(),
+        threads: report.matched.clone(),
         sample,
     })
 }

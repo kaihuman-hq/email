@@ -339,6 +339,48 @@ pub fn thread_rule_sources(conn: &Connection, cfg: &Config) -> DbResult<Vec<(i64
     Ok(out)
 }
 
+/// Facts of one thread's rule-source message (same choice as [`thread_rule_sources`]:
+/// newest message not sent by me, else the newest). `None` for unknown or trashed threads.
+pub fn mail_facts(
+    conn: &Connection,
+    cfg: &Config,
+    gm_thrid: i64,
+) -> DbResult<Option<smart::MailFacts>> {
+    let mut stmt = conn.prepare(
+        "SELECT m.from_addr, m.from_name, m.to_addrs, m.cc_addrs, m.subject, m.headers_json,
+                t.group_key, t.group_title
+         FROM messages m JOIN threads t ON t.gm_thrid = m.gm_thrid
+         WHERE m.gm_thrid = ?1 AND t.trashed_at IS NULL
+         ORDER BY m.received_at DESC, m.id DESC",
+    )?;
+    let rows = stmt
+        .query_map([gm_thrid], |r| {
+            let json = |i: usize| -> rusqlite::Result<Vec<String>> {
+                Ok(serde_json::from_str(&r.get::<_, String>(i)?).unwrap_or_default())
+            };
+            let mut to = json(2)?;
+            to.extend(json(3)?);
+            let headers: crate::workflow::Headers =
+                serde_json::from_str(&r.get::<_, String>(5)?).unwrap_or_default();
+            Ok(smart::MailFacts {
+                thrid: gm_thrid,
+                from_addr: r.get(0)?,
+                from_name: r.get(1)?,
+                subject: r.get(4)?,
+                list_id: headers.get("list-id").cloned(),
+                to_own: to.into_iter().find(|a| cfg.is_own_address(a)),
+                group_key: r.get(6)?,
+                group_title: r.get(7)?,
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    let pick = rows
+        .iter()
+        .position(|f| !cfg.is_own_address(&f.from_addr))
+        .unwrap_or(0);
+    Ok(rows.into_iter().nth(pick))
+}
+
 /// Owned rule input (see [`RuleSource::input`]).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RuleSource {

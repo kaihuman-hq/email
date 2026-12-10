@@ -1,184 +1,117 @@
-//! Sent timeline of a project (docs/workflow-api.md, "Projects", "Sent timeline"): my sent
-//! messages of the project's live threads, newest first; runs of received mail between them
-//! fold into one count mark.
+//! Activity timeline of a project (`section.proj-tl` above the project's mail): one point per
+//! message (time, sent by me or not, thread). The browser draws the horizontal axis, clusters
+//! and zoom (`web/src/project-axis-core.ts`); the server only reads and encodes the points.
 
 use rusqlite::Connection;
 
 use super::DbResult;
-use super::contacts::parse_addr;
 
-/// Messages read per timeline (newest first); older mail is not shown.
-pub const READ_MAX: i64 = 400;
-/// Sent entries kept (the rest is dropped, the count stays exact up to `READ_MAX`).
-pub const SENT_MAX: usize = 60;
+/// Newest messages read per project; older ones are not on the axis.
+pub const READ_MAX: i64 = 1000;
 
-/// One message as read for the timeline.
+/// One message on the axis.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TlMsg {
+pub struct Point {
     pub gm_thrid: i64,
     pub at: i64,
-    pub from: String,
-    /// `To` entries as stored (`Name <a@b>` or `a@b`).
-    pub to: Vec<String>,
-    pub subject: String,
+    pub sent: bool,
 }
 
-/// A timeline line: a sent mail, or a run of `n` received mails (newest of them `at`).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Entry {
-    Sent {
-        gm_thrid: i64,
-        at: i64,
-        /// First recipient's name, else address.
-        to: String,
-        /// Other To recipients.
-        more: usize,
-        subject: String,
-    },
-    Received {
-        gm_thrid: i64,
-        at: i64,
-        n: usize,
-    },
-}
-
-/// Messages of `label`'s live threads, newest first, at most `READ_MAX`.
-/// Plan: `idx_thread_labels_cover` (label) -> threads (pk) -> `idx_messages_thread`.
-pub fn read(conn: &Connection, label: &str) -> DbResult<Vec<TlMsg>> {
+/// The newest [`READ_MAX`] live messages of the project (label), oldest first; `sent` = from one of `me`.
+pub fn read(conn: &Connection, label: &str, me: &[String]) -> DbResult<Vec<Point>> {
     let mut st = conn.prepare_cached(
-        "SELECT m.gm_thrid, m.received_at, m.from_addr, m.to_addrs, m.subject
+        "SELECT m.gm_thrid, m.received_at, m.from_addr
          FROM thread_labels tl
          JOIN threads t ON t.gm_thrid = tl.gm_thrid
          JOIN messages m ON m.gm_thrid = tl.gm_thrid
          WHERE tl.label = ?1 AND t.trashed_at IS NULL
          ORDER BY m.received_at DESC, m.id DESC LIMIT ?2",
     )?;
+    let mine = |a: &str| me.iter().any(|m| m.eq_ignore_ascii_case(a.trim()));
     let rows = st.query_map(rusqlite::params![label, READ_MAX], |r| {
-        let to: String = r.get(3)?;
-        Ok(TlMsg {
+        let from: String = r.get(2)?;
+        Ok(Point {
             gm_thrid: r.get(0)?,
             at: r.get(1)?,
-            from: r.get(2)?,
-            to: serde_json::from_str(&to).unwrap_or_default(),
-            subject: r.get(4)?,
+            sent: mine(&from),
         })
     })?;
-    Ok(rows.collect::<Result<_, _>>()?)
+    let mut out = rows.collect::<Result<Vec<_>, _>>()?;
+    out.reverse();
+    Ok(out)
 }
 
-/// Fold newest-first messages into entries (pure). Empty when nothing was sent by `me`.
-/// Received mail older than the oldest kept sent entry is dropped.
-pub fn build(msgs: &[TlMsg], me: &[String]) -> Vec<Entry> {
-    let mine = |a: &str| me.iter().any(|m| m.eq_ignore_ascii_case(a.trim()));
-    let mut out: Vec<Entry> = Vec::new();
-    let (mut sent, mut cut) = (0, false);
-    for m in msgs {
-        if mine(&m.from) {
-            if sent == SENT_MAX {
-                cut = true;
-                break;
-            }
-            sent += 1;
-            let first = m.to.iter().find_map(|a| parse_addr(a));
-            let to = first.map_or_else(String::new, |(n, a)| if n.is_empty() { a } else { n });
-            out.push(Entry::Sent {
-                gm_thrid: m.gm_thrid,
-                at: m.at,
-                to,
-                more: m.to.len().saturating_sub(1),
-                subject: m.subject.clone(),
+/// Compact form for `data-*` attributes (points oldest first):
+/// `t0` = first time (unix s), `thr` = distinct thread ids (space separated, first-seen order),
+/// `pts` = per point `<seconds since t0, base 36><+ sent | - received><thread index, base 36>`,
+/// space separated. About 10 bytes per point.
+pub fn encode(pts: &[Point]) -> (i64, String, String) {
+    let t0 = pts.first().map_or(0, |p| p.at);
+    let mut thr: Vec<i64> = Vec::new();
+    let mut out = String::with_capacity(pts.len() * 10);
+    for p in pts {
+        let i = thr
+            .iter()
+            .position(|t| *t == p.gm_thrid)
+            .unwrap_or_else(|| {
+                thr.push(p.gm_thrid);
+                thr.len() - 1
             });
-        } else if let Some(Entry::Received { n, .. }) = out.last_mut() {
-            *n += 1;
-        } else {
-            out.push(Entry::Received {
-                gm_thrid: m.gm_thrid,
-                at: m.at,
-                n: 1,
-            });
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(&b36((p.at - t0).max(0) as u64));
+        out.push(if p.sent { '+' } else { '-' });
+        out.push_str(&b36(i as u64));
+    }
+    let thr = thr.iter().map(i64::to_string).collect::<Vec<_>>().join(" ");
+    (t0, thr, out)
+}
+
+fn b36(mut n: u64) -> String {
+    const D: &[u8] = b"0123456789abcdefghijklmnopqrstuvwxyz";
+    let mut s = Vec::new();
+    loop {
+        s.push(D[(n % 36) as usize]);
+        n /= 36;
+        if n == 0 {
+            break;
         }
     }
-    if cut && matches!(out.last(), Some(Entry::Received { .. })) {
-        // Mail between the last kept and the first dropped sent message.
-        out.pop();
-    }
-    if sent == 0 { Vec::new() } else { out }
+    s.reverse();
+    String::from_utf8(s).unwrap_or_default()
 }
 
-/// Number of sent entries.
-pub fn sent_count(e: &[Entry]) -> usize {
-    e.iter().filter(|e| matches!(e, Entry::Sent { .. })).count()
+/// Sent / received counts.
+pub fn counts(pts: &[Point]) -> (usize, usize) {
+    let s = pts.iter().filter(|p| p.sent).count();
+    (s, pts.len() - s)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn m(t: i64, at: i64, from: &str, to: &[&str]) -> TlMsg {
-        TlMsg {
+    fn p(t: i64, at: i64, sent: bool) -> Point {
+        Point {
             gm_thrid: t,
             at,
-            from: from.into(),
-            to: to.iter().map(|s| s.to_string()).collect(),
-            subject: format!("s{t}"),
+            sent,
         }
     }
 
     #[test]
-    fn folds_received_runs_and_names_the_first_recipient() {
-        let me = vec!["me@a.com".to_string()];
-        let msgs = [
-            m(1, 9, "x@y", &[]),
-            m(1, 8, "x@y", &[]),
-            m(2, 7, "ME@a.com", &["\"Ann\" <ann@x>", "b@x"]),
-            m(2, 6, "x@y", &[]),
-            m(3, 5, "me@a.com", &["bob@x"]),
+    fn encode_is_relative_base36_with_a_thread_table() {
+        let pts = [
+            p(77, 1000, false),
+            p(99, 1036, true),
+            p(77, 1000 + 36 * 36, true),
         ];
         assert_eq!(
-            build(&msgs, &me),
-            vec![
-                Entry::Received {
-                    gm_thrid: 1,
-                    at: 9,
-                    n: 2
-                },
-                Entry::Sent {
-                    gm_thrid: 2,
-                    at: 7,
-                    to: "Ann".into(),
-                    more: 1,
-                    subject: "s2".into()
-                },
-                Entry::Received {
-                    gm_thrid: 2,
-                    at: 6,
-                    n: 1
-                },
-                Entry::Sent {
-                    gm_thrid: 3,
-                    at: 5,
-                    to: "bob@x".into(),
-                    more: 0,
-                    subject: "s3".into()
-                },
-            ]
+            encode(&pts),
+            (1000, "77 99".to_string(), "0-0 10+1 100+0".to_string())
         );
-    }
-
-    #[test]
-    fn nothing_sent_means_no_timeline_and_cap_holds() {
-        let me = vec!["me@a.com".to_string()];
-        assert!(build(&[m(1, 1, "x@y", &[])], &me).is_empty());
-        let many: Vec<_> = (0..SENT_MAX as i64 + 5)
-            .flat_map(|i| {
-                [
-                    m(i, 100 - i, "me@a.com", &["a@b"]),
-                    m(i, 99 - i, "x@y", &[]),
-                ]
-            })
-            .collect();
-        let e = build(&many, &me);
-        assert_eq!(sent_count(&e), SENT_MAX);
-        assert!(matches!(e.last(), Some(Entry::Sent { .. })));
+        assert_eq!(encode(&[]), (0, String::new(), String::new()));
+        assert_eq!(counts(&pts), (2, 1));
     }
 }

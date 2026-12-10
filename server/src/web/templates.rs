@@ -1651,17 +1651,64 @@ pub fn tracker_chip(hosts: &[String]) -> Markup {
 }
 
 /// CSP of the message frame; "Load images" (`images.ts`) widens `img-src` to `data: https:`.
-const FRAME_CSP: &str = "default-src 'none'; img-src data:; style-src 'unsafe-inline'";
+const FRAME_CSP: &str = "default-src 'none'; img-src data: 'self'; style-src 'unsafe-inline'";
 
-fn message_doc(h: &str) -> String {
+/// `<img src="cid:X">` -> `/messages/{gm_msgid}/cid/{X}` (served by `web/attachments.rs`).
+fn rewrite_cid_images(h: &str, gm_msgid: i64) -> String {
+    const SRC: &str = " src=\"cid:";
+    let mut out = String::with_capacity(h.len());
+    let mut rest = h;
+    while let Some(start) = rest.find('<') {
+        out.push_str(&rest[..start]);
+        let tag_and_after = &rest[start..];
+        let end = tag_and_after
+            .find('>')
+            .map_or(tag_and_after.len(), |i| i + 1);
+        let tag = &tag_and_after[..end];
+        let is_img = tag.len() > 4 && tag[..4].eq_ignore_ascii_case("<img");
+        match (is_img, tag.find(SRC)) {
+            (true, Some(i)) => {
+                let v = i + SRC.len();
+                match tag[v..].find('"') {
+                    Some(len) => {
+                        let cid = tag[v..v + len].replace("&amp;", "&");
+                        let mut enc = String::new();
+                        for b in cid.bytes() {
+                            if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
+                                enc.push(b as char);
+                            } else {
+                                enc.push_str(&format!("%{b:02X}"));
+                            }
+                        }
+                        out.push_str(&format!(
+                            "{} src=\"/messages/{gm_msgid}/cid/{enc}\"{}",
+                            &tag[..i],
+                            &tag[v + len + 1..]
+                        ));
+                    }
+                    None => out.push_str(tag),
+                }
+            }
+            _ => out.push_str(tag),
+        }
+        rest = &tag_and_after[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
+fn message_doc(h: &str, gm_msgid: i64) -> String {
     format!(
         "<!doctype html><meta charset=utf-8>\
          <meta http-equiv=\"Content-Security-Policy\" content=\"{FRAME_CSP}\"><base target=_blank>\
          <style>body{{font:15px/1.6 system-ui,-apple-system,'Segoe UI',sans-serif;margin:16px 20px;color:#1d1f23;background:#fff;word-break:normal;overflow-wrap:break-word}}\
          th,td{{overflow-wrap:normal;min-width:min-content}}img{{max-width:100%;height:auto}}a{{color:#0b6b57}}</style>{}",
-        trackers::defuse(&block_remote_images(&crate::imap::parse::scrub_for_frame(
-            h
-        )))
+        rewrite_cid_images(
+            &trackers::defuse(&block_remote_images(&crate::imap::parse::scrub_for_frame(
+                h
+            ))),
+            gm_msgid
+        )
     )
 }
 
@@ -1688,12 +1735,19 @@ fn frame_hints(h: &str) -> (usize, usize, bool) {
 
 /// Sandboxed HTML body plus, when remote images were blocked, a banner above it with the
 /// one-click "load" button (`i`) and a per-sender opt-in.
-fn message_frame(who: &str, from_addr: &str, h: &str, compact: bool) -> Markup {
-    message_frame_in(who, from_addr, h, compact, false)
+fn message_frame(who: &str, from_addr: &str, h: &str, compact: bool, gm_msgid: i64) -> Markup {
+    message_frame_in(who, from_addr, h, compact, false, gm_msgid)
 }
 
 /// `lazy`: the document waits in `data-srcdoc` until the folded message is opened (`fold.ts`).
-fn message_frame_in(who: &str, from_addr: &str, h: &str, compact: bool, lazy: bool) -> Markup {
+fn message_frame_in(
+    who: &str,
+    from_addr: &str,
+    h: &str,
+    compact: bool,
+    lazy: bool,
+    gm_msgid: i64,
+) -> Markup {
     let (chars, blocks, rich) = frame_hints(h);
     let blocked = has_blocked_images(h);
     html! {
@@ -1717,14 +1771,14 @@ fn message_frame_in(who: &str, from_addr: &str, h: &str, compact: bool, lazy: bo
                         title={"Message from " (who)}
                         data-chars=(chars) data-blocks=(blocks) data-rich=(u8::from(rich))
                         data-compact=[compact.then_some("1")] data-sender=(from_addr.to_ascii_lowercase())
-                        data-srcdoc=(message_doc(h)) {}
+                        data-srcdoc=(message_doc(h, gm_msgid)) {}
                 }
             } @else {
                 iframe sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
                     title={"Message from " (who)}
                     data-chars=(chars) data-blocks=(blocks) data-rich=(u8::from(rich))
                     data-compact=[compact.then_some("1")] data-sender=(from_addr.to_ascii_lowercase())
-                    srcdoc=(message_doc(h)) {}
+                    srcdoc=(message_doc(h, gm_msgid)) {}
             }
         }
     }
@@ -1886,7 +1940,7 @@ pub fn thread_view(
                         (link_warning(m))
                         @match m.body_html_clean.as_deref() {
                             Some(h) if !h.trim().is_empty() => {
-                                (message_frame_in(who, &m.from_addr, h, false, folds[i]))
+                                (message_frame_in(who, &m.from_addr, h, false, folds[i], m.gm_msgid))
                             }
                             _ => { div.body-text { (m.body_text) } }
                         }
@@ -1930,7 +1984,7 @@ pub fn thread_preview(t: &ThreadRow, messages: &[MessageRow]) -> Markup {
             div.preview-scroll {
                 @if let Some(m) = latest { (link_warning(m)) }
                 @match latest.and_then(|m| m.body_html_clean.as_deref().filter(|h| !h.trim().is_empty()).map(|h| (m, h))) {
-                    Some((m, h)) => { div.preview-body.preview-html { (message_frame(display_name(&m.from_name, &m.from_addr), &m.from_addr, h, true)) } }
+                    Some((m, h)) => { div.preview-body.preview-html { (message_frame(display_name(&m.from_name, &m.from_addr), &m.from_addr, h, true, m.gm_msgid)) } }
                     None => { div.preview-body { (body) @if cut { "…" } } }
                 }
             }
@@ -2171,7 +2225,7 @@ mod tests {
     #[test]
     fn message_doc_drops_tracker_sources_and_chip_names_hosts() {
         let h = r#"<p>x</p><img src="data:x" data-src="https://a.sendgrid.net/wf/open?u=1" width="1" height="1"><img src="data:x" data-src="https://cdn.example/a.png">"#;
-        let doc = message_doc(h);
+        let doc = message_doc(h, 1);
         assert!(!doc.contains("sendgrid"), "{doc}");
         assert!(doc.contains("cdn.example/a.png"), "{doc}");
         let chip = tracker_chip(&trackers::find(h)).into_string();
@@ -2780,7 +2834,7 @@ mod tests {
 
     #[test]
     fn frames_stay_script_free_but_same_origin_for_auto_height() {
-        let h = message_frame("A", "a@x.com", "<p>x</p>", false).into_string();
+        let h = message_frame("A", "a@x.com", "<p>x</p>", false, 1).into_string();
         assert!(
             h.contains("allow-same-origin") && !h.contains("allow-scripts"),
             "{h}"
@@ -2897,17 +2951,27 @@ mod tests {
 
     #[test]
     fn message_doc_has_csp_meta() {
-        let d = message_doc("<p>x</p>");
+        let d = message_doc("<p>x</p>", 1);
         assert!(
-            d.contains(r#"http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'""#),
+            d.contains(r#"http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: 'self'; style-src 'unsafe-inline'""#),
             "{d}"
         );
         assert!(d.find("Content-Security-Policy") < d.find("<p>x</p>"));
     }
 
     #[test]
+    fn message_doc_rewrites_cid_images_without_blocking_them() {
+        let h = r#"<p>a</p><img src="cid:logo 1@x"><img src="data:x" data-src="https://cdn.example/a.png">"#;
+        let d = message_doc(h, 42);
+        assert!(d.contains(r#"src="/messages/42/cid/logo%201%40x""#), "{d}");
+        assert!(!d.contains("cid:"), "{d}");
+        assert!(!has_blocked_images(r#"<img src="cid:logo">"#));
+        assert!(trackers::find(r#"<img src="cid:logo" width="1" height="1">"#).is_empty());
+    }
+
+    #[test]
     fn message_doc_keeps_table_columns_readable() {
-        let d = message_doc("<table><tr><th>Status</th></tr></table>");
+        let d = message_doc("<table><tr><th>Status</th></tr></table>", 1);
         assert!(!d.contains("overflow-wrap:anywhere"), "{d}");
         assert!(
             d.contains("word-break:normal") && d.contains("overflow-wrap:break-word"),

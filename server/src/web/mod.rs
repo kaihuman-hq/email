@@ -106,6 +106,34 @@ pub fn asset_url(path: &str) -> String {
     }
 }
 
+/// Build id of the embedded web bundle (content hashes of `app.css` + `app.js`), empty without a
+/// build. The shell carries it (`meta[name=app-build]`, [`stamp_build`]) and every answer sends it
+/// as `X-App-Build` (`headers.rs`), so a tab opened before a deploy (old styles, new fragments) can
+/// tell and reload (`web/src/build-check.ts`).
+pub fn build_id() -> &'static str {
+    static ID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    ID.get_or_init(|| {
+        ["assets/app.css", "assets/app.js"]
+            .iter()
+            .filter_map(|p| Assets::get(p))
+            .flat_map(|f| f.metadata.sha256_hash()[..4].to_vec())
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    })
+}
+
+/// Puts `<meta name="app-build">` right after `<head>` (nothing when `id` is empty).
+pub fn stamp_build(html: &str, id: &str) -> String {
+    if id.is_empty() {
+        return html.to_string();
+    }
+    html.replacen(
+        "<head>",
+        &format!("<head><meta name=\"app-build\" content=\"{id}\">"),
+        1,
+    )
+}
+
 /// Embedded `index.html` links the fixed-name bundles (`/assets/app.js`, `app.css`) without a version.
 /// A copy cached at the edge or in a browser then outlived a deploy (production kept a pre-calendar
 /// `app.js`, so `g k` did nothing). `app.css` gets the content-hash query via `ver` (`asset_url`).
@@ -304,5 +332,20 @@ mod shell_asset_tests {
         assert!(out.contains(r#"src="/assets/app.js""#), "{out}");
         assert!(out.contains(r#"href="/assets/app.css?v=abc""#), "{out}");
         assert!(out.contains(r#"href="/assets/other.css""#), "{out}");
+    }
+}
+
+#[cfg(test)]
+mod build_tests {
+    use super::stamp_build;
+
+    #[test]
+    fn stamp_build_adds_one_meta_after_head() {
+        let out = stamp_build("<html><head><title>x</title></head><head>", "ab12");
+        assert_eq!(
+            out,
+            "<html><head><meta name=\"app-build\" content=\"ab12\"><title>x</title></head><head>"
+        );
+        assert_eq!(stamp_build("<head>", ""), "<head>");
     }
 }
