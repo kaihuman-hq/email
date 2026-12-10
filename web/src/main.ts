@@ -58,7 +58,8 @@ import { initSettings } from './settings';
 import { initSent } from './sent';
 import { initProgress } from './progress';
 import { initMotion, refresh, wasMorph } from './motion';
-import { initExport } from './export';
+import { keepRows, sameView } from './list-error-core';
+import { initExport } from './export-entry';
 import { initGithubExport } from './github-lazy';
 import { initRules } from './rules';
 import { initOverview, overviewFirst } from './overview';
@@ -110,8 +111,7 @@ initProjects();
 // fix3 round: notify and the inbox-zero game start after the first rows anyway, so they are chunks
 // (app.js stays under its 250 KB budget); a tab open across a deploy keeps working without them.
 afterFirstList(() => {
-  void import('./notify').then((m) => m.initNotify(), () => undefined);
-  void import('./zero').then((m) => m.initZero(), () => undefined);
+  void import('./late').then((m) => m.initLate(), () => undefined);
   initProposals();
   setTimeout(() => void loadBulk().catch(() => undefined), 1500);
 });
@@ -193,7 +193,7 @@ document.body.addEventListener('htmx:beforeRequest', (e) => {
   }
   if (d.target?.id === 'list' && d.pathInfo) {
     const url = d.pathInfo.finalRequestPath ?? d.pathInfo.requestPath;
-    const change = url !== state.listUrl;
+    const change = !sameView(url, state.listUrl);
     if (change) fresh = true;
     state.listUrl = url;
     if (!url.startsWith('/search')) state.containerUrl = url;
@@ -271,7 +271,9 @@ function loadFailed(e: Event): void {
   if ((d.requestConfig?.verb ?? 'get') !== 'get') return;
   const url = d.pathInfo?.finalRequestPath ?? d.pathInfo?.requestPath ?? '';
   if (!url) return;
-  if (t.id === 'list' && (painted === url || url === shown.url)) { painted = ''; return; }
+  // A refresh of the view on screen (also with the `limit` / `tzo` it adds) keeps its rows: the
+  // offline banner tells. Prod: a Fly restart answered 502 and the Projects rows were replaced.
+  if (t.id === 'list' && keepRows({ url, shown: shown.url, painted })) { painted = ''; return; }
   const status = d.xhr?.status ? `The server answered ${d.xhr.status}.` : 'No answer from the server.';
   const box = document.createElement('div');
   box.className = 'load-error';

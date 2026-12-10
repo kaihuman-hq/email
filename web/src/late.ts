@@ -1,0 +1,10 @@
+// One chunk for the modules started after the first rows (keeps app.js under its budget).
+import { initNotify } from './notify';
+import { initZero } from './zero';
+import { initBuildCheck } from './build-check';
+
+export function initLate(): void {
+  for (const f of [initNotify, initZero, initBuildCheck]) {
+    try { f(); } catch { /* one failing module must not stop the others */ }
+  }
+}

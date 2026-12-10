@@ -686,6 +686,16 @@ no-store`, `Content-Security-Policy: sandbox; default-src 'none'`. Types outside
 images and PDF only. Errors: 404 unknown message / index, 413 message over 25 MB, 503 IMAP
 offline, 502 / 504 other IMAP failure / timeout.
 
+## Inline images (`cid:`)
+
+`GET /messages/{gm_msgid}/cid/{cid}`: the MIME part whose `Content-ID` (brackets stripped, compared
+case-sensitively after percent-decoding) equals `cid`, inline parts included (same whole-message
+`FetchRaw` fetch, 25 MB cap, same auth as the attachment route). Only raster images (png, jpeg, gif,
+webp, avif, bmp, ico) are served; SVG / HTML / anything else and unknown ids answer 404. Headers:
+`nosniff`, `Cache-Control: private, max-age=86400`, `Content-Security-Policy: sandbox; default-src 'none'`.
+The message frame (`templates::message_doc`) rewrites `<img src="cid:X">` to this URL and its CSP is
+`img-src data: 'self'`; a cid image is neither a blocked remote image nor a tracker.
+
 ## Compose attachments (v17 WP-2)
 
 - `POST /uploads?name=<filename>`: raw body, `Content-Type` = file type, hard cap 40 MB, 180 s timeout
@@ -1280,18 +1290,27 @@ holding `a[href="#projects?p=.."][hx-get="/projects?p=.."][hx-target="#list"]` a
 and counts; `div.proj-mail[hx-get="/view/project?p=.."][hx-trigger=load]`; `ul.proj-people[hidden]` of
 `li.proj-person[data-addr][data-mine]` with `.avatar`, `b`, `.addr`, `span.n[title="received / sent"]`).
 
-Sent timeline (in the same `GET /projects` answer, between `header.proj-head` and `div.proj-mail`; no extra
-request): `section.proj-tl[data-sent=n]` (`h2.proj-tl-head` "Sent n") when I sent at least one message in the
-project, else absent (empty project, received-only project). Source: `db/project_timeline.rs::read`, the
-newest 400 messages of the project's live threads (`idx_thread_labels_cover` -> `threads` -> `idx_messages_thread`),
-folded by `build` (pure): newest first, `ol.proj-tl-list` of `li.tl-sent[data-thrid]` (my message, from = one
-of my identities: `a[hx-get="/threads/{id}"][hx-target="#pane"]` with `time[data-tl=<unix>]`, `span.tl-to`
-= first To name or address + `span.tl-more` "+n", `span.tl-subj`) and `li.tl-recv[data-thrid][data-n]`
-("n received": a run of received mail between two sent ones, muted, not a link). At most 60 sent entries; the
-first 4 (and the marks between them) show, the rest is in `details.proj-tl-more` ("Show all n", own scroll at
-240px). Dates: UTC text from the server (`HH:MM` today, `Yesterday`, `Dec 3`, `Mar 2, 2024`), re-rendered in
-local time from `data-tl` by the projects chunk (`project-tl.ts::tlDay`; weekday within a week). Hidden on the
-People tab (`#projects[data-tab=people]`).
+Activity axis (in the same `GET /projects` answer, between `header.proj-head` and `div.proj-mail`; no extra
+request): `section.proj-tl` when the project has any live mail, else absent. Source:
+`db/project_timeline.rs::read`, the newest 1000 messages of the project's live threads, oldest first, `sent` =
+from one of my identities. Attributes (`project_timeline::encode`): `data-now` (server unix time),
+`data-t0` (first message, unix s), `data-thr` (distinct thread ids, space separated, first-seen order),
+`data-pts` (space separated tokens `<seconds since t0, base 36><+ sent | - received><thread index, base 36>`,
+about 10 bytes per message). Static markup: `div.tl-top` (`h2.proj-tl-head` "Activity", `span.tl-sum` "n sent ·
+n received", empty `nav.tl-zoom`) and an empty `div.tl-axis[role=group]`. The projects chunk
+(`project-axis.ts`, pure `project-axis-core.ts`) draws one line (first mail left, today right, `span.tl-now`,
+end labels `.tl-edge`, ticks `.tl-tick` in years / months / weeks / days / 6 h) and `button.tl-dot[data-n]`
+circles: radius 4-14 px by count, filled share = sent (`--s`), ring = received; neighbours closer than 3 px
+merge (pixel distance, redone on resize), so circles never overlap. Hover / focus shows `div.tl-tip[role=tooltip]`
+(counts, date range). Click: a circle spanning >= 60 s zooms to its first..last mail (`section[data-depth]`,
+`nav.tl-zoom`: crumbs "All › range", `button.tl-out` "Zoom out", Esc; Left / Right move between circles); a
+single mail (`data-thrid`) opens its thread in `#pane`. Hidden on the People tab (`#projects[data-tab=people]`).
+
+Build stamp (all routes): the shell carries `meta[name=app-build]` and every non-static answer `X-App-Build`
+(`web::build_id`: 4 bytes of each of the embedded `app.css` / `app.js` SHA-256, hex; absent without a web
+build). `build-check.ts` (chunk `late.ts`, after the first rows) compares them on htmx answers and shows a
+"A new version of the app is ready · Reload" toast, reloading by itself while the tab is hidden and no
+`form#compose` is open.
 
 Rows: in `/view/project` every `li` has `data-kind` and the row's `.meta` starts with
 `span.chip.chip-kind[data-kind]`: the container id (`screener`, `needs-answer`, `waiting`, `feed`,

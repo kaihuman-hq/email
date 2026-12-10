@@ -137,3 +137,19 @@ async fn app_bundle_revalidates_with_etag() {
     assert_eq!(res.status(), axum::http::StatusCode::NOT_MODIFIED);
     assert_eq!(h(res.headers(), "etag"), Some(tag.as_str()));
 }
+
+/// Deploy skew: answers carry the embedded web build's id (none without a web build, as in a
+/// cargo-only CI job); static files do not.
+#[tokio::test]
+async fn app_answers_carry_the_build_id() {
+    let id = email_server::web::build_id();
+    let m = get("https://mail.test", "/sidebar", true).await;
+    if id.is_empty() {
+        assert!(m.get("x-app-build").is_none());
+    } else {
+        assert_eq!(id.len(), 16);
+        assert_eq!(h(&m, "x-app-build"), Some(id));
+    }
+    let m = get("https://mail.test", "/sw.js", true).await;
+    assert!(m.get("x-app-build").is_none());
+}

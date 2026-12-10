@@ -156,6 +156,15 @@ pub fn attachments(raw: &[u8]) -> Vec<(AttachmentMeta, Vec<u8>)> {
         .collect()
 }
 
+/// The MIME part whose `Content-ID` (brackets stripped) equals `cid`, inline parts included.
+pub fn inline_part(raw: &[u8], cid: &str) -> Option<(AttachmentMeta, Vec<u8>)> {
+    let msg = mail_parser::MessageParser::default().parse(raw)?;
+    msg.parts.iter().find_map(|p| {
+        let m = attachment_meta(p);
+        (m.content_id.as_deref() == Some(cid)).then(|| (m, p.contents().to_vec()))
+    })
+}
+
 /// 1x1 transparent GIF used in place of blocked remote images.
 pub const IMG_PLACEHOLDER: &str =
     "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
@@ -313,6 +322,23 @@ fn rewrite_img(tag: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inline_part_finds_content_id_case_sensitively() {
+        let raw = mail_builder::MessageBuilder::new()
+            .from("a@x.example")
+            .to("b@y.example")
+            .subject("s")
+            .html_body("<img src=\"cid:Logo\">")
+            .inline("image/png", "Logo", b"png".to_vec())
+            .write_to_vec()
+            .unwrap();
+        let (m, bytes) = inline_part(&raw, "Logo").unwrap();
+        assert_eq!(m.content_type, "image/png");
+        assert_eq!(bytes, b"png");
+        assert!(inline_part(&raw, "logo").is_none());
+        assert!(inline_part(&raw, "nope").is_none());
+    }
 
     #[test]
     fn attachments_lists_named_non_inline_parts_in_order_with_bytes() {
