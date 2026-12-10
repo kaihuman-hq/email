@@ -1,6 +1,7 @@
 // Export conversations into a folder of a GitHub repository (docs/kaihuman-integration.md).
 // The server holds the token and makes the commits; this dialog only picks the target.
 import { toast } from './toast';
+import { busy, track } from './progress';
 
 type Status = { connected: boolean; login?: string; source?: 'kaihuman' | 'env'; can_sign_in: boolean; repo: string; branch: string; path: string; max_files: number };
 type Repo = { full_name: string; default_branch: string };
@@ -146,10 +147,10 @@ function connected(dlg: HTMLDialogElement, body: HTMLElement, foot: HTMLElement,
     if (commit.disabled) return;
     const fields: Record<string, string> = { ids: ids.join(','), repo: repo.value.trim(), branch: branch.value.trim(), path: path.value.trim(), format: many ? format.value : 'files' };
     if (fields.format === 'combined') fields.name = name.value.trim();
-    commit.disabled = true;
-    commit.textContent = 'Committing…';
+    const done = busy(commit, 'Committing…');
     error.hidden = true;
-    api<Result>('/export/github', { method: 'POST', body: new URLSearchParams(fields) })
+    track(api<Result>('/export/github', { method: 'POST', body: new URLSearchParams(fields) }))
+      .finally(done)
       .then((res) => {
         const files = res.files ?? [];
         if (res.error) throw new Error(res.error);
@@ -162,8 +163,6 @@ function connected(dlg: HTMLDialogElement, body: HTMLElement, foot: HTMLElement,
       .catch((err: Error) => {
         error.textContent = err.message;
         error.hidden = false;
-        commit.disabled = false;
-        commit.textContent = 'Commit';
       });
   });
 }
