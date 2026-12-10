@@ -679,6 +679,14 @@ a.agenda-summary:hover { text-decoration: underline; }
 .rule-count strong { color: var(--fg); font-size: 14px; }
 .rule-form > .error { padding: 8px 14px 0; }
 .rule-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--line); }
+/* Create rule from this email: candidate picker above the editor. */
+.rule-from-mail { margin: 0; padding: 10px 14px; border: 0; border-bottom: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 6px; }
+.rule-from-mail legend { float: left; width: 100%; padding: 0; margin-bottom: 4px; font-size: var(--fs-12_5); font-weight: 600; color: var(--fg2); overflow-wrap: anywhere; }
+.rule-pick { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 4px 10px; border: 1px solid var(--line2); border-radius: 999px; cursor: pointer; font-size: var(--fs-12_5); }
+.rule-pick span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rule-pick:has(:checked) { border-color: var(--acc); background: color-mix(in oklab, var(--acc) 10%, transparent); }
+.rule-apply-now { display: flex; align-items: center; gap: 8px; padding: 8px 14px 0; font-size: var(--fs-12_5); }
+@media (max-width: 720px) { .rule-cols { grid-template-columns: minmax(0, 1fr); } .rule-cols fieldset + fieldset { border-left: 0; border-top: 1px solid var(--line); } }
 
 /* ── Invites and assistant (thread view) ───────────── */
 .invites:empty, .ai-slot:empty { display: none; }

@@ -192,6 +192,7 @@ export function keys(): void {
       case 'm': e.preventDefault(); palette('move'); break;
       case 'l': e.preventDefault(); palette('label'); break;
       case 'P': if (!e.shiftKey) return; e.preventDefault(); openProjectPicker(); break;
+      case 'L': if (!e.shiftKey) return; e.preventDefault(); void import('./rule-from-mail').then((m) => m.ruleFromMail()); break;
       case 'n': toggleNeeds(); break;
       case 'h': e.preventDefault(); snoozePicker(); break;
       case 'H': if (!e.shiftKey) return; e.preventDefault(); remindPicker(); break;

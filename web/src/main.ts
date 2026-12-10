@@ -6,7 +6,6 @@ import './motion.css';
 import './brand.css';
 import './state.css';
 import './compose-extra.css';
-import './copy';
 import './reply.css';
 import './github-export.css';
 import './zen.css';
@@ -28,6 +27,10 @@ import './v21-d.css';
 import './v21-a.css';
 import './forced-colors.css';
 import htmx from 'htmx.org';
+document.addEventListener('click', (e) => {
+  const b = (e.target as Element).closest<HTMLElement>('.codeblock [data-copy]');
+  if (b) { e.preventDefault(); void import('./copy').then((m) => m.copyFrom(b)); }
+});
 import { install as installCascivoHtmx } from '@cascivo/elements/htmx';
 import { mountIslands } from './islands/mount';
 import { initRsvpRows } from './islands/rsvp-rows';
