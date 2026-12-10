@@ -1,10 +1,13 @@
 // Send checks (v20 WP-E): pure rules run before a message goes to the outbox.
 // Block = an address that cannot work; confirm = probably a slip, the user may send anyway.
+import { addresses } from './islands/separate-core.ts';
 
-export interface SendInput { to: string; cc: string; bcc: string; subject: string; body: string; hasFile: boolean }
+export interface SendInput { to: string; cc: string; bcc: string; subject: string; body: string; hasFile: boolean; separate?: boolean }
 export interface Result {
   block: { field: 'to' | 'cc' | 'bcc'; bad: string[] }[];
   confirm: ('attachment' | 'subject')[];
+  /** Number of separate emails when "Send separately" is on, else 0. */
+  emails: number;
 }
 
 /** Text the sender wrote: everything before the signature (`-- `), a quote (`>`, "On … wrote:") or a forward block. */
@@ -35,7 +38,8 @@ export function check(i: SendInput): Result {
   const confirm: Result['confirm'] = [];
   if (!i.subject.trim()) confirm.push('subject');
   if (!i.hasFile && mentionsAttachment(bodyText(i.body))) confirm.push('attachment');
-  return { block, confirm };
+  const emails = i.separate ? addresses(i.to).length : 0;
+  return { block, confirm, emails: emails >= 2 ? emails : 0 };
 }
 
 export const CONFIRM_TEXT: Record<Result['confirm'][number], string> = {
