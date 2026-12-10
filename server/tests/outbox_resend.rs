@@ -561,3 +561,34 @@ async fn resend_can_drop_a_file_and_undo_gives_it_back() {
         "left-over of a finished resend is deleted"
     );
 }
+
+/// Projects: the resend form has the compose "Project" row with the failed row's pending
+/// project preselected (no project: "No project").
+#[tokio::test]
+async fn resend_form_preselects_the_failed_rows_project() {
+    let c = ctx();
+    let (st, b) = call(&c.app, form("POST", "/projects", "name=Acme")).await;
+    assert!(st.is_success(), "{b}");
+    call(&c.app, form("POST", "/projects", "name=Beta")).await;
+    let send = "from=me%40b.com&to=ann%40x.example&subject=Hi&body=Hello&project=Acme";
+    let (st, html) = call(&c.app, form("POST", "/send", send)).await;
+    assert_eq!(st, StatusCode::OK, "{html}");
+    worker::tick(&c.state, now_unix() + 60, Duration::from_millis(200))
+        .await
+        .unwrap();
+    let failed = c.state.db.with_conn(|x| outbox::list_failed(x)).unwrap();
+    let id = failed[0].id.clone();
+    let (st, html) = call(&c.app, get(&format!("/outbox/{id}/resend"))).await;
+    assert_eq!(st, StatusCode::OK, "{html}");
+    assert!(html.contains("cf-project"), "project row: {html}");
+    assert!(html.contains("<option value=\"Acme\" selected"), "{html}");
+    assert!(!html.contains("<option value=\"Beta\" selected"), "{html}");
+
+    // Without a project the row is there with "No project".
+    let c = ctx();
+    call(&c.app, form("POST", "/projects", "name=Acme")).await;
+    let id = failed_send(&c).await;
+    let (_, html) = call(&c.app, get(&format!("/outbox/{id}/resend"))).await;
+    assert!(html.contains("<option value=\"\" selected"), "{html}");
+    assert!(!html.contains("<option value=\"Acme\" selected"), "{html}");
+}

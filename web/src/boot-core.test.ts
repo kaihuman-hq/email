@@ -25,6 +25,7 @@ test('start url from the hash', () => {
   assert.equal(startUrl('#label?label=Work', none, none, 1280), '/view/label?label=Work');
   assert.equal(startUrl('#zen-feed', none, none, 1280), '/containers/feed');
   assert.equal(startUrl('#search?q=x', none, none, 1280), '/search?q=x');
+  assert.equal(startUrl('#projects?p=Acme%20x', none, none, 1280), '/projects?p=Acme%20x');
   assert.equal(startUrl('#nope', none, none, 1280), null);
   assert.equal(startUrl('#label', none, none, 1280), null);
 });

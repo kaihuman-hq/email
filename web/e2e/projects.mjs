@@ -124,7 +124,7 @@ if (!fixture) {
   await p.goto(`${base}/#needs-answer`);
   await p.waitForSelector('#list .thread-row');
   await p.evaluate((i) => window.htmx?.ajax?.('get', `/threads/${i}`, '#pane'), id).catch(() => {});
-  await p.goto(`${base}/threads/${id}`).catch(() => {});
+  await p.waitForSelector(`#pane article.thread[data-thrid="${id}"]`, { timeout: 5000 }).catch(() => {});
   check('thread header shows the project chip', await p.locator(`.chip-project[data-project="${NAME}"]`).count() > 0);
   await ctx.close();
 }

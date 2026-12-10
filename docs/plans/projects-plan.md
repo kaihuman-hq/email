@@ -259,8 +259,20 @@ Read by WP-W at merge.
 8. Tests are split: `server/tests/projects.rs` (HTTP), `server/tests/projects_sync.rs` (fake IMAP),
    unit tests in `db/projects/tests.rs`, `db/search_query.rs`, `sender/worker.rs`.
 9. Markup additions: compose row is `div.row.cf-project`, `ul.proj-people` has an `aria-label`, `ul.proj-list` has
-   `aria-label="Projects"`. The resend form (`resend_routes.rs`) has no project row.
+   `aria-label="Projects"`. The resend form (`resend_routes.rs`) has no project row (merge: added, see below).
 10. Gaps: no APPEND-provider-specific ingest test (same ingest path as the Gmail copy); in the project view a
     To do thread shows its `To do` label chip next to its kind chip; the smart-rule editor does not list projects as a
     group (it reads `/labels`, which hides them); `node scripts/deny.mjs` fails on new `lettre` 0.11.24
-    advisories (RUSTSEC-2026-0665..; fix: `lettre` >= 0.11.26), not caused by this WP (lockfile untouched).
+    advisories (RUSTSEC-2026-0665..; fix: `lettre` >= 0.11.26), not caused by this WP (lockfile untouched;
+    merge: `lettre` =0.11.26).
+
+## Merge (WP-S + WP-W)
+
+- Contract checked: toolbar `data-act="project"`, Projects view in `#list`, keymap `when: "list"`,
+  `GET /threads/{id}/projects` JSON `{gm_thrid, projects, available}`: all as WP-W assumed; only the e2e fixture
+  had `hx-target="#pane"` (now `#list`).
+- "Edit and resend" renders the compose "Project" row, preselecting the failed row's pending project
+  (`projects::pending_for_outbox`; a deleted project = "No project"); test `resend_form_preselects_the_failed_rows_project`.
+- Boot fetch knows `#projects` (`boot-core.ts`, `theme-init.js`).
+- `web/e2e/projects.mjs` (full, fresh mock demo): 25 / 25; the thread-header check opened the thread with
+  `htmx.ajax` and then navigated away (`page.goto('/threads/id')` loads the shell), now waits for the article.

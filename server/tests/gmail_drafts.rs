@@ -528,24 +528,26 @@ async fn drafts_that_existed_before_the_first_sync_are_imported_once() {
     );
     let client = ImapClient::plain("127.0.0.1", srv.addr().port(), "me@gmail.com");
     let worker = tokio::spawn(run_sync_with(state.clone(), rx, client, fast()));
-    wait_for("both imported", || {
-        stored(&state, "77").is_some() && stored(&state, "new").is_some()
+    let marker = || -> Option<String> {
+        state
+            .db
+            .with_conn(|c| {
+                use rusqlite::OptionalExtension;
+                Ok(c.query_row(
+                    "SELECT value FROM app_kv WHERE key = 'drafts_scan_v1'",
+                    [],
+                    |r| r.get(0),
+                )
+                .optional()?)
+            })
+            .unwrap()
+    };
+    // The scan stores the drafts first and writes its marker after the last one.
+    wait_for("both imported and the scan marked", || {
+        stored(&state, "77").is_some() && stored(&state, "new").is_some() && marker().is_some()
     })
     .await;
     assert_eq!(stored(&state, "77").unwrap().body, "old reply");
-    let marker: Option<String> = state
-        .db
-        .with_conn(|c| {
-            use rusqlite::OptionalExtension;
-            Ok(c.query_row(
-                "SELECT value FROM app_kv WHERE key = 'drafts_scan_v1'",
-                [],
-                |r| r.get(0),
-            )
-            .optional()?)
-        })
-        .unwrap();
-    assert!(marker.is_some());
     // Once only: a draft discarded here is not fetched again by a later connection.
     state
         .db
