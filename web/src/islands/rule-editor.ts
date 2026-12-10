@@ -185,7 +185,7 @@ export function ruleEditor(host: HTMLElement): void {
         if (!res.ok) return fail(plain(await res.text()) || 'Could not save the rule.');
         if (applyNow) {
           const { id } = (await res.json()) as { id: number };
-          const ap = await fetch(`/smart-rules/${id}/apply`, { method: 'POST', headers: { Accept: 'application/json' } });
+          const ap = await fetch(`/smart-rules/${id}/apply`, { method: 'POST', headers: { Accept: 'application/json' }, body: body({ dry_run: '0' }) });
           if (ap.ok) {
             const d = (await ap.json()) as { matched: number; changed: number };
             toast(`Rule created · ${d.changed} conversation${d.changed === 1 ? '' : 's'} updated`);
