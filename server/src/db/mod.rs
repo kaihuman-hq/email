@@ -101,6 +101,10 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (34, include_str!("../../migrations/034_search_snaps.sql")),
     (35, include_str!("../../migrations/035_outbox_batch.sql")),
     (36, include_str!("../../migrations/036_projects.sql")),
+    (
+        37,
+        include_str!("../../migrations/037_attachment_blob_of.sql"),
+    ),
 ];
 
 #[derive(Debug, thiserror::Error)]

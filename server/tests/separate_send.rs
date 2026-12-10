@@ -282,3 +282,107 @@ async fn send_later_rows_cancel_one_at_a_time_from_the_scheduled_list() {
         .collect();
     assert_eq!(left, ["a@x.com", "c@z.com"]);
 }
+
+/// Cost guard: 4 recipients x 4 files of 4 MB and a new project answer fast (no per-row byte
+/// copies of the uploads).
+#[tokio::test]
+async fn four_recipients_with_big_files_answer_fast() {
+    let c = ctx();
+    let big = vec![7u8; 4 * 1024 * 1024];
+    let ids: Vec<String> = (0..4)
+        .map(|i| {
+            let big = big.clone();
+            c.state
+                .db
+                .with_conn(move |conn| {
+                    outbox_attachments::insert_pending(
+                        conn,
+                        &format!("p{i}.jpg"),
+                        "image/jpeg",
+                        &big,
+                        now_unix(),
+                    )
+                })
+                .unwrap()
+                .id
+        })
+        .collect();
+    let body = format!(
+        "to=a%40x.com%2C+b%40y.com%2C+c%40z.com%2C+d%40w.com&subject=Hi&body=Hi&separate=1&project=Pro&create_project=1&atts={}",
+        ids.join("%2C")
+    );
+    let t = std::time::Instant::now();
+    let (st, h) = req(&c.app, "POST", "/send", &body).await;
+    let ms = t.elapsed().as_millis();
+    eprintln!("SEND_MS {ms}");
+    assert_eq!(st, StatusCode::OK, "{h}");
+    assert!(ms < 300, "/send took {ms} ms");
+    // every copy still has all four files
+    for (id, ..) in rows(&c.state) {
+        let n = c
+            .state
+            .db
+            .with_conn(move |conn| outbox_attachments::load(conn, &id))
+            .unwrap()
+            .len();
+        assert_eq!(n, 4);
+    }
+    // undo releases the originals once and drops the rest
+    let (st, _) = req(
+        &c.app,
+        "DELETE",
+        &format!("/outbox/{}", outbox_id_in(&h)),
+        "",
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(
+        count(&c.state, "SELECT count(*) FROM outbox_attachments"),
+        4
+    );
+}
+
+/// Copies share the bytes; sending (deleting) the first row hands them on, so the rest still
+/// carry every file.
+#[tokio::test]
+async fn deleting_the_holder_row_keeps_the_other_copies_complete() {
+    let c = ctx();
+    let f = c
+        .state
+        .db
+        .with_conn(|conn| {
+            outbox_attachments::insert_pending(conn, "a.pdf", "application/pdf", b"PDF", now_unix())
+        })
+        .unwrap();
+    let (st, _) = req(
+        &c.app,
+        "POST",
+        "/send",
+        &format!("{THREE}&separate=1&atts={}", f.id),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let ids: Vec<String> = rows(&c.state).into_iter().map(|r| r.0).collect();
+    assert_eq!(
+        count(&c.state, "SELECT sum(length(data)) FROM outbox_attachments"),
+        3,
+        "bytes stored once"
+    );
+    for id in &ids {
+        let del = id.clone();
+        c.state
+            .db
+            .with_conn(move |conn| outbox_attachments::delete_for_outbox(conn, &del))
+            .unwrap();
+        // the remaining rows still read the file
+        for rest in ids.iter().skip_while(|x| **x != *id).skip(1) {
+            let r = rest.clone();
+            let l = c
+                .state
+                .db
+                .with_conn(move |conn| outbox_attachments::load(conn, &r))
+                .unwrap();
+            assert_eq!(l[0].data, b"PDF");
+        }
+    }
+}
