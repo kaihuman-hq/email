@@ -90,7 +90,7 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | dtoa | 1.0.11 | MIT OR Apache-2.0 | no | no | https://github.com/dtolnay/dtoa |
 | cargo | dtoa-short | 0.3.5 | MPL-2.0 | no | no | https://github.com/upsuper/dtoa-short |
 | cargo | dunce | 1.0.5 | CC0-1.0 OR MIT-0 OR Apache-2.0 | no | no | https://gitlab.com/kornelski/dunce |
-| cargo | email-encoding | 0.4.3 | MIT OR Apache-2.0 | no | no | https://github.com/lettre/email-encoding |
+| cargo | email-encoding | 0.4.4 | MIT OR Apache-2.0 | no | no | https://github.com/lettre/email-encoding |
 | cargo | email_address | 0.2.10 | MIT OR Apache-2.0 | no | no | https://github.com/johnstonskj/rust-email_address.git |
 | cargo | encodify | 1.0.3 | Apache-2.0 OR MIT | no | no | https://github.com/stalwartlabs/encodify |
 | cargo | equivalent | 1.0.3 | Apache-2.0 OR MIT | no | no | https://github.com/indexmap-rs/equivalent |
@@ -154,7 +154,7 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | jobserver | 0.1.35 | MIT OR Apache-2.0 | no | no | https://github.com/rust-lang/jobserver-rs |
 | cargo | js-sys | 0.3.107 | MIT OR Apache-2.0 | no | no | https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/js-sys |
 | cargo | lazy_static | 1.5.1 | MIT OR Apache-2.0 | no | no | https://github.com/rust-lang-nursery/lazy-static.rs |
-| cargo | lettre | 0.11.24 | MIT | yes | no | https://github.com/lettre/lettre |
+| cargo | lettre | 0.11.26 | MIT | yes | no | https://github.com/lettre/lettre |
 | cargo | libc | 0.2.191 | MIT OR Apache-2.0 | no | no | https://github.com/rust-lang/libc |
 | cargo | libsqlite3-sys | 0.40.0 | MIT | no | no | https://github.com/rusqlite/rusqlite |
 | cargo | linux-raw-sys | 0.12.1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | no | no | https://github.com/sunfishcode/linux-raw-sys |
