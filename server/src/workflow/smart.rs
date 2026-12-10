@@ -281,6 +281,148 @@ pub fn evaluate(rules: &[CompiledRule], m: &RuleInput<'_>) -> (Effects, Vec<i64>
     (eff, hits)
 }
 
+// ---- rule candidates ("create rule from this email") ------------------------------------
+
+/// Facts of one message a rule can be built from (filled by `db::smart_rules::mail_facts`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct MailFacts {
+    pub thrid: i64,
+    pub from_addr: String,
+    pub from_name: String,
+    pub subject: String,
+    pub list_id: Option<String>,
+    /// First To / Cc address that is one of mine.
+    pub to_own: Option<String>,
+    pub group_key: Option<String>,
+    pub group_title: Option<String>,
+}
+
+/// One suggested condition for the rule editor.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Candidate {
+    pub id: String,
+    pub label: String,
+    /// Candidates of one group exclude each other (the editor offers one of them).
+    pub group: Option<String>,
+    pub checked: bool,
+    pub condition: Condition,
+}
+
+/// Strip leading `Re:` / `Fwd:` / `Fw:` / `AW:` / `WG:` prefixes (repeated, any case).
+pub fn strip_subject_prefixes(subject: &str) -> &str {
+    let mut s = subject.trim();
+    loop {
+        let lower = s.to_ascii_lowercase();
+        let Some(p) = ["re:", "fwd:", "fw:", "aw:", "wg:"]
+            .iter()
+            .find(|p| lower.starts_with(**p))
+        else {
+            return s;
+        };
+        s = s[p.len()..].trim_start();
+    }
+}
+
+/// Conditions worth offering for a mail, in display order; empty data is skipped.
+pub fn mail_candidates(f: &MailFacts) -> Vec<Candidate> {
+    let cond = |field, op, value: &str| Condition {
+        field,
+        header: None,
+        op,
+        value: value.to_string(),
+        negate: false,
+    };
+    let mut out = Vec::new();
+    let mut push = |id: &str, label: String, group: Option<&str>, checked: bool, c: Condition| {
+        out.push(Candidate {
+            id: id.into(),
+            label,
+            group: group.map(String::from),
+            checked,
+            condition: c,
+        });
+    };
+    let addr = f.from_addr.trim();
+    if !addr.is_empty() {
+        push(
+            "from",
+            format!("Sender is {addr}"),
+            None,
+            true,
+            cond(Field::From, Op::Equals, addr),
+        );
+        if let Some((_, dom)) = addr.rsplit_once('@')
+            && !dom.is_empty()
+        {
+            push(
+                "domain",
+                format!("Sender domain is {dom}"),
+                None,
+                false,
+                cond(Field::From, Op::Regex, &format!("@{}$", regex::escape(dom))),
+            );
+        }
+    }
+    let subject = f.subject.trim();
+    if !subject.is_empty() {
+        push(
+            "subject-is",
+            format!("Subject is \u{201c}{subject}\u{201d}"),
+            Some("subject"),
+            false,
+            cond(Field::Subject, Op::Equals, subject),
+        );
+        let core = strip_subject_prefixes(subject);
+        if !core.is_empty() {
+            push(
+                "subject-has",
+                format!("Subject contains \u{201c}{core}\u{201d}"),
+                Some("subject"),
+                false,
+                cond(Field::Subject, Op::Contains, core),
+            );
+        }
+    }
+    if let Some(l) = f
+        .list_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+    {
+        push(
+            "list-id",
+            format!("Mailing list {l}"),
+            None,
+            false,
+            cond(Field::ListId, Op::Equals, l),
+        );
+    }
+    if let Some(t) = f.to_own.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+        push(
+            "to",
+            format!("Sent to {t}"),
+            None,
+            false,
+            cond(Field::To, Op::Equals, t),
+        );
+    }
+    if let Some(k) = f.group_key.as_deref().filter(|k| !k.is_empty()) {
+        let name = f
+            .group_title
+            .as_deref()
+            .filter(|t| !t.is_empty())
+            .unwrap_or(k);
+        push(
+            "stack",
+            format!("In stack {name}"),
+            None,
+            false,
+            cond(Field::GroupKey, Op::Equals, k),
+        );
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -455,5 +597,26 @@ mod tests {
         e.push(&Action::MoveToDev);
         assert!(e.dev && e.dev_label.is_none() && !e.is_empty());
         assert_eq!(e.with_dev_label("Dev").dev_label.as_deref(), Some("Dev"));
+    }
+
+    #[test]
+    fn candidates_from_a_reply() {
+        let f = MailFacts {
+            thrid: 1,
+            from_addr: "a@news.example.com".into(),
+            subject: "Re: FWD: Your receipt".into(),
+            list_id: Some("<l.news.example.com>".into()),
+            ..Default::default()
+        };
+        let c = mail_candidates(&f);
+        let ids: Vec<_> = c.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            ["from", "domain", "subject-is", "subject-has", "list-id"]
+        );
+        assert_eq!(c[3].condition.value, "Your receipt");
+        assert!(c[0].checked && !c[1].checked);
+        let re = Regex::new(&c[1].condition.value).unwrap();
+        assert!(re.is_match("x@news.example.com") && !re.is_match("x@newsXexample.com"));
     }
 }
