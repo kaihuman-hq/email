@@ -982,7 +982,7 @@ fn msg(s: &AppState, id: i64, thrid: i64, from: &str, to: &[&str], at: i64, labe
 }
 
 #[tokio::test]
-async fn timeline_lists_sent_mail_newest_first_with_received_marks() {
+async fn timeline_sends_every_live_message_as_an_axis_point() {
     let c = ctx();
     create(&c, "Acme").await;
     create(&c, "Empty").await;
@@ -1030,61 +1030,28 @@ async fn timeline_lists_sent_mail_newest_first_with_received_marks() {
 
     let (st, h) = html(&c.app, "/projects?p=Acme").await;
     assert_eq!(st, StatusCode::OK);
-    assert!(
-        h.contains(r#"class="proj-tl""#) && h.contains(r#"data-sent="2""#),
-        "{h}"
-    );
-    // Timeline sits above the mail list.
+    // Above the mail list.
     assert!(
         h.find("proj-tl").unwrap() < h.find("proj-mail").unwrap(),
         "{h}"
     );
     let tl = &h[h.find("proj-tl").unwrap()..h.find("proj-mail").unwrap()];
-    assert!(!tl.contains("dee@x.example"), "trashed listed: {tl}");
-    // Newest first: Cy (thread 11), then 2 received, then Ann +1 (thread 10), then 1 received.
-    let at = |s: &str| tl.find(s).unwrap_or_else(|| panic!("missing {s}: {tl}"));
-    assert!(at(r#"hx-get="/threads/11""#) < at(r#"data-n="2""#), "{tl}");
-    assert!(at(r#"data-n="2""#) < at(r#"hx-get="/threads/10""#), "{tl}");
-    assert!(at(r#"hx-get="/threads/10""#) < at(r#"data-n="1""#), "{tl}");
+    // Oldest first, seconds since the first mail in base 36, + sent / - received, thread index;
+    // the trashed thread 12 is left out, the Gmail address counts as mine.
     for k in [
-        r#"class="tl-sent""#,
-        r#"class="tl-recv""#,
-        r##"hx-target="#pane""##,
-        ">Cy<",
-        ">Ann<",
-        "+1",
-        "topic 11",
-        "<time",
+        r#"data-t0="1700000010""#,
+        r#"data-thr="10 11""#,
+        r#"data-pts="0-0 a+0 k-0 u-0 14+1""#,
+        "></span>2 sent",
+        "></span>3 received",
+        r#"class="tl-axis""#,
     ] {
         assert!(tl.contains(k), "missing {k}: {tl}");
     }
-    // No timeline without sent mail.
-    for p in ["Empty", "Quiet"] {
-        let (_, h) = html(&c.app, &format!("/projects?p={p}")).await;
-        assert!(!h.contains("proj-tl"), "{p}: {h}");
-    }
-}
-
-#[tokio::test]
-async fn timeline_shows_four_and_folds_the_rest_under_show_all() {
-    let c = ctx();
-    create(&c, "Acme").await;
-    for i in 0..7 {
-        msg(
-            &c.state,
-            200 + i,
-            20 + i,
-            "me@a.com",
-            &["ann@x.example"],
-            i,
-            &["Projects/Acme"],
-        );
-    }
-    let (_, h) = html(&c.app, "/projects?p=Acme").await;
-    let tl = &h[h.find("proj-tl").unwrap()..h.find("proj-mail").unwrap()];
-    let more = tl.find("proj-tl-more").unwrap_or_else(|| panic!("{tl}"));
-    assert_eq!(tl[..more].matches(r#"class="tl-sent""#).count(), 4, "{tl}");
-    assert_eq!(tl[more..].matches(r#"class="tl-sent""#).count(), 3, "{tl}");
-    assert!(tl.contains("Show all 7"), "{tl}");
-    assert!(tl.find(r#"/threads/26""#).unwrap() < tl.find(r#"/threads/20""#).unwrap());
+    assert!(tl.contains("data-now="), "{tl}");
+    // Received-only projects show their activity too; an empty one has no axis.
+    let (_, h) = html(&c.app, "/projects?p=Quiet").await;
+    assert!(h.contains(r#"data-pts="0-0""#), "{h}");
+    let (_, h) = html(&c.app, "/projects?p=Empty").await;
+    assert!(!h.contains("proj-tl"), "{h}");
 }

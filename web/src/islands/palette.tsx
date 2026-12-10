@@ -19,6 +19,7 @@ import { exportToGithub } from '../github-lazy';
 import { draftUrl, newDrafts, rowLabel } from '../drafts-list-core';
 import { openScheduled, openSnippets, unsubscribe } from './compose-extra';
 import { openIdentities, openSignatures } from './signature';
+import { ruleFromMail, ruleThread } from './rule-from-mail';
 import { searchFrom, searchOp, searchSort } from '../search';
 import { instantIntro } from './intro';
 import { deleteAllProposed, keepCursor } from '../proposals';
@@ -163,7 +164,9 @@ const bulkCommands: Cmd[] = [
   { group: 'Conversation', label: 'Export selected', run: () => exportSelected() },
   { group: 'Conversation', label: 'Export selected to GitHub…', run: () => exportSelectedToGithub() },
 ];
+const ruleCommand: Cmd = { group: 'Conversation', label: 'Create rule from this email', id: 'rule-from-mail', run: ruleFromMail };
 const threadCommands: Cmd[] = [
+  ruleCommand,
   { group: 'Conversation', label: 'Reply', id: 'reply', run: () => reply() },
   { group: 'Conversation', label: 'Reply all', id: 'reply-all', run: () => reply('all') },
   { group: 'Conversation', label: 'Forward', key: 'Shift F', run: () => reply('forward') },
@@ -284,7 +287,7 @@ function Palette() {
       setHint(stack ? `Move ${stack.name} to…` : n === 1 ? 'Move conversation to…' : `Move ${n} conversations to…`);
     } else {
       const dev = devEnabled();
-      setAll([...(currentThread() ? threadCommands : []), ...(n ? [...bulkCommands, ...moveCommands] : []), ...commands].filter((c) => dev || !c.dev));
+      setAll([...(currentThread() ? threadCommands : ruleThread() ? [ruleCommand] : []), ...(n ? [...bulkCommands, ...moveCommands] : []), ...commands].filter((c) => dev || !c.dev));
       setHint('');
     }
     setMode(m);

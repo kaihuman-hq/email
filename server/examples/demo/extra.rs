@@ -149,6 +149,32 @@ fn newsletter_html() -> String {
     h
 }
 
+/// Newsletter built like a streaming-service mail: full-height wrappers, a 640px table, floats.
+fn modern_newsletter_html() -> String {
+    let mut h = String::from(
+        "<div style=\"height:100%;min-height:100%;background-color:#000000\">\
+<table width=\"100%\" height=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"height:100%;background-color:#000000\"><tr><td align=\"center\" valign=\"top\" style=\"height:100%\">\
+<table width=\"640\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"width:640px;min-width:640px;background-color:#141414;color:#ffffff\">\
+<tr><td style=\"padding:24px 40px\"><img src=\"https://img.streamly.example/logo.png\" width=\"120\" height=\"32\" alt=\"Streamly\"></td></tr>\
+<tr><td><img src=\"https://img.streamly.example/hero.jpg\" width=\"640\" alt=\"hero\" style=\"display:block;width:640px\"></td></tr>",
+    );
+    for i in 1..=5 {
+        h.push_str(&format!(
+            "<tr><td style=\"padding:20px 40px\"><table align=\"left\" width=\"260\" style=\"width:260px\"><tr><td>\
+<img src=\"https://img.streamly.example/show{i}.jpg\" width=\"260\" alt=\"Show {i}\"></td></tr></table>\
+<h2 style=\"font-size:22px;color:#ffffff\">Show {i}</h2><p style=\"color:#b3b3b3\">A new season starts this week. \
+Watch every episode from Friday on any device.</p></td></tr>"
+        ));
+    }
+    h.push_str(
+        "<tr><td style=\"padding:24px 40px;color:#808080;font-size:12px\">Questions? Call 0800 000 000.<br>\
+<a href=\"https://streamly.example/unsub\" style=\"color:#808080\">Unsubscribe</a></td></tr>\
+</table></td></tr></table></div>\
+<img src=\"https://t.streamly.example/open.gif\" width=\"1\" height=\"1\">",
+    );
+    h
+}
+
 /// Seed everything; call after `seed` and `seed_workflow`.
 pub fn seed(db: &Db, cfg: &Config) -> anyhow::Result<()> {
     let now = now_unix();
@@ -236,6 +262,20 @@ pub fn seed(db: &Db, cfg: &Config) -> anyhow::Result<()> {
             body: "The Example Review, December. Designing for density, keyboard-first apps, typography, calm notifications.",
             html: Some(newsletter_html()),
             ago_min: 75,
+            read: false,
+            ics: false,
+        })?;
+
+        // Modern newsletter shape (frame-scroll fix): 100% / 100vh heights, fixed-width centered
+        // table, a floated block, late remote images. The frame must grow to fit it.
+        put(conn, Msg {
+            thrid: 6200,
+            c: Feed,
+            from: ("Streamly", "info@mailer.streamly.example"),
+            subject: "New this week on Streamly",
+            body: "New this week on Streamly: five shows and a film night.",
+            html: Some(modern_newsletter_html()),
+            ago_min: 80,
             read: false,
             ics: false,
         })?;

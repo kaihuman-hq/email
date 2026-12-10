@@ -305,7 +305,7 @@ pub fn smart_rule(r: &SmartRule) -> Markup {
 }
 
 /// `GET /smart-rules`: the Rules page (smart rules tab).
-pub fn smart_rules(list: &[SmartRule]) -> Markup {
+pub fn smart_rules(list: &[SmartRule], from_mail: Option<&str>) -> Markup {
     html! {
         section #smart-rules.wf-rules.pane-page {
             header.pane-head {
@@ -320,7 +320,11 @@ pub fn smart_rules(list: &[SmartRule]) -> Markup {
                 a.tab aria-current="page" { "Smart rules" }
                 a.tab href="#sender-rules" hx-get="/rules" hx-target="#pane" { "Sender rules" }
             }
-            div.rule-editor data-island="rule-editor" hidden {}
+            @if let Some(json) = from_mail {
+                div.rule-editor data-island="rule-editor" data-from-mail=(json) {}
+            } @else {
+                div.rule-editor data-island="rule-editor" hidden {}
+            }
             @if list.is_empty() {
                 (empty_state("rules", "No smart rules yet", "Create one: conditions on the left, actions on the right, and a dry run before you save."))
             }

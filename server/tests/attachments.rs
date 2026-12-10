@@ -252,3 +252,44 @@ async fn thread_view_lists_attachments_with_links() {
         "only the PNG previews"
     );
 }
+
+fn cid_mail_app() -> Router {
+    let raw = MessageBuilder::new()
+        .from("a@x.example")
+        .to("me@gmail.com")
+        .subject("inline")
+        .html_body("<img src=\"cid:pic\"><img src=\"cid:vec\">")
+        .inline("image/png", "pic", b"\x89PNG\r\n\x1a\nfake".to_vec())
+        .inline("image/svg+xml", "vec", b"<svg onload=alert(1)/>".to_vec())
+        .write_to_vec()
+        .unwrap();
+    let map: HashMap<i64, Vec<u8>> = HashMap::from([(1, raw)]);
+    app(move |id| map.get(&id).cloned().ok_or_else(|| "not found".into()))
+}
+
+#[tokio::test]
+async fn cid_route_serves_inline_png_and_refuses_svg_and_unknown() {
+    let a = cid_mail_app();
+    let (st, h, body) = get(&a, "/messages/1/cid/pic").await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(hdr(&h, "content-type"), "image/png");
+    assert!(body.starts_with(b"\x89PNG"));
+    assert_eq!(hdr(&h, "x-content-type-options"), "nosniff");
+    assert_eq!(hdr(&h, "cache-control"), "private, max-age=86400");
+    assert_eq!(
+        hdr(&h, "content-security-policy"),
+        "sandbox; default-src 'none'"
+    );
+    assert_eq!(
+        get(&a, "/messages/1/cid/vec").await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        get(&a, "/messages/1/cid/nope").await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        get(&a, "/messages/9/cid/pic").await.0,
+        StatusCode::NOT_FOUND
+    );
+}

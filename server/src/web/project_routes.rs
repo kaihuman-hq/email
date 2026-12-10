@@ -102,7 +102,7 @@ pub async fn page(State(s): State<AppState>, Query(q): Query<ProjectQuery>) -> A
             let (people, tl) = match sel.and_then(|i| all.get(i)) {
                 Some(p) => (
                     projects::contacts(c, &p.label, &me)?,
-                    timeline::build(&timeline::read(c, &p.label)?, &me),
+                    timeline::read(c, &p.label, &me)?,
                 ),
                 None => (Vec::new(), Vec::new()),
             };
