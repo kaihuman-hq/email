@@ -1,0 +1,25 @@
+<section id="projects" class="projects" data-view="projects" data-project="Acme">
+  <aside class="proj-side">
+    <header class="proj-side-head"><h2>Projects</h2>
+      <button type="button" data-proj-act="new">New project</button></header>
+    <ul class="proj-list" role="listbox">
+      <li role="option" class="proj" data-project="Acme" data-threads="12" data-unread="2" data-editable="true" aria-selected="true" style="--h:210">
+        <a href="#projects?p=Acme" hx-get="/projects?p=Acme" hx-target="#pane">Acme</a><span class="n">12</span></li>
+      <li role="option" class="proj" data-project="Beta" data-threads="3" data-unread="0" data-editable="true" aria-selected="false" style="--h:30">
+        <a href="#projects?p=Beta" hx-get="/projects?p=Beta" hx-target="#pane">Beta</a><span class="n">3</span></li>
+      <li role="option" class="proj" data-project="A/B" data-threads="1" data-unread="0" data-editable="false" aria-selected="false" style="--h:120">
+        <a href="#projects?p=A%2FB" hx-get="/projects?p=A%2FB" hx-target="#pane">A/B</a><span class="n">1</span></li>
+    </ul>
+  </aside>
+  <div class="proj-main">
+    <header class="proj-head"><h1 data-proj-name>Acme</h1>
+      <button type="button" data-proj-act="rename">Rename</button>
+      <button type="button" data-proj-act="delete" class="btn-danger">Delete</button>
+      <nav class="proj-tabs"><button type="button" data-proj-tab="mail" aria-pressed="true">Mail 12</button>
+        <button type="button" data-proj-tab="people" aria-pressed="false">People 7</button></nav></header>
+    <div class="proj-mail" hx-get="/view/project?p=Acme" hx-trigger="load"></div>
+    <ul class="proj-people" hidden>
+      <li class="proj-person" data-addr="ann@x.example" data-mine="false"><b>Ann</b> <span class="addr">ann@x.example</span><span class="n" title="received / sent">5 / 3</span></li>
+      <li class="proj-person" data-addr="me@x.example" data-mine="true"><b>Me</b> <span class="addr">me@x.example</span><span class="n">0 / 4</span></li></ul>
+  </div>
+</section>

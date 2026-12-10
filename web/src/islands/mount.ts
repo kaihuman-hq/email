@@ -22,6 +22,7 @@ const chunks = {
   reply: lazy(() => import('./reply'), (m) => m.replyView),
   signature: lazy(() => import('./signature'), (m) => m.signature),
   attachments: lazy(() => import('./attachments'), (m) => m.attachments),
+  'project-field': lazy(() => import('./project-field'), (m) => m.projectField),
   // Rules page only (v21 merge); not preloaded.
   'rule-editor': lazy(() => import('./rule-editor'), (m) => m.ruleEditor),
 };

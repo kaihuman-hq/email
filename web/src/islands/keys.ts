@@ -15,6 +15,7 @@ import { answerCursor, toggleSet } from './rsvp-rows';
 import { keyAnswer } from '../rsvp-core';
 import { decide, inScreener } from '../screener';
 import { toast } from '../toast';
+import { openProjectPicker } from '../projects-entry';
 import { KEYMAP, remap } from '../keymap';
 import { translateKey } from '../keymap-core';
 
@@ -190,6 +191,7 @@ export function keys(): void {
       case '#': case 'Delete': e.preventDefault(); trash(); break;
       case 'm': e.preventDefault(); palette('move'); break;
       case 'l': e.preventDefault(); palette('label'); break;
+      case 'P': if (!e.shiftKey) return; e.preventDefault(); openProjectPicker(); break;
       case 'n': toggleNeeds(); break;
       case 'h': e.preventDefault(); snoozePicker(); break;
       case 'H': if (!e.shiftKey) return; e.preventDefault(); remindPicker(); break;
