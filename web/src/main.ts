@@ -109,6 +109,8 @@ initProjects();
 afterFirstList(() => {
   void import('./notify').then((m) => m.initNotify(), () => undefined);
   void import('./zero').then((m) => m.initZero(), () => undefined);
+  // Agenda rail toggle: CSS state is set before paint (theme-init.js); the handler is a chunk.
+  void import('./rail');
   initProposals();
   setTimeout(() => void loadBulk().catch(() => undefined), 1500);
 });

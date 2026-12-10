@@ -12,6 +12,7 @@ import { loadVisibleImages } from '../images';
 import { toggleHelp, togglePreview } from '../view';
 import { enterZen, toggleZen } from '../zen';
 import { toggleTheme } from '../theme';
+import { toggleRail } from '../rail';
 import { toggleNotifications } from '../notify';
 import { exportContacts, exportThreads, exportView } from '../export';
 import { exportToGithub } from '../github-lazy';
@@ -123,6 +124,7 @@ const commands: Cmd[] = [
   { group: 'View', label: 'Toggle preview pane', id: 'preview', run: togglePreview },
   { group: 'View', label: 'Zen mode: this list', key: 'Shift Z', run: toggleZen },
   { group: 'View', label: 'Zen mode: everything but Done', key: 'g z', run: () => enterZen(true) },
+  { group: 'View', label: 'Toggle agenda sidebar', run: toggleRail },
   { group: 'View', label: 'Toggle light / dark theme', run: toggleTheme },
   { group: 'View', label: 'Toggle desktop notifications', run: () => void toggleNotifications() },
   { group: 'View', label: 'Keyboard shortcuts', key: '?', run: toggleHelp },
