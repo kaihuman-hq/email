@@ -12,6 +12,8 @@
     if (z && z !== 'auto') document.documentElement.setAttribute('data-zoom', z);
     var k = localStorage.getItem('pref:keys');
     if (k === 'off') document.documentElement.setAttribute('data-keys', 'off');
+    // Agenda rail: collapsed unless `rail-open` is "1" (twin of rail-core.ts::railOpen).
+    if (localStorage.getItem('rail-open') === '1') document.documentElement.setAttribute('data-rail', 'open');
   } catch (e) {}
 })();
 // v21 first load: start the first list and the sidebar now, while app.js still loads; main.ts swaps
