@@ -1,6 +1,6 @@
 //! Projects (docs/plans/projects-plan.md): three projects with mail in every container, a To
 //! do, a snoozed thread and mail I sent; one nested `Projects/Studio/Web` label and one label
-//! that exists only in Gmail (a `gmail_labels` row, no job). Threads 9500-9540, fake
+//! that exists only in Gmail (a `gmail_labels` row, no job). Threads 9500-9540 (my replies 9541-9546), fake
 //! `*.example` people.
 
 use email_server::db::threads::{NewMessage, upsert_message};
@@ -91,6 +91,43 @@ pub fn seed(db: &Db) -> anyhow::Result<()> {
         ];
         for t in &rows {
             mail(c, t)?;
+        }
+        // My replies inside Acme / Studio threads, for the sent timeline (messages 9541-9546).
+        let replies: [(i64, i64, &str, i64); 6] = [
+            (9541, 9502, "Ann Example <ann@acme.example>", day - 3_600),
+            (9542, 9505, "Ann Example <ann@acme.example>", 9 * day - 7_200),
+            (9543, 9506, "ann@acme.example", 4 * day - 3_600),
+            (9544, 9501, "Ann Example <ann@acme.example>", 3 * day),
+            (9545, 9504, "billing@acme.example", 3 * day - 600),
+            (9546, 9520, "Cy Example <cy@studio.example>", 2 * day - 1_800),
+        ];
+        for (id, thrid, to, ago) in replies {
+            let labels: Vec<String> = rows
+                .iter()
+                .find(|t| t.id == thrid)
+                .map(|t| t.project.iter().map(|p| projects::label_of(p)).collect())
+                .unwrap_or_default();
+            let subject = rows.iter().find(|t| t.id == thrid).map_or("", |t| t.subject);
+            let m = NewMessage {
+                gm_msgid: id,
+                gm_thrid: thrid,
+                imap_uid: id as u32,
+                message_id_header: format!("<proj{id}@demo.example>"),
+                from_addr: ME.into(),
+                from_name: "Me".into(),
+                to_addrs: vec![to.to_string(), if id == 9541 { "Bo Example <bo@tax.example>".into() } else { String::new() }]
+                    .into_iter()
+                    .filter(|a| !a.is_empty())
+                    .collect(),
+                subject: format!("Re: {subject}"),
+                body_text: "My answer in the project.".into(),
+                received_at: now - ago,
+                is_read: true,
+                labels: labels.into_iter().chain(["\\Sent".to_string()]).collect(),
+                ..Default::default()
+            };
+            let cont = rows.iter().find(|t| t.id == thrid).map_or(Container::Done, |t| t.c);
+            upsert_message(c, &m, cont)?;
         }
         // Snoozed (thread 9507 of Acme wakes tomorrow).
         c.execute(

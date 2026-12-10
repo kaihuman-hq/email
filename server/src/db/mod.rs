@@ -19,6 +19,7 @@ pub mod keyset;
 pub mod outbox;
 pub mod outbox_attachments;
 pub mod prefs;
+pub mod project_timeline;
 pub mod projects;
 pub mod push;
 pub mod read_state;

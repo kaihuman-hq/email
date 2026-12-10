@@ -25,6 +25,31 @@
 .proj-person .n { margin-left: auto; font-variant-numeric: tabular-nums; opacity: 0.75; }
 .proj-person[data-mine='true'] b::after { content: ' (you)'; font-weight: 400; opacity: 0.65; }
 
+/* Sent timeline above the project's mail (section.proj-tl): sent = accent dot + text,
+   received runs = small muted marks. Capped: 4 entries, "Show all" scrolls in 240px. */
+.proj-tl { padding: 8px 16px 10px; border-bottom: 1px solid var(--line); font-size: var(--fs-13); }
+.proj-tl-head { display: flex; align-items: center; gap: 6px; margin: 0 0 4px; font-size: var(--fs-11); font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--mut); }
+.proj-tl-head .icon, .proj-tl-head svg { width: 12px; height: 12px; }
+.proj-tl-head .n { font-variant-numeric: tabular-nums; }
+.proj-tl-list { list-style: none; margin: 0; padding: 0 0 0 14px; position: relative; }
+.proj-tl-list::before { content: ''; position: absolute; left: 4px; top: 6px; bottom: 6px; width: 1px; background: var(--line); }
+.proj-tl-list li { position: relative; min-width: 0; }
+.proj-tl-list li::before { content: ''; position: absolute; left: -13px; top: 8px; width: 7px; height: 7px; border-radius: 50%; background: var(--acc); box-shadow: 0 0 0 2px var(--bg); }
+.tl-sent a { display: grid; grid-template-columns: 64px minmax(0, max-content) minmax(0, 1fr); align-items: baseline; gap: 10px; padding: 2px 6px; margin-left: -6px; border-radius: 6px; color: var(--fg); text-decoration: none; }
+.tl-sent a:hover, .tl-sent a:focus-visible { background: var(--hover); }
+.tl-sent time { color: var(--fg2); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tl-to { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 220px; }
+.tl-more { font-weight: 400; color: var(--mut); }
+.tl-subj { color: var(--fg2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tl-recv { padding-left: 74px; font-size: var(--fs-10); color: var(--mut); line-height: 12px; }
+.proj-tl-list li.tl-recv::before { width: 5px; height: 5px; top: 3.5px; left: -12px; background: var(--line2); box-shadow: none; }
+.proj-tl-more summary { cursor: pointer; width: max-content; margin: 2px 0 0 14px; padding: 2px 6px; border-radius: 6px; font-size: var(--fs-11); color: var(--acc-text); list-style: none; }
+.proj-tl-more summary::-webkit-details-marker { display: none; }
+.proj-tl-more summary:hover { background: var(--hover); }
+.proj-tl-more[open] summary { margin-bottom: 2px; }
+.proj-tl-more[open] > .proj-tl-list { max-height: 240px; overflow-y: auto; overscroll-behavior: contain; }
+#projects[data-tab='people'] .proj-tl { display: none; }
+
 /* Row kind chip (first in .meta) and project chips. */
 .chip-kind { font-size: 0.8em; opacity: 0.8; }
 .chip-project { --h: 210; display: inline-flex; align-items: center; gap: 5px; font-size: 0.85em; cursor: pointer; border: 0; background: none; color: inherit; padding: 0; }
@@ -46,6 +71,10 @@
   .proj { flex: none; }
   .proj a { padding: 10px 0; }
   .proj-head { padding: 10px 12px; }
+  .proj-tl { padding: 6px 12px 8px; }
+  .tl-sent a { grid-template-columns: 64px minmax(0, 1fr); gap: 0 8px; padding: 3px 6px; }
+  .tl-subj { grid-column: 2; font-size: var(--fs-11); }
+  .tl-to { max-width: none; }
 }
 
 /* Plain header buttons of the view: same look as .btn-ghost buttons. */

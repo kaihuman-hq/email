@@ -958,3 +958,133 @@ async fn hx_thread(app: &Router, id: i64) -> String {
     let res = app.clone().oneshot(r).await.unwrap();
     String::from_utf8_lossy(&res.into_body().collect().await.unwrap().to_bytes()).into_owned()
 }
+
+/// One message `id` in thread `thrid` from `from` to `to` at `at` (seconds after a base).
+fn msg(s: &AppState, id: i64, thrid: i64, from: &str, to: &[&str], at: i64, labels: &[&str]) {
+    s.db.with_conn(|conn| {
+        let m = NewMessage {
+            gm_msgid: id,
+            gm_thrid: thrid,
+            imap_uid: id as u32,
+            message_id_header: format!("<t{id}@x>"),
+            from_addr: from.into(),
+            to_addrs: to.iter().map(|a| a.to_string()).collect(),
+            subject: format!("topic {thrid}"),
+            body_text: "hello".into(),
+            labels: labels.iter().map(|l| l.to_string()).collect(),
+            received_at: 1_700_000_000 + at,
+            ..Default::default()
+        };
+        upsert_message(conn, &m, Container::Done)?;
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[tokio::test]
+async fn timeline_lists_sent_mail_newest_first_with_received_marks() {
+    let c = ctx();
+    create(&c, "Acme").await;
+    create(&c, "Empty").await;
+    create(&c, "Quiet").await;
+    let p = &["Projects/Acme"];
+    // Thread 10: ann writes, I answer ann + bob, ann writes twice more.
+    msg(&c.state, 101, 10, "ann@x.example", &["me@a.com"], 10, p);
+    msg(
+        &c.state,
+        102,
+        10,
+        "me@a.com",
+        &["Ann <ann@x.example>", "bob@x.example"],
+        20,
+        p,
+    );
+    msg(&c.state, 103, 10, "ann@x.example", &["me@a.com"], 30, p);
+    msg(&c.state, 104, 10, "ann@x.example", &["me@a.com"], 40, p);
+    // Thread 11: my newest mail, sent from the Gmail address.
+    msg(
+        &c.state,
+        111,
+        11,
+        "ME@gmail.com",
+        &["Cy <cy@x.example>"],
+        50,
+        p,
+    );
+    // Thread 12: trashed, never listed.
+    msg(&c.state, 121, 12, "me@a.com", &["dee@x.example"], 60, p);
+    c.state
+        .db
+        .with_conn(|k| Ok(k.execute("UPDATE threads SET trashed_at = 1 WHERE gm_thrid = 12", [])?))
+        .unwrap();
+    // Quiet: received mail only.
+    msg(
+        &c.state,
+        131,
+        13,
+        "ann@x.example",
+        &["me@a.com"],
+        70,
+        &["Projects/Quiet"],
+    );
+
+    let (st, h) = html(&c.app, "/projects?p=Acme").await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(
+        h.contains(r#"class="proj-tl""#) && h.contains(r#"data-sent="2""#),
+        "{h}"
+    );
+    // Timeline sits above the mail list.
+    assert!(
+        h.find("proj-tl").unwrap() < h.find("proj-mail").unwrap(),
+        "{h}"
+    );
+    let tl = &h[h.find("proj-tl").unwrap()..h.find("proj-mail").unwrap()];
+    assert!(!tl.contains("dee@x.example"), "trashed listed: {tl}");
+    // Newest first: Cy (thread 11), then 2 received, then Ann +1 (thread 10), then 1 received.
+    let at = |s: &str| tl.find(s).unwrap_or_else(|| panic!("missing {s}: {tl}"));
+    assert!(at(r#"hx-get="/threads/11""#) < at(r#"data-n="2""#), "{tl}");
+    assert!(at(r#"data-n="2""#) < at(r#"hx-get="/threads/10""#), "{tl}");
+    assert!(at(r#"hx-get="/threads/10""#) < at(r#"data-n="1""#), "{tl}");
+    for k in [
+        r#"class="tl-sent""#,
+        r#"class="tl-recv""#,
+        r##"hx-target="#pane""##,
+        ">Cy<",
+        ">Ann<",
+        "+1",
+        "topic 11",
+        "<time",
+    ] {
+        assert!(tl.contains(k), "missing {k}: {tl}");
+    }
+    // No timeline without sent mail.
+    for p in ["Empty", "Quiet"] {
+        let (_, h) = html(&c.app, &format!("/projects?p={p}")).await;
+        assert!(!h.contains("proj-tl"), "{p}: {h}");
+    }
+}
+
+#[tokio::test]
+async fn timeline_shows_four_and_folds_the_rest_under_show_all() {
+    let c = ctx();
+    create(&c, "Acme").await;
+    for i in 0..7 {
+        msg(
+            &c.state,
+            200 + i,
+            20 + i,
+            "me@a.com",
+            &["ann@x.example"],
+            i,
+            &["Projects/Acme"],
+        );
+    }
+    let (_, h) = html(&c.app, "/projects?p=Acme").await;
+    let tl = &h[h.find("proj-tl").unwrap()..h.find("proj-mail").unwrap()];
+    let more = tl.find("proj-tl-more").unwrap_or_else(|| panic!("{tl}"));
+    assert_eq!(tl[..more].matches(r#"class="tl-sent""#).count(), 4, "{tl}");
+    assert_eq!(tl[more..].matches(r#"class="tl-sent""#).count(), 3, "{tl}");
+    assert!(tl.contains("Show all 7"), "{tl}");
+    assert!(tl.find(r#"/threads/26""#).unwrap() < tl.find(r#"/threads/20""#).unwrap());
+}

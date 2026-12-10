@@ -74,9 +74,28 @@ const RENAMED = `${NAME} renamed`;
   check('hash names the project', (await p.evaluate(() => location.hash)).includes('p='), await p.evaluate(() => location.hash));
   check('current project marked', await p.locator('#projects .proj.current').count() === 1, firstName?.trim());
   check('cursor on first row (j/k work)', await p.locator('#list .thread-row.selected').count() === 1);
-  await shot(p, 'projects-mail');
+  if (!fixture) { // sent timeline (demo "Acme relaunch": 6 sent mails)
+    const tl = await p.evaluate(() => {
+      const t = document.querySelector('#projects .proj-tl');
+      const m = document.querySelector('#projects .proj-mail');
+      if (!t || !m) return null;
+      const shown = [...t.querySelectorAll(':scope > .proj-tl-list > li.tl-sent')];
+      return { above: t.getBoundingClientRect().bottom <= m.getBoundingClientRect().top + 1, sent: +t.dataset.sent, shown: shown.length,
+        recv: t.querySelectorAll('li.tl-recv').length, h: Math.round(t.getBoundingClientRect().height),
+        newestFirst: shown.every((li, i) => i === 0 || +li.querySelector('time').dataset.tl <= +shown[i - 1].querySelector('time').dataset.tl) };
+    });
+    check('timeline above the mail, newest first', !!tl && tl.above && tl.newestFirst && tl.sent >= 5, JSON.stringify(tl));
+    check('timeline compact: 4 shown, received as marks, <= 200px', !!tl && tl.shown === 4 && tl.recv > 0 && tl.h <= 200, JSON.stringify(tl));
+    await shot(p, 'projects-timeline');
+    await p.locator('#projects .proj-tl-more summary').click();
+    const all = await p.locator('#projects .proj-tl li.tl-sent').evaluateAll((l) => l.filter((x) => x.offsetParent).length);
+    check('Show all lists every sent mail', !!tl && all === tl.sent, `${all}/${tl?.sent}`);
+    await shot(p, 'projects-timeline-all');
+    await p.locator('#projects .proj-tl-more summary').click();
+  }
   await p.locator('#projects [data-proj-tab=people]').click();
   check('People tab lists contacts', await p.locator('#projects .proj-people .proj-person').count() > 0 && await p.locator('#projects .proj-mail').isHidden());
+  if (!fixture) check('People tab hides the timeline', await p.locator('#projects .proj-tl').count() === 0 || await p.locator('#projects .proj-tl').isHidden());
   await shot(p, 'projects-people');
   await p.locator('#projects [data-proj-tab=mail]').click();
   check('Mail tab back', await p.locator('#projects .proj-mail').isVisible());
@@ -86,6 +105,21 @@ const RENAMED = `${NAME} renamed`;
   await settle(p, 600);
   const after = await p.evaluate(() => document.querySelector('#projects')?.dataset.project);
   check('] opens the next project', !!after && (after !== before || (await p.locator('#projects .proj-list li[data-project]').count()) === 1), `${before} -> ${after}`);
+  if (!fixture) { // a timeline entry opens its thread in the pane
+    await p.locator('#projects .proj-list li[data-project] a').first().click();
+    await p.waitForSelector('#projects .proj-tl li.tl-sent a', { timeout: 5000 }).catch(() => {});
+    const want = await p.locator('#projects .proj-tl li.tl-sent').first().getAttribute('data-thrid');
+    await p.locator('#projects .proj-tl li.tl-sent a').first().click();
+    await p.waitForSelector('#pane article.thread', { timeout: 5000 }).catch(() => {});
+    await settle(p);
+    const got = await p.evaluate(() => document.querySelector('#pane article.thread')?.dataset.thrid);
+    check('timeline entry opens the thread', !!want && got === want, `${want} -> ${got}`);
+    await p.emulateMedia({ colorScheme: 'dark' });
+    await p.keyboard.press('Escape');
+    await settle(p);
+    await shot(p, 'projects-timeline-dark');
+    await p.emulateMedia({ colorScheme: 'light' });
+  }
   check('Labels sidebar has no Projects/ entries', !/Projects\//.test(await p.locator('#sidebar').innerText()));
   check('no page errors', errors.length === 0, errors.join(';'));
   await ctx.close();
@@ -102,6 +136,7 @@ if (!fixture) {
   await p.waitForFunction((n) => document.querySelector('#projects')?.dataset.project === n, NAME, { timeout: 5000 }).catch(() => {});
   check('New project creates and opens it', (await p.evaluate(() => document.querySelector('#projects')?.dataset.project)) === NAME);
   check('empty project shows its empty state', await p.locator('#projects .proj-mail .thread-row').count() === 0);
+  if (!fixture) check('empty project has no timeline', await p.locator('#projects .proj-tl').count() === 0);
   // Back in Needs answer: Shift P on the cursor row
   await p.keyboard.press('g'); await p.keyboard.press('a');
   await p.waitForSelector('#list .thread-row[data-thrid]');
@@ -192,8 +227,10 @@ if (!fixture) {
   const lay = await p.evaluate(() => {
     const s = document.querySelector('#projects .proj-side')?.getBoundingClientRect();
     const m = document.querySelector('#projects .proj-main')?.getBoundingClientRect();
-    return s && m ? { sideBottom: Math.round(s.bottom), mainTop: Math.round(m.top), overflow: document.documentElement.scrollWidth > innerWidth } : null;
+    const t = document.querySelector('#projects .proj-tl')?.getBoundingClientRect();
+    return s && m ? { sideBottom: Math.round(s.bottom), mainTop: Math.round(m.top), overflow: document.documentElement.scrollWidth > innerWidth, tl: t ? Math.round(t.height) : 0 } : null;
   });
+  if (!fixture) check('phone: timeline shown and compact', !!lay && lay.tl > 0 && lay.tl <= 280, JSON.stringify(lay));
   check('phone: list above rows, no sideways scroll', !!lay && lay.sideBottom <= lay.mainTop + 1 && !lay.overflow, JSON.stringify(lay));
   await shot(p, 'projects-phone');
   await ctx.close();
