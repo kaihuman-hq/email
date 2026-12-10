@@ -14,6 +14,8 @@ export interface Draft {
   from?: string;
   /** "Send separately" ticked (new mail only). */
   separate?: boolean;
+  /** Projects: project chosen in the compose form (`select[name=project]`, name; absent = none). */
+  project?: string;
 }
 
 /** Mode the form shows when a draft comes back: an explicit Reply all / Forward (`a`, `Shift F`)
@@ -41,7 +43,7 @@ export const fresh = (d: Draft | null, now: number): d is Draft => !!d && now - 
 /** Draft as `GET /drafts/{key}` returns it (`updated_at` = the writer's clock, ms). */
 export interface ServerDraft {
   body: string;
-  fields: Partial<Record<'to' | 'cc' | 'bcc' | 'subject' | 'mode' | 'from' | 'atts' | 'separate', string>> | null;
+  fields: Partial<Record<'to' | 'cc' | 'bcc' | 'subject' | 'mode' | 'from' | 'atts' | 'separate' | 'project', string>> | null;
   updated_at: number;
   /** fix WP-2: on GET the stored revision, on PUT the revision the edit is based on. */
   rev?: number;
@@ -56,6 +58,7 @@ export const toServer = (d: Draft): ServerDraft => {
   const fields: NonNullable<ServerDraft['fields']> = { to: d.to, cc: d.cc, bcc: d.bcc, subject: d.subject, mode: d.mode };
   if (d.from !== undefined) fields.from = d.from;
   if (d.separate) fields.separate = '1';
+  if (d.project) fields.project = d.project;
   if (d.atts) fields.atts = d.atts.map((a) => a.id).join(',');
   return { body: d.body, fields, updated_at: d.at, ...(d.rev !== undefined ? { rev: d.rev } : {}) };
 };
@@ -67,6 +70,7 @@ export const fromServer = (s: ServerDraft): Draft => {
   if (s.atts) d.atts = s.atts;
   if (f.from !== undefined) d.from = f.from;
   if (f.separate === '1') d.separate = true;
+  if (f.project) d.project = f.project;
   return d;
 };
 
@@ -111,5 +115,5 @@ export function debounce(fn: () => void, ms: number): { call: () => void; flush:
  * when the form is moved, fix WP-2) must not make a new local copy that looks unsynced. */
 export const sameDraft = (a: Draft, b: Draft): boolean =>
   a.to === b.to && a.cc === b.cc && a.bcc === b.bcc && a.subject === b.subject && a.body === b.body
-  && a.mode === b.mode && (a.from ?? '') === (b.from ?? '') && !!a.separate === !!b.separate
+  && a.mode === b.mode && (a.from ?? '') === (b.from ?? '') && (a.project ?? '') === (b.project ?? '') && !!a.separate === !!b.separate
   && (a.atts ?? []).map((x) => x.id).join(',') === (b.atts ?? []).map((x) => x.id).join(',');

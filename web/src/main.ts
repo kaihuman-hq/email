@@ -62,6 +62,7 @@ import { initToday } from './today';
 import { initZen, zenFromHash, zenHash } from './zen';
 import { initSearch } from './search';
 import { initCategories } from './categories';
+import { initProjects, openProjectPicker } from './projects-entry';
 import { initProposals } from './proposals';
 import { initFold } from './fold';
 import { initRowActions } from './row-actions';
@@ -100,6 +101,7 @@ initGithubExport();
 initRules();
 initSearch();
 initCategories();
+initProjects();
 // v22: not needed for the first rows; started once they are painted (`after-paint.ts`).
 // fix3 round: notify and the inbox-zero game start after the first rows anyway, so they are chunks
 // (app.js stays under its 250 KB budget); a tab open across a deploy keeps working without them.
@@ -378,6 +380,7 @@ document.addEventListener('click', (e) => {
       case 'more': palette(); break;
       case 'move': palette('move'); break;
       case 'label': palette('label'); break;
+      case 'project': openProjectPicker(); break;
       case 'read': markStackRead(row); break;
       case 'clear': clearPicks(); break;
       case 'pick-all': pickAll(true); break;
