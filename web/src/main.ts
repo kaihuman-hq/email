@@ -41,7 +41,7 @@ import { archive, closeReader, disarmAdvance, wantThread, wantedThread, markStac
 import { cacheable, lists, shown } from './list-cache.ts';
 import { threadIdOf, threads } from './thread-cache.ts';
 import { initPrefetch } from './prefetch';
-import { bulkAll, exportSelected, exportSelectedToGithub, markRead, reportSpam } from './islands/bulk';
+import { bulkAll, exportSelected, exportSelectedToGithub, loadBulk, markRead, reportSpam } from './islands/bulk-lazy';
 import { clearPicks, isHead, pickAll, restore, atTop, setCursor, stackOf, toggleStack, togglePick } from './list';
 import { initView } from './view';
 import { initShellGuard } from './guard';
@@ -53,6 +53,7 @@ htmx.config.allowEval = false;
 import { initScreener } from './screener';
 import { initSettings } from './settings';
 import { initSent } from './sent';
+import { initProgress } from './progress';
 import { initMotion, refresh, wasMorph } from './motion';
 import { initExport } from './export';
 import { initGithubExport } from './github-lazy';
@@ -109,6 +110,7 @@ afterFirstList(() => {
   void import('./notify').then((m) => m.initNotify(), () => undefined);
   void import('./zero').then((m) => m.initZero(), () => undefined);
   initProposals();
+  setTimeout(() => void loadBulk().catch(() => undefined), 1500);
 });
 
 document.body.addEventListener('htmx:responseError', (e) => {
@@ -429,6 +431,7 @@ initFold();
 initMore();
 initCalendar();
 initScreener();
+initProgress();
 initSent();
 initTheme();
 initBarMenu();

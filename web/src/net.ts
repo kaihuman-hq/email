@@ -9,8 +9,17 @@ export const retryable = (r: number | 'network'): boolean => r === 'network' || 
 
 const wait = (ms: number) => new Promise<void>((res) => setTimeout(res, ms));
 
+let busyHook: () => () => void = () => () => undefined;
+/** progress.ts counts own-action requests in the top bar (kept out of this pure, tested module). */
+export const setBusyHook = (h: () => () => void): void => { busyHook = h; };
+
 /** Run `go` until it answers with a non-retryable status; `undefined` when it never got an answer. */
 export async function withRetry(go: () => Promise<Response>, sleep: (ms: number) => Promise<void> = wait): Promise<Response | undefined> {
+  const end = busyHook();
+  try { return await tries(go, sleep); } finally { end(); }
+}
+
+async function tries(go: () => Promise<Response>, sleep: (ms: number) => Promise<void>): Promise<Response | undefined> {
   let last: Response | undefined;
   for (let i = 0; i <= DELAYS.length; i++) {
     if (i > 0) await sleep(DELAYS[i - 1]!);
