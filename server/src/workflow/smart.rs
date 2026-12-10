@@ -323,6 +323,37 @@ pub fn strip_subject_prefixes(subject: &str) -> &str {
     }
 }
 
+/// Stable part of a subject whose tokens vary (numbers, ids, dates, `a/b` paths, as in
+/// the workflow stack template): `("Build … passed for …", regex)`. The regex matches
+/// the constant words in order with anything in place of each `…` (rule regexes are
+/// case-insensitive). `None` when nothing varies or nothing is constant.
+pub fn subject_template(subject: &str) -> Option<(String, String)> {
+    let mut words: Vec<Option<&str>> = Vec::new();
+    for tok in subject.split_whitespace() {
+        let variable = tok
+            .chars()
+            .any(|c| c.is_ascii_digit() || c == '/' || c == '@');
+        match (variable, words.last()) {
+            (true, Some(None)) => {}
+            (true, _) => words.push(None),
+            (false, _) => words.push(Some(tok)),
+        }
+    }
+    if !words.iter().any(Option::is_some) || !words.iter().any(Option::is_none) {
+        return None;
+    }
+    let title = words
+        .iter()
+        .map(|w| w.unwrap_or("\u{2026}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let parts: Vec<String> = words
+        .iter()
+        .map(|w| w.map_or_else(|| r"\S.*?".to_string(), regex::escape))
+        .collect();
+    Some((title, format!(r"{}$", parts.join(r"\s+"))))
+}
+
 /// Conditions worth offering for a mail, in display order; empty data is skipped.
 pub fn mail_candidates(f: &MailFacts) -> Vec<Candidate> {
     let cond = |field, op, value: &str| Condition {
@@ -373,7 +404,15 @@ pub fn mail_candidates(f: &MailFacts) -> Vec<Candidate> {
             cond(Field::Subject, Op::Equals, subject),
         );
         let core = strip_subject_prefixes(subject);
-        if !core.is_empty() {
+        if let Some((title, re)) = subject_template(core) {
+            push(
+                "subject-has",
+                format!("Subject matches \u{201c}{title}\u{201d}"),
+                Some("subject"),
+                false,
+                cond(Field::Subject, Op::Regex, &re),
+            );
+        } else if !core.is_empty() {
             push(
                 "subject-has",
                 format!("Subject contains \u{201c}{core}\u{201d}"),

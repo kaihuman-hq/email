@@ -31,7 +31,35 @@ const searchRows = (p, q) => p.evaluate(async (s) => {
   const h = await (await fetch(`/search?q=${encodeURIComponent(s)}`, { headers: { 'HX-Request': 'true' } })).text();
   return [...new DOMParser().parseFromString(h, 'text/html').querySelectorAll('.thread-row[data-thrid]')].map((r) => r.dataset.thrid);
 }, q);
-const LABEL = `Receipts ${Date.now() % 10000}`;
+const LABEL = `E2E label ${Date.now() % 10000}`; // typed by the test, never a default
+const counted = (p) => p.waitForFunction(() => /^\d+ stored/.test(document.querySelector('#pane .rule-count')?.textContent ?? ''), null, { timeout: 5000 }).then(() => p.textContent('#pane .rule-count'), () => p.textContent('#pane .rule-count'));
+const sampleSubjects = (p) => p.$$eval('#pane .rule-sample .subject', (xs) => xs.map((x) => x.textContent));
+
+{ // Builds #1041 (demo thread 313): all-of count is exact, subject template, picker shot
+  const { ctx, p, errors } = await fresh('#feed');
+  await p.evaluate(() => window.htmx.ajax('get', '/smart-rules?thread=313', '#pane'));
+  check('editor for Build #1041', await editor(p));
+  const c1 = await counted(p);
+  check('sender only: 3 builds', /^3 stored/.test(c1 ?? ''), c1 ?? '');
+  await p.check('#pane .rule-pick input[value=subject-is]');
+  const c2 = await counted(p);
+  const s2 = await sampleSubjects(p);
+  check('sender AND subject is #1041: exactly 1', /^1 stored/.test(c2 ?? '') && s2.join() === 'Build #1041 passed for web/app', `${c2} ${s2.join(' | ')}`);
+  check('apply-now line says 1', /the 1 matching/.test(await p.textContent('#pane .rule-apply-now') ?? ''));
+  const has = (await picks(p)).find((x) => x.id === 'subject-has');
+  check('subject candidate is the template', has?.text === 'Subject matches “Build … passed for …”', has?.text ?? '');
+  await p.check('#pane .rule-pick input[value=subject-has]');
+  const c3 = await counted(p);
+  check('template matches every build of the sender', /^3 stored/.test(c3 ?? ''), c3 ?? '');
+  await p.uncheck('#pane .rule-pick input[value=subject-has]');
+  await p.check('#pane .rule-pick input[value=subject-is]');
+  await counted(p);
+  await p.focus('#pane .act-row [name=label]');
+  await settle(p, 300);
+  await shot(p, 'rule-from-mail-picker');
+  check('no page errors (builds)', errors.length === 0, errors.join(' | '));
+  await ctx.close();
+}
 
 { // Shift L on a plain row: picker, prefilled actions, live count, create + apply
   const { ctx, p, errors } = await fresh('#feed');
@@ -46,15 +74,18 @@ const LABEL = `Receipts ${Date.now() % 10000}`;
   await p.keyboard.press('Shift+L');
   check('Shift L opens the editor from the email', await editor(p));
   const ps = await picks(p);
-  check('candidates: sender address checked by default', ps.some((x) => x.id === 'from' && x.on), ps.map((x) => `${x.on ? '[x]' : '[ ]'} ${x.text}`).join(' | '));
+  check('candidates: only the sender address checked by default', ps.filter((x) => x.on).map((x) => x.id).join() === 'from', ps.map((x) => `${x.on ? '[x]' : '[ ]'} ${x.text}`).join(' | '));
   check('candidates offer domain and subject', ps.some((x) => x.id === 'domain') && ps.some((x) => x.id.startsWith('subject')));
   const fromVal = await p.inputValue('#pane .cond-row [name=value]');
   check('condition row = sender address', fromVal.length > 0 && (!target.from || fromVal.toLowerCase() === target.from.toLowerCase()), fromVal);
   const acts = await p.$$eval('#pane .act-row [name=type]', (s) => s.map((x) => x.value));
   check('actions prefilled: add label + Done', acts.join(',') === 'add_label,archive', acts.join(','));
   check('label input has focus', await p.evaluate(() => document.activeElement?.getAttribute('name') === 'label'));
+  check('label starts empty with a placeholder', (await p.inputValue('#pane .act-row [name=label]')) === '' && (await p.getAttribute('#pane .act-row [name=label]', 'placeholder')) === 'Choose or type a label');
+  check('Create disabled until a label is set', await p.isDisabled('#pane .rule-foot .btn-primary'));
   await p.keyboard.type(LABEL);
-  await p.waitForFunction(() => /\d/.test(document.querySelector('#pane .rule-count')?.textContent ?? ''), null, { timeout: 5000 }).catch(() => {});
+  check('Create enabled with a label', await p.isEnabled('#pane .rule-foot .btn-primary'));
+  await counted(p);
   const name = await p.inputValue('#pane [name=name]');
   check('name follows the choice', name.includes(LABEL) && name.includes('Done'), name);
   const count = await p.textContent('#pane .rule-count');
@@ -66,13 +97,13 @@ const LABEL = `Receipts ${Date.now() % 10000}`;
   const subj = (await picks(p)).filter((x) => x.id.startsWith('subject') && x.on).map((x) => x.id);
   check('subject is / contains: one at a time', subj.join() === 'subject-has', subj.join());
   check('two condition rows now', (await p.locator('#pane .cond-row').count()) === 2);
-  await shot(p, 'rule-from-mail-picker');
   await p.uncheck('#pane .rule-pick input[value=subject-has]');
   check('back to one condition', (await p.locator('#pane .cond-row').count()) === 1);
   await p.click('#pane .rule-foot .btn-primary');
-  await p.waitForSelector('#pane #smart-rules .rule-list', { timeout: 5000 }).catch(() => {});
   await p.waitForFunction(() => /Rule created/.test(document.body.textContent ?? ''), null, { timeout: 5000 }).catch(() => {});
-  check('toast reports the applied rule', /Rule created · \d+ conversation/.test(await p.evaluate(() => document.body.textContent ?? '')));
+  check('toast reports the applied rule', /Rule created · applied to \d+ conversation/.test(await p.evaluate(() => document.body.textContent ?? '')));
+  const back = await p.waitForSelector(`#pane article[data-thrid="${target.id}"]`, { timeout: 5000 }).then(() => true, () => false);
+  check('after saving: back to the email, not the rule list', back && (await p.locator('#pane #smart-rules').count()) === 0);
   const rules = await p.evaluate(async () => (await (await fetch('/smart-rules', { headers: { Accept: 'application/json' } })).json()));
   const r = rules.find((x) => x.actions.some((a) => a.label === LABEL));
   check('rule saved: from equals + add label + archive', !!r && r.conditions.conditions[0]?.field === 'from' && r.actions.map((a) => a.type).join() === 'add_label,archive', JSON.stringify(r ?? {}));

@@ -271,3 +271,149 @@ async fn create_and_apply_new_label_and_archive() {
         if remove.contains(&"\\Inbox".to_string()) && remove.contains(&"c/feed".to_string()) && uids == &[1, 2])), "{ops:?}");
     assert!(ops.iter().all(|o| !o.uids().contains(&3)), "{ops:?}");
 }
+
+#[tokio::test]
+async fn only_sender_is_checked_and_subject_has_uses_the_template() {
+    let (st, _rx) = state();
+    add(
+        &st,
+        1,
+        10,
+        "noreply@builds.example.org",
+        "Build #1041 passed for web/app",
+        |_| {},
+    );
+    add(&st, 2, 20, "anna@shop.example", "Re: Your receipt", |_| {});
+    let app = router(st);
+    let get = |t: i64| {
+        Request::get(format!("/smart-rules?thread={t}"))
+            .body(Body::empty())
+            .unwrap()
+    };
+
+    let (_, body) = call(&app, get(10), true).await;
+    let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+    let cands = v["candidates"].as_array().unwrap();
+    let on: Vec<_> = cands
+        .iter()
+        .filter(|c| c["checked"] == true)
+        .map(|c| c["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(on, ["from"]);
+    let has = cands.iter().find(|c| c["id"] == "subject-has").unwrap();
+    assert_eq!(has["condition"]["op"], "regex", "{has}");
+    assert_eq!(
+        has["label"],
+        "Subject matches \u{201c}Build \u{2026} passed for \u{2026}\u{201d}"
+    );
+    let re = regex::RegexBuilder::new(has["condition"]["value"].as_str().unwrap())
+        .case_insensitive(true)
+        .build()
+        .unwrap();
+    assert!(re.is_match("Build #1042 passed for web/app"));
+    assert!(re.is_match("Re: build #7 passed for api/x"));
+    assert!(!re.is_match("Build #1042 failed for web/app"));
+    // The suggested label starts empty (the editor shows a placeholder).
+    assert_eq!(v["actions"][0]["label"], "");
+
+    // No variable part: the literal subject (prefixes stripped).
+    let (_, body) = call(&app, get(20), true).await;
+    let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+    let has = v["candidates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == "subject-has")
+        .unwrap()
+        .clone();
+    assert_eq!(has["condition"]["op"], "contains");
+    assert_eq!(has["condition"]["value"], "Your receipt");
+}
+
+/// The editor's live count (`/smart-rules/dry-run`) and `POST /smart-rules/{id}/apply`
+/// run one matcher: same thread set for all / any and `contains` with special characters.
+#[tokio::test]
+async fn preview_count_equals_apply_set() {
+    let (st, _rx) = state();
+    let b = "noreply@builds.example.org";
+    add(&st, 1, 10, b, "Build #1041 passed for web/app", |_| {});
+    add(&st, 2, 20, b, "Build #1042 passed for web/app", |_| {});
+    add(&st, 3, 30, b, "Build #1043 passed for web/app", |_| {});
+    add(
+        &st,
+        4,
+        40,
+        "x@y.example",
+        "Fwd: Build #1041 passed for web/app (50%) a_b",
+        |_| {},
+    );
+    add(&st, 5, 50, b, "Build #10410 passed for web/app", |_| {});
+    let app = router(st);
+    let from = serde_json::json!({"field": "from", "op": "equals", "value": b});
+    let subj = |v: &str| serde_json::json!({"field": "subject", "op": "contains", "value": v});
+    let cases: Vec<(&str, Vec<serde_json::Value>, Vec<i64>)> = vec![
+        (
+            "all",
+            vec![from.clone(), subj("Build #1041 passed for web/app")],
+            vec![10],
+        ),
+        (
+            "any",
+            vec![from.clone(), subj("Build #1041 passed for web/app")],
+            vec![10, 20, 30, 40, 50],
+        ),
+        ("all", vec![subj("#1041 ")], vec![10, 40]),
+        ("all", vec![subj("(50%) a_b")], vec![40]),
+        ("any", vec![subj("(50%)"), subj("#1043")], vec![30, 40]),
+        ("all", vec![from.clone()], vec![10, 20, 30, 50]),
+    ];
+    for (i, (mode, conds, want)) in cases.into_iter().enumerate() {
+        let cond = serde_json::json!({"match": mode, "conditions": conds}).to_string();
+        let (code, body) = call(
+            &app,
+            post(
+                "/smart-rules/dry-run",
+                &format!("conditions={}", enc(&cond)),
+            ),
+            true,
+        )
+        .await;
+        assert_eq!(code, StatusCode::OK, "{body}");
+        let dry: serde_json::Value = serde_json::from_str(&body).unwrap();
+        let ids = |v: &serde_json::Value| -> Vec<i64> {
+            let mut out: Vec<i64> = v["threads"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|x| x.as_i64().unwrap())
+                .collect();
+            out.sort_unstable();
+            out
+        };
+        assert_eq!(ids(&dry), want, "case {i} preview");
+        assert_eq!(dry["matched"], want.len(), "case {i}");
+
+        let acts = r#"[{"type":"add_label","label":"Builds"}]"#;
+        let (code, body) = call(
+            &app,
+            post(
+                "/smart-rules",
+                &format!("name=r{i}&conditions={}&actions={}", enc(&cond), enc(acts)),
+            ),
+            true,
+        )
+        .await;
+        assert_eq!(code, StatusCode::CREATED, "{body}");
+        let id = serde_json::from_str::<serde_json::Value>(&body).unwrap()["id"]
+            .as_i64()
+            .unwrap();
+        let (_, body) = call(
+            &app,
+            post(&format!("/smart-rules/{id}/apply"), "dry_run=0"),
+            true,
+        )
+        .await;
+        let applied: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(ids(&applied), want, "case {i} apply");
+    }
+}

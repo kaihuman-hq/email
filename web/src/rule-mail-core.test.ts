@@ -41,3 +41,11 @@ test('name from first condition and the actions', () => {
   assert.equal(nameFor(cands, new Set(['domain', 'subject-has']), actionsFor('', true)), 'shop.example + 1 → Done');
   assert.equal(nameFor(cands, new Set(), []), '');
 });
+test('an Add label action without a label blocks Create', async () => {
+  const { labelMissing } = await import('./rule-mail-core.ts');
+  assert.equal(labelMissing([{ type: 'add_label', label: '' }, { type: 'archive' }]), true);
+  assert.equal(labelMissing([{ type: 'add_label', label: '  ' }]), true);
+  assert.equal(labelMissing([{ type: 'add_label', label: 'Builds' }, { type: 'archive' }]), false);
+  assert.equal(labelMissing([{ type: 'archive' }]), false);
+  assert.equal(labelMissing([{ type: 'remove_label' }]), true);
+});

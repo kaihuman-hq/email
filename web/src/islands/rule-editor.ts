@@ -1,9 +1,9 @@
 // Smart rule editor: conditions on the left, actions on the right, live dry-run count below.
 // The server renders the rule list; this island builds the form into `.rule-editor`.
 import htmx from 'htmx.org';
-import { fetchLabels } from './actions';
+import { fetchLabels, openThread } from './actions';
 import { toast } from '../toast';
-import { conditionsFor, initialChosen, nameFor, toggle, type Act, type Cond, type FromMail } from '../rule-mail-core';
+import { conditionsFor, initialChosen, labelMissing, nameFor, toggle, type Act, type Cond, type FromMail } from '../rule-mail-core';
 
 interface Rule { id?: number; name: string; enabled: boolean; conditions: { match?: string; conditions: Cond[] }; actions: Act[] }
 
@@ -59,7 +59,7 @@ function actRow(a: Act): HTMLElement {
   const row = h('div', { class: 'rule-row act-row' });
   const kind = a.type === 'set_needs_action' ? (a.value === false ? 'unflag' : 'flag') : a.type;
   const type = select('type', ACTIONS, kind, 'Action');
-  const label = h('input', { class: 'input', name: 'label', type: 'text', placeholder: 'label name', list: 'rule-labels', 'aria-label': 'Label', value: a.label ?? '' });
+  const label = h('input', { class: 'input', name: 'label', type: 'text', placeholder: 'Choose or type a label', list: 'rule-labels', 'aria-label': 'Label', value: a.label ?? '' });
   const cont = select('container', CONTAINERS, a.container ?? 'feed', 'Container');
   const sync = () => {
     label.hidden = !/label/.test(type.value);
@@ -72,6 +72,10 @@ function actRow(a: Act): HTMLElement {
 }
 
 const val = (row: Element, name: string) => (row.querySelector<HTMLInputElement | HTMLSelectElement>(`[name=${name}]`)?.value ?? '').trim();
+
+function rawActs(form: HTMLFormElement): Act[] {
+  return [...form.querySelectorAll('.act-row')].map((r): Act => ({ type: val(r, 'type'), label: val(r, 'label') }));
+}
 
 function read(form: HTMLFormElement): Rule {
   const conds = [...form.querySelectorAll('.cond-row')].map((r): Cond => {
@@ -156,17 +160,29 @@ export function ruleEditor(host: HTMLElement): void {
           h('li', {}, h('span', { class: 'subject', text: t.subject || '(no subject)' }), h('span', { class: 'snippet', text: t.snippet }))));
       } catch { if (mine === seq) count.textContent = 'Could not run the dry run.'; }
     };
-    const schedule = () => { clearTimeout(timer); timer = setTimeout(() => void dry(), 350); };
+    const schedule = () => {
+      clearTimeout(timer);
+      // Never show a count of the previous conditions while the new one runs.
+      seq++;
+      count.textContent = 'Counting…';
+      sample.replaceChildren();
+      timer = setTimeout(() => void dry(), 350);
+    };
+    const submit = () => form.querySelector<HTMLButtonElement>('button[type=submit]')!;
+    const gate = () => { submit().disabled = labelMissing(rawActs(form)); };
 
     form.addEventListener('input', schedule);
     form.addEventListener('change', schedule);
+    form.addEventListener('input', gate);
+    form.addEventListener('change', gate);
     form.addEventListener('click', (e) => {
       const el = e.target as Element;
       const add = el.closest<HTMLElement>('[data-add]')?.dataset.add;
       if (add === 'cond') conds.append(condRow({ field: 'from', value: '' }));
       if (add === 'act') acts.append(actRow({ type: 'add_label' }));
       const rm = el.closest('[data-remove]');
-      if (rm) { rm.closest('.rule-row')?.remove(); schedule(); }
+      if (rm) { rm.closest('.rule-row')?.remove(); schedule(); gate(); }
+      if (add === 'act') gate();
       if (el.closest('[data-cancel]')) close();
     });
     form.addEventListener('submit', (e) => {
@@ -176,6 +192,7 @@ export function ruleEditor(host: HTMLElement): void {
       if (!r.name) return fail('Give the rule a name.');
       if ([...form.querySelectorAll('.cond-row')].some((row) => !val(row, 'value'))) return fail('Fill in or remove the empty condition.');
       if (!r.conditions.conditions.length) return fail('Add at least one condition with a value.');
+      if (labelMissing(rawActs(form))) return fail('Choose or type a label.');
       if (!r.actions.length) return fail('Add at least one action.');
       const applyNow = form.querySelector<HTMLInputElement>('[name=apply-now]')?.checked === true;
       void fetch(rule.id ? `/smart-rules/${rule.id}` : '/smart-rules', {
@@ -188,11 +205,13 @@ export function ruleEditor(host: HTMLElement): void {
           const ap = await fetch(`/smart-rules/${id}/apply`, { method: 'POST', headers: { Accept: 'application/json' }, body: body({ dry_run: '0' }) });
           if (ap.ok) {
             const d = (await ap.json()) as { matched: number; changed: number };
-            toast(`Rule created · ${d.changed} conversation${d.changed === 1 ? '' : 's'} updated`);
+            toast(`Rule created · applied to ${d.changed} conversation${d.changed === 1 ? '' : 's'}`);
             htmx.trigger(document.body, 'mail-changed');
           } else toast('Rule created, but applying it failed');
         } else if (mail) toast('Rule created');
-        void htmx.ajax('get', '/smart-rules', '#pane');
+        // From an email: back to that email; else the rule list.
+        if (mail) openThread(String(mail.thread), false);
+        else void htmx.ajax('get', '/smart-rules', '#pane');
       }, () => fail('Could not save the rule.'));
     });
 
@@ -220,6 +239,7 @@ export function ruleEditor(host: HTMLElement): void {
     }
     host.replaceChildren(form);
     host.hidden = false;
+    gate();
     if (mail) form.querySelector<HTMLInputElement>('.act-row [name=label]')?.focus();
     else nameIn.focus();
     host.scrollIntoView({ block: 'nearest' });

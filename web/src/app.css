@@ -679,6 +679,7 @@ a.agenda-summary:hover { text-decoration: underline; }
 .rule-count strong { color: var(--fg); font-size: 14px; }
 .rule-form > .error { padding: 8px 14px 0; }
 .rule-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--line); }
+.rule-foot .btn:disabled { opacity: .45; cursor: not-allowed; }
 /* Create rule from this email: candidate picker above the editor. */
 .rule-from-mail { margin: 0; padding: 10px 14px; border: 0; border-bottom: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 6px; }
 .rule-from-mail legend { float: left; width: 100%; padding: 0; margin-bottom: 4px; font-size: var(--fs-12_5); font-weight: 600; color: var(--fg2); overflow-wrap: anywhere; }

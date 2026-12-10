@@ -663,6 +663,8 @@ pub struct ApplyResult {
     pub dry_run: bool,
     pub matched: usize,
     pub changed: usize,
+    /// Every matching thread (`gm_thrid`), in match order.
+    pub threads: Vec<i64>,
     /// Up to 20 matching threads.
     pub sample: Vec<wf::ThreadInfo>,
 }
@@ -702,6 +704,7 @@ async fn run_rule(
         dry_run,
         matched: report.matched.len(),
         changed: report.changed.len(),
+        threads: report.matched.clone(),
         sample,
     })
 }

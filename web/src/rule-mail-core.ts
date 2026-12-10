@@ -39,3 +39,6 @@ export function nameFor(cands: Candidate[], chosen: Set<string>, acts: Act[]): s
   const head = show(conds[0]!) + (conds.length > 1 ? ` + ${conds.length - 1}` : '');
   return what ? `${head} → ${what}` : head;
 }
+
+/** True while an Add / Remove label action has no label: Create stays disabled. */
+export const labelMissing = (acts: Act[]): boolean => acts.some((a) => /label/.test(a.type) && !(a.label ?? '').trim());

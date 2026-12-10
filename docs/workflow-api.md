@@ -47,7 +47,7 @@ logic: `server/src/workflow/`.
 
 `SmartRule`: `{"id", "name", "enabled", "position", "conditions", "actions", "created_at", "updated_at"}`.
 
-`ApplyResult`: `{"dry_run", "matched", "changed", "sample": [ThreadInfo, … up to 20]}`.
+`ApplyResult`: `{"dry_run", "matched", "changed", "threads": [gm_thrid, … every match], "sample": [ThreadInfo, … up to 20]}`.
 
 `BulkResult`: `{"threads", "changed": [gm_thrid, …]}`.
 
@@ -279,10 +279,10 @@ the list query before `LIMIT`, so a filter never misses rows beyond the first pa
 | DELETE | `/smart-rules/{id}` | none | remaining `[SmartRule]` |
 | POST | `/smart-rules/{id}/enabled` | `value` = `true` \| `false` | `SmartRule` |
 | POST | `/smart-rules/{id}/position` | `position` (1-based) | reordered `[SmartRule]` |
-| POST | `/smart-rules/dry-run` | `conditions` (and optional `actions`), unsaved | `ApplyResult` (count only) |
+| POST | `/smart-rules/dry-run` | `conditions` (and optional `actions`), unsaved | `ApplyResult` (count only; same matcher and thread set as apply and new-mail ingest: `CompiledRule::matches`) |
 | POST | `/smart-rules/{id}/apply` | `dry_run` = `true` to only count | `ApplyResult`; applies to stored mail and mirrors to Gmail |
 
-Candidates (`workflow::smart::mail_candidates`, facts from `smart_rules::mail_facts`: the newest message not sent by me): `from` (checked), `domain`, `subject-is` / `subject-has` (group `subject`, prefixes `Re:` / `Fwd:` / `AW:` ... stripped), `list-id`, `to` (my address), `stack`; empty data is skipped. Test: `server/tests/rule_from_mail.rs`.
+Candidates (`workflow::smart::mail_candidates`, facts from `smart_rules::mail_facts`: the newest message not sent by me): `from` (checked), `domain`, `subject-is` / `subject-has` (group `subject`, prefixes `Re:` / `Fwd:` / `AW:` ... stripped; `subject-has` is a regex of the stable words when tokens vary (`smart::subject_template`: words with digits, `/` or `@` become `…`, e.g. "Build #1041 passed for web/app" -> label `Subject matches “Build … passed for …”`, regex `Build\s+\S.*?\s+passed\s+for\s+\S.*?$`), else `contains` the stripped subject), `list-id`, `to` (my address), `stack`; empty data is skipped. Only `from` starts checked; `actions` = Add label with an empty label + Archive (the editor keeps Create disabled until a label is set). Test: `server/tests/rule_from_mail.rs`.
 
 `conditions`:
 
