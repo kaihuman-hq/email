@@ -47,6 +47,7 @@
         </div>
       </header>
       <aside id="sidebar" hx-get="/sidebar" hx-trigger="load, mail-changed from:body" hx-swap="morph" hx-disinherit="hx-swap"></aside>
+      <aside id="rail" aria-label="Next 7 days"><div id="agenda" hx-preserve="true" hx-get="/agenda" hx-trigger="load"></div></aside>
       <div id="main">
         <section id="list" aria-label="Conversations" hx-get="/containers/needs-answer" hx-trigger="load"></section>
         <aside id="preview" aria-label="Preview"></aside>

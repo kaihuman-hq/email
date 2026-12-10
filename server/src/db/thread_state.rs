@@ -20,6 +20,17 @@ pub const MUTED_LABEL: &str = "Muted";
 /// Gmail user label carried by to-dos (docs/plans/v14-d-todos.md).
 pub const TODO_LABEL: &str = "To do";
 
+/// Labels the app manages itself (To do, Snoozed, Muted, the Dev view's label, container
+/// labels `c`, `c/*`): they have their own view, so the sidebar's Labels list hides them.
+pub fn is_app_label(name: &str, dev_label: &str) -> bool {
+    [TODO_LABEL, SNOOZED_LABEL, MUTED_LABEL]
+        .iter()
+        .chain(std::iter::once(&dev_label))
+        .any(|l| !l.is_empty() && name.eq_ignore_ascii_case(l))
+        || name == "c"
+        || name.starts_with("c/")
+}
+
 // ---- own mail (X7) ------------------------------------------------------------------
 
 /// Gmail's system label on mail I sent (`X-GM-LABELS`).
@@ -683,6 +694,18 @@ mod tests {
     use super::*;
     use crate::db::Db;
     use crate::db::threads::{NewMessage, upsert_message};
+
+    #[test]
+    fn app_labels_are_hidden_from_the_sidebar() {
+        for l in ["To do", "Snoozed", "Muted", "Dev", "dev", "c", "c/feed"] {
+            assert!(is_app_label(l, "Dev"), "{l}");
+        }
+        assert!(is_app_label("Code", "Code") && !is_app_label("Dev", "Code"));
+        for l in ["Work", "Receipts", "cat", "Dev/x"] {
+            assert!(!is_app_label(l, "Dev"), "{l}");
+        }
+        assert!(!is_app_label("Work", ""));
+    }
 
     fn add(c: &mut Connection, msgid: i64, thrid: i64, from: &str, cont: Container) {
         let m = NewMessage {
