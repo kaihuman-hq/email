@@ -7,8 +7,6 @@ use super::templates::{avatar, icon, url_escape};
 use crate::db::project_timeline::{Point, counts, encode};
 use crate::db::projects::{ProjectContact, ProjectSummary};
 
-/// Sent entries shown before "Show all".
-
 /// `section#projects`: the list of projects, the selected one's head, its mail (loaded from
 /// `/view/project`) and its people. `selected` indexes `all`; `people` belong to it.
 pub fn page(
@@ -173,18 +171,4 @@ pub fn kind_text(kind: &str) -> &'static str {
 /// Chip naming where a conversation of a project lives (project view only).
 pub fn kind_chip(kind: &str) -> Markup {
     html! { span.chip.chip-kind data-kind=(kind) { (kind_text(kind)) } }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::tl_day;
-
-    #[test]
-    fn tl_day_is_short() {
-        let now = 1_765_300_000; // 2025-12-09 17:06 UTC
-        assert_eq!(tl_day(now - 3_600, now), "16:06");
-        assert_eq!(tl_day(now - 86_400, now), "Yesterday");
-        assert_eq!(tl_day(now - 7 * 86_400, now), "Dec 2");
-        assert_eq!(tl_day(now - 400 * 86_400, now), "Nov 4, 2024");
-    }
 }

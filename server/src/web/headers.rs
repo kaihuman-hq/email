@@ -60,10 +60,11 @@ pub async fn headers(State(s): State<AppState>, req: Request, next: Next) -> Res
         );
     }
     let build = super::build_id();
-    if !stat && !build.is_empty() {
-        if let Ok(v) = HeaderValue::from_str(build) {
-            h.insert("x-app-build", v);
-        }
+    if !stat
+        && !build.is_empty()
+        && let Ok(v) = HeaderValue::from_str(build)
+    {
+        h.insert("x-app-build", v);
     }
     // A handler's own policy (the SSE stream's `no-cache`) wins.
     if !stat && !h.contains_key(header::CACHE_CONTROL) {
