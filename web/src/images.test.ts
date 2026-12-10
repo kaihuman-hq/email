@@ -31,7 +31,7 @@ const parse = (html: string): DocLike => {
   };
 };
 
-const CSP = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'">`;
+const CSP = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: 'self'; style-src 'unsafe-inline'">`;
 
 test('moves https data-src into src, leaves alt text alone, relaxes the CSP', () => {
   const doc = `${CSP}<img alt="a src=b" src="data:image/gif;base64,AA" data-src="https://t.x/p.gif">`;
@@ -39,12 +39,12 @@ test('moves https data-src into src, leaves alt text alone, relaxes the CSP', ()
   assert.match(next, /alt="a src=b"/);
   assert.match(next, /src="https:\/\/t\.x\/p\.gif"/);
   assert.doesNotMatch(next, /data-src/);
-  assert.match(next, /img-src data: https:;/);
+  assert.match(next, /img-src data: 'self' https:;/);
 });
 
 test('refuses non-https data-src', () => {
   const next = unblockImages(`${CSP}<img src="data:image/gif;base64,AA" data-src="javascript:x"><img data-src="http://a.b/c.png">`, parse);
   assert.doesNotMatch(next, /javascript/);
   assert.doesNotMatch(next, /http:\/\//);
-  assert.match(next, /img-src data: https:;/);
+  assert.match(next, /img-src data: 'self' https:;/);
 });

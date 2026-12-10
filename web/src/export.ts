@@ -1,6 +1,7 @@
 // Exports: threads → Markdown (zip / combined), contacts → CSV. Downloads go through a hidden
 // form so the browser streams the attachment (no fetch/blob buffering).
 import { toast } from './toast';
+import { exportState } from './export-entry';
 
 export type ExportFormat = 'zip' | 'combined';
 export type ContactKind = 'senders' | 'recipients' | 'all';
@@ -36,10 +37,7 @@ export function exportContacts(kind: ContactKind): void {
   submit('get', '/export/contacts.csv', { kind });
 }
 
-// The list view last loaded into #list, as the server's `view=` value.
-let listUrl = document.getElementById('list')?.getAttribute('hx-get') ?? '';
-
-export function viewKey(url: string = listUrl): string | null {
+export function viewKey(url: string = exportState.listUrl): string | null {
   const u = new URL(url, location.origin);
   const p = u.pathname;
   if (p.startsWith('/containers/')) return `container:${decodeURIComponent(p.slice(12))}`;
@@ -53,18 +51,4 @@ export function exportView(format: ExportFormat): void {
   const view = viewKey();
   if (!view) return void toast('This view cannot be exported');
   submit('get', '/export/threads', { view, format });
-}
-
-export function initExport(): void {
-  document.body.addEventListener('htmx:beforeRequest', (e) => {
-    const c = (e as CustomEvent).detail as { elt?: Element; target?: Element; requestConfig?: { verb?: string; path?: string } };
-    if (c.target?.id === 'list' && c.requestConfig?.verb === 'get' && c.requestConfig.path) listUrl = c.requestConfig.path;
-  });
-  const onBulk = (e: Event) => {
-    const d = (e as CustomEvent<{ ids?: (string | number)[]; format?: ExportFormat }>).detail;
-    if (d?.ids?.length) exportThreads(d.ids, d.format === 'combined' ? 'combined' : 'zip');
-  };
-  window.addEventListener('bulk-export', onBulk);
-  // Dispatched on `document` too; skip events that already bubbled up to window.
-  document.addEventListener('bulk-export', (e) => { if (!e.bubbles) onBulk(e); });
 }

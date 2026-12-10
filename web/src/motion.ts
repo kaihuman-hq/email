@@ -1,6 +1,7 @@
 // Quiet refreshes and small motion. A refresh of the list or sidebar is morphed into the page
 // (idiomorph): nodes that did not change stay untouched, so nothing blinks. Rows that go
 // collapse and fade; rows that arrive grow in. All motion is off under prefers-reduced-motion.
+import { keepLazy } from './morph-core';
 import htmx from 'htmx.org';
 import { Idiomorph } from 'idiomorph';
 import { ensureActions } from './row-actions';
@@ -112,7 +113,11 @@ export const wasMorph = (target: Element | undefined): boolean => {
 };
 
 /** Re-fetch a fragment and morph it into `selector`. */
-export const refresh = (url: string, selector: string): void => void htmx.ajax('get', url, { target: selector, swap: 'morph' });
+// htmx.ajax rejects on a network error (the error events already ran): no unhandled rejection.
+export const refresh = (url: string, selector: string): void => void htmx.ajax('get', url, { target: selector, swap: 'morph' }).catch(() => undefined);
+
+/** Morph a fresh copy of a lazy part into itself (a failed request swaps nothing). */
+const refreshEl = (el: Element): void => void htmx.ajax('get', el.getAttribute('hx-get')!, { target: el, swap: 'morph' } as never).catch(() => undefined);
 
 export function initMotion(): void {
   htmx.defineExtension('morph', {
@@ -120,12 +125,17 @@ export function initMotion(): void {
     handleSwap(style: string, target: Node, fragment: Node): boolean | Node[] {
       if (style !== 'morph' || !(target instanceof Element)) return false;
       const added: HTMLElement[] = [];
+      // Lazy parts (`hx-trigger="load"`, e.g. the Projects mail rows) come empty from the server:
+      // keep what they show and re-fetch them after the morph, so a failed re-fetch (502 while the
+      // backend restarts) leaves the rows in place instead of an emptied part.
+      const lazy: Element[] = [];
       // Records of nodes the morph moved (removed and added again), read synchronously below.
       const watch = new MutationObserver(() => {});
       watch.observe(target, { childList: true, subtree: true });
       Idiomorph.morph(target, [...(fragment as DocumentFragment).childNodes], {
         morphStyle: 'innerHTML',
         callbacks: {
+          beforeNodeMorphed: (old: Node, neu: Node) => !keepLazy(old as Element, neu as Element) || (lazy.push(old as Element), false),
           afterNodeAdded: (n: Node) => { if (isRow(n)) added.push(n); },
           // A row the server no longer lists leaves with the same motion as a local removal.
           beforeNodeRemoved: (n: Node) => {
@@ -143,6 +153,7 @@ export function initMotion(): void {
       // A parent that arrived brings its children: animate only the outermost new rows.
       added.filter((n) => !added.some((p) => p !== n && p.contains(n))).forEach(enter);
       target.querySelectorAll('.empty-facts').forEach((f) => htmx.trigger(f, 'refresh'));
+      lazy.forEach((el) => { if (el.isConnected) refreshEl(el); });
       morphed = target;
       return [target];
     },

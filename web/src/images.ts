@@ -1,4 +1,3 @@
-import { frameHeight } from './frame-core.ts';
 // "Load remote images": un-defer data-src on <img> in the sandboxed iframe's srcdoc.
 const KEY = 'img-senders';
 const senders = (): string[] => {
@@ -34,7 +33,7 @@ export function unblockImages(doc: string, parse: (html: string) => DocLike = do
     if (/^https:\/\//i.test(url.trim())) img.setAttribute('src', url.trim());
   }
   const csp = d.querySelector('meta[http-equiv="Content-Security-Policy"]');
-  csp?.setAttribute('content', (csp.getAttribute('content') ?? '').replace(/img-src [^;]*/i, 'img-src data: https:'));
+  csp?.setAttribute('content', (csp.getAttribute('content') ?? '').replace(/img-src [^;]*/i, "img-src data: 'self' https:"));
   return d.serialize();
 }
 
@@ -86,43 +85,17 @@ export function initImages(): void {
   });
 }
 
-// Message frames are same-origin but script-free (sandbox without allow-scripts), so the page can
-// read their content height: the frame grows to fit and the surrounding pane is the one scroller.
-// Until the document loads (or if it cannot be read) a text-length estimate is used.
-const watched = new WeakSet<HTMLIFrameElement>();
-
-function estimate(f: HTMLIFrameElement): number {
-  const w = Math.max(240, f.clientWidth - 40);
-  const chars = Number(f.dataset.chars) || 0;
-  const blocks = Number(f.dataset.blocks) || 0;
-  const lines = blocks + Math.ceil((chars * 8) / w);
-  const rich = f.dataset.rich === '1' ? 640 : 0;
-  return Math.min(4000, Math.max(140, rich, 40 + lines * 25));
-}
-
-function fit(f: HTMLIFrameElement): void {
-  let measured: number | null = null;
-  try { measured = f.contentDocument?.documentElement?.getBoundingClientRect().height ?? null; } catch { /* cross-origin */ }
-  f.style.height = `${frameHeight(measured, estimate(f))}px`;
-}
-
-function watch(f: HTMLIFrameElement): void {
-  if (watched.has(f)) return;
-  watched.add(f);
-  const attach = () => {
-    fit(f);
-    const el = f.contentDocument?.documentElement;
-    if (el && typeof ResizeObserver !== 'undefined') new ResizeObserver(() => fit(f)).observe(el);
-  };
-  f.addEventListener('load', attach);
-  if (f.contentDocument?.readyState === 'complete' && f.contentDocument.body) attach();
-}
-
+// Frame sizing lives in its own chunk (`frame-size.ts`); calls before it loads are replayed.
+let sizer: ((root: ParentNode) => void) | undefined;
+const pending = new Set<ParentNode>();
 export function sizeFrames(root: ParentNode): void {
-  root.querySelectorAll<HTMLIFrameElement>('iframe[data-chars]').forEach((f) => {
-    if (!f.clientWidth) return; // hidden (narrow list view): measure when shown
-    f.style.height = `${estimate(f)}px`;
-    watch(f);
-    fit(f);
-  });
+  if (sizer) { sizer(root); return; }
+  if (pending.size === 0) {
+    import('./frame-size').then((m) => {
+      sizer = m.sizeFrames;
+      pending.forEach((r) => sizer!(r));
+      pending.clear();
+    }, () => pending.clear());
+  }
+  pending.add(root);
 }

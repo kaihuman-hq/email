@@ -74,24 +74,39 @@ const RENAMED = `${NAME} renamed`;
   check('hash names the project', (await p.evaluate(() => location.hash)).includes('p='), await p.evaluate(() => location.hash));
   check('current project marked', await p.locator('#projects .proj.current').count() === 1, firstName?.trim());
   check('cursor on first row (j/k work)', await p.locator('#list .thread-row.selected').count() === 1);
-  if (!fixture) { // sent timeline (demo "Acme relaunch": 6 sent mails)
-    const tl = await p.evaluate(() => {
+  if (!fixture) { // activity axis (demo "Acme relaunch": 54 messages over five months)
+    const ax = () => p.evaluate(() => {
       const t = document.querySelector('#projects .proj-tl');
       const m = document.querySelector('#projects .proj-mail');
-      if (!t || !m) return null;
-      const shown = [...t.querySelectorAll(':scope > .proj-tl-list > li.tl-sent')];
-      return { above: t.getBoundingClientRect().bottom <= m.getBoundingClientRect().top + 1, sent: +t.dataset.sent, shown: shown.length,
-        recv: t.querySelectorAll('li.tl-recv').length, h: Math.round(t.getBoundingClientRect().height),
-        newestFirst: shown.every((li, i) => i === 0 || +li.querySelector('time').dataset.tl <= +shown[i - 1].querySelector('time').dataset.tl) };
+      const axis = t?.querySelector('.tl-axis');
+      if (!t || !m || !axis) return null;
+      const dots = [...t.querySelectorAll('.tl-dot')].map((d) => { const r = d.getBoundingClientRect(); return { l: r.left, r: r.right, w: r.width, n: +d.dataset.n }; });
+      const a = axis.getBoundingClientRect();
+      return {
+        above: t.getBoundingClientRect().bottom <= m.getBoundingClientRect().top + 1, h: Math.round(t.getBoundingClientRect().height),
+        pts: t.dataset.pts.split(' ').length, n: dots.reduce((s, d) => s + d.n, 0), dots: dots.length,
+        overlap: dots.some((d, i) => i && d.l < dots[i - 1].r), round: getComputedStyle(t.querySelector('.tl-dot')).borderRadius,
+        firstLeft: dots.length ? Math.round(dots[0].l - a.left) : -1, lastRight: dots.length ? Math.round(a.right - dots[dots.length - 1].r) : -1,
+        today: t.querySelector('.tl-edge.r')?.textContent, scroll: axis.scrollWidth > axis.clientWidth + 1, depth: t.dataset.depth,
+      };
     });
-    check('timeline above the mail, newest first', !!tl && tl.above && tl.newestFirst && tl.sent >= 5, JSON.stringify(tl));
-    check('timeline compact: 4 shown, received as marks, <= 200px', !!tl && tl.shown === 4 && tl.recv > 0 && tl.h <= 200, JSON.stringify(tl));
-    await shot(p, 'projects-timeline');
-    await p.locator('#projects .proj-tl-more summary').click();
-    const all = await p.locator('#projects .proj-tl li.tl-sent').evaluateAll((l) => l.filter((x) => x.offsetParent).length);
-    check('Show all lists every sent mail', !!tl && all === tl.sent, `${all}/${tl?.sent}`);
-    await shot(p, 'projects-timeline-all');
-    await p.locator('#projects .proj-tl-more summary').click();
+    const tl = await ax();
+    check('axis above the mail, compact (<= 90px), styled', !!tl && tl.above && tl.h <= 90 && tl.round === '50%', JSON.stringify(tl));
+    check('axis: every message in a circle, no overlap, no scrollbar', !!tl && tl.n === tl.pts && tl.dots > 1 && !tl.overlap && !tl.scroll, JSON.stringify(tl));
+    check('axis: first mail at the left end, Today at the right', !!tl && tl.firstLeft <= 16 && tl.lastRight <= 30 && tl.today === 'Today', JSON.stringify(tl));
+    const zoomable = p.locator('#projects .tl-dot:not([data-thrid])');
+    await zoomable.first().hover();
+    const tip = await p.locator('#projects .tl-tip').innerText().catch(() => '');
+    check('hover shows counts and dates', /(sent|received)/.test(tip) && /\w{3} \d/.test(tip), tip.replace(/\n/g, ' | '));
+    const n0 = +(await zoomable.first().getAttribute('data-n'));
+    await zoomable.first().click();
+    await settle(p, 200);
+    const z = await ax();
+    check('click zooms into the circle (breadcrumb, Zoom out)', !!z && z.depth === '1' && z.n === n0 && z.dots > 1 && await p.locator('#projects .tl-out').isVisible(), JSON.stringify(z));
+    await p.keyboard.press('Escape');
+    await settle(p, 200);
+    check('Esc zooms out', (await ax())?.depth === '0');
+    check('focus stays on the axis after Esc', await p.evaluate(() => !!document.activeElement?.closest('.proj-tl')));
   }
   await p.locator('#projects [data-proj-tab=people]').click();
   check('People tab lists contacts', await p.locator('#projects .proj-people .proj-person').count() > 0 && await p.locator('#projects .proj-mail').isHidden());
@@ -105,20 +120,22 @@ const RENAMED = `${NAME} renamed`;
   await settle(p, 600);
   const after = await p.evaluate(() => document.querySelector('#projects')?.dataset.project);
   check('] opens the next project', !!after && (after !== before || (await p.locator('#projects .proj-list li[data-project]').count()) === 1), `${before} -> ${after}`);
-  if (!fixture) { // a timeline entry opens its thread in the pane
+  if (!fixture) { // a single-mail circle opens its thread (zoom in until there is one)
     await p.locator('#projects .proj-list li[data-project] a').first().click();
-    await p.waitForSelector('#projects .proj-tl li.tl-sent a', { timeout: 5000 }).catch(() => {});
-    const want = await p.locator('#projects .proj-tl li.tl-sent').first().getAttribute('data-thrid');
-    await p.locator('#projects .proj-tl li.tl-sent a').first().click();
+    await p.waitForSelector('#projects .tl-dot', { timeout: 5000 }).catch(() => {});
+    for (let i = 0; i < 4 && !(await p.locator('#projects .tl-dot[data-thrid]').count()); i++) {
+      await p.locator('#projects .tl-dot').first().click();
+      await settle(p, 200);
+    }
+    const one = p.locator('#projects .tl-dot[data-thrid]').first();
+    const want = await one.getAttribute('data-thrid').catch(() => null);
+    await one.click().catch(() => {});
     await p.waitForSelector('#pane article.thread', { timeout: 5000 }).catch(() => {});
     await settle(p);
     const got = await p.evaluate(() => document.querySelector('#pane article.thread')?.dataset.thrid);
-    check('timeline entry opens the thread', !!want && got === want, `${want} -> ${got}`);
-    await p.emulateMedia({ colorScheme: 'dark' });
+    check('single-mail circle opens the thread', !!want && got === want, `${want} -> ${got}`);
     await p.keyboard.press('Escape');
     await settle(p);
-    await shot(p, 'projects-timeline-dark');
-    await p.emulateMedia({ colorScheme: 'light' });
   }
   check('Labels sidebar has no Projects/ entries', !/Projects\//.test(await p.locator('#sidebar').innerText()));
   check('no page errors', errors.length === 0, errors.join(';'));
