@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { isTodayPath, stepSection, withTzo } from './today-core.ts';
+import { isTodayPath, stripTzo, stepSection, withTzo } from './today-core.ts';
 
 test('section focus order wraps and skips absent sections', () => {
   const present = ['stale', 'needs', 'due'];
@@ -19,4 +19,11 @@ test('only /today gets the browser offset', () => {
   const p: Record<string, string> = {};
   withTzo(p, -60);
   assert.equal(p.tzo, '-60');
+});
+
+test('stripTzo removes every tzo so htmx adds exactly one', () => {
+  assert.equal(stripTzo('/today?tzo=-60'), '/today');
+  assert.equal(stripTzo('/today?tzo=-60&tzo=-60&tzo=-60'), '/today');
+  assert.equal(stripTzo('/today?a=1&tzo=-60&b=2'), '/today?a=1&b=2');
+  assert.equal(stripTzo('/today'), '/today');
 });

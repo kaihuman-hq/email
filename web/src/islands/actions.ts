@@ -233,6 +233,7 @@ function trashStack(head: HTMLElement): void {
   sendJson<{ threads: number; ids: number[] }>('/groups/trash', { key, ...(from ? { from } : {}) }).then((v) => {
     v.ids.forEach((id) => touched(`/threads/${id}`));
     settle();
+    if (!v.threads) return; // already deleted elsewhere: rows are gone, nothing to undo
     toast(`${name} (${v.threads}) deleted`, () => {
       void untrashAll(v.ids.map(String));
       toast('Stack delete undone');
