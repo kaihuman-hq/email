@@ -132,7 +132,7 @@ code { font: var(--fs-12_5) var(--mono); }
 /* Short windows: the label list scrolls on its own, so Compose, Spam and Trash stay in view. */
 @media (min-width: 721px) {
   #sidebar > *, #sidebar > .labels > * { flex: none; }
-  #sidebar > .labels { flex: 0 1 auto; min-height: 48px; overflow-y: auto; overscroll-behavior: contain; }
+  #sidebar > .labels { flex: 1 1 0; min-height: 48px; overflow-y: auto; overscroll-behavior: contain; }
 }
 @keyframes rise { from { opacity: 0; transform: translateY(4px); } }
 @media (min-width: 981px) {
@@ -600,10 +600,15 @@ button.fact:hover .icon, button.fact:hover strong { color: inherit; }
 #agenda:empty { display: none; }
 /* v18: the agenda scrolls on its own (capped), so Compose stays in view; time sits on its own line, so it never overlaps the title. */
 @media (min-width: 721px) {
-  #sidebar > #agenda { flex: 0 1 auto; min-height: 150px; max-height: 38vh; overflow-y: auto; overscroll-behavior: contain; }
   #sidebar > .sidebar-foot { position: sticky; bottom: -8px; z-index: 1; background: var(--side); }
 }
-#agenda { margin-top: 10px; padding: 10px 9px 0; border-top: 1px solid var(--line); font-size: 12px; }
+#agenda { padding: 10px 9px; font-size: 12px; }
+/* Right rail (layout-rail): the 7-day agenda, full height under the bar with its own scroll. Hidden while the agenda is empty and at <=1100px (Today / Calendar cover it). */
+#rail { grid-area: rail; display: none; background: var(--side); border-left: 1px solid var(--line); overflow-y: auto; overscroll-behavior: contain; }
+@media (min-width: 1101px) {
+  #app:has(#rail > #agenda:not(:empty)) { grid-template-columns: 208px minmax(0, 1fr) 248px; grid-template-areas: 'bar bar bar' 'side main rail'; }
+  #app:has(#rail > #agenda:not(:empty)) #rail { display: block; }
+}
 .agenda-title { position: sticky; top: 0; background: var(--side); font-size: var(--fs-11); font-weight: 600; color: var(--mut); letter-spacing: .02em; margin-bottom: 4px; }
 .agenda-day h3 { margin: 8px 0 2px; font-size: var(--fs-11_5); font-weight: 600; color: var(--fg2); }
 .agenda-day h3 a { color: inherit; text-decoration: none; }
@@ -927,3 +932,13 @@ dialog.confirm-all p { margin: 0 0 14px; }
 .act-hi .avatar.avatar.avatar { box-shadow: 0 0 0 1.5px var(--bg), 0 0 0 2.5px var(--act-hi); }
 .act-mid .avatar.avatar.avatar { box-shadow: 0 0 0 1.5px var(--bg), 0 0 0 2.5px var(--act-mid); }
 .act-lo .avatar.avatar.avatar { box-shadow: 0 0 0 1.5px var(--bg), 0 0 0 2.5px var(--act-lo); }
+
+/* Layout: navbar menu (Spam, Rules, Settings, Security, Theme, Log out) + Compose; phones keep the sidebar sheet and #fab. */
+.bar-compose { height: 30px; padding: 0 12px; margin-left: 6px; }
+.bar-compose kbd { margin-left: 4px; }
+.bar-menu { position: fixed; inset: 52px 12px auto auto; margin: 0; padding: 6px; min-width: 190px; border: 1px solid var(--line2); border-radius: 10px; background: var(--bg); color: var(--fg); box-shadow: var(--shadow-lg); }
+.bar-menu:popover-open { display: grid; gap: 1px; }
+.bar-menu .side-link { width: 100%; text-decoration: none; }
+.bar-menu form { display: contents; }
+@media (min-width: 721px) { #sidebar .sidebar-foot { display: none; } }
+@media (max-width: 720px) { .bar-compose, .bar-menu-btn, .bar-menu { display: none; } }

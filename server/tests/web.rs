@@ -933,7 +933,6 @@ async fn workflow_lists_sidebar_and_thread_hooks() {
         r#"hx-get="/view/label?label=Work""#,
         r#"hx-get="/spam""#,
         r#"hx-get="/smart-rules""#,
-        r#"id="agenda""#,
         "label-dot",
         r#"title="Label Work: conversations you tagged Work.""#,
         r#"title="Needs you: conversations you flagged"#,

@@ -323,7 +323,6 @@ pub fn sidebar(
                 }
             }
         }
-        div #agenda hx-preserve="true" hx-get="/agenda" hx-trigger="load" {}
         div.sidebar-foot {
             button.btn.btn-primary.compose-link type="button" hx-get="/compose" hx-target="#pane" title="Compose (c)" {
                 (icon("compose")) span.label { "Compose" } kbd { "c" }
