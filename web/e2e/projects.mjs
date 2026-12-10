@@ -221,6 +221,56 @@ if (!fixture) {
   await ctx.close();
 }
 
+if (!fixture) {
+  // Scroll: only the mail rows scroll (head, timeline, list head with chips stay); the tail loads
+  // from that scroller. A project of every Done thread (250+ in the demo) gives a second page.
+  const PAGED = `${NAME} paged`;
+  const { ctx, p } = await fresh('#needs-answer');
+  const made = await p.evaluate(async (name) => (await fetch('/projects/bulk', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json', 'HX-Request': 'true' }, body: new URLSearchParams({ project: name, op: 'add', create: '1', view: 'done', bulk: 'all' }) })).status, PAGED);
+  await ctx.close();
+  const { ctx: c2, p: q } = await fresh('#projects?p=' + encodeURIComponent(PAGED));
+  await q.waitForSelector('#projects .proj-mail #threads li.more', { timeout: 8000 }).catch(() => {});
+  const geo = () => q.evaluate(() => {
+    const top = (s) => Math.round(document.querySelector(s)?.getBoundingClientRect().top ?? -1);
+    const ul = document.querySelector('#projects .proj-mail #threads');
+    const chips = document.querySelector('#projects .proj-mail .filters');
+    const cs = (el) => (el ? getComputedStyle(el).overflowY : '');
+    return {
+      head: top('#projects .proj-head'), tl: top('#projects .proj-tl'), chips: top('#projects .proj-mail .filters'),
+      ulTop: Math.round(ul?.getBoundingClientRect().top ?? -1), chipsBottom: Math.round(chips?.getBoundingClientRect().bottom ?? -1),
+      ulScrolls: ul ? ul.scrollHeight > ul.clientHeight + 10 && /auto|scroll/.test(cs(ul)) : false,
+      listScrolls: (() => { const l = document.getElementById('list'); return l.scrollHeight > l.clientHeight + 1 && /auto|scroll/.test(cs(l)); })(),
+      rows: document.querySelectorAll('#projects #threads .thread-row').length,
+    };
+  });
+  const a = await geo();
+  check('scroll: paged project made', made < 300 && a.rows >= 100, `status ${made}, ${a.rows} rows`);
+  check('scroll: rows scroll in ul#threads under the chips, #list does not', a.ulScrolls && !a.listScrolls && a.ulTop >= a.chipsBottom - 1, JSON.stringify(a));
+  await shot(q, 'scroll-after');
+  await q.evaluate(() => { const ul = document.querySelector('#projects #threads'); ul.scrollTop = ul.scrollHeight; });
+  await q.waitForFunction((n) => document.querySelectorAll('#projects #threads .thread-row').length > n, a.rows, { timeout: 6000 }).catch(() => {});
+  const b2 = await geo();
+  check('scroll: head, timeline and chips stay put', b2.head === a.head && b2.tl === a.tl && b2.chips === a.chips, JSON.stringify({ a, b2 }));
+  check('scroll: tail page loads from the rows scroller', b2.rows > a.rows, `${a.rows} -> ${b2.rows}`);
+  // j moves the cursor and keeps it in view inside the scroller
+  await q.evaluate(() => { document.querySelector('#projects #threads').scrollTop = 0; });
+  for (let i = 0; i < 30; i++) await q.keyboard.press('j');
+  await settle(q, 200);
+  const inView = await q.evaluate(() => {
+    const ul = document.querySelector('#projects #threads').getBoundingClientRect();
+    const r = document.querySelector('#projects .thread-row.selected')?.getBoundingClientRect();
+    return !!r && r.top >= ul.top - 1 && r.bottom <= ul.bottom + 1 && document.querySelector('#projects #threads').scrollTop > 0;
+  });
+  check('scroll: j keeps the cursor in view', inView);
+  // other lists keep #list as their scroller
+  await q.keyboard.press('g'); await q.keyboard.press('e');
+  await q.waitForSelector('#threads[data-container]:not(.proj-mail *)', { timeout: 5000 }).catch(() => {});
+  await settle(q, 600);
+  const done = await q.evaluate(() => { const l = document.getElementById('list'); return { y: getComputedStyle(l).overflowY, scrolls: l.scrollHeight > l.clientHeight, proj: !!document.querySelector('#projects') }; });
+  check('scroll: Done list still scrolls in #list', !done.proj && done.y === 'auto' && done.scrolls, JSON.stringify(done));
+  await c2.close();
+}
+
 { // Phone width: project list above, rows below
   const { ctx, p } = await fresh('#projects', { width: 390, height: 800 });
   await p.waitForSelector('#projects', { timeout: 5000 }).catch(() => {});

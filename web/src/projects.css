@@ -20,6 +20,23 @@
 .proj-tabs button[aria-pressed='true'] { background: color-mix(in srgb, currentColor 10%, transparent); opacity: 1; font-weight: 600; }
 .proj-mail, .proj-people { min-width: 0; }
 .proj-people { list-style: none; margin: 0; padding: 8px 16px; }
+/* Above phones only the mail rows scroll: `#list` stops scrolling, head, timeline, list head
+   (notice, chips) stay, `ul#threads` is the scroller (its scrollbar starts under the chips). The
+   tail observer in `more.ts` keeps `#list` as root: the inner scroller clips the tail, so the next
+   page loads when the tail shows in the rows (no 600px lead here). The project list and the
+   People tab scroll on their own. */
+@media (min-width: 721px) {
+  #list:has(> #projects) { overflow: hidden; }
+  #list > .projects { height: 100%; min-height: 0; }
+  .projects .proj-side { overflow-y: auto; overscroll-behavior: contain; }
+  .projects .proj-main { min-height: 0; }
+  .proj-main > .proj-head, .proj-main > .proj-tl { flex: none; }
+  .proj-main > .proj-tl { max-height: 40vh; overflow-y: auto; }
+  .proj-mail:not([hidden]) { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
+  .proj-mail > :not(#threads) { flex: none; }
+  .proj-mail > #threads { flex: 1 1 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scroll-padding: 4px 0 12px; }
+  .proj-people:not([hidden]) { flex: 1 1 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+}
 .proj-person { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid color-mix(in srgb, currentColor 8%, transparent); }
 .proj-person .addr { opacity: 0.65; font-size: 0.9em; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .proj-person .n { margin-left: auto; font-variant-numeric: tabular-nums; opacity: 0.75; }
