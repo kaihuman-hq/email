@@ -41,7 +41,7 @@ export function remember(url: string): void {
 
 // List URL ↔ address-bar hash. `#feed`, `#needs-you`, `#set-aside`, `#snoozed`, `#todos`, `#dev`, `#label?label=Work`, `#search?q=x`, `#spam`;
 // any query (`f`, `label`, `q`) rides along.
-const NAMED: Record<string, string> = { '/overview': 'overview', '/today': 'today', '/zen': 'zen', '/view/needs-action': 'needs-you', '/view/label': 'label', '/search': 'search', '/spam': 'spam', '/view/set-aside': 'set-aside', '/view/snoozed': 'snoozed', '/dev': 'dev', '/categories': 'categories', '/view/todos': 'todos', '/view/proposed': 'proposed', '/calendar': 'calendar', '/settings': 'settings' };
+const NAMED: Record<string, string> = { '/overview': 'overview', '/today': 'today', '/zen': 'zen', '/view/needs-action': 'needs-you', '/view/label': 'label', '/search': 'search', '/spam': 'spam', '/view/set-aside': 'set-aside', '/view/snoozed': 'snoozed', '/dev': 'dev', '/categories': 'categories', '/view/todos': 'todos', '/view/proposed': 'proposed', '/calendar': 'calendar', '/settings': 'settings', '/projects': 'projects' };
 
 export function toHash(url: string): string | null {
   const u = parse(url);

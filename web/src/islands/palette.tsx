@@ -1,4 +1,5 @@
 import { rankLabels } from '../label-core';
+import { rankProjects } from '../project-core';
 import { For, createMemo, createSignal, onCleanup, onMount, Show } from 'solid-js';
 import { defineIsland } from '@cascivo/solid';
 import htmx from 'htmx.org';
@@ -24,6 +25,7 @@ import { calendarCommand } from '../calendar/view';
 import { answerCursor, toggleSet } from './rsvp-rows';
 import { toast } from '../toast';
 import { keyOf, shown } from '../keymap';
+import { type Picker, newProject, openProject, pickerData, projectScope } from '../projects';
 
 interface Cmd {
   group: string;
@@ -75,6 +77,10 @@ const commands: Cmd[] = [
   { group: 'Go to', label: 'Today (agenda, due, waiting)', key: 'g h', run: () => goList('/today') },
   { group: 'Go to', label: 'Overview (four lists at once)', key: 'g o', run: () => goList('/overview') },
   { group: 'Go to', label: 'Categories (sender categories)', key: 'g c', run: () => goList('/categories') },
+  { group: 'Go to', label: 'Projects', key: 'g j', run: () => goList('/projects') },
+  { group: 'Go to', label: 'Go to project…', run: () => openMode('goto-project') },
+  { group: 'Actions', label: 'New project', run: newProject },
+  { group: 'Actions', label: 'Set project… (composer)', run: () => document.querySelector<HTMLSelectElement>('#compose-project')?.focus() },
   { group: 'Go to', label: 'Calendar', key: 'g k', run: () => goList('/calendar') },
   { group: 'Calendar', label: 'New event', key: 'c', run: () => calendarCommand('new') },
   { group: 'Calendar', label: 'Quick add event', key: 'q', run: () => calendarCommand('quick') },
@@ -144,8 +150,11 @@ function movePicker(current: string, canAlways: boolean): Cmd[] {
 }
 // Applies to the same targets as the move commands (open thread, picked rows, cursor, stack).
 const deleteCommand: Cmd = { group: 'Conversation', label: 'Delete', id: 'delete', run: () => trash() }; // a stack head: the whole stack
+const openMode = (mode: string) => window.dispatchEvent(new CustomEvent('open-palette', { detail: { mode } }));
 const bulkCommands: Cmd[] = [
   deleteCommand,
+  { group: 'Conversation', label: 'Add to project…', id: 'project', run: () => openMode('project') },
+  { group: 'Conversation', label: 'Remove from project…', run: () => openMode('project-remove') },
   { group: 'Conversation', label: 'Report spam', id: 'spam', run: () => reportSpam() },
   { group: 'Conversation', label: 'Mark read', key: 'Shift I', run: () => markRead(true) },
   { group: 'Conversation', label: 'Mark unread', key: 'Shift U', run: () => markRead(false) },
@@ -198,8 +207,16 @@ function Palette() {
   const [alwaysWho, setAlwaysWho] = createSignal('');
   // Labels arrive async: no "Create" row before they did (Enter would create a stray "Fin").
   const [labelsReady, setLabelsReady] = createSignal(true);
+  const [picker, setPicker] = createSignal<Picker | null>(null);
   const items = createMemo(() => {
     if (mode() === 'snooze' || mode() === 'remind') return whenItems(mode(), q());
+    if (mode() === 'project') {
+      // Same order as labels (project-core.ts); "Create project" last, first only with no match.
+      const byName = new Map(all().map((c) => [c.label, c]));
+      return rankProjects([...byName.keys()], q()).filter((r) => !r.create || labelsReady()).map((r) => r.create
+        ? { group: 'New', label: `Create project “${r.name}”`, run: () => picker()?.pick(r.name, true) }
+        : byName.get(r.name)!);
+    }
     if (mode() !== 'label') return all().filter((c) => fuzzy(q(), `${c.group} ${c.label}`));
     // Exact > prefix > substring, "Create label" last (first only with no match): `label-core.ts`.
     const byName = new Map(all().map((c) => [c.label, c]));
@@ -221,6 +238,26 @@ function Palette() {
         const on = hasLabel(name);
         return { group: 'Labels', label: name, desc: on ? 'applied' : undefined, key: on ? '✓' : undefined, run: () => applyLabel(name, on ? 'remove' : 'add') };
       }))).finally(() => { setLabelsReady(true); setSel(0); });
+    } else if (m === 'project' || m === 'project-remove') {
+      const k = projectScope()?.count ?? 0;
+      if (!k) return;
+      setAll([]);
+      setPicker(null);
+      setLabelsReady(false);
+      const rm = m === 'project-remove';
+      setHint(rm ? 'Remove from project…' : k === 1 ? 'Add conversation to project…' : `Add ${k} conversations to project…`);
+      void pickerData().then((p) => {
+        if (!p) return;
+        setPicker(p);
+        setAll((rm ? p.held : p.names).map((name) => {
+          const c = p.check(name);
+          return { group: 'Projects', label: name, desc: c === 'all' ? 'in project' : c === 'some' ? 'some' : undefined, key: c === 'all' ? '✓' : c === 'some' ? '–' : undefined, run: () => (rm ? p.remove(name) : p.pick(name)) };
+        }));
+      }).finally(() => { setLabelsReady(true); setSel(0); });
+    } else if (m === 'goto-project') {
+      setAll([]);
+      setHint('Go to project…');
+      void import('../projects').then(({ fetchProjects }) => fetchProjects()).then((ps) => setAll(ps.map((p) => ({ group: 'Projects', label: p.name, desc: `${p.threads}`, run: () => openProject(p.name) }))));
     } else if (m === 'goto-label') {
       setAll([]);
       setHint('Go to label…');
@@ -302,7 +339,7 @@ function Palette() {
             <kbd>Esc</kbd>
           </div>
           <ul id="palette-list" role="listbox" ref={list}>
-            <For each={items()} fallback={<li class="none">{mode() === 'label' ? 'Type a label name' : 'No matching commands'}</li>}>
+            <For each={items()} fallback={<li class="none">{mode() === 'label' ? 'Type a label name' : mode() === 'project' ? 'Type a project name' : 'No matching commands'}</li>}>
               {(c, i) => (
                 <>
                   <Show when={i() === 0 || items()[i() - 1]!.group !== c.group}>
@@ -328,7 +365,7 @@ function Palette() {
           </ul>
           <Show
             when={mode() === 'move'}
-            fallback={<div class="palette-foot"><span><kbd>↑</kbd> <kbd>↓</kbd> move</span><span><kbd>↵</kbd> {mode() === 'label' ? 'toggle' : 'run'}</span><span><kbd>Esc</kbd> close</span></div>}
+            fallback={<div class="palette-foot"><span><kbd>↑</kbd> <kbd>↓</kbd> move</span><span><kbd>↵</kbd> {mode() === 'label' || mode() === 'project' ? 'toggle' : 'run'}</span><span><kbd>Esc</kbd> close</span></div>}
           >
             <div class="palette-foot">
               <span><kbd>1</kbd>–<kbd>6</kbd> pick</span>

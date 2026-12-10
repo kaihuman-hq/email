@@ -9,6 +9,7 @@
 import type { Att } from '../attach-core';
 import { type Draft, type ServerDraft, debounce, draftKey, draftMode, sameDraft, fresh, fromServer, reconcile, serverKey, toServer, worthSaving } from '../draft-core';
 import { span } from './signature';
+import { NEW_VALUE } from '../project-core';
 
 const FIELDS = ['to', 'cc', 'bcc', 'subject', 'body'] as const;
 const read = (k: string): Draft | null => {
@@ -40,6 +41,8 @@ export function drafts(form: HTMLFormElement): void {
     const f = from()?.value;
     if (f) d.from = f;
     if (form.querySelector<HTMLInputElement>('input[name=separate]')?.checked) d.separate = true;
+    const proj = form.querySelector<HTMLSelectElement>('select[name=project]')?.value;
+    if (proj && proj !== NEW_VALUE) d.project = proj;
     if (rev !== undefined) d.rev = rev;
     return d;
   };
@@ -58,6 +61,8 @@ export function drafts(form: HTMLFormElement): void {
       sel.value = d.from;
       sel.dispatchEvent(new Event('change', { bubbles: true })); // hint, signature, size limit
     }
+    const ps = form.querySelector<HTMLSelectElement>('select[name=project]');
+    if (ps && d.project && [...ps.options].some((o) => o.value === d.project)) ps.value = d.project;
     const sep = form.querySelector<HTMLInputElement>('input[name=separate]');
     if (sep) sep.checked = !!d.separate;
     form.dataset.draftAtts = JSON.stringify(d.atts ?? []);

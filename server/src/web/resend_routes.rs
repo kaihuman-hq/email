@@ -21,6 +21,7 @@ use super::error::{AppError, AppResult};
 use super::{AppState, templates};
 use crate::db::outbox::{self, OutboxStatus};
 use crate::db::outbox_attachments::{self, Meta};
+use crate::db::projects;
 use crate::sender::OutgoingEmail;
 
 pub fn router() -> Router<AppState> {
@@ -50,10 +51,16 @@ async fn resend(State(s): State<AppState>, Path(id): Path<String>) -> AppResult<
                 None => None,
             };
             let files = outbox_attachments::list(c, &id2)?;
-            Ok(Some((mail, thread, files)))
+            // The failed row's pending project (a deleted project = none).
+            let all = projects::names(c)?;
+            let pre = projects::pending_for_outbox(c, &id2)?
+                .and_then(|l| projects::name_of(&l).map(str::to_string))
+                .filter(|n| all.contains(n))
+                .unwrap_or_default();
+            Ok(Some((mail, thread, files, (all, pre))))
         })
         .await?;
-    let (mail, thread, files) =
+    let (mail, thread, files, (all, pre)) =
         found.ok_or_else(|| AppError::not_found("failed message not found"))?;
     let from = s
         .cfg
@@ -73,7 +80,13 @@ async fn resend(State(s): State<AppState>, Path(id): Path<String>) -> AppResult<
         inline: false,
         draft: "",
     };
-    let form = templates::compose(&s.cfg.identities, &s.cfg.providers, &init).into_string();
+    let form = templates::compose_in(
+        &s.cfg.identities,
+        &s.cfg.providers,
+        &init,
+        Some((&all, &pre)),
+    )
+    .into_string();
     let extra = resend_block(&id, &files, thread.is_some()).into_string();
     fill(&form, &mail.bcc.join(", "), &mail.text, &extra)
         .map(maud::PreEscaped)

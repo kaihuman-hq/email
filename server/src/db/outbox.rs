@@ -151,6 +151,7 @@ pub fn cancel_batch(conn: &Connection, batch: &str, now: i64) -> DbResult<bool> 
     conn.execute("DELETE FROM outbox WHERE batch_id = ?1", [batch])?;
     for id in &ids {
         outbox_attachments::release(conn, id)?;
+        super::projects::drop_pending_for_outbox(conn, id)?;
     }
     Ok(true)
 }
@@ -167,6 +168,7 @@ pub fn cancel(conn: &Connection, id: &str, now: i64) -> DbResult<bool> {
         // An undone "Edit and resend": the failed row and its files go back first.
         restore_resend(conn, id)?;
         outbox_attachments::release(conn, id)?;
+        super::projects::drop_pending_for_outbox(conn, id)?;
     }
     Ok(gone)
 }
@@ -282,6 +284,7 @@ pub fn discard_failed(conn: &Connection, id: &str) -> DbResult<bool> {
     )? > 0;
     if gone {
         outbox_attachments::delete_for_outbox(conn, id)?;
+        super::projects::drop_pending_for_outbox(conn, id)?;
     }
     Ok(gone)
 }

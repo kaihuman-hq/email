@@ -613,7 +613,10 @@ fn job_key(cmd: &ImapCommand) -> Option<String> {
 }
 
 /// The channel command for a stored job, with an ack whose receiver the caller keeps.
-fn job_command(row: imap_jobs::Stored) -> (ImapCommand, oneshot::Receiver<Result<(), String>>) {
+/// `None` for label jobs: they run in [`Syncer::run_label_jobs`], never as channel commands.
+fn job_command(
+    row: imap_jobs::Stored,
+) -> Option<(ImapCommand, oneshot::Receiver<Result<(), String>>)> {
     let (tx, rx) = oneshot::channel();
     let cmd = match row.job {
         imap_jobs::Job::MoveOut {
@@ -645,8 +648,12 @@ fn job_command(row: imap_jobs::Stored) -> (ImapCommand, oneshot::Receiver<Result
             rev,
             message_id,
         },
+        imap_jobs::Job::CreateLabel { .. }
+        | imap_jobs::Job::RenameLabel { .. }
+        | imap_jobs::Job::DeleteLabel { .. }
+        | imap_jobs::Job::MergeLabel { .. } => return None,
     };
-    (cmd, rx)
+    Some((cmd, rx))
 }
 
 struct Syncer<'a> {
@@ -682,6 +689,8 @@ impl Syncer<'_> {
     async fn run_commands(&mut self, s: &mut ImapSession) -> anyhow::Result<()> {
         let cmds = drain(self.rx);
         absorb(self.state, cmds, self.pending).await?;
+        // Label jobs first: no STORE may name a label Gmail does not know yet.
+        self.run_label_jobs(s).await?;
         self.run_queue(s).await?;
         self.run_jobs(s).await?;
         self.run_drafts(s).await?;
@@ -921,6 +930,140 @@ impl Syncer<'_> {
         }
     }
 
+    /// Run pending project label jobs (CREATE / RENAME / merge / DELETE) in id order. A
+    /// refused job keeps its row and ends the pass (the next pass retries); connection errors
+    /// propagate. The row is re-read right before it runs.
+    async fn run_label_jobs(&mut self, s: &mut ImapSession) -> anyhow::Result<()> {
+        let rows = self
+            .state
+            .db
+            .call(|c| imap_jobs::list_label_rows(c, JOBS_BATCH))
+            .await?;
+        for row in rows {
+            let check = row.clone();
+            if !self
+                .state
+                .db
+                .call(move |c| imap_jobs::still_current(c, &check))
+                .await?
+            {
+                continue;
+            }
+            match bounded(self.timing, Bound::Command, self.run_label_job(s, &row)).await {
+                Ok(()) => {}
+                Err(e) if is_connection_error(&e) => return Err(e),
+                Err(e) => {
+                    tracing::warn!(key = %row.key, error = %format!("{e:#}"), "label job refused; retrying next pass");
+                    return Ok(());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    async fn run_label_job(
+        &mut self,
+        s: &mut ImapSession,
+        row: &imap_jobs::Stored,
+    ) -> anyhow::Result<()> {
+        match &row.job {
+            imap_jobs::Job::CreateLabel { label } => {
+                match client::create_label(s, label).await {
+                    Ok(()) => tracing::info!(%label, "created Gmail label"),
+                    Err(e) if !is_connection_error(&e) => {
+                        tracing::debug!(%label, error = %format!("{e:#}"), "CREATE refused (exists)")
+                    }
+                    Err(e) => return Err(e),
+                }
+                let l = label.clone();
+                self.state
+                    .db
+                    .call(move |c| wf::add_gmail_label(c, &l))
+                    .await?;
+                self.label_job_done(&row.key).await
+            }
+            imap_jobs::Job::RenameLabel { from, to } => {
+                match client::rename_label(s, from, to).await {
+                    Ok(()) => {}
+                    Err(e) if is_connection_error(&e) => return Err(e),
+                    Err(e) => {
+                        let text = format!("{e:#}");
+                        if client::is_exists_refusal(&text) {
+                            // Target exists in Gmail: merge instead.
+                            let merge = imap_jobs::Job::MergeLabel {
+                                from: from.clone(),
+                                to: to.clone(),
+                            };
+                            let key = row.key.clone();
+                            self.state
+                                .db
+                                .call(move |c| {
+                                    imap_jobs::put(c, &merge, None, now_unix())?;
+                                    imap_jobs::remove(c, &key)
+                                })
+                                .await?;
+                            return self.merge_label(s, from, to).await;
+                        }
+                        if !text.to_ascii_uppercase().contains("NONEXISTENT") {
+                            return Err(e);
+                        }
+                        // Gmail has no such label (no mail ever carried it): nothing to move.
+                    }
+                }
+                self.label_job_done(&row.key).await
+            }
+            imap_jobs::Job::MergeLabel { from, to } => self.merge_label(s, from, to).await,
+            imap_jobs::Job::DeleteLabel { label } => {
+                match client::delete_label(s, label).await {
+                    Ok(()) => {}
+                    Err(e) if is_connection_error(&e) => return Err(e),
+                    Err(e) => {
+                        tracing::debug!(%label, error = %format!("{e:#}"), "DELETE refused (gone already)")
+                    }
+                }
+                self.label_job_done(&row.key).await
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// STORE `to` on every message carrying `from`, then `DELETE from`; drops the merge row.
+    async fn merge_label(
+        &mut self,
+        s: &mut ImapSession,
+        from: &str,
+        to: &str,
+    ) -> anyhow::Result<()> {
+        let q = format!(
+            "X-GM-LABELS {}",
+            client::quote(&super::labels::encode(from))
+        );
+        let uids = client::uid_search_checked(s, &q).await?;
+        client::store_labels(s, &uids, &[to.to_string()], &[]).await?;
+        match client::delete_label(s, from).await {
+            Ok(()) => {}
+            Err(e) if is_connection_error(&e) => return Err(e),
+            Err(e) => {
+                tracing::debug!(label = %from, error = %format!("{e:#}"), "DELETE refused (gone already)")
+            }
+        }
+        let key = imap_jobs::Job::MergeLabel {
+            from: from.to_string(),
+            to: to.to_string(),
+        }
+        .key();
+        self.label_job_done(&key).await
+    }
+
+    async fn label_job_done(&self, key: &str) -> anyhow::Result<()> {
+        let key = key.to_string();
+        self.state
+            .db
+            .call(move |c| imap_jobs::remove(c, &key))
+            .await?;
+        Ok(())
+    }
+
     /// Run `imap_jobs` rows left by a full channel, offline time or a restart (fix WP-4). Rows
     /// whose request is also waiting on the channel run from there. Gmail's answer deletes the
     /// row (in [`Self::execute`]); a connection error keeps it.
@@ -948,7 +1091,9 @@ impl Syncer<'_> {
             }
             // Nobody waits for this answer; the receiver lives until the command ran so the
             // command does not count as abandoned.
-            let (cmd, _rx) = job_command(row);
+            let Some((cmd, _rx)) = job_command(row) else {
+                continue;
+            };
             if let Err((e, _)) = self.execute(s, cmd).await {
                 return Err(e);
             }
@@ -2138,6 +2283,9 @@ fn ingest_parsed(
         .filter(|a| parse::is_downloadable(a))
         .cloned()
         .collect();
+    // A pending label rename / delete: Gmail's answer may still carry the old name.
+    let mut stored_labels = f.labels.clone();
+    crate::db::projects::guard_labels(conn, &mut stored_labels)?;
     let nm = NewMessage {
         gm_msgid,
         gm_thrid,
@@ -2152,7 +2300,7 @@ fn ingest_parsed(
         subject: parsed.subject,
         body_text: parsed.body_text,
         body_html_clean: parsed.body_html_clean,
-        labels: f.labels.clone(),
+        labels: stored_labels,
         is_read: f.is_seen(),
         has_attachments: parsed.has_attachments,
         has_ics: parsed.has_ics,
@@ -2160,6 +2308,10 @@ fn ingest_parsed(
         headers: parsed.headers,
     };
     let inserted = threads::upsert_message(conn, &nm, container)?;
+    if inserted {
+        // The sent copy of a mail composed with a project: label its thread.
+        crate::db::projects::apply_at_ingest(conn, gm_thrid, &nm.message_id_header)?;
+    }
     if f.flags.iter().any(|x| x.eq_ignore_ascii_case("\\Flagged")) {
         // Per-message star (fix WP-4); a message that arrives starred pins its thread now.
         conn.execute(
@@ -2357,12 +2509,14 @@ pub fn apply_flag_changes_since(
     let tx = conn.transaction()?;
     let mut out: Vec<i64> = Vec::new();
     for f in changed {
-        if !threads::update_message_flags(&tx, f.gm_msgid as i64, &f.labels, f.is_seen())? {
+        // A pending label rename / delete: the answer may still carry the old name.
+        let mut labels = f.labels.clone();
+        crate::db::projects::guard_labels(&tx, &mut labels)?;
+        if !threads::update_message_flags(&tx, f.gm_msgid as i64, &labels, f.is_seen())? {
             continue;
         }
         let thrid = f.gm_thrid as i64;
-        let label_containers: Vec<Container> = f
-            .labels
+        let label_containers: Vec<Container> = labels
             .iter()
             .filter_map(|l| Container::from_gmail_label(l))
             .collect();

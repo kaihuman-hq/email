@@ -50,6 +50,8 @@ async fn main() -> anyhow::Result<()> {
             }
         });
     }
+    db.call(|c| email_server::db::projects::prune_pending(c, email_server::db::now_unix()))
+        .await?;
     let recovered = db.call(|c| outbox::recover_stale_sending(c)).await?;
     if recovered > 0 {
         tracing::warn!(recovered, "requeued outbox rows left in `sending`");

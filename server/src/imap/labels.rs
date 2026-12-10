@@ -31,6 +31,12 @@ pub fn is_user_label(label: &str) -> bool {
         || label.starts_with("c/"))
 }
 
+/// True for the `Projects` parent label and every label under it (projects are listed on
+/// their own page, never under Labels).
+pub fn is_project(label: &str) -> bool {
+    label == "Projects" || label.starts_with("Projects/")
+}
+
 /// User labels from LIST results (raw name, attributes): decoded, sorted, deduplicated.
 /// `\Noselect` entries and special-use mailboxes (`\Junk`, `\Trash`, ...) are skipped.
 pub fn user_labels(list: &[(String, Vec<String>)]) -> Vec<String> {
@@ -238,5 +244,9 @@ mod tests {
             vec!["Gesch\u{e4}ft", "Work", "Work/Project"]
         );
         assert!(!is_user_label("\\Starred") && is_user_label("Receipts"));
+        assert!(
+            is_project("Projects") && is_project("Projects/Acme") && is_project("Projects/A/B")
+        );
+        assert!(!is_project("Projectsx") && !is_project("projects/acme") && !is_project("Work"));
     }
 }

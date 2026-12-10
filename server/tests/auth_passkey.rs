@@ -271,9 +271,10 @@ async fn password_login_needs_ticket_and_honours_lock() {
     assert_eq!(register(&app, &c, &mut soft).await.status, StatusCode::OK);
     let pw = "password=correct+horse+battery&confirm=correct+horse+battery";
     post_form(&app, "/auth/password", &c, pw).await;
+    // 15 failures = the 900 s lock (5 would lock for 1 s, which a loaded box can outlast).
     st.db
         .with_conn(|c| {
-            for _ in 0..5 {
+            for _ in 0..15 {
                 auth::pw_fail_record(c, db::now_unix())?;
             }
             Ok(())

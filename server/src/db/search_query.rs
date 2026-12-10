@@ -2,7 +2,7 @@
 //! text editing for the chip bar. SQL lives in `db::search`.
 //!
 //! `in:` `from:` `to:` `cc:` `subject:` `label:` `has:attachment` `is:` `older_than:`
-//! `newer_than:` `before:` `after:` `filename:` `category:` `sort:`, quoted phrases, `-` negation.
+//! `newer_than:` `before:` `after:` `filename:` `category:` `project:` `sort:`, quoted phrases, `-` negation.
 //! Anything unknown (or an operator with a bad value) is plain text.
 
 use super::Container;
@@ -102,6 +102,8 @@ pub enum Cond {
     Cc(String),
     Subject(String),
     Label(String),
+    /// `project:acme` (lower case; `-` stands for a space): Gmail label `Projects/<name>`.
+    Project(String),
     Filename(String),
     /// `category:<id>` or `category:none` (sender category, resolved by the search).
     Category(String),
@@ -142,6 +144,7 @@ impl Cond {
         !matches!(
             self,
             Cond::Label(_)
+                | Cond::Project(_)
                 | Cond::Unread
                 | Cond::Read
                 | Cond::Starred
@@ -295,6 +298,7 @@ fn cond_for(key: &str, value: &str) -> Option<Cond> {
         "cc" => Cond::Cc(lv),
         "subject" => Cond::Subject(v.to_string()),
         "label" => Cond::Label(v.to_string()),
+        "project" => Cond::Project(super::projects::slug(v)),
         "filename" => Cond::Filename(v.to_string()),
         "category" => {
             if lv != "none" && lv.parse::<super::categories::Category>().is_err() {
@@ -663,6 +667,21 @@ mod tests {
                 (Cond::Filename("pdf".into()), false),
             ]
         );
+    }
+
+    #[test]
+    fn project_operator_is_lower_case_with_dashes() {
+        let q = parse("project:Acme -project:Big-Deal project:\"My Co\" project:");
+        assert_eq!(
+            conds(&q),
+            vec![
+                (Cond::Project("acme".into()), false),
+                (Cond::Project("big-deal".into()), true),
+                (Cond::Project("my-co".into()), false),
+                (text("project:", false), false),
+            ]
+        );
+        assert!(!Cond::Project("a".into()).per_message());
     }
 
     #[test]

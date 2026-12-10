@@ -146,6 +146,30 @@ where
     }
 }
 
+/// `mark_sent` plus the compose project (`projects::apply_on_sent`) in one db call: a reply
+/// labels its thread now. A project failure never fails the send.
+async fn mark_sent_labeled(state: &AppState, id: &str) -> Option<OutboxStatus> {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicI64, Ordering};
+    let thread = Arc::new(AtomicI64::new(0));
+    let (t2, id2) = (Arc::clone(&thread), id.to_string());
+    let r = set(state, id, "sent", move |c| {
+        outbox::mark_sent(c, &id2)?;
+        match db::projects::apply_on_sent(c, &id2) {
+            Ok(Some(t)) => t2.store(t, Ordering::SeqCst),
+            Ok(None) => {}
+            Err(e) => tracing::warn!(id = %id2, error = %e, "outbox: project label not applied"),
+        }
+        Ok(OutboxStatus::Sent)
+    })
+    .await;
+    let t = thread.load(Ordering::SeqCst);
+    if r.is_some() && t != 0 {
+        let _ = state.ui_tx.send(UiEvent::ThreadUpdated { gm_thrid: t });
+    }
+    r
+}
+
 async fn fail(state: &AppState, id: &str, err: String) {
     tracing::error!(%id, error = %err, "outbox: permanent failure");
     let id2 = id.to_string();
@@ -173,11 +197,7 @@ async fn process(state: &AppState, row: OutboxRow, now: i64, append_timeout: Dur
                 // Gmail SMTP files the mail in Sent itself: no APPEND (it would
                 // duplicate); the next IMAP sync ingests it. Go straight to final.
                 let id2 = id.clone();
-                set(state, &id, "sent", move |c| {
-                    outbox::mark_sent(c, &id2)?;
-                    Ok(OutboxStatus::Sent)
-                })
-                .await;
+                mark_sent_labeled(state, &id2).await;
                 return;
             }
             // Persist provider success before the APPEND: a crash while awaiting
@@ -195,12 +215,7 @@ async fn process(state: &AppState, row: OutboxRow, now: i64, append_timeout: Dur
             }
             match append_sent(state, &email, &id, append_timeout).await {
                 Ok(()) => {
-                    let id2 = id.clone();
-                    set(state, &id, "sent", move |c| {
-                        outbox::mark_sent(c, &id2)?;
-                        Ok(OutboxStatus::Sent)
-                    })
-                    .await;
+                    mark_sent_labeled(state, &id).await;
                 }
                 Err(e) => {
                     tracing::warn!(%id, error = %e, "outbox: APPEND failed; will retry APPEND only");
@@ -288,14 +303,7 @@ pub async fn retry_unarchived(
         }
         match append_sent(state, &email, &row.id, append_timeout).await {
             Ok(()) => {
-                let id = row.id.clone();
-                if set(state, &row.id, "sent", move |c| {
-                    outbox::mark_sent(c, &id)?;
-                    Ok(OutboxStatus::Sent)
-                })
-                .await
-                .is_some()
-                {
+                if mark_sent_labeled(state, &row.id).await.is_some() {
                     done += 1;
                 }
             }
@@ -744,5 +752,52 @@ mod tests {
         tick(&h.state, 10, T).await.unwrap();
         assert_eq!(row(&h).status, OutboxStatus::Failed);
         assert_eq!(h.calls.load(Ordering::SeqCst), 0);
+    }
+    /// A reply with a project labels its thread at provider success (Gmail SMTP path).
+    #[tokio::test]
+    async fn reply_with_a_project_labels_its_thread_when_sent() {
+        use crate::db::projects;
+        use crate::db::threads::{Container, NewMessage, upsert_message};
+        let mut h = harness_with(ok, Some(Ok(())), true);
+        let mut email = sample();
+        email.in_reply_to = Some("<parent@x>".into());
+        let (payload, id) = (serde_json::to_string(&email).unwrap(), h.id.clone());
+        h.state
+            .db
+            .with_conn(|c| {
+                c.execute(
+                    "UPDATE outbox SET payload_json = ?2 WHERE id = ?1",
+                    rusqlite::params![id, payload],
+                )?;
+                upsert_message(
+                    c,
+                    &NewMessage {
+                        gm_msgid: 1,
+                        gm_thrid: 77,
+                        imap_uid: 1,
+                        message_id_header: "<parent@x>".into(),
+                        from_addr: "a@x.example".into(),
+                        received_at: 10,
+                        ..Default::default()
+                    },
+                    Container::Feed,
+                )?;
+                projects::create(c, "Acme", 1).unwrap();
+                projects::add_pending(c, &email.message_id, &id, "Projects/Acme", 1)
+            })
+            .unwrap();
+        tick(&h.state, 10, T).await.unwrap();
+        assert_eq!(row(&h).status, OutboxStatus::Sent);
+        let names = h
+            .state
+            .db
+            .with_conn(|c| projects::thread_projects(c, 77))
+            .unwrap();
+        assert_eq!(names, vec!["Acme"]);
+        let mut got = false;
+        while let Ok(ev) = h.rx.try_recv() {
+            got |= matches!(ev, UiEvent::ThreadUpdated { gm_thrid: 77 });
+        }
+        assert!(got, "ThreadUpdated sent");
     }
 }

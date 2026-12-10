@@ -147,7 +147,7 @@ fn parse_container(s: &str) -> AppResult<Container> {
 pub async fn sidebar(State(s): State<AppState>) -> AppResult<Markup> {
     let dev_on = s.cfg.dev.enabled;
     let dev_label = s.cfg.dev.label.clone();
-    let (counts, needs, labels, dev, todo, parked) =
+    let (counts, needs, labels, dev, todo, parked, projects) =
         s.db.call(move |c| {
             let mut out = Vec::new();
             for (container, total, unread) in threads::container_counts_unread(c)? {
@@ -173,11 +173,12 @@ pub async fn sidebar(State(s): State<AppState>) -> AppResult<Markup> {
                 dev,
                 crate::db::thread_state::todo_counts(c)?,
                 crate::db::thread_state::parked_counts(c, crate::db::now_unix())?,
+                crate::db::projects::names(c)?.len(),
             ))
         })
         .await?;
     Ok(templates::sidebar(
-        &counts, None, needs, &labels, dev, todo, &parked,
+        &counts, None, needs, &labels, dev, todo, &parked, projects,
     ))
 }
 
@@ -213,6 +214,10 @@ pub(crate) fn row_meta(
     }
     let pick = rows.iter().find(|r| !r.4).or(rows.first());
     let info = wf::thread_info(c, gm_thrid)?;
+    let projects = info
+        .as_ref()
+        .map(|i| i.projects.clone())
+        .unwrap_or_default();
     let from_name = pick.map(|p| p.0.clone()).unwrap_or_default();
     let from_addr = pick.map(|p| p.1.clone()).unwrap_or_default();
     // Link check: the body is read only for senders that look like a known service.
@@ -246,6 +251,8 @@ pub(crate) fn row_meta(
         gm_thrid,
         invite: None,
         labels: info.map(|i| i.labels).unwrap_or_default(),
+        projects,
+        kind: None,
     })
 }
 
@@ -325,16 +332,16 @@ pub struct PagedQuery {
     #[serde(default)]
     pub(super) f: String,
     #[serde(default)]
-    offset: i64,
+    pub(super) offset: i64,
     #[serde(default)]
-    limit: i64,
+    pub(super) limit: i64,
     #[serde(default)]
-    after: String,
+    pub(super) after: String,
     #[serde(default)]
-    n: i64,
+    pub(super) n: i64,
     /// Container tails: `messages.id` the first page was read at (`thread_state::container_page_at`).
     #[serde(default)]
-    asof: Option<i64>,
+    pub(super) asof: Option<i64>,
 }
 
 const MAX_LIMIT: i64 = 1000;
@@ -352,7 +359,7 @@ pub(super) struct Win {
 }
 
 impl PagedQuery {
-    fn win(&self) -> AppResult<Win> {
+    pub(super) fn win(&self) -> AppResult<Win> {
         let after = if self.after.is_empty() {
             None
         } else {
@@ -397,7 +404,7 @@ impl PagedQuery {
 
 /// Drop rows before `w.offset` and past the page from a list read with one extra row:
 /// (more follow, keyset cursor of the last row kept).
-fn keyset_window(
+pub(super) fn keyset_window(
     list: &mut Vec<crate::db::workflow::ThreadInfo>,
     w: Win,
 ) -> (bool, Option<crate::db::keyset::Cursor>) {
@@ -419,7 +426,7 @@ pub(super) fn list_filter(
     ListFilter::load(c, Filters::parse(f), me, crate::db::now_unix())
 }
 
-fn bar(base: String, lf: &ListFilter, shown: i64, total: i64) -> FilterBar {
+pub(super) fn bar(base: String, lf: &ListFilter, shown: i64, total: i64) -> FilterBar {
     FilterBar {
         base,
         filters: lf.filters.clone(),
@@ -736,6 +743,7 @@ pub async fn thread(
         &my_addrs(&s),
         &sent,
         &atts,
+        info.as_ref().map_or(&[], |i| i.projects.as_slice()),
     )
     .into_string();
     let (inv, st, un) = tokio::join!(
