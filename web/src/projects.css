@@ -31,7 +31,6 @@
   .projects .proj-side { overflow-y: auto; overscroll-behavior: contain; }
   .projects .proj-main { min-height: 0; }
   .proj-main > .proj-head, .proj-main > .proj-tl { flex: none; }
-  .proj-main > .proj-tl { max-height: 40vh; overflow-y: auto; }
   .proj-mail:not([hidden]) { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
   .proj-mail > :not(#threads) { flex: none; }
   .proj-mail > #threads { flex: 1 1 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scroll-padding: 4px 0 12px; }
