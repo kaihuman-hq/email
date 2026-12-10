@@ -51,6 +51,9 @@ export function busy(el: HTMLElement, label?: string): () => void {
   if ('disabled' in b) b.disabled = true;
   if (text && next) text.textContent = ` ${next}`;
   return () => {
+    // Morphed meanwhile (aria-busy gone): the new markup's state wins. A removed form (sent) is
+    // restored too: undo puts it back.
+    if (el.getAttribute('aria-busy') !== 'true') return;
     el.removeAttribute('aria-busy');
     el.classList.remove('is-busy');
     if ('disabled' in b) b.disabled = wasDisabled;
@@ -76,8 +79,9 @@ export function task(label: string): Task {
     for (const f of ops.splice(0)) f(real);
   }, () => {
     end();
-    // No chunk (offline after a deploy): errors must still show.
-    for (const f of ops.splice(0)) f({ step: () => t, done: () => undefined, fail: () => toast(`${label} failed. Check the connection.`) });
+    // No chunk (offline after a deploy): errors must still show, now and later.
+    real = { step: () => t, done: () => undefined, fail: () => toast(`${label} failed. Check the connection.`) };
+    for (const f of ops.splice(0)) f(real);
   });
   const call = (f: (t: Task) => void) => { if (real) f(real); else ops.push(f); };
   const t: Task = {
@@ -95,7 +99,10 @@ function control(d: Detail): HTMLElement | null {
   const elt = d.elt;
   if (!(elt instanceof HTMLElement) || elt.closest('[data-no-progress]')) return null;
   if (elt instanceof HTMLFormElement) {
-    const s = (d.requestConfig?.triggeringEvent as SubmitEvent | undefined)?.submitter;
+    // Only a submit: forms sent on input / keyup (search, filters) keep their button.
+    const ev = d.requestConfig?.triggeringEvent;
+    if (ev && ev.type !== 'submit') return null;
+    const s = (ev as SubmitEvent | undefined)?.submitter;
     return (s instanceof HTMLElement ? s : null) ?? elt.querySelector<HTMLElement>('[type=submit]');
   }
   if (elt.matches('button.btn, [data-busy-label]')) return elt;

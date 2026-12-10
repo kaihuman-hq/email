@@ -54,6 +54,7 @@ export function sendCheck(form: HTMLFormElement): void {
   form.addEventListener('htmx:confirm', (ev) => {
     const d = (ev as CustomEvent<{ elt: Element; issueRequest: (skip?: boolean) => void }>).detail;
     if (d.elt !== form) return;
+    if (form.dataset.skipCheck) { delete form.dataset.skipCheck; return; }
     const r = check({ to: val(form, 'to'), cc: val(form, 'cc'), bcc: val(form, 'bcc'), subject: val(form, 'subject'), body: val(form, 'body'), hasFile: hasFile(form), separate: sepOn(form) });
     if (!r.block.length && !r.confirm.length) return;
     ev.preventDefault();

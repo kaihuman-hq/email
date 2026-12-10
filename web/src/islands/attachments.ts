@@ -36,6 +36,7 @@ export function attachments(root: HTMLElement): void {
     wait = undefined;
     w.release();
     w.t.done();
+    form.dataset.skipCheck = '1'; // the send checks ran on the first Send (islands/send-check.ts)
     form.requestSubmit();
   };
   const dropped = new Set<number>();
