@@ -45,6 +45,21 @@ pub fn summary(mode: Mode, quote: Quote, whose: Option<&str>, attachments: bool)
     format!("Plain text + HTML · {what} · threaded in Gmail")
 }
 
+/// "Plain text + HTML · 3 separate emails to a, b, c · new conversations" for a new message sent
+/// separately (first three addresses, then "+n more"). Mirrored by `summaryLine` in `separate-core.ts`.
+pub fn summary_separate(to: &[&str]) -> String {
+    let shown = to.iter().take(3).copied().collect::<Vec<_>>().join(", ");
+    let more = if to.len() > 3 {
+        format!(" +{} more", to.len() - 3)
+    } else {
+        String::new()
+    };
+    format!(
+        "Plain text + HTML · {} separate emails to {shown}{more} · new conversations",
+        to.len()
+    )
+}
+
 /// Whose message is answered: `Maya's`, or `your` for one of ours.
 pub fn whose(c: &ReplyCtx<'_>, own: bool) -> String {
     if own {
@@ -169,6 +184,18 @@ mod tests {
         assert_eq!(
             summary(Mode::Reply, Quote::Below, None, false),
             "Plain text + HTML · new conversation"
+        );
+    }
+
+    #[test]
+    fn summary_separate_names_recipients() {
+        assert_eq!(
+            summary_separate(&["a@x", "b@x"]),
+            "Plain text + HTML · 2 separate emails to a@x, b@x · new conversations"
+        );
+        assert_eq!(
+            summary_separate(&["a@x", "b@x", "c@x", "d@x", "e@x"]),
+            "Plain text + HTML · 5 separate emails to a@x, b@x, c@x +2 more · new conversations"
         );
     }
 

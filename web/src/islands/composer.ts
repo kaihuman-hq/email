@@ -3,6 +3,7 @@ import { enhanceRecipients } from './recipients';
 import { drafts } from './drafts';
 import { instantIntro } from './intro';
 import { sendCheck } from './send-check';
+import { separate } from './separate';
 import { pref } from './actions';
 import { KEYMAP, remap } from '../keymap';
 import { translateKey } from '../keymap-core';
@@ -49,6 +50,7 @@ function enhance(form: HTMLFormElement): void {
     ta.style.height = ta.scrollHeight + 'px';
   };
   enhanceRecipients(form);
+  separate(form);
   drafts(form);
   sendCheck(form);
   ta?.addEventListener('input', grow);

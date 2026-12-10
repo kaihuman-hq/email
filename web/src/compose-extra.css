@@ -57,3 +57,11 @@
 
 /* Draft autosave (v15, islands/drafts.ts) */
 .draft-note { display: flex; align-items: center; gap: 6px; margin: 0; }
+
+/* Send separately (new mail, 2+ To) */
+.sheet .row.separate-row[hidden], .separate-hint[hidden] { display: none; }
+.sheet .row.separate-row { border-bottom: 0; }
+.sheet .separate-opt { display: flex; align-items: center; gap: 8px; justify-self: start; padding: 6px 0; color: var(--fg); font-size: var(--fs-13_5); cursor: pointer; }
+.sheet .separate-opt input { width: 16px; height: 16px; flex: none; margin: 0; padding: 0; }
+.separate-hint { margin: 0; padding: 0 16px 8px 84px; margin-top: -2px; border-bottom: 1px solid var(--line); }
+.sheet input:disabled[data-recipients] { opacity: .5; }
