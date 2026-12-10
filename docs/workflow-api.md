@@ -1276,6 +1276,19 @@ holding `a[href="#projects?p=.."][hx-get="/projects?p=.."][hx-target="#list"]` a
 and counts; `div.proj-mail[hx-get="/view/project?p=.."][hx-trigger=load]`; `ul.proj-people[hidden]` of
 `li.proj-person[data-addr][data-mine]` with `.avatar`, `b`, `.addr`, `span.n[title="received / sent"]`).
 
+Sent timeline (in the same `GET /projects` answer, between `header.proj-head` and `div.proj-mail`; no extra
+request): `section.proj-tl[data-sent=n]` (`h2.proj-tl-head` "Sent n") when I sent at least one message in the
+project, else absent (empty project, received-only project). Source: `db/project_timeline.rs::read`, the
+newest 400 messages of the project's live threads (`idx_thread_labels_cover` -> `threads` -> `idx_messages_thread`),
+folded by `build` (pure): newest first, `ol.proj-tl-list` of `li.tl-sent[data-thrid]` (my message, from = one
+of my identities: `a[hx-get="/threads/{id}"][hx-target="#pane"]` with `time[data-tl=<unix>]`, `span.tl-to`
+= first To name or address + `span.tl-more` "+n", `span.tl-subj`) and `li.tl-recv[data-thrid][data-n]`
+("n received": a run of received mail between two sent ones, muted, not a link). At most 60 sent entries; the
+first 4 (and the marks between them) show, the rest is in `details.proj-tl-more` ("Show all n", own scroll at
+240px). Dates: UTC text from the server (`HH:MM` today, `Yesterday`, `Dec 3`, `Mar 2, 2024`), re-rendered in
+local time from `data-tl` by the projects chunk (`project-tl.ts::tlDay`; weekday within a week). Hidden on the
+People tab (`#projects[data-tab=people]`).
+
 Rows: in `/view/project` every `li` has `data-kind` and the row's `.meta` starts with
 `span.chip.chip-kind[data-kind]`: the container id (`screener`, `needs-answer`, `waiting`, `feed`,
 `paper-trail`, `done`) or `todo` (label `To do`), `snoozed`, `sent` (all messages mine); text Screener, Needs

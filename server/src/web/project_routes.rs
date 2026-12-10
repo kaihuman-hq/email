@@ -15,6 +15,7 @@ use super::error::{AppError, AppResult};
 use super::routes::{PagedQuery, bar, fill_sender_counts, keyset_window, list_filter, my_addrs};
 use super::workflow_routes::{bool_field, changed, notify, queue_failed, reply};
 use super::{AppState, project_templates as tpl, templates};
+use crate::db::project_timeline as timeline;
 use crate::db::projects::{self, ProjectContact, ProjectError, ProjectResult, ProjectSummary};
 use crate::db::workflow as wf;
 use crate::db::{Container, DbResult, now_unix, thread_state, threads};
@@ -90,7 +91,7 @@ pub struct ProjectQuery {
 pub async fn page(State(s): State<AppState>, Query(q): Query<ProjectQuery>) -> AppResult<Markup> {
     let me = my_addrs(&s);
     let want = q.p.trim().to_lowercase();
-    let (all, sel, people) =
+    let (all, sel, people, tl) =
         s.db.call(move |c| {
             let all = projects::list(c, &me)?;
             let sel = if want.is_empty() {
@@ -98,17 +99,20 @@ pub async fn page(State(s): State<AppState>, Query(q): Query<ProjectQuery>) -> A
             } else {
                 all.iter().position(|p| p.name.to_lowercase() == want)
             };
-            let people = match sel.and_then(|i| all.get(i)) {
-                Some(p) => projects::contacts(c, &p.label, &me)?,
-                None => Vec::new(),
+            let (people, tl) = match sel.and_then(|i| all.get(i)) {
+                Some(p) => (
+                    projects::contacts(c, &p.label, &me)?,
+                    timeline::build(&timeline::read(c, &p.label)?, &me),
+                ),
+                None => (Vec::new(), Vec::new()),
             };
-            Ok((all, sel, people))
+            Ok((all, sel, people, tl))
         })
         .await?;
     if sel.is_none() && !q.p.trim().is_empty() {
         return Err(AppError::not_found("no such project"));
     }
-    Ok(tpl::page(&all, sel, &people))
+    Ok(tpl::page(&all, sel, &people, &tl, now_unix()))
 }
 
 /// `GET /projects.json`: `[ProjectSummary]` sorted by name.
