@@ -71,6 +71,8 @@ freely, template updates never touch it.
 
 - UX v15 (calendar): agenda can read Google's secret iCal URL (`[calendar] ical_url_env`, default `GOOGLE_CALENDAR_ICAL_URL`; wins over OAuth; no persistence, 5 min memory cache). `calendar/feed.rs` expands RRULE/EXDATE/overrides; `Z` times use `ical_offset_minutes` (no tz db). Mock: demo serves a feed on :8098 (run line in `docs/plans/v15-calendar.md`). CalDAV needs OAuth (no app password), so rejected. Gaps in the plan doc.
 
+- Send separately (server): `POST /send` `separate=1` = one outbox row per To (own Message-ID, file copies `fwd = 1`), rows linked by `outbox.batch_id` (migration 035), toast undo = batch id (`outbox::cancel_batch`, all or none); new mail only, no Cc / Bcc. API `docs/workflow-api.md`, "Send separately"; tests `server/tests/separate_send.rs`. Gap: Gmail may group same-subject sent copies (manual check).
+
 ## Blocked
 
 Release hook: `scripts/release-pre.sh` (seed) runs in the `publish` job before `hoist release publish
