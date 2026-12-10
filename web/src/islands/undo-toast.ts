@@ -2,6 +2,7 @@
 // send in the first seconds after load shows its countdown at once and `z` (`undo-live.ts`) can undo
 // it before any chunk has loaded.
 import { live } from './undo-live';
+import { takeSending, toastText } from './separate-core';
 
 export const undoToast = (root: HTMLElement): void => {
   const id = root.dataset.outboxId ?? '';
@@ -10,6 +11,7 @@ export const undoToast = (root: HTMLElement): void => {
   let timer: ReturnType<typeof setInterval> | undefined;
   let safety: ReturnType<typeof setTimeout> | undefined;
   let removal: ReturnType<typeof setTimeout> | undefined;
+  const emails = takeSending();
   const body = document.createElement('span');
   body.className = 'toast-body';
   root.textContent = '';
@@ -34,7 +36,7 @@ export const undoToast = (root: HTMLElement): void => {
   undoBtn.textContent = 'Undo';
   undoBtn.addEventListener('click', () => void undo());
   const countdown = () => {
-    secs.data = `Sending… ${left}s `;
+    secs.data = emails >= 2 ? toastText(emails, left) : `Sending… ${left}s `;
     if (undoBtn.parentNode !== body) body.replaceChildren(secs, undoBtn);
   };
   const forget = () => { const i = live.indexOf(undo); if (i >= 0) live.splice(i, 1); };
@@ -58,9 +60,9 @@ export const undoToast = (root: HTMLElement): void => {
   const apply = (status: string) => {
     msg = true;
     switch (status) {
-      case 'sending': show('Sending…'); break;
+      case 'sending': show(emails >= 2 ? `Sending ${emails} emails…` : 'Sending…'); break;
       case 'queued': show('Retrying…'); break;
-      case 'sent': show('Sent'); clearTimeout(safety); finish(1500); break;
+      case 'sent': show(emails >= 2 ? `Sent ${emails} emails` : 'Sent'); clearTimeout(safety); finish(1500); break;
       case 'sent_unarchived': show('Sent (saving to Sent Mail…)'); clearTimeout(safety); finish(3000); break;
       case 'failed': failed = true; show('Send failed'); clearTimeout(safety); clearTimeout(removal); break;
     }

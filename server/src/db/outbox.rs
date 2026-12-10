@@ -121,6 +121,40 @@ pub fn enqueue(
     Ok(id)
 }
 
+/// Put row `id` into batch `batch` ("Send separately": one undo cancels the whole batch).
+pub fn set_batch(conn: &Connection, id: &str, batch: &str) -> DbResult<()> {
+    conn.execute(
+        "UPDATE outbox SET batch_id = ?2 WHERE id = ?1",
+        params![id, batch],
+    )?;
+    Ok(())
+}
+
+/// Undo of a "Send separately" batch: all its rows go, or none (any row already claimed,
+/// due or retried). Copies of files (`fwd = 1`) are dropped, the uploads become pending once.
+/// `false` when `batch` names no rows or one is too late.
+pub fn cancel_batch(conn: &Connection, batch: &str, now: i64) -> DbResult<bool> {
+    let (total, open): (i64, i64) = conn.query_row(
+        "SELECT count(*), coalesce(sum(status = 'queued' AND attempts = 0 AND send_at > ?2), 0)
+         FROM outbox WHERE batch_id = ?1",
+        params![batch, now],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    if total == 0 || open != total {
+        return Ok(false);
+    }
+    let ids: Vec<String> = {
+        let mut st = conn.prepare("SELECT id FROM outbox WHERE batch_id = ?1")?;
+        st.query_map([batch], |r| r.get(0))?
+            .collect::<Result<_, _>>()?
+    };
+    conn.execute("DELETE FROM outbox WHERE batch_id = ?1", [batch])?;
+    for id in &ids {
+        outbox_attachments::release(conn, id)?;
+    }
+    Ok(true)
+}
+
 /// Undo Send: delete if still `queued` and not yet due. Returns `true` if cancelled.
 /// Attached files go back to pending uploads so a restored compose can send them again.
 pub fn cancel(conn: &Connection, id: &str, now: i64) -> DbResult<bool> {

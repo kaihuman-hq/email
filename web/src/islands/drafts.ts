@@ -39,6 +39,7 @@ export function drafts(form: HTMLFormElement): void {
     if (a.length) d.atts = a;
     const f = from()?.value;
     if (f) d.from = f;
+    if (form.querySelector<HTMLInputElement>('input[name=separate]')?.checked) d.separate = true;
     if (rev !== undefined) d.rev = rev;
     return d;
   };
@@ -57,6 +58,8 @@ export function drafts(form: HTMLFormElement): void {
       sel.value = d.from;
       sel.dispatchEvent(new Event('change', { bubbles: true })); // hint, signature, size limit
     }
+    const sep = form.querySelector<HTMLInputElement>('input[name=separate]');
+    if (sep) sep.checked = !!d.separate;
     form.dataset.draftAtts = JSON.stringify(d.atts ?? []);
     form.dispatchEvent(new CustomEvent('draft-atts', { detail: d.atts ?? [] }));
   };

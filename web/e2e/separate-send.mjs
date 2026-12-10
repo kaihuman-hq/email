@@ -1,0 +1,51 @@
+// "Send separately" in the mock demo: node web/e2e/separate-send.mjs [base] [outDir]
+import { chromium } from 'playwright';
+const base = process.argv[2] ?? 'http://127.0.0.1:8099';
+const out = process.argv[3] ?? 'docs/design/separate-send';
+const b = await chromium.launch();
+const p = await b.newPage({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2 });
+let fails = 0;
+const ok = (c, m) => { console.log(c ? 'PASS' : 'FAIL', m); if (!c) fails++; };
+await p.goto(base + '/#compose');
+await p.waitForSelector('[data-island=keys][data-mounted]', { state: 'attached' });
+await p.keyboard.press('c');
+await p.waitForSelector('form#compose input[name=to]');
+const row = p.locator('[data-separate]');
+const to = p.locator('input[name=to]');
+ok(await row.isHidden(), 'hidden with empty To');
+await to.fill('a@x.example');
+ok(await row.isHidden(), 'hidden with 1 To');
+await p.screenshot({ path: `${out}/1-one-to.png` });
+await to.fill('a@x.example, b@x.example');
+ok(await row.isVisible(), 'visible with 2 To');
+await p.screenshot({ path: `${out}/2-two-to.png` });
+await p.locator('input[name=separate]').check();
+ok(await p.locator('input[name=cc]').isDisabled() && await p.locator('input[name=bcc]').isDisabled(), 'Cc/Bcc disabled when on');
+ok(await p.locator('[data-separate-hint]').isVisible(), 'hint shown');
+const line = await p.locator('[data-send-summary]').textContent();
+ok(/2 separate emails to a@x.example, b@x.example/.test(line), 'summary: ' + line);
+await p.locator('input[name=subject]').fill('Hello');
+await p.locator('textarea[name=body]').fill('Hi');
+await p.waitForTimeout(700);
+await p.screenshot({ path: `${out}/3-on.png` });
+// draft restore keeps the toggle
+await p.reload();
+await p.waitForSelector('[data-island=keys][data-mounted]', { state: 'attached' });
+await p.keyboard.press('c');
+await p.waitForSelector('form#compose input[name=to]');
+await p.waitForTimeout(500);
+ok(await p.locator('input[name=separate]').isChecked(), 'draft restore keeps the toggle');
+ok(await p.locator('input[name=cc]').isDisabled(), 'Cc disabled after restore');
+// back to one To: toggle hides and unchecks
+await p.locator('input[name=to]').fill('a@x.example');
+ok(await p.locator('[data-separate]').isHidden() && !(await p.locator('input[name=separate]').isChecked()) && await p.locator('input[name=cc]').isEnabled(), 'one To again: hidden, off, Cc enabled');
+// request carries separate=1
+await p.locator('input[name=to]').fill('a@x.example, b@x.example');
+await p.locator('input[name=separate]').check();
+let body = '';
+await p.route('**/send', (r) => { body = r.request().postData() ?? ''; r.fulfill({ status: 200, contentType: 'text/html', body: '<div id="toast" data-outbox-id="1" data-seconds="5"></div>' }); });
+await p.keyboard.press('Control+Enter');
+await p.waitForTimeout(800);
+ok(/separate=1/.test(body) && !/cc=|bcc=/.test(body.replace(/cc=&|bcc=&?/g, '')), 'POST /send has separate=1, no Cc/Bcc values');
+await b.close();
+process.exit(fails ? 1 : 0);

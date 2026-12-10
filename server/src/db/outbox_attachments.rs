@@ -100,6 +100,22 @@ pub fn attach(conn: &Connection, outbox_id: &str, ids: &[String]) -> DbResult<()
     Ok(())
 }
 
+/// "Send separately": copy every file of row `from` onto row `to` as `fwd = 1` copies (an
+/// undo drops them; only the originals go back to pending).
+pub fn copy_files(conn: &Connection, from: &str, to: &str, now: i64) -> DbResult<usize> {
+    let ids: Vec<String> = list(conn, from)?.into_iter().map(|m| m.id).collect();
+    for id in &ids {
+        conn.execute(
+            "INSERT INTO outbox_attachments
+                (id, outbox_id, pos, filename, content_type, size, data, fwd, created_at)
+             SELECT ?2, ?3, pos, filename, content_type, size, data, 1, ?4
+             FROM outbox_attachments WHERE id = ?1",
+            params![id, uuid::Uuid::new_v4().to_string(), to, now],
+        )?;
+    }
+    Ok(ids.len())
+}
+
 /// Store a copy of a forwarded original's attachment on an outbox row, after the uploads.
 pub fn add_forwarded(
     conn: &Connection,

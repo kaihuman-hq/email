@@ -2,9 +2,12 @@
 // Bad address: blocked, field marked. Missing attachment / empty subject: one dialog,
 // Enter = send anyway, Esc = back to the body.
 import { CONFIRM_TEXT, check, type Result } from '../send-core';
+import { confirmText } from './separate-core';
 import { toast } from '../toast';
 
 const val = (f: HTMLFormElement, n: string) => (f.elements.namedItem(n) as HTMLInputElement | null)?.value ?? '';
+
+const sepOn = (f: HTMLFormElement): boolean => !!f.querySelector<HTMLInputElement>('input[name=separate]:checked');
 
 function hasFile(f: HTMLFormElement): boolean {
   if (val(f, 'atts')) return true;
@@ -51,11 +54,11 @@ export function sendCheck(form: HTMLFormElement): void {
   form.addEventListener('htmx:confirm', (ev) => {
     const d = (ev as CustomEvent<{ elt: Element; issueRequest: (skip?: boolean) => void }>).detail;
     if (d.elt !== form) return;
-    const r = check({ to: val(form, 'to'), cc: val(form, 'cc'), bcc: val(form, 'bcc'), subject: val(form, 'subject'), body: val(form, 'body'), hasFile: hasFile(form) });
+    const r = check({ to: val(form, 'to'), cc: val(form, 'cc'), bcc: val(form, 'bcc'), subject: val(form, 'subject'), body: val(form, 'body'), hasFile: hasFile(form), separate: sepOn(form) });
     if (!r.block.length && !r.confirm.length) return;
     ev.preventDefault();
     if (r.block.length) { mark(form, r.block); return; }
-    void ask(r.confirm.map((c) => CONFIRM_TEXT[c])).then((ok) => {
+    void ask([...(r.emails ? [confirmText(r.emails)] : []), ...r.confirm.map((c) => CONFIRM_TEXT[c])]).then((ok) => {
       if (ok) d.issueRequest(true);
       else form.querySelector<HTMLTextAreaElement>('textarea[name=body]')?.focus();
     });

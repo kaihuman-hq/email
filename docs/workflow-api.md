@@ -1211,3 +1211,28 @@ fix2 keys: ids also cover calendar single keys (`calendar:d` … `calendar:r`), 
   offline time). Both jobs are idempotent (move skips messages already gone; APPEND searches for
   the copy). A released trash claim and a trash undo drop the thread's move row. New kinds (e.g.
   a Gmail Drafts APPEND): a `Job` variant + key + a case in `sync::job_command`.
+
+## Send separately
+
+`POST /send` with `separate=1` and two or more distinct To addresses (case-insensitive) queues
+one mail per address: To = that address only, so nobody sees the others. Fewer than two
+addresses, or `separate` absent / `0`, is an ordinary send.
+
+- New mail only: `thread`, `resend` or `mode=reply|all|forward` answer 400 "send separately is
+  only for new mail"; a non-empty Cc or Bcc answers 400 "send separately cannot use Cc or Bcc".
+- One transaction: N `outbox` rows with the same From, subject, body (signature included),
+  `send_at` (send later works) and files. Each row has its own Message-ID and no
+  In-Reply-To / References. The first row holds the uploads; the others get copies
+  (`outbox_attachments::copy_files`, `fwd = 1`).
+- The rows share `outbox.batch_id` (migration 035). The toast's `data-outbox-id` is the batch
+  id: `DELETE /outbox/{batch}` cancels all rows or none (`outbox::cancel_batch`; copies are
+  dropped, the uploads become pending once). `DELETE /outbox/{row id}` (scheduled list) cancels
+  that one copy. `after` does nothing (no thread).
+- `/outbox/scheduled` and "Send failed" list one row per copy, each with its one recipient;
+  each copy retries, fails and is filed in Sent on its own.
+- Threading: each copy is its own Sent message (APPEND or provider copy), so Gmail gives it its
+  own `X-GM-THRID`; a reply from recipient k carries In-Reply-To = copy k's Message-ID and lands
+  in copy k's thread (ingest keys threads on `gm_thrid`).
+- Manual check (Gmail side, not testable here): Gmail may group sent copies with the same
+  subject into one conversation in its own UI. Send separately to two of your own addresses and
+  check Sent shows separate conversations and each reply joins its own.

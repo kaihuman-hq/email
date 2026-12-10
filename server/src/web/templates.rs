@@ -2040,6 +2040,13 @@ pub fn compose(
                     }
                 }
                 label.row { span { "To" } input name="to" type="text" value=(init.to) autocomplete="off" data-recipients required; }
+                @if init.thread.is_none() {
+                    label.row.separate-row hidden data-separate {
+                        span {}
+                        span.separate-opt { input type="checkbox" name="separate" value="1"; " Send separately" }
+                    }
+                    p.muted.small.separate-hint hidden data-separate-hint { "Each recipient gets their own email; replies stay separate" }
+                }
                 label.row { span { "Cc" } input name="cc" type="text" value=(init.cc) autocomplete="off" data-recipients; }
                 label.row { span { "Bcc" } input name="bcc" type="text" autocomplete="off" data-recipients; }
                 label.row { span { "Subject" } input name="subject" type="text" value=(init.subject); }

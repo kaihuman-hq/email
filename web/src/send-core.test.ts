@@ -37,3 +37,10 @@ test('bad addresses block with the field named', () => {
   assert.deepEqual(r.block.map((b) => b.field), ['to', 'bcc']);
   assert.equal(r.block[0]!.bad[0], 'x');
 });
+
+test('separate: emails counts To addresses, 0 when off', () => {
+  const i: SendInput = { to: 'a@x.com, b@x.com', cc: '', bcc: '', subject: 's', body: 'b', hasFile: false };
+  assert.equal(check({ ...i, separate: true }).emails, 2);
+  assert.equal(check(i).emails, 0);
+  assert.equal(check({ ...i, to: 'a@x.com', separate: true }).emails, 0);
+});

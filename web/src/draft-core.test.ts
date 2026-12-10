@@ -131,3 +131,11 @@ test('sameDraft ignores clocks and revs, sees text, From and files', () => {
   assert.equal(sameDraft(d({ atts: [att] }), d({})), false);
   assert.equal(sameDraft(d({ atts: [] }), d({})), true);
 });
+
+test('separate survives the server round trip', () => {
+  const d = { to: 'a@x, b@x', cc: '', bcc: '', subject: '', body: 'hi', mode: '', at: 5, separate: true };
+  assert.equal(toServer(d).fields?.separate, '1');
+  assert.equal(fromServer(toServer(d)).separate, true);
+  assert.equal(fromServer(toServer({ ...d, separate: false })).separate, undefined);
+  assert.equal(sameDraft(d, { ...d, separate: false }), false);
+});

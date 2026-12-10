@@ -280,6 +280,9 @@ pub struct SendForm {
     /// `stay` (default) / `done` / `waiting`: where a replied-to thread goes with the send.
     #[serde(default)]
     after: String,
+    /// `1`: "Send separately" (new mail only): one mail per To address, nobody sees the others.
+    #[serde(default)]
+    separate: String,
 }
 
 /// Where a sent reply puts its thread (`after` field of `POST /send`).
@@ -411,6 +414,26 @@ pub async fn send(State(s): State<AppState>, Form(f): Form<SendForm>) -> AppResu
     if to.is_empty() || to.iter().chain(&cc).chain(&bcc).any(|a| !valid_addr(a)) {
         return Err(AppError::bad("invalid recipient"));
     }
+    // "Send separately": one copy per distinct To address (case-insensitive); fewer than two
+    // addresses is an ordinary send.
+    let separate = matches!(f.separate.as_str(), "1" | "true" | "on") && {
+        let mut seen = std::collections::HashSet::new();
+        to.iter()
+            .filter(|a| seen.insert(a.to_ascii_lowercase()))
+            .count()
+            >= 2
+    };
+    if separate {
+        if f.thread.is_some()
+            || !f.resend.is_empty()
+            || matches!(f.mode.as_str(), "reply" | "all" | "forward")
+        {
+            return Err(AppError::bad("send separately is only for new mail"));
+        }
+        if !cc.is_empty() || !bcc.is_empty() {
+            return Err(AppError::bad("send separately cannot use Cc or Bcc"));
+        }
+    }
     let ident = s
         .cfg
         .identity(&f.from)
@@ -500,7 +523,29 @@ pub async fn send(State(s): State<AppState>, Form(f): Form<SendForm>) -> AppResu
         references,
         ..Default::default()
     };
-    let payload = serde_json::to_string(&email).map_err(|e| AppError::bad(e.to_string()))?;
+    let payloads = if separate {
+        let mut seen = std::collections::HashSet::new();
+        let tos: Vec<String> = email
+            .to
+            .iter()
+            .filter(|a| seen.insert(a.to_ascii_lowercase()))
+            .cloned()
+            .collect();
+        tos.into_iter()
+            .map(|a| OutgoingEmail {
+                to: vec![a],
+                message_id: generate_message_id(&ident.email),
+                ..email.clone()
+            })
+            .collect()
+    } else {
+        vec![email]
+    };
+    let payloads = payloads
+        .iter()
+        .map(serde_json::to_string)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| AppError::bad(e.to_string()))?;
     let now = now_unix();
     let (send_at, later) = super::compose_extra::plan_send_at(f.send_at, now)?;
     let (from, resend) = (ident.email, f.resend);
@@ -514,11 +559,25 @@ pub async fn send(State(s): State<AppState>, Form(f): Form<SendForm>) -> AppResu
             if !ids.is_empty() && outbox_attachments::pending_meta(&tx, &ids)?.is_none() {
                 return Ok(Err(gone_file()));
             }
-            let id = outbox::enqueue(&tx, &from, &payload, send_at)?;
+            let id = outbox::enqueue(&tx, &from, &payloads[0], send_at)?;
             outbox_attachments::attach(&tx, &id, &ids)?;
             for (i, a) in forwarded.iter().enumerate() {
                 outbox_attachments::add_forwarded(&tx, &id, ids.len() + i, a, now)?;
             }
+            // "Send separately": the other copies get their own rows and copies of the files;
+            // the batch id is the undo id (cancels all rows).
+            let id = if payloads.len() > 1 {
+                let batch = uuid::Uuid::new_v4().to_string();
+                outbox::set_batch(&tx, &id, &batch)?;
+                for p in &payloads[1..] {
+                    let other = outbox::enqueue(&tx, &from, p, send_at)?;
+                    outbox_attachments::copy_files(&tx, &id, &other, now)?;
+                    outbox::set_batch(&tx, &other, &batch)?;
+                }
+                batch
+            } else {
+                id
+            };
             if !resend.is_empty() {
                 // Still failed (not resent or discarded meanwhile): its files move onto the
                 // new row, then the row goes
@@ -622,7 +681,10 @@ pub async fn cancel(State(s): State<AppState>, Path(id): Path<String>) -> AppRes
     let restored =
         s.db.call(move |c| {
             let tx = c.transaction()?;
-            if !outbox::cancel(&tx, &id2, now_unix())? {
+            // A "Send separately" toast carries the batch id: all its rows go, or none.
+            if !outbox::cancel(&tx, &id2, now_unix())?
+                && !outbox::cancel_batch(&tx, &id2, now_unix())?
+            {
                 return Ok(None);
             }
             let restored = Some(undo_after_send(&tx, &id2)?);
