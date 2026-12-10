@@ -683,6 +683,16 @@ no-store`, `Content-Security-Policy: sandbox; default-src 'none'`. Types outside
 images and PDF only. Errors: 404 unknown message / index, 413 message over 25 MB, 503 IMAP
 offline, 502 / 504 other IMAP failure / timeout.
 
+## Inline images (`cid:`)
+
+`GET /messages/{gm_msgid}/cid/{cid}`: the MIME part whose `Content-ID` (brackets stripped, compared
+case-sensitively after percent-decoding) equals `cid`, inline parts included (same whole-message
+`FetchRaw` fetch, 25 MB cap, same auth as the attachment route). Only raster images (png, jpeg, gif,
+webp, avif, bmp, ico) are served; SVG / HTML / anything else and unknown ids answer 404. Headers:
+`nosniff`, `Cache-Control: private, max-age=86400`, `Content-Security-Policy: sandbox; default-src 'none'`.
+The message frame (`templates::message_doc`) rewrites `<img src="cid:X">` to this URL and its CSP is
+`img-src data: 'self'`; a cid image is neither a blocked remote image nor a tracker.
+
 ## Compose attachments (v17 WP-2)
 
 - `POST /uploads?name=<filename>`: raw body, `Content-Type` = file type, hard cap 40 MB, 180 s timeout

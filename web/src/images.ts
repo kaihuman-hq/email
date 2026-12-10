@@ -34,7 +34,7 @@ export function unblockImages(doc: string, parse: (html: string) => DocLike = do
     if (/^https:\/\//i.test(url.trim())) img.setAttribute('src', url.trim());
   }
   const csp = d.querySelector('meta[http-equiv="Content-Security-Policy"]');
-  csp?.setAttribute('content', (csp.getAttribute('content') ?? '').replace(/img-src [^;]*/i, 'img-src data: https:'));
+  csp?.setAttribute('content', (csp.getAttribute('content') ?? '').replace(/img-src [^;]*/i, "img-src data: 'self' https:"));
   return d.serialize();
 }
 

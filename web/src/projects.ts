@@ -274,7 +274,7 @@ export function initProjects(): void {
   document.addEventListener('projects-changed', () => {
     const m = page()?.querySelector<HTMLElement>('.proj-mail');
     const url = m?.getAttribute('hx-get');
-    if (m && url) void htmx.ajax('get', url, m);
+    if (m && url) void htmx.ajax('get', url, m).catch(() => undefined);
   });
   paintCurrent();
   localizeTimeline();
