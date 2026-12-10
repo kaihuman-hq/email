@@ -927,3 +927,13 @@ dialog.confirm-all p { margin: 0 0 14px; }
 .act-hi .avatar.avatar.avatar { box-shadow: 0 0 0 1.5px var(--bg), 0 0 0 2.5px var(--act-hi); }
 .act-mid .avatar.avatar.avatar { box-shadow: 0 0 0 1.5px var(--bg), 0 0 0 2.5px var(--act-mid); }
 .act-lo .avatar.avatar.avatar { box-shadow: 0 0 0 1.5px var(--bg), 0 0 0 2.5px var(--act-lo); }
+
+/* Layout: navbar menu (Spam, Rules, Settings, Security, Theme, Log out) + Compose; phones keep the sidebar sheet and #fab. */
+.bar-compose { height: 30px; padding: 0 12px; margin-left: 6px; }
+.bar-compose kbd { margin-left: 4px; }
+.bar-menu { position: fixed; inset: 52px 12px auto auto; margin: 0; padding: 6px; min-width: 190px; border: 1px solid var(--line2); border-radius: 10px; background: var(--bg); color: var(--fg); box-shadow: var(--shadow-lg); }
+.bar-menu:popover-open { display: grid; gap: 1px; }
+.bar-menu .side-link { width: 100%; text-decoration: none; }
+.bar-menu form { display: contents; }
+@media (min-width: 721px) { #sidebar .sidebar-foot { display: none; } }
+@media (max-width: 720px) { .bar-compose, .bar-menu-btn, .bar-menu { display: none; } }

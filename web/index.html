@@ -44,6 +44,16 @@
           <button type="button" class="btn btn-ghost palette-btn" data-palette title="Command palette">
             <span class="label">Commands</span> <kbd>Ctrl/⌘ K</kbd>
           </button>
+          <button type="button" class="btn btn-primary bar-compose" hx-get="/compose" hx-target="#pane" title="Compose (c)"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M14 6l4 4"/></svg><span class="label">Compose</span><kbd>c</kbd></button>
+          <button type="button" class="btn btn-ghost btn-icon bar-menu-btn" popovertarget="bar-menu" aria-haspopup="menu" title="Menu" aria-label="Menu"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+          <div id="bar-menu" class="bar-menu" popover aria-label="Menu">
+            <a class="side-link" href="#spam" hx-get="/spam" hx-target="#list" hx-push-url="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3h8l5 5v8l-5 5H8l-5-5V8z"/><path d="M12 8v5M12 16v.5"/></svg><span class="label">Spam</span></a>
+            <a class="side-link rules-link" href="#rules" hx-get="/smart-rules" hx-target="#pane"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg><span class="label">Rules</span></a>
+            <a class="side-link settings-link" href="#settings" hx-get="/settings" hx-target="#list" title="Settings (g p)"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg><span class="label">Settings</span></a>
+            <a class="side-link security-link" href="/security" title="Security (g ,)"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="4.5" y="10.5" width="15" height="10" rx="2"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/><path d="M12 14.5v2"/></svg><span class="label">Security</span></a>
+            <button class="side-link" type="button" data-theme-toggle title="Toggle light/dark"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg><span class="label">Theme</span></button>
+            <form method="post" action="/logout"><button class="side-link" type="submit" title="Log out"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17L17 7M9 7h8v8"/></svg><span class="label">Log out</span></button></form>
+          </div>
         </div>
       </header>
       <aside id="sidebar" hx-get="/sidebar" hx-trigger="load, mail-changed from:body" hx-swap="morph" hx-disinherit="hx-swap"></aside>
