@@ -146,6 +146,7 @@ fn parse_container(s: &str) -> AppResult<Container> {
 
 pub async fn sidebar(State(s): State<AppState>) -> AppResult<Markup> {
     let dev_on = s.cfg.dev.enabled;
+    let dev_label = s.cfg.dev.label.clone();
     let (counts, needs, labels, dev, todo, parked, projects) =
         s.db.call(move |c| {
             let mut out = Vec::new();
@@ -165,7 +166,10 @@ pub async fn sidebar(State(s): State<AppState>) -> AppResult<Markup> {
             Ok((
                 out,
                 needs,
-                wf::list_labels(c)?,
+                wf::list_labels(c)?
+                    .into_iter()
+                    .filter(|l| !crate::db::thread_state::is_app_label(&l.name, &dev_label))
+                    .collect::<Vec<_>>(),
                 dev,
                 crate::db::thread_state::todo_counts(c)?,
                 crate::db::thread_state::parked_counts(c, crate::db::now_unix())?,

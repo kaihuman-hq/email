@@ -21,3 +21,13 @@ export function initTheme(): void {
     if ((e.target as Element).closest('[data-theme-toggle]')) toggleTheme();
   });
 }
+
+// Navbar menu: close after a choice; focus the first item on open (Esc closes natively).
+export function initBarMenu(): void {
+  const m = document.getElementById('bar-menu');
+  if (!m) return;
+  m.addEventListener('click', (e) => { if ((e.target as Element).closest('a, button')) m.hidePopover?.(); });
+  m.addEventListener('toggle', (e) => {
+    if ((e as ToggleEvent).newState === 'open') m.querySelector<HTMLElement>('a, button')?.focus();
+  });
+}
