@@ -1596,7 +1596,7 @@ fn search_results_in(
             @if let Some(e) = &g.error {
                 div.gmail-error role="alert" {
                     p { "Gmail search failed: " (e) }
-                    button.btn.btn-ghost.gmail-retry type="button" hx-get=(retry) hx-target="#list" { "Retry" }
+                    button.btn.btn-ghost.gmail-retry type="button" data-busy-label="Searching Gmail…" hx-get=(retry) hx-target="#list" { "Retry" }
                 }
             } @else if g.missing > 0 {
                 p.muted.gmail-missing {
@@ -1621,7 +1621,7 @@ fn search_results_in(
                 @if gmail.is_some() {
                     button.btn.btn-ghost type="button" hx-get=(st::url(q)) hx-target="#list" { (icon("search")) "Search stored mail" }
                 } @else {
-                    button.btn.btn-ghost.gmail-search type="button" data-f="gmail" hx-get={"/search?gmail=1&q=" (url_escape(q))}
+                    button.btn.btn-ghost.gmail-search type="button" data-f="gmail" data-busy-label="Searching Gmail…" hx-get={"/search?gmail=1&q=" (url_escape(q))}
                         hx-target="#list" { (icon("search")) "Search Gmail instead" }
                 }
             }

@@ -2,6 +2,7 @@
 // pref is mirrored to localStorage `pref:<name>` so readers stay synchronous (theme-init.js reads
 // `pref:zoom` before first paint; WP-C reads `pref:advance` and `pref:keys`).
 import { afterFirstList } from './after-paint';
+import { busy, track } from './progress';
 export const NAMES = ['advance', 'zoom', 'start', 'keys', 'preview', 'theme', 'after_send'] as const;
 type Name = (typeof NAMES)[number];
 type Prefs = Record<Name, string> & { keymap?: Record<string, string> };
@@ -32,7 +33,7 @@ export function apply(n: Name, v: string): void {
 }
 
 function post(body: Partial<Prefs> | { keymap: Record<string, string> }): Promise<Prefs | null> {
-  return fetch('/settings', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+  return track(fetch('/settings', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }))
     .then((r) => (r.ok ? (r.json() as Promise<Prefs>) : null), () => null);
 }
 
@@ -75,7 +76,10 @@ function bindKeymap(): void {
       });
     }
     const msg = form.querySelector<HTMLElement>('[data-keymap-msg]');
-    void fetch('/settings', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ keymap: map }) })
+    const done = busy(btn);
+    if (msg) msg.textContent = '';
+    void track(fetch('/settings', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ keymap: map }) }))
+      .finally(done)
       .then(async (r) => {
         if (!r.ok) { if (msg) msg.textContent = (await r.text()).replace(/<[^>]+>/g, '') || 'Not saved'; return; }
         write('pref:keymap', Object.keys(map).length ? JSON.stringify(map) : null);
@@ -91,7 +95,11 @@ function bindPage(): void {
     if (!sel) return;
     const n = sel.dataset.pref as Name;
     apply(n, sel.value); // at once, no reload
+    const row = sel.closest('.set-row');
+    row?.classList.remove('saved', 'failed');
+    row?.setAttribute('aria-busy', 'true');
     void post({ [n]: sel.value }).then((p) => {
+      row?.removeAttribute('aria-busy');
       sel.closest('.set-row')?.classList.toggle('saved', !!p);
       if (!p) sel.closest('.set-row')?.classList.add('failed');
     });

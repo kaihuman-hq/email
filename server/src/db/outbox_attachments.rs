@@ -100,20 +100,56 @@ pub fn attach(conn: &Connection, outbox_id: &str, ids: &[String]) -> DbResult<()
     Ok(())
 }
 
-/// "Send separately": copy every file of row `from` onto row `to` as `fwd = 1` copies (an
-/// undo drops them; only the originals go back to pending).
+/// "Send separately": give row `to` a `fwd = 1` copy of every file of row `from`. The copy
+/// shares the bytes (`blob_of`), so no file data is written again (an undo drops the copies;
+/// only the originals go back to pending).
 pub fn copy_files(conn: &Connection, from: &str, to: &str, now: i64) -> DbResult<usize> {
     let ids: Vec<String> = list(conn, from)?.into_iter().map(|m| m.id).collect();
     for id in &ids {
         conn.execute(
             "INSERT INTO outbox_attachments
-                (id, outbox_id, pos, filename, content_type, size, data, fwd, created_at)
-             SELECT ?2, ?3, pos, filename, content_type, size, data, 1, ?4
+                (id, outbox_id, pos, filename, content_type, size, data, fwd, created_at, blob_of)
+             SELECT ?2, ?3, pos, filename, content_type, size, x'', 1, ?4, COALESCE(blob_of, id)
              FROM outbox_attachments WHERE id = ?1",
             params![id, uuid::Uuid::new_v4().to_string(), to, now],
         )?;
     }
     Ok(ids.len())
+}
+
+/// Before rows that hold shared bytes are deleted: hand the bytes of each holder among
+/// `ids` to one dependent copy and repoint the others (a one-off copy, off the send path).
+fn promote_holders(conn: &Connection, where_sql: &str, arg: &str) -> DbResult<()> {
+    let holders: Vec<String> = {
+        let mut st = conn.prepare(&format!(
+            "SELECT id FROM outbox_attachments h WHERE ({where_sql})
+               AND EXISTS (SELECT 1 FROM outbox_attachments d WHERE d.blob_of = h.id)"
+        ))?;
+        st.query_map([arg], |r| r.get(0))?
+            .collect::<Result<_, _>>()?
+    };
+    for h in holders {
+        let heir: Option<String> = conn
+            .query_row(
+                "SELECT id FROM outbox_attachments WHERE blob_of = ?1
+                   AND NOT (outbox_id IS (SELECT outbox_id FROM outbox_attachments WHERE id = ?1))
+                 ORDER BY rowid LIMIT 1",
+                [&h],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(heir) = heir else { continue };
+        conn.execute(
+            "UPDATE outbox_attachments SET data = (SELECT data FROM outbox_attachments WHERE id = ?1),
+               blob_of = NULL WHERE id = ?2",
+            params![h, heir],
+        )?;
+        conn.execute(
+            "UPDATE outbox_attachments SET blob_of = ?2 WHERE blob_of = ?1",
+            params![h, heir],
+        )?;
+    }
+    Ok(())
 }
 
 /// Store a copy of a forwarded original's attachment on an outbox row, after the uploads.
@@ -145,8 +181,10 @@ pub fn add_forwarded(
 /// The files of an outbox row, in order, ready for `OutgoingEmail::attachments`.
 pub fn load(conn: &Connection, outbox_id: &str) -> DbResult<Vec<Attachment>> {
     let mut stmt = conn.prepare_cached(
-        "SELECT filename, content_type, data FROM outbox_attachments
-         WHERE outbox_id = ?1 ORDER BY pos, rowid",
+        "SELECT a.filename, a.content_type,
+                CASE WHEN a.blob_of IS NULL THEN a.data
+                     ELSE (SELECT b.data FROM outbox_attachments b WHERE b.id = a.blob_of) END
+         FROM outbox_attachments a WHERE a.outbox_id = ?1 ORDER BY a.pos, a.rowid",
     )?;
     let rows = stmt.query_map([outbox_id], |r| {
         Ok(Attachment {
@@ -212,6 +250,7 @@ pub fn move_files(conn: &Connection, from: &str, to: &str, start: usize) -> DbRe
 
 /// Delete every file of an outbox row (sent, discarded after failing).
 pub fn delete_for_outbox(conn: &Connection, outbox_id: &str) -> DbResult<usize> {
+    promote_holders(conn, "h.outbox_id = ?1", outbox_id)?;
     Ok(conn.execute(
         "DELETE FROM outbox_attachments WHERE outbox_id = ?1",
         [outbox_id],

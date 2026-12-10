@@ -3,7 +3,7 @@
 // ids are still proposals, and Undo restores them inside the undo window.
 import { toast } from './toast';
 import { closeReader, refresh } from './islands/actions';
-import { confirmDialog } from './islands/bulk';
+import { confirmDialog } from './islands/confirm';
 import { cursor } from './list';
 import { confirmText, keptText, proposedIds } from './proposals-core';
 

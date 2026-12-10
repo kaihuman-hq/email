@@ -2,6 +2,7 @@
 // pasted files. Files go to `POST /uploads` first; the form then sends their ids in `atts`.
 // Forwarding lists the original's attachments as removable chips (`fwd_drop`).
 // Markup: `attach_block` in server/src/web/templates.rs.
+import { begin, busy, task, type Task } from '../progress';
 import { type Att, dropValue, fmtSize, iconKind, idsValue, limitMessage, over, total, uploadUrl } from '../attach-core';
 
 interface Item { att?: Att; li: HTMLLIElement; xhr?: XMLHttpRequest; size: number }
@@ -22,6 +23,22 @@ export function attachments(root: HTMLElement): void {
   if (!ids || !drop || !pick || !input || !msg || !list) return;
 
   const items: Item[] = [];
+  // Send pressed while files upload: the send waits ("Waiting for uploads (2 of 3)…") and goes out
+  // by itself when the last one is in; a failed upload stops it.
+  let wait: { t: Task; release: () => void } | undefined;
+  const pending = () => items.filter((i) => i.xhr).length;
+  const resume = (err?: string) => {
+    if (!wait) return;
+    const w = wait;
+    if (err) { wait = undefined; w.release(); w.t.fail(err, () => form.requestSubmit()); return; }
+    const left = pending();
+    if (left) { w.t.step('Waiting for uploads', items.length - left, items.length); return; }
+    wait = undefined;
+    w.release();
+    w.t.done();
+    form.dataset.skipCheck = '1'; // the send checks ran on the first Send (islands/send-check.ts)
+    form.requestSubmit();
+  };
   const dropped = new Set<number>();
 
   const limit = () => Number(from?.selectedOptions[0]?.dataset.attLimit ?? 0);
@@ -98,6 +115,7 @@ export function attachments(root: HTMLElement): void {
     const xhr = new XMLHttpRequest();
     xhr.open('POST', uploadUrl(file.name));
     xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream');
+    xhr.addEventListener('loadend', begin(), { once: true });
     xhr.upload.onprogress = (e) => {
       if (e.lengthComputable) state.textContent = `uploading ${Math.round((e.loaded / e.total) * 100)}%`;
     };
@@ -109,6 +127,7 @@ export function attachments(root: HTMLElement): void {
         item.li.dataset.id = item.att.id;
         state.textContent = fmtSize(item.att.size);
         changed();
+        resume();
       } else {
         fail(item, xhr.status === 413 ? `${file.name} is too large (limit 40 MB).` : `${file.name} could not be uploaded.`);
       }
@@ -123,6 +142,7 @@ export function attachments(root: HTMLElement): void {
     items.splice(items.indexOf(item), 1);
     say(text, true);
     sync();
+    resume(text);
   };
   const cancel = (item: Item) => {
     item.xhr?.abort();
@@ -132,6 +152,7 @@ export function attachments(root: HTMLElement): void {
     say('');
     sync();
     changed();
+    resume();
   };
   /** Tell the draft autosave (a hidden field fires no input event). */
   const changed = () => { sync(); ids.dispatchEvent(new Event('change', { bubbles: true })); };
@@ -223,9 +244,14 @@ export function attachments(root: HTMLElement): void {
   // Hold the send while a file is still uploading or the total is over the limit.
   form.addEventListener('htmx:beforeRequest', (e) => {
     if (e.target !== form) return;
-    if (items.some((i) => i.xhr)) {
+    if (pending()) {
       e.preventDefault();
-      say('Wait for the upload to finish.', true);
+      say('');
+      if (!wait) {
+        const btn = form.querySelector<HTMLElement>('[type=submit]');
+        wait = { t: task('Sending'), release: btn ? busy(btn, 'Sending…') : () => undefined };
+      }
+      wait.t.step('Waiting for uploads', items.length - pending(), items.length);
     } else if (over(bytes(), limit())) {
       e.preventDefault();
       say(limitMessage(bytes(), limit(), provider()), true);

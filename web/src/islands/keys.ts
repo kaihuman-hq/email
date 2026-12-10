@@ -6,7 +6,7 @@ const inlineReply = () => document.querySelector<HTMLElement>('#reply-slot > #co
 import { GOTO, archive, armAdvance, closeReader, compose, disarmAdvance, goDev, goList, kaihuman, markStackRead, openCursor, pref, reply, toggleNeeds, trash, undo, waiting } from './actions';
 import { clearPicks, cursor, extendPick, isHead, move, moveQuad, pickAll, pickRead, quads, rows, setCursor, stackOf, stepQuad, toggleStack, togglePick } from '../list';
 import { remindPicker, snoozePicker, toggleMute, togglePin, toggleTodo } from './state';
-import { bulkAll, markRead, reportSpam } from './bulk';
+import { bulkAll, markRead, reportSpam } from './bulk-lazy';
 import { loadVisibleImages } from '../images';
 import { toggleHelp, togglePreview } from '../view';
 import { enterZen, exitZen, peeking, toggleZen, togglePeek, zenOn } from '../zen';

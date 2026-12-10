@@ -5,7 +5,9 @@ import { closeReader, openRow, openThread, pref, refresh, showSlot } from './isl
 import { advanceTarget } from './advance-core';
 import { listItems } from './prefetch';
 import { removeRows, setCursor } from './list';
-import { toast } from './toast';
+import { task, type Task } from './progress';
+import { sendStage } from './progress-core';
+import { addresses } from './islands/separate-core';
 import { SentFiles, parseMeta, type Att } from './attach-core';
 import { afterSend, restorePlace } from './reply-slot-core';
 import './v22-b.css';
@@ -25,6 +27,16 @@ const restoreFiles = (form: Element, id: string): void => {
   (form as HTMLElement).dataset.draftAtts = JSON.stringify(list);
   form.dispatchEvent(new CustomEvent('draft-atts', { detail: list }));
 };
+
+const sending = new WeakMap<Element, Task>(); // compose form -> its "Sending…" status pill
+
+/** The send stage line: "Sending to 4 recipients…" for a separate send, else "Sending…". */
+function startSend(form: HTMLFormElement): void {
+  const to = form.querySelector<HTMLInputElement>('input[name=to]')?.value ?? '';
+  const sep = !!form.querySelector<HTMLInputElement>('input[name=separate]:checked');
+  sending.get(form)?.done();
+  sending.set(form, task('Sending').step(sendStage(0, 0, addresses(to).length, sep)));
+}
 
 const pane = () => document.getElementById('pane');
 const back = (): void => (before ? openThread(before) : closeReader());
@@ -49,6 +61,10 @@ export function initSent(): void {
     if (d.target?.id !== 'pane' || d.target.querySelector(':scope > #compose')) return; // an inline form keeps the thread
     before = d.target.querySelector<HTMLElement>('article[data-thrid]')?.dataset.thrid ?? '';
   });
+  document.body.addEventListener('htmx:beforeSend', (e) => {
+    const f = (e as CustomEvent<Detail>).detail.elt;
+    if (f instanceof HTMLFormElement && f.id === 'compose') startSend(f);
+  });
   // Capture phase: runs before the form's own listener in islands/attachments.ts clears its chips.
   document.body.addEventListener('htmx:afterRequest', (e) => {
     const f = (e as CustomEvent<Detail>).detail.elt;
@@ -58,7 +74,15 @@ export function initSent(): void {
     const d = (e as CustomEvent<Detail>).detail;
     const form = d.elt;
     if (!(form instanceof HTMLFormElement) || form.id !== 'compose') return;
-    if (!d.successful) return toast(d.xhr?.status === 400 ? 'Check the recipients: the message was not sent.' : 'The message could not be sent.');
+    const t = sending.get(form);
+    sending.delete(form);
+    if (!d.successful) {
+      const st = d.xhr?.status ?? 0;
+      // Errors stay visible with Retry (the form is still there, nothing was sent).
+      t?.fail(st === 400 ? 'Check the recipients: the message was not sent.' : st || 'network', () => { if (form.isConnected) form.requestSubmit(); });
+      return;
+    }
+    t?.done(); // the undo toast (islands/undo-toast.ts) takes over
     const id = /data-outbox-id="([^"]+)"/.exec(d.xhr?.responseText ?? '')?.[1];
     if (id) { drafts.set(id, form); files.remember(id, snap.get(form) ?? []); }
     // A reply under the thread (v22 WP-B) knows its thread; a pane form uses what it replaced.

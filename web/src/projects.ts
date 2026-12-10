@@ -4,7 +4,7 @@ import htmx from 'htmx.org';
 import { toast } from './toast';
 import { actionScope, closeReader, goList, refresh, reading } from './islands/actions';
 import { clearPicks, cursor, isHead, pickedCount, rows, setCursor, stackOf } from './list';
-import { confirmDialog } from './islands/bulk';
+import { confirmDialog } from './islands/confirm';
 import { CHECK_LIMIT, type Check, type Scope, bulkBody, checkState, deleteText, nameError, parseHash, projectUrl, stepProject, threadBody, toastText, toggleOp } from './project-core';
 import { tlDay } from './project-tl';
 

@@ -4,6 +4,10 @@
 import { actionScope, closeReader, refresh, send } from './actions';
 import { clearPicks, removeRows } from '../list';
 import { toast } from '../toast';
+import { task } from '../progress';
+import { confirmDialog } from './confirm';
+
+export { confirmDialog };
 
 const at = (id: string, what: string) => `/threads/${encodeURIComponent(id)}/${what}`;
 const many = (n: number, one: string, more: string) => (n === 1 ? one : more.replace('#', String(n)));
@@ -102,34 +106,6 @@ function bulkScope(): { view: string; f: string } | null {
   return { view, f: quad ? '' : f };
 }
 
-export function confirmDialog(text: string, ok: string, danger: boolean): Promise<boolean> {
-  return new Promise((resolve) => {
-    const dlg = document.createElement('dialog');
-    dlg.className = 'confirm-all';
-    const p = document.createElement('p');
-    p.textContent = text;
-    const cancel = document.createElement('button');
-    cancel.type = 'button';
-    cancel.className = 'btn';
-    cancel.textContent = 'Cancel';
-    const go = document.createElement('button');
-    go.type = 'button';
-    go.className = danger ? 'btn btn-primary btn-danger' : 'btn btn-primary';
-    go.textContent = ok;
-    const foot = document.createElement('div');
-    foot.className = 'confirm-foot';
-    foot.append(cancel, go);
-    dlg.append(p, foot);
-    document.body.append(dlg);
-    const end = (v: boolean) => { dlg.close(); dlg.remove(); resolve(v); };
-    cancel.onclick = () => end(false);
-    go.onclick = () => end(true);
-    dlg.addEventListener('cancel', (e) => { e.preventDefault(); end(false); });
-    dlg.showModal();
-    cancel.focus();
-  });
-}
-
 interface BulkOut { threads: number; ids: number[]; moved: { gm_thrid: number; previous: string }[] }
 const NAME: Record<string, string> = { 'needs-answer': 'Needs answer', waiting: 'Waiting', feed: 'Feed', 'paper-trail': 'Records', done: 'Done', todo: 'To do' };
 
@@ -152,11 +128,17 @@ export async function bulkAll(action: 'done' | 'trash'): Promise<void> {
   if (!ok) return;
   closeReader();
   let out: BulkOut;
+  const job = task(`${action === 'done' ? 'Marking done' : 'Deleting'} ${n === 1 ? '1 conversation' : `${n} conversations`}`);
   try {
     const r = await fetch(url, { method: 'POST', headers: { 'HX-Request': 'true', Accept: 'application/json' }, body: new URLSearchParams({ action, f: sc.f }) });
     if (!r.ok) throw new Error(String(r.status));
     out = (await r.json()) as BulkOut;
-  } catch { toast('That change could not be saved.'); refresh(); return; }
+  } catch (e) {
+    job.fail(/^\d+$/.test((e as Error).message) ? Number((e as Error).message) : 'network', () => void bulkAll(action));
+    refresh();
+    return;
+  }
+  job.done();
   clearPicks();
   refresh();
   const t = out.threads;
