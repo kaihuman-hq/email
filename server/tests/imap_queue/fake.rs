@@ -56,6 +56,8 @@ struct State {
     /// A `UID FETCH <set> ...` with exactly this set answers `NO` while set.
     reject_fetch_set: Option<String>,
     reject_search: Option<String>,
+    /// RENAME / DELETE answer `NO [CANNOT]` while set.
+    reject_label_cmds: bool,
     /// Upper-case text: the next command containing it gets no answer, and every current
     /// connection goes silent (one-shot).
     silent_on: Option<String>,
@@ -189,6 +191,19 @@ impl Fake {
     /// A `UID SEARCH` whose arguments equal `text` (case-insensitive) gets `NO`; `None` clears.
     pub fn reject_search_matching(&self, text: Option<String>) {
         self.lock().reject_search = text;
+    }
+
+    /// Mailbox-level label commands (RENAME, DELETE) answer `NO [CANNOT] busy` while `on`.
+    pub fn reject_label_commands(&self, on: bool) {
+        self.lock().reject_label_cmds = on;
+    }
+
+    /// A label that exists in Gmail without any message (as after a CREATE).
+    pub fn create_label(&self, name: &str) {
+        let mut st = self.lock();
+        if !st.labels.iter().any(|l| l == name) {
+            st.labels.push(name.to_string());
+        }
     }
 
     /// Current connections stop answering (socket stays open, no FIN).
@@ -362,6 +377,8 @@ impl Conn {
                 "LIST" => self.list(&tag).await?,
                 "SELECT" | "EXAMINE" => self.select(&tag, &rest).await?,
                 "CREATE" => self.create(&tag, &rest).await?,
+                "RENAME" => self.rename(&tag, &rest).await?,
+                "DELETE" => self.delete(&tag, &rest).await?,
                 "IDLE" => {
                     if !self.idle(&tag).await? {
                         return Ok(());
@@ -446,6 +463,82 @@ impl Conn {
             .await
         } else {
             self.ok(tag, "CREATE completed").await
+        }
+    }
+
+    /// `RENAME from to`: relabels every message (Gmail). NO [NONEXISTENT] when `from` is
+    /// unknown, NO [ALREADYEXISTS] when `to` exists (created or on a message).
+    async fn rename(&mut self, tag: &str, rest: &str) -> std::io::Result<()> {
+        if self.fake.lock().reject_label_cmds {
+            return self.send(&format!("{tag} NO [CANNOT] busy\r\n")).await;
+        }
+        let names = tokens(&rest[7.min(rest.len())..]);
+        let (from, to) = (
+            names.first().cloned().unwrap_or_default(),
+            names.get(1).cloned().unwrap_or_default(),
+        );
+        let verdict = {
+            let mut st = self.fake.lock();
+            let has = |st: &State, n: &str| {
+                st.labels.iter().any(|l| l.eq_ignore_ascii_case(n))
+                    || st
+                        .msgs
+                        .iter()
+                        .any(|m| m.labels.iter().any(|l| l.eq_ignore_ascii_case(n)))
+            };
+            if !has(&st, &from) {
+                "NO [NONEXISTENT] no such label"
+            } else if has(&st, &to) && !from.eq_ignore_ascii_case(&to) {
+                "NO [ALREADYEXISTS] Duplicate folder name"
+            } else {
+                st.modseq += 1;
+                let modseq = st.modseq;
+                st.labels.retain(|l| !l.eq_ignore_ascii_case(&from));
+                st.labels.push(to.clone());
+                for m in st.msgs.iter_mut() {
+                    if let Some(l) = m.labels.iter_mut().find(|l| l.eq_ignore_ascii_case(&from)) {
+                        *l = to.clone();
+                        m.modseq = modseq;
+                    }
+                }
+                "OK RENAME completed"
+            }
+        };
+        self.send(&format!("{tag} {verdict}\r\n")).await
+    }
+
+    /// `DELETE label`: drops it from every message and the created list; NO when unknown.
+    async fn delete(&mut self, tag: &str, rest: &str) -> std::io::Result<()> {
+        if self.fake.lock().reject_label_cmds {
+            return self.send(&format!("{tag} NO [CANNOT] busy\r\n")).await;
+        }
+        let name = unquote_first(&rest[7.min(rest.len())..]);
+        let known = {
+            let mut st = self.fake.lock();
+            let known = st.labels.iter().any(|l| l.eq_ignore_ascii_case(&name))
+                || st
+                    .msgs
+                    .iter()
+                    .any(|m| m.labels.iter().any(|l| l.eq_ignore_ascii_case(&name)));
+            if known {
+                st.modseq += 1;
+                let modseq = st.modseq;
+                st.labels.retain(|l| !l.eq_ignore_ascii_case(&name));
+                for m in st.msgs.iter_mut() {
+                    let before = m.labels.len();
+                    m.labels.retain(|l| !l.eq_ignore_ascii_case(&name));
+                    if m.labels.len() != before {
+                        m.modseq = modseq;
+                    }
+                }
+            }
+            known
+        };
+        if known {
+            self.ok(tag, "DELETE completed").await
+        } else {
+            self.send(&format!("{tag} NO [NONEXISTENT] no such label\r\n"))
+                .await
         }
     }
 
@@ -585,6 +678,12 @@ impl Conn {
                         && (!want_sent || m.labels.iter().any(|l| l == "\\Sent"))
                         && (!want_draft || m.flags.iter().chain(&m.labels).any(|l| l == "\\Draft"))
                 })
+                .map(|m| m.uid)
+                .collect()
+        } else if upper.starts_with("X-GM-LABELS ") {
+            let want = unquote_first(&args[12..]);
+            msgs.iter()
+                .filter(|m| m.labels.iter().any(|l| l.eq_ignore_ascii_case(&want)))
                 .map(|m| m.uid)
                 .collect()
         } else if upper.trim() == "DRAFT" {

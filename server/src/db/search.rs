@@ -138,6 +138,15 @@ impl Sql {
                      AND (l.label = {a} COLLATE NOCASE OR replace(replace(l.label, ' ', '-'), '/', '-') = {a} COLLATE NOCASE))"
                 )
             }
+            Cond::Project(v) => {
+                let a = self.p(v.clone());
+                // `Projects/<name>`: the name part, lower case, spaces as `-` (`projects::slug`).
+                format!(
+                    "EXISTS (SELECT 1 FROM thread_labels l WHERE l.gm_thrid = t.gm_thrid \
+                     AND l.label LIKE 'Projects/_%' \
+                     AND lower(replace(substr(l.label, 10), ' ', '-')) = {a})"
+                )
+            }
             Cond::Unread => "t.unread_count > 0".into(),
             Cond::Read => "t.unread_count = 0".into(),
             Cond::Starred => "t.pinned = 1".into(),

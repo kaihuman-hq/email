@@ -707,6 +707,44 @@ pub async fn create_label(session: &mut ImapSession, label: &str) -> anyhow::Res
     }
 }
 
+/// Why a tagged NO on `RENAME` means the target label already exists.
+pub fn is_exists_refusal(text: &str) -> bool {
+    let t = text.to_ascii_lowercase();
+    t.contains("alreadyexists") || t.contains("exists")
+}
+
+/// `RENAME <from> <to>` (modified UTF-7). A tagged NO / BAD is [`Rejected`]; use
+/// [`is_exists_refusal`] on its text to tell "target exists".
+pub async fn rename_label(session: &mut ImapSession, from: &str, to: &str) -> anyhow::Result<()> {
+    if from.contains(['\r', '\n']) || to.contains(['\r', '\n']) {
+        return Err(Rejected("label must be a single line".into()).into());
+    }
+    match session
+        .rename(super::labels::encode(from), super::labels::encode(to))
+        .await
+    {
+        Ok(()) => Ok(()),
+        Err(e @ (async_imap::error::Error::No(_) | async_imap::error::Error::Bad(_))) => {
+            Err(Rejected(format!("RENAME failed: {e}")).into())
+        }
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// `DELETE <label>` (modified UTF-7). A tagged NO / BAD is [`Rejected`].
+pub async fn delete_label(session: &mut ImapSession, label: &str) -> anyhow::Result<()> {
+    if label.contains(['\r', '\n']) {
+        return Err(Rejected("label must be a single line".into()).into());
+    }
+    match session.delete(super::labels::encode(label)).await {
+        Ok(()) => Ok(()),
+        Err(e @ (async_imap::error::Error::No(_) | async_imap::error::Error::Bad(_))) => {
+            Err(Rejected(format!("DELETE failed: {e}")).into())
+        }
+        Err(e) => Err(e.into()),
+    }
+}
+
 /// `APPEND <sent mailbox> (\Seen) {raw}`.
 pub async fn append_sent(
     session: &mut ImapSession,
