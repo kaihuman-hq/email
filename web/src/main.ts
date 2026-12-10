@@ -107,8 +107,7 @@ initProjects();
 // fix3 round: notify and the inbox-zero game start after the first rows anyway, so they are chunks
 // (app.js stays under its 250 KB budget); a tab open across a deploy keeps working without them.
 afterFirstList(() => {
-  void import('./notify').then((m) => m.initNotify(), () => undefined);
-  void import('./zero').then((m) => m.initZero(), () => undefined);
+  void import('./late').then((m) => m.initLate(), () => undefined);
   initProposals();
   setTimeout(() => void loadBulk().catch(() => undefined), 1500);
 });

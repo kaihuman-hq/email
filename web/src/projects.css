@@ -25,29 +25,46 @@
 .proj-person .n { margin-left: auto; font-variant-numeric: tabular-nums; opacity: 0.75; }
 .proj-person[data-mine='true'] b::after { content: ' (you)'; font-weight: 400; opacity: 0.65; }
 
-/* Sent timeline above the project's mail (section.proj-tl): sent = accent dot + text,
-   received runs = small muted marks. Capped: 4 entries, "Show all" scrolls in 240px. */
-.proj-tl { padding: 8px 16px 10px; border-bottom: 1px solid var(--line); font-size: var(--fs-13); }
-.proj-tl-head { display: flex; align-items: center; gap: 6px; margin: 0 0 4px; font-size: var(--fs-11); font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--mut); }
-.proj-tl-head .icon, .proj-tl-head svg { width: 12px; height: 12px; }
-.proj-tl-head .n { font-variant-numeric: tabular-nums; }
-.proj-tl-list { list-style: none; margin: 0; padding: 0 0 0 14px; position: relative; }
-.proj-tl-list::before { content: ''; position: absolute; left: 4px; top: 6px; bottom: 6px; width: 1px; background: var(--line); }
-.proj-tl-list li { position: relative; min-width: 0; }
-.proj-tl-list li::before { content: ''; position: absolute; left: -13px; top: 8px; width: 7px; height: 7px; border-radius: 50%; background: var(--acc); box-shadow: 0 0 0 2px var(--bg); }
-.tl-sent a { display: grid; grid-template-columns: 64px minmax(0, max-content) minmax(0, 1fr); align-items: baseline; gap: 10px; padding: 2px 6px; margin-left: -6px; border-radius: 6px; color: var(--fg); text-decoration: none; }
-.tl-sent a:hover, .tl-sent a:focus-visible { background: var(--hover); }
-.tl-sent time { color: var(--fg2); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.tl-to { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 220px; }
-.tl-more { font-weight: 400; color: var(--mut); }
-.tl-subj { color: var(--fg2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.tl-recv { padding-left: 74px; font-size: var(--fs-10); color: var(--mut); line-height: 12px; }
-.proj-tl-list li.tl-recv::before { width: 5px; height: 5px; top: 3.5px; left: -12px; background: var(--line2); box-shadow: none; }
-.proj-tl-more summary { cursor: pointer; width: max-content; margin: 2px 0 0 14px; padding: 2px 6px; border-radius: 6px; font-size: var(--fs-11); color: var(--acc-text); list-style: none; }
-.proj-tl-more summary::-webkit-details-marker { display: none; }
-.proj-tl-more summary:hover { background: var(--hover); }
-.proj-tl-more[open] summary { margin-bottom: 2px; }
-.proj-tl-more[open] > .proj-tl-list { max-height: 240px; overflow-y: auto; overscroll-behavior: contain; }
+/* Activity axis above the project's mail (section.proj-tl, drawn by project-axis.ts): one line,
+   first mail left, today right; circle size = mail count, filled share = sent, ring = received.
+   The axis is 46px; dots sit on y = 18px; the line and the dots keep a 16px inset (PAD). */
+.proj-tl { padding: 6px 16px 2px; border-bottom: 1px solid var(--line); font-size: var(--fs-11); color: var(--mut); }
+.tl-top { display: flex; align-items: center; gap: 12px; min-height: 22px; min-width: 0; white-space: nowrap; }
+.proj-tl-head { margin: 0; font-size: var(--fs-11); font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--mut); }
+.tl-sum { display: inline-flex; align-items: center; gap: 5px; font-variant-numeric: tabular-nums; color: var(--fg2); }
+.tl-key { width: 8px; height: 8px; border-radius: 50%; box-sizing: border-box; }
+.tl-key.sent { background: var(--acc); }
+.tl-key.recv { border: 1.5px solid var(--mut); margin-left: 6px; }
+.tl-zoom { display: flex; align-items: center; gap: 2px; margin-left: auto; min-width: 0; }
+.tl-zoom:empty { display: none; }
+.tl-crumb { min-width: 0; max-width: 170px; overflow: hidden; text-overflow: ellipsis; padding: 2px 6px; border: 0; border-radius: 6px; background: none; color: var(--acc-text); font: inherit; cursor: pointer; }
+button.tl-crumb:hover { background: var(--hover); }
+span.tl-crumb { color: var(--fg2); font-weight: 600; cursor: default; }
+.tl-sep { color: var(--mut); }
+.tl-out { display: inline-flex; align-items: center; gap: 5px; margin-left: 6px; padding: 0 7px; height: 20px; line-height: 18px; border: 1px solid var(--line2); border-radius: 6px; background: var(--card); color: var(--fg); font: inherit; cursor: pointer; }
+.tl-out:hover { background: var(--hover); }
+.tl-out kbd { font: inherit; line-height: 1; font-size: var(--fs-10); color: var(--mut); }
+.tl-axis { position: relative; height: 46px; }
+.tl-line { position: absolute; left: 16px; right: 16px; top: 18px; height: 1px; background: var(--line2); }
+.tl-now { position: absolute; right: 15px; top: 19px; width: 2px; height: 9px; border-radius: 1px; background: var(--fg2); }
+.tl-edge { position: absolute; top: 31px; font-size: var(--fs-10); line-height: 12px; color: var(--mut); font-variant-numeric: tabular-nums; }
+.tl-edge.l { left: 6px; }
+.tl-edge.r { right: 6px; }
+.tl-edge.today { color: var(--fg2); font-weight: 600; }
+.tl-tick { position: absolute; top: 31px; transform: translateX(-50%); font-size: var(--fs-10); line-height: 12px; color: var(--mut); opacity: 0.8; }
+.tl-tick::before { content: ''; position: absolute; left: 50%; top: -11px; width: 1px; height: 5px; background: var(--line2); }
+.tl-dot { position: absolute; top: 18px; width: var(--d); height: var(--d); padding: 0; transform: translate(-50%, -50%); box-sizing: border-box; border-radius: 50%; border: 1.5px solid var(--mut); background: conic-gradient(var(--acc) var(--s), var(--bg) 0); cursor: pointer; transition: box-shadow 0.12s; }
+.tl-dot.all-sent { border-color: var(--acc); background: var(--acc); }
+.tl-dot.all-recv { background: var(--bg); }
+.tl-dot::before { content: ''; position: absolute; inset: -6px; border-radius: 50%; }
+.tl-dot:hover { box-shadow: 0 0 0 3px var(--acc-sub); border-color: var(--acc); }
+.tl-dot:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+.tl-tip { position: absolute; z-index: 5; top: 36px; display: grid; gap: 1px; padding: 6px 9px; border: 1px solid var(--line2); border-radius: 8px; background: var(--card); box-shadow: var(--shadow-lg); color: var(--fg2); font-size: var(--fs-11); line-height: 15px; white-space: nowrap; pointer-events: none; transform: translateX(-50%); }
+.tl-tip[data-side='l'] { transform: translateX(-14px); }
+.tl-tip[data-side='r'] { transform: translateX(calc(-100% + 14px)); }
+.tl-tip[hidden] { display: none; }
+.tl-tip b { color: var(--fg); font-weight: 600; font-variant-numeric: tabular-nums; }
+.tl-tip i { font-style: normal; color: var(--mut); font-size: var(--fs-10); }
 #projects[data-tab='people'] .proj-tl { display: none; }
 
 /* Row kind chip (first in .meta) and project chips. */
@@ -71,10 +88,10 @@
   .proj { flex: none; }
   .proj a { padding: 10px 0; }
   .proj-head { padding: 10px 12px; }
-  .proj-tl { padding: 6px 12px 8px; }
-  .tl-sent a { grid-template-columns: 64px minmax(0, 1fr); gap: 0 8px; padding: 3px 6px; }
-  .tl-subj { grid-column: 2; font-size: var(--fs-11); }
-  .tl-to { max-width: none; }
+  .proj-tl { padding: 6px 12px 2px; }
+  .tl-top { gap: 8px; }
+  .tl-zoom button.tl-crumb, .tl-zoom .tl-sep { display: none; }
+  .tl-out kbd { display: none; }
 }
 
 /* Plain header buttons of the view: same look as .btn-ghost buttons. */

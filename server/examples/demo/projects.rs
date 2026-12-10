@@ -1,6 +1,6 @@
 //! Projects (docs/plans/projects-plan.md): three projects with mail in every container, a To
 //! do, a snoozed thread and mail I sent; one nested `Projects/Studio/Web` label and one label
-//! that exists only in Gmail (a `gmail_labels` row, no job). Threads 9500-9540 (my replies 9541-9546), fake
+//! that exists only in Gmail (a `gmail_labels` row, no job). Threads 9500-9540 (my replies 9541-9546, older Acme mail 9550-9599), fake
 //! `*.example` people.
 
 use email_server::db::threads::{NewMessage, upsert_message};
@@ -128,6 +128,45 @@ pub fn seed(db: &Db) -> anyhow::Result<()> {
             };
             let cont = rows.iter().find(|t| t.id == thrid).map_or(Container::Done, |t| t.c);
             upsert_message(c, &m, cont)?;
+        }
+        // Older Acme history for the activity axis (messages 9550-9599): bursts 5, 4, 3 and 1
+        // months ago, mixed sent / received, spread over five threads.
+        let bursts: [(i64, i64, usize); 5] = [(150, 2, 9), (122, 1, 3), (95, 6, 14), (61, 2, 5), (31, 3, 9)];
+        let acme_threads = [9505_i64, 9502, 9507, 9504, 9506];
+        let mut id = 9550_i64;
+        for (k, (days, span, n)) in bursts.iter().enumerate() {
+            for j in 0..*n {
+                let thrid = acme_threads[(k + j) % acme_threads.len()];
+                let sent = (j * 7 + k) % 3 == 0;
+                let ago = days * day - (j as i64) * span * day / (*n as i64) - (j as i64 * 2_917) % 7_200;
+                let subject = rows.iter().find(|t| t.id == thrid).map_or("", |t| t.subject);
+                let (from_name, from_addr, to) = if sent {
+                    ("Me", ME, "Ann Example <ann@acme.example>")
+                } else {
+                    ("Ann Example", "ann@acme.example", ME)
+                };
+                let m = NewMessage {
+                    gm_msgid: id,
+                    gm_thrid: thrid,
+                    imap_uid: id as u32,
+                    message_id_header: format!("<proj{id}@demo.example>"),
+                    from_addr: from_addr.into(),
+                    from_name: from_name.into(),
+                    to_addrs: vec![to.to_string()],
+                    subject: format!("Re: {subject}"),
+                    body_text: "Earlier project mail.".into(),
+                    received_at: now - ago,
+                    is_read: true,
+                    labels: vec![projects::label_of("Acme relaunch")]
+                        .into_iter()
+                        .chain(sent.then(|| "\\Sent".to_string()))
+                        .collect(),
+                    ..Default::default()
+                };
+                let cont = rows.iter().find(|t| t.id == thrid).map_or(Container::Done, |t| t.c);
+                upsert_message(c, &m, cont)?;
+                id += 1;
+            }
         }
         // Snoozed (thread 9507 of Acme wakes tomorrow).
         c.execute(

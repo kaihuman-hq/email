@@ -6,7 +6,7 @@ import { actionScope, closeReader, goList, refresh, reading } from './islands/ac
 import { clearPicks, cursor, isHead, pickedCount, rows, setCursor, stackOf } from './list';
 import { confirmDialog } from './islands/confirm';
 import { CHECK_LIMIT, type Check, type Scope, bulkBody, checkState, deleteText, nameError, parseHash, projectUrl, stepProject, threadBody, toastText, toggleOp } from './project-core';
-import { tlDay } from './project-tl';
+import { initAxis } from './project-axis';
 
 export interface ProjectSummary {
   name: string; label: string; threads: number; unread_threads: number; last_at: number; contacts: number; hue: number | null; editable: boolean;
@@ -244,22 +244,14 @@ function onClick(e: MouseEvent): void {
   }
 }
 
-/** Sent timeline dates in local time (`time[data-tl]`; not `data-ts`, whose relative text is too long here). */
-function localizeTimeline(): void {
-  const now = new Date();
-  page()?.querySelectorAll<HTMLTimeElement>('.proj-tl time[data-tl]').forEach((t) => {
-    const ts = Number(t.dataset.tl);
-    if (!Number.isFinite(ts)) return;
-    t.textContent = tlDay(ts, now);
-    t.title = new Date(ts * 1000).toLocaleString();
-  });
-}
+/** Draws the activity axis (`section.proj-tl`) once the Projects page is in. */
+const drawTimeline = (): void => initAxis(page());
 
 /** Keeps the cursor in the project's mail rows: their swap targets `.proj-mail`, not `#list`. */
 function onSwap(e: Event): void {
   const t = (e as CustomEvent).detail?.target as Element | undefined;
   if (!t || !page()) return;
-  if (t.id === 'list') { paintCurrent(); tab('mail'); localizeTimeline(); }
+  if (t.id === 'list') { paintCurrent(); tab('mail'); drawTimeline(); }
   else if (t.classList?.contains('proj-mail') && !cursor()) { const r = rows(); if (r[0]) setCursor(r[0]); }
 }
 
@@ -277,7 +269,7 @@ export function initProjects(): void {
     if (m && url) void htmx.ajax('get', url, m);
   });
   paintCurrent();
-  localizeTimeline();
+  drawTimeline();
 }
 
 export { parseHash };
