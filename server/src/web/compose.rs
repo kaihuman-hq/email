@@ -152,10 +152,12 @@ pub async fn compose_form(
             inline: false,
             draft: draft_key(&q.draft),
         };
-        return Ok(templates::compose(
+        let all = s.db.call(|c| crate::db::projects::names(c)).await?;
+        return Ok(templates::compose_in(
             &s.cfg.identities,
             &s.cfg.providers,
             &init,
+            Some((&all, "")),
         ));
     };
     let (t, msgs) =
@@ -207,10 +209,25 @@ pub async fn compose_form(
         inline: q.inline == Some(1),
         draft: "",
     };
-    Ok(templates::compose(
+    // The thread's project is preselected when it has exactly one.
+    let (all, mine) =
+        s.db.call(move |c| {
+            Ok((
+                crate::db::projects::names(c)?,
+                crate::db::projects::thread_projects(c, id)?,
+            ))
+        })
+        .await?;
+    let pre = if mine.len() == 1 {
+        mine[0].as_str()
+    } else {
+        ""
+    };
+    Ok(templates::compose_in(
         &s.cfg.identities,
         &s.cfg.providers,
         &init,
+        Some((&all, pre)),
     ))
 }
 
@@ -283,6 +300,13 @@ pub struct SendForm {
     /// `1`: "Send separately" (new mail only): one mail per To address, nobody sees the others.
     #[serde(default)]
     separate: String,
+    /// Project (name) the sent mail's conversation joins once Gmail files the copy; unknown =
+    /// 400 and nothing stored.
+    #[serde(default)]
+    project: String,
+    /// `1`: create `project` when it does not exist (same transaction as the send).
+    #[serde(default)]
+    create_project: String,
 }
 
 /// Where a sent reply puts its thread (`after` field of `POST /send`).
@@ -523,6 +547,8 @@ pub async fn send(State(s): State<AppState>, Form(f): Form<SendForm>) -> AppResu
         references,
         ..Default::default()
     };
+    let project = f.project.trim().to_string();
+    let create_project = super::workflow_routes::bool_field(&f.create_project)?;
     let payloads = if separate {
         let mut seen = std::collections::HashSet::new();
         let tos: Vec<String> = email
@@ -541,6 +567,7 @@ pub async fn send(State(s): State<AppState>, Form(f): Form<SendForm>) -> AppResu
     } else {
         vec![email]
     };
+    let message_ids: Vec<String> = payloads.iter().map(|p| p.message_id.clone()).collect();
     let payloads = payloads
         .iter()
         .map(serde_json::to_string)
@@ -550,16 +577,31 @@ pub async fn send(State(s): State<AppState>, Form(f): Form<SendForm>) -> AppResu
     let (send_at, later) = super::compose_extra::plan_send_at(f.send_at, now)?;
     let (from, resend) = (ident.email, f.resend);
     let thread = f.thread;
-    let (id, moved) =
+    let (id, moved, created_project) =
         s.db.call(move |c| {
             // One transaction: the new row, its files, the failed row's removal and the
             // after-send move land together.
             let tx = c.transaction()?;
+            // Unknown project: 400, nothing stored (the transaction rolls back).
+            let mut created = false;
+            let label = if project.is_empty() {
+                None
+            } else {
+                created = crate::db::projects::find(&tx, &project)?.is_none();
+                match crate::db::projects::resolve(&tx, &project, create_project, now) {
+                    Ok(n) => Some(crate::db::projects::label_of(&n)),
+                    Err(crate::db::projects::ProjectError::Db(e)) => return Err(e),
+                    Err(e) => return Ok(Err(AppError::bad(e.to_string()))),
+                }
+            };
             // Checked again under the same connection: a file can only join one mail.
             if !ids.is_empty() && outbox_attachments::pending_meta(&tx, &ids)?.is_none() {
                 return Ok(Err(gone_file()));
             }
             let id = outbox::enqueue(&tx, &from, &payloads[0], send_at)?;
+            if let Some(l) = &label {
+                crate::db::projects::add_pending(&tx, &message_ids[0], &id, l, now)?;
+            }
             outbox_attachments::attach(&tx, &id, &ids)?;
             for (i, a) in forwarded.iter().enumerate() {
                 outbox_attachments::add_forwarded(&tx, &id, ids.len() + i, a, now)?;
@@ -569,8 +611,11 @@ pub async fn send(State(s): State<AppState>, Form(f): Form<SendForm>) -> AppResu
             let id = if payloads.len() > 1 {
                 let batch = uuid::Uuid::new_v4().to_string();
                 outbox::set_batch(&tx, &id, &batch)?;
-                for p in &payloads[1..] {
+                for (i, p) in payloads.iter().enumerate().skip(1) {
                     let other = outbox::enqueue(&tx, &from, p, send_at)?;
+                    if let Some(l) = &label {
+                        crate::db::projects::add_pending(&tx, &message_ids[i], &other, l, now)?;
+                    }
                     outbox_attachments::copy_files(&tx, &id, &other, now)?;
                     outbox::set_batch(&tx, &other, &batch)?;
                 }
@@ -613,9 +658,12 @@ pub async fn send(State(s): State<AppState>, Form(f): Form<SendForm>) -> AppResu
                 moved = Some(t);
             }
             tx.commit()?;
-            Ok(Ok((id, moved)))
+            Ok(Ok((id, moved, created)))
         })
         .await??;
+    if created_project {
+        wake(&s);
+    }
     if let Some(t) = moved {
         wake(&s);
         let _ = s.ui_tx.send(UiEvent::ThreadUpdated { gm_thrid: t });

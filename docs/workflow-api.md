@@ -1236,3 +1236,65 @@ addresses, or `separate` absent / `0`, is an ordinary send.
 - Manual check (Gmail side, not testable here): Gmail may group sent copies with the same
   subject into one conversation in its own UI. Send separately to two of your own addresses and
   check Sent shows separate conversations and each reply joins its own.
+
+## Projects
+
+A project `Acme` is the Gmail user label `Projects/Acme` (plan: `docs/plans/projects-plan.md`; code
+`db/projects.rs`, `web/project_routes.rs`, `web/project_templates.rs`). Names: trimmed, 1-60 characters,
+no `/`, no leading `\`, not `.` / `..`, unique ignoring case against every label. A Gmail label
+`Projects/A/B` shows as project `A/B`, read-only (`editable: false`; rename / delete answer 409). The
+parent `Projects` is never shown. Project labels are not in `GET /labels`, the label picker
+(`GET /threads/{id}/labels` `available`), the sidebar Labels list or `ThreadInfo.labels`; they are in
+`ThreadInfo.projects`. `label:Projects/Acme` search still matches; `project:acme` (lower case, `-` for
+spaces) is the project operator. Mutations answer `HX-Trigger: mail-changed`, push SSE `thread_updated`
+(up to 200 threads per rename / delete) and wake the IMAP worker; a failed queue insert is a 503 with
+nothing changed. JSON with `Accept: application/json`; errors as in "Conventions".
+
+| Method | Path | Input | Output |
+|---|---|---|---|
+| GET | `/projects` | `?p=<name>` | page `section#projects` (first project, or `p`; 404 unknown `p`); no projects: `.empty` + `button[data-proj-act=new]` |
+| GET | `/projects.json` | | `[ProjectSummary]` sorted by name |
+| GET | `/view/project` | `?p=`, `f`, `after` / `n` / `offset` / `limit` | rows like `/view/label` (keyset tail `li.more`), unstacked; 404 unknown |
+| GET | `/projects/contacts` | `?p=` | `li.proj-person` items / `[ProjectContact]` |
+| POST | `/projects` | `name` | 201 `ProjectSummary`; 409 exists; 400 invalid |
+| POST | `/projects/rename` | `from`, `to` | `ProjectSummary`; 409 target exists or read-only; 404; 400 |
+| POST | `/projects/delete` | `name`, `confirm` (= `name`, else 400) | `{"deleted","threads"}` |
+| GET / POST | `/threads/{id}/projects` | POST: `project`, `op=add\|remove`, `create=1` | `{"gm_thrid","projects":[..],"available":[..]}`; 404 unknown thread / project |
+| POST | `/projects/bulk` | `project`, `op`, `create`; `ids` (repeated) or `group` (stack key, `container`) or `view` + `bulk=all` (+ `f`) | `{"threads","changed":[ids],"project"}` |
+| POST | `/send` | + `project`, `create_project=1` | as today; unknown project: 400, nothing stored |
+
+`ProjectSummary`: `{"name","label","threads","unread_threads","last_at","contacts","hue","editable"}`
+(threads exclude trash / spam). `ProjectContact`: `{"addr","name","sent","recv","last_at","mine"}`
+(`recv` = mails from them, `sent` = mails I sent them, in the project's threads).
+
+Markup of `GET /projects` (attributes as in the plan): `section#projects.projects[data-view=projects][data-project]`
+with `aside.proj-side` (`header.proj-side-head` h2 + `button[data-proj-act=new]`, `ul.proj-list[role=listbox]`
+of `li.proj[role=option][data-project][data-threads][data-unread][data-editable][aria-selected][style=--h]`
+holding `a[href="#projects?p=.."][hx-get="/projects?p=.."][hx-target="#list"]` and `span.n`) and `div.proj-main`
+(`header.proj-head`: `h1[data-proj-name]`, `button[data-proj-act=rename]`, `button.btn-danger[data-proj-act=delete]`
+(both `disabled` + `title` when not editable), `nav.proj-tabs` with `button[data-proj-tab=mail|people][aria-pressed]`
+and counts; `div.proj-mail[hx-get="/view/project?p=.."][hx-trigger=load]`; `ul.proj-people[hidden]` of
+`li.proj-person[data-addr][data-mine]` with `.avatar`, `b`, `.addr`, `span.n[title="received / sent"]`).
+
+Rows: in `/view/project` every `li` has `data-kind` and the row's `.meta` starts with
+`span.chip.chip-kind[data-kind]`: the container id (`screener`, `needs-answer`, `waiting`, `feed`,
+`paper-trail`, `done`) or `todo` (label `To do`), `snoozed`, `sent` (all messages mine); text Screener, Needs
+answer, Waiting, Feed, Records, Done, To do, Snoozed, Sent. Priority snoozed, todo, sent, container. No kind
+chip in other views. Rows and the thread header show `.chip-project[data-project]` per project (header: an
+`a[href="#projects?p=.."]`); rows carry `data-projects` (JSON), the thread article too. The thread toolbar's
+`.tb-extra` has `button[data-act=project]` ("Project (Shift P)"). The compose form has
+`div.row.cf-project` with `select#compose-project[name=project][data-island=project-field][data-create]`
+(options `""` + projects) and hidden `input[name=create_project]`; a reply preselects the thread's project
+when it has exactly one. The sidebar has `a.projects-link[href="#projects"]` (count = number of projects).
+
+Gmail: create = local label + `imap_jobs` `CREATE` (exists = OK); add / remove = thread-wide
+`imap_queue` STORE row (`uids: []`, resolved when it runs); rename = rewrites labels, queued rows and
+pending compose rows, one `RENAME` job (merge fallback when the target exists in Gmail); delete = local
+labels dropped, one `DELETE` job (mail stays). Label jobs run before queued STOREs; while one is pending,
+Gmail's LIST / flag echo does not undo the local view.
+
+Compose: `POST /send` with `project` stores `project_pending(message_id, outbox_id, label)` per outbox row
+(send separately: one per row) in the send's transaction; ingest of the sent copy (matched by Message-ID)
+labels its thread, so `gmail_smtp` and APPEND providers behave alike and undo / cancel need no rollback
+(cancel / discard drop the row; rows older than 30 days are pruned). `create_project=1` creates an unknown
+`project` in the same transaction.

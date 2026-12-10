@@ -30,6 +30,8 @@ pub mod mock;
 pub mod move_routes;
 pub mod notify_routes;
 pub mod overview;
+pub mod project_routes;
+pub mod project_templates;
 pub mod proposal_routes;
 pub mod proposal_templates;
 pub mod reply_templates;
@@ -246,6 +248,7 @@ fn limited_routes() -> Router<AppState> {
         .merge(zen::router())
         .merge(zero_routes::router())
         .merge(proposal_routes::router())
+        .merge(project_routes::router())
         .merge(attachments::router())
         .merge(calendar_routes::router())
         .merge(ai_routes::routes())

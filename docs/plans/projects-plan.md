@@ -232,3 +232,35 @@ Codes against section 5 markup with a hand-written fixture until WP-S lands; the
 Done = `node --test web/src/*.test.ts`, `pnpm build`, e2e on the merged mock demo.
 
 Merge order: WP-S, then WP-W. Next free migration after this: 037.
+
+## Deviations (WP-S)
+
+Read by WP-W at merge.
+
+1. Projects view target: the in-page project links and the sidebar entry load into `#list`, not
+   `#pane` (`hx-target="#list"`, as WP-W assumes). Thread toolbar button `data-act="project"` as specified.
+2. `imap_jobs` keys are `label:<kind>:<lower full label>` (`label:create:projects/acme`,
+   `label:rename:…` keyed by `from`, `label:delete:…`, `label:merge:…`). The key is the table's
+   primary key, so a per-kind key is what lets a same-kind job replace the earlier one while a
+   different kind is kept. `imap_jobs::list` skips label rows; they run from `list_label_rows`
+   in `sync::run_label_jobs` (before `run_queue`).
+3. Rename or delete of a project whose `CreateLabel` job has not run yet rewrites the create job
+   (create under the new name) or drops it (no DELETE), instead of queuing RENAME / DELETE.
+4. A RENAME answered NONEXISTENT counts as done. A DELETE answered NO also counts as done (label already gone).
+   Other refusals keep the row, log a warning and end the label pass. They retry on the next pass with no
+   backoff columns and are **not** listed on `/sync/problems` yet (`imap_jobs` has no
+   `tries` / `last_error`; adding them needs a migration).
+5. Echo guard: besides LIST (`replace_gmail_labels`), `projects::guard_labels` rewrites labels from
+   FETCH answers (flag refresh and ingest): a pending rename reads as the new name, a pending delete is dropped.
+6. Errors: an unknown project on `POST /threads/{id}/projects` and `/projects/bulk` gives 404 (on `/send` 400, as specified).
+   Rename or delete of a read-only (nested) project gives 409. Only nested names (`A/B`) are
+   read-only; a flat label made in Gmail is editable.
+7. `/projects/bulk` `group=` takes an optional `container` (stack key scope, as `/groups/move`).
+8. Tests are split: `server/tests/projects.rs` (HTTP), `server/tests/projects_sync.rs` (fake IMAP),
+   unit tests in `db/projects/tests.rs`, `db/search_query.rs`, `sender/worker.rs`.
+9. Markup additions: compose row is `div.row.cf-project`, `ul.proj-people` has an `aria-label`, `ul.proj-list` has
+   `aria-label="Projects"`. The resend form (`resend_routes.rs`) has no project row.
+10. Gaps: no APPEND-provider-specific ingest test (same ingest path as the Gmail copy); in the project view a
+    To do thread shows its `To do` label chip next to its kind chip; the smart-rule editor does not list projects as a
+    group (it reads `/labels`, which hides them); `node scripts/deny.mjs` fails on new `lettre` 0.11.24
+    advisories (RUSTSEC-2026-0665..; fix: `lettre` >= 0.11.26), not caused by this WP (lockfile untouched).

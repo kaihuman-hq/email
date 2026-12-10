@@ -161,6 +161,9 @@ pub fn icon(name: &str) -> Markup {
         "x-circle" => r#"<circle cx="12" cy="12" r="9"/><path d="M9 9l6 6M15 9l-6 6"/>"#,
         "check-circle" => r#"<circle cx="12" cy="12" r="9"/><path d="M8 12l3 3 5-6"/>"#,
         "tag" => r#"<path d="M3 4h8l10 10-8 8L3 12z"/><circle cx="7.5" cy="8.5" r="1.2"/>"#,
+        "folder" => {
+            r#"<path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>"#
+        }
         "shield" => {
             r#"<path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z"/><path d="M12 8v4M12 15v.5"/>"#
         }
@@ -236,6 +239,7 @@ pub struct SidebarCount {
     pub total: i64,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn sidebar(
     counts: &[SidebarCount],
     active: Option<Container>,
@@ -246,6 +250,8 @@ pub fn sidebar(
     // To do: (threads, unread).
     todo: (i64, i64),
     parked: &crate::db::thread_state::Parked,
+    // Number of projects (the "Projects" entry).
+    projects: usize,
 ) -> Markup {
     html! {
         nav.containers aria-label="Containers" {
@@ -307,6 +313,14 @@ pub fn sidebar(
                     @if attention > 0 { span.count.count-unread aria-label={(attention) " need attention"} { (attention) } }
                     @else if total > 0 { span.count aria-label={(total) " conversations"} { (total) } }
                 }
+            }
+        }
+        nav.side-section.projects-nav aria-label="Projects" {
+            a.container-link.projects-link href="#projects" hx-get="/projects" hx-target="#list"
+                hx-push-url="false" title="Projects: Gmail labels Projects/Name that gather conversations from every folder (g j)" {
+                (icon("folder"))
+                span.label { "Projects" }
+                @if projects > 0 { span.count aria-label={(projects) " projects"} { (projects) } }
             }
         }
         @if !labels.is_empty() {
@@ -537,8 +551,13 @@ pub struct RowMeta {
     /// The thread's stack (backend `group_key`), if any.
     pub group: Option<Group>,
     pub needs_action: bool,
-    /// User labels, sorted.
+    /// User labels, sorted (project labels are in `projects`).
     pub labels: Vec<String>,
+    /// Project names of the thread, sorted.
+    pub projects: Vec<String>,
+    /// Project view only: where the conversation lives (container id, `todo`, `snoozed`,
+    /// `sent`), shown as `span.chip-kind` and `li[data-kind]`.
+    pub kind: Option<&'static str>,
     /// Emails received from `from_addr` (0 = unknown; shown when above 1).
     pub sender_count: i64,
     /// Link check: why this sender deserves a second look (see [`sender_warning`]).
@@ -767,6 +786,7 @@ fn thread_row(
         div class={"thread-row" @if unread { " unread" } @if needs { " needs" } @if dev.is_some() { " dev" } @if m.mine { " mine" }}
             data-thrid=(t.gm_thrid) data-container=(t.container) data-status=[dev.as_ref().map(|d| d.status.as_str())]
             data-needs=[needs.then_some("1")] data-labels=(labels_json(&m.labels))
+            data-projects=[(!m.projects.is_empty()).then(|| labels_json(&m.projects))]
             data-from=(m.from_addr.to_lowercase()) data-proposed=[m.proposed.as_ref().map(|p| p.1.as_str())] {
             span class={"lead" @if dev.is_none() && !m.mine { " " (activity_class(m.sender_count)) }}
                 title=[(dev.is_none() && !m.mine).then(|| activity_title(m.sender_count)).flatten()] {
@@ -792,6 +812,7 @@ fn thread_row(
                 span.snippet { @if let Some(e) = excerpt { (e) } @else { (snippet::clean(&t.snippet)) } }
             }
             span.meta {
+                @if let Some(k) = m.kind { (super::project_templates::kind_chip(k)) }
                 @if let Some(i) = &m.invite { (invite_chip::chip(i)) }
                 @if let Some((why, _)) = &m.proposed {
                     span.chip.chip-proposed title="Why this is proposed for deletion" { (why) }
@@ -803,6 +824,7 @@ fn thread_row(
                 }
                 (dev_chip(dev.as_ref(), needs))
                 @if let Some(c) = m.category { (category_chip(c)) }
+                @for p in &m.projects { (super::project_templates::chip(p)) }
                 (label_chips(&m.labels))
                 @if m.messages > 1 { span.msg-count title="Messages in thread" { (m.messages) } }
                 @if m.attachments { span.clip title="Has attachments" { (icon("clip")) } }
@@ -1134,9 +1156,9 @@ pub(super) fn list_items_in(
             @match slot {
                 Slot::One(i) => {
                     @if listbox {
-                        li role="option" id=(row_id(&rows[i].0)) aria-selected=(n == 0) { (thread_row(&rows[i].0, &rows[i].1, None, now, true)) }
+                        li role="option" id=(row_id(&rows[i].0)) aria-selected=(n == 0) data-kind=[rows[i].1.kind] { (thread_row(&rows[i].0, &rows[i].1, None, now, true)) }
                     } @else {
-                        li id=(row_id(&rows[i].0)) { (thread_row(&rows[i].0, &rows[i].1, None, now, true)) }
+                        li id=(row_id(&rows[i].0)) data-kind=[rows[i].1.kind] { (thread_row(&rows[i].0, &rows[i].1, None, now, true)) }
                     }
                 }
                 Slot::Stack(_, ms) => {
@@ -1437,6 +1459,36 @@ pub fn label_list_paged(
     )
 }
 
+/// `GET /view/project?p=` page 1 with paging: rows of every kind, unstacked.
+pub fn project_list_paged(
+    name: &str,
+    rows: &[(ThreadRow, RowMeta)],
+    bar: &FilterBar,
+    page: (Page, Markup),
+) -> Markup {
+    let loaded = page.0.more.then_some(page.0.offset + page.0.size);
+    let h = help::Help {
+        tooltip: format!("Project {name}: conversations from every folder."),
+        subtitle: format!(
+            "Conversations in {name}, from every folder. Press Shift P to change projects."
+        ),
+        empty: (
+            "No conversations".to_string(),
+            "Add conversations with Shift P.".to_string(),
+        ),
+    };
+    view_list(
+        name,
+        "project",
+        "folder",
+        &h,
+        rows,
+        Some(bar),
+        page.1,
+        loaded,
+    )
+}
+
 /// Sender rules management (list + delete).
 pub fn rules_view(rules: &[SenderRule]) -> Markup {
     html! {
@@ -1726,6 +1778,7 @@ pub fn thread_view(
     me: &[String],
     sent: &[i64],
     atts: &HashMap<i64, Vec<AttachmentRow>>,
+    projects: &[String],
 ) -> Markup {
     let now = crate::db::now_unix();
     let cont = t.container.parse::<Container>().ok();
@@ -1743,7 +1796,7 @@ pub fn thread_view(
         article.thread data-thrid=(t.gm_thrid)
             data-container=(if labels.iter().any(|l| l == crate::db::thread_state::TODO_LABEL) { "todo" } else { t.container.as_str() })
             data-from=(reply_from)
-            data-labels=(labels_json(labels)) data-needs=[needs.then_some("1")] {
+            data-labels=(labels_json(labels)) data-projects=(labels_json(projects)) data-needs=[needs.then_some("1")] {
             header.pane-head {
                 (back_button())
                 div.pane-title {
@@ -1751,6 +1804,7 @@ pub fn thread_view(
                     p.muted {
                         @if let Some(c) = cont { span.chip { (icon(c.as_str())) (label(c)) } }
                         (dev_chip(dev.as_ref(), needs))
+                        @for p in projects { (super::project_templates::header_chip(p)) }
                         @for l in labels { (label_chip(l)) }
                         span { (messages.len()) @if messages.len() == 1 { " message" } @else { " messages" } }
                         span #kaihuman-badge {
@@ -1782,6 +1836,9 @@ pub fn thread_view(
                     button.btn.btn-ghost data-action="promote" hx-post={"/threads/" (t.gm_thrid) "/kaihuman"}
                         hx-target="#kaihuman-badge" title="Send to kaihuman (p)" aria-label="Send to kaihuman" {
                         (icon("out")) span.label { "kaihuman" }
+                    }
+                    button.btn.btn-ghost type="button" data-act="project" title="Project (Shift P)" aria-label="Project" {
+                        (icon("folder")) span.label { "Project" }
                     }
                     button.btn.btn-ghost type="button" data-act="export-github" title="Export to a GitHub repository" aria-label="Export to GitHub" {
                         (icon("git")) span.label { "GitHub" }
@@ -1981,6 +2038,16 @@ pub fn compose(
     providers: &BTreeMap<String, ProviderConfig>,
     init: &ComposeInit<'_>,
 ) -> Markup {
+    compose_in(identities, providers, init, None)
+}
+
+/// [`compose`] with the "Project" row: `(project names, preselected name)`; `None` = no row.
+pub fn compose_in(
+    identities: &[Identity],
+    providers: &BTreeMap<String, ProviderConfig>,
+    init: &ComposeInit<'_>,
+    projects: Option<(&[String], &str)>,
+) -> Markup {
     let current = identities
         .iter()
         .find(|i| i.email.eq_ignore_ascii_case(init.from))
@@ -2050,6 +2117,7 @@ pub fn compose(
                 label.row { span { "Cc" } input name="cc" type="text" value=(init.cc) autocomplete="off" data-recipients; }
                 label.row { span { "Bcc" } input name="bcc" type="text" autocomplete="off" data-recipients; }
                 label.row { span { "Subject" } input name="subject" type="text" value=(init.subject); }
+                @if let Some((all, sel)) = projects { (super::project_templates::compose_row(all, sel)) }
                 @if init.thread.is_some() { (super::state_templates::remind_row()) }
                 textarea name="body" rows=(if inline { 6 } else { 14 }) placeholder="Write your message. Markdown works." aria-label="Message" data-island="composer" {}
                 (attach_block(init.fwd_files))
@@ -2442,6 +2510,7 @@ mod tests {
             &me,
             &[],
             &HashMap::new(),
+            &[],
         )
         .into_string();
         assert!(
@@ -2458,6 +2527,7 @@ mod tests {
             &me,
             &[7],
             &HashMap::new(),
+            &[],
         )
         .into_string();
         assert!(
@@ -2685,6 +2755,7 @@ mod tests {
             &[],
             &[],
             &HashMap::new(),
+            &[],
         )
         .into_string();
         let body = h.find(r#"class="thread-body""#).expect("scroll body");
@@ -2791,6 +2862,7 @@ mod tests {
                 &[],
                 &[],
                 &HashMap::new(),
+                &[],
             )
             .into_string()
         };
@@ -2894,6 +2966,7 @@ mod tests {
             &[],
             &[],
             &HashMap::new(),
+            &[],
         )
         .into_string();
         assert!(
@@ -2904,7 +2977,7 @@ mod tests {
 
     #[test]
     fn sidebar_links_security_with_its_go_key() {
-        let s = sidebar(&[], None, 0, &[], None, (0, 0), &Default::default()).into_string();
+        let s = sidebar(&[], None, 0, &[], None, (0, 0), &Default::default(), 0).into_string();
         assert!(
             s.contains(r#"<a class="side-link security-link" href="/security""#),
             "{s}"
