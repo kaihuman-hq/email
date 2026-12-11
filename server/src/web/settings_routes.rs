@@ -64,9 +64,9 @@ const FIELDS: &[Field] = &[
     (
         "zoom",
         "Interface size",
-        "Auto follows the window width.",
+        "Default keeps one size at every window width; browser zoom also works.",
         &[
-            ("auto", "Auto"),
+            ("auto", "Default (100%)"),
             ("1", "100%"),
             ("1.15", "115%"),
             ("1.34", "134%"),

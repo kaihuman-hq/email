@@ -1,7 +1,7 @@
 // Agenda rail collapse against a fresh mock demo:
 //   DEMO_MOCK=1 DEMO_ADDR=127.0.0.1:8097 cargo run -p email-server --example demo
 //   node web/e2e/rail.mjs [base] [--shots]
-// Widths are CSS px times --ui-zoom (1.04 at 1440px). Default collapsed (40px strip, agenda hidden), expand by the button, reload keeps it open (no
+// Widths are CSS px (--ui-zoom 1 by default). Default collapsed (40px strip, agenda hidden), expand by the button, reload keeps it open (no
 // flash: data-rail is set before paint), collapse again, palette "Toggle agenda sidebar".
 // --shots writes docs/design/layout/rail-{collapsed,expanded,expanded-dark}.png.
 import { chromium } from 'playwright';
