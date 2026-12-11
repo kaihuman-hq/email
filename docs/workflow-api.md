@@ -1334,3 +1334,19 @@ Compose: `POST /send` with `project` stores `project_pending(message_id, outbox_
 labels its thread, so `gmail_smtp` and APPEND providers behave alike and undo / cancel need no rollback
 (cancel / discard drop the row; rows older than 30 days are pruned). `create_project=1` creates an unknown
 `project` in the same transaction.
+
+### Timeline export (.md)
+
+`GET /projects/export.md?p=<name>`: download (`text/markdown`, `attachment`,
+`<slug>-timeline-<YYYY-MM-DD>.md`, `no-store`). `# <name>`, then `Timeline export · <date UTC> · N messages`,
+then one line per live message (threads in Trash excluded) of the project's label, oldest first
+(max 20,000):
+`- 2026-12-11 14:03 UTC · Name <addr> · Subject · [thread](<base_url>/threads/<gm_thrid>)`.
+Times are UTC (the server has no time zone); `\ [ ] < > \` * _` in names and subjects are escaped.
+404 for an unknown project. Button `a.proj-export` in the project head. Code:
+`export/timeline.rs`, `db/project_timeline.rs::export_rows`, `web/project_routes.rs::export_md`.
+
+### Todo in kaihuman
+
+No API: `POST /threads/{id}/kaihuman` (webhook promote, 409 when disabled) is gone. The browser opens
+`{app_url}/quick-todo#text=..&url=..` (`docs/kaihuman-integration.md`, "Todo link").

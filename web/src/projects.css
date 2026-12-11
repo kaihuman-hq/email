@@ -113,4 +113,6 @@ span.tl-crumb { color: var(--fg2); font-weight: 600; cursor: default; }
 /* Plain header buttons of the view: same look as .btn-ghost buttons. */
 .proj-side-head button, .proj-head > button { font: inherit; padding: 4px 10px; border-radius: 8px; cursor: pointer; background: transparent; color: inherit; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); }
 .proj-side-head button:hover, .proj-head > button:hover:not([disabled]) { background: color-mix(in srgb, currentColor 8%, transparent); }
+.proj-head > a.proj-export { font: inherit; padding: 4px 10px; border-radius: 8px; color: inherit; text-decoration: none; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); }
+.proj-head > a.proj-export:hover { background: color-mix(in srgb, currentColor 8%, transparent); }
 .proj-head > button.btn-danger { color: var(--danger, #c0392b); }

@@ -1055,3 +1055,106 @@ async fn timeline_sends_every_live_message_as_an_axis_point() {
     let (_, h) = html(&c.app, "/projects?p=Empty").await;
     assert!(!h.contains("proj-tl"), "{h}");
 }
+
+// ---- timeline export (.md) ---------------------------------------------------------------------
+
+#[tokio::test]
+async fn timeline_export_lists_messages_in_date_order_with_thread_links() {
+    let c = ctx();
+    create(&c, "Acme").await;
+    // Added newest first: the file must still be oldest first.
+    add(
+        &c.state,
+        30,
+        Container::Done,
+        "bob@x.com",
+        &["Projects/Acme"],
+    );
+    add(
+        &c.state,
+        10,
+        Container::Done,
+        "alice@x.com",
+        &["Projects/Acme"],
+    );
+    add(
+        &c.state,
+        20,
+        Container::Done,
+        "me@a.com",
+        &["Projects/Other"],
+    );
+    let (st, h, body) = export(&c.app, "/projects/export.md?p=Acme").await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    assert!(h.contains("text/markdown"), "{h}");
+    assert!(
+        h.contains("attachment") && h.contains("acme-timeline"),
+        "{h}"
+    );
+    let lines: Vec<&str> = body.lines().collect();
+    assert_eq!(lines[0], "# Acme");
+    assert!(lines[2].starts_with("Timeline export · "), "{body}");
+    let items: Vec<&&str> = lines.iter().filter(|l| l.starts_with("- ")).collect();
+    assert_eq!(items.len(), 2, "{body}");
+    assert!(
+        items[0].contains("alice@x.com") && items[0].contains("subject 10"),
+        "{body}"
+    );
+    assert!(
+        items[0].contains("](http://127.0.0.1:8080/threads/10)"),
+        "{body}"
+    );
+    assert!(items[0].starts_with("- 2023-11-14 22:13 UTC · "), "{body}");
+    assert!(
+        items[1].contains("bob@x.com") && items[1].contains("/threads/30)"),
+        "{body}"
+    );
+    assert!(!body.contains("subject 20"), "other project leaks: {body}");
+}
+
+#[tokio::test]
+async fn timeline_export_skips_trashed_and_404s_for_unknown_projects() {
+    let c = ctx();
+    create(&c, "Acme").await;
+    add(
+        &c.state,
+        10,
+        Container::Done,
+        "alice@x.com",
+        &["Projects/Acme"],
+    );
+    c.state
+        .db
+        .with_conn(|conn| {
+            conn.execute("UPDATE threads SET trashed_at = 1 WHERE gm_thrid = 10", [])?;
+            Ok(())
+        })
+        .unwrap();
+    let (st, _, body) = export(&c.app, "/projects/export.md?p=Acme").await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(!body.contains("subject 10"), "{body}");
+    let (st, _, _) = export(&c.app, "/projects/export.md?p=Nope").await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+}
+
+/// `(status, content-type + content-disposition, body)`.
+async fn export(app: &Router, uri: &str) -> (StatusCode, String, String) {
+    let req = Request::builder()
+        .uri(uri)
+        .header(header::COOKIE, cookie())
+        .body(Body::empty())
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    let st = res.status();
+    let h = format!(
+        "{} {}",
+        res.headers()
+            .get(header::CONTENT_TYPE)
+            .map_or("", |v| v.to_str().unwrap()),
+        res.headers()
+            .get(header::CONTENT_DISPOSITION)
+            .map_or("", |v| v.to_str().unwrap()),
+    );
+    let b = res.into_body().collect().await.unwrap().to_bytes();
+    (st, h, String::from_utf8_lossy(&b).into_owned())
+}

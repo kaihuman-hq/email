@@ -1,5 +1,5 @@
 //! Phase 3 routes: AI fragments, `.ics` RSVP, agenda. In-memory DB and local
-//! mock servers for the LLM and kaihuman.
+//! a mock server for the LLM.
 
 mod common;
 use common::{cookie, router};
@@ -191,11 +191,10 @@ async fn invite_card_and_rsvp_queue_reply() {
 
 type Hits = Arc<Mutex<Vec<Value>>>;
 
-/// Fake Messages API answering by prompt kind, plus a kaihuman webhook.
-async fn mock() -> (String, Hits, Hits) {
+/// Fake Messages API answering by prompt kind.
+async fn mock() -> (String, Hits) {
     let llm: Hits = Hits::default();
-    let kai: Hits = Hits::default();
-    let (l2, k2) = (llm.clone(), kai.clone());
+    let l2 = llm.clone();
     let app = Router::new()
         .route(
             "/v1/messages",
@@ -214,29 +213,19 @@ async fn mock() -> (String, Hits, Hits) {
                     Json(json!({"content":[{"type":"text","text":text}],"stop_reason":"end_turn"}))
                 }
             }),
-        )
-        .route(
-            "/kai",
-            axum::routing::post(move |Json(b): Json<Value>| {
-                let k2 = k2.clone();
-                async move {
-                    k2.lock().unwrap().push(b);
-                    Json(json!({"id": "K-1"}))
-                }
-            }),
         );
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = l.local_addr().unwrap();
     tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
-    (format!("http://{addr}"), llm, kai)
+    (format!("http://{addr}"), llm)
 }
 
 #[tokio::test]
-async fn ai_suggests_extracts_drafts_and_feeds_kaihuman() {
-    let (base, llm, kai) = mock().await;
+async fn ai_suggests_extracts_and_drafts() {
+    let (base, llm) = mock().await;
     let s = state(&format!(
         "[ai]\nenabled = true\nbase_url = \"{base}\"\napi_key_env = \"PATH\"\n\
-         [kaihuman]\nenabled = true\nwebhook_url = \"{base}/kai\"\n"
+"
     ));
     let app = router(s.clone());
 
@@ -275,16 +264,6 @@ async fn ai_suggests_extracts_drafts_and_feeds_kaihuman() {
 
     let n_llm = llm.lock().unwrap().len();
     assert_eq!(n_llm, 3, "triage + extract + draft; reply reused the cache");
-    let (st, _) = call(&app, "POST", "/threads/100/kaihuman", None).await;
-    assert_eq!(st, StatusCode::OK);
-    let sent = kai.lock().unwrap()[0].clone();
-    assert_eq!(sent["extracted"]["type"], "invoice");
-    assert_eq!(sent["extracted"]["due_date"], "2026-12-15");
-    assert_eq!(
-        llm.lock().unwrap().len(),
-        n_llm,
-        "extraction came from cache"
-    );
     let first = llm.lock().unwrap()[0].clone();
     assert_eq!(first["model"], "claude-haiku-5-5");
     assert!(

@@ -134,6 +134,19 @@ pub fn stamp_build(html: &str, id: &str) -> String {
     )
 }
 
+/// Puts `<meta name="kaihuman-app-url">` after `<head>`: the console "Todo in kaihuman" (`p`) opens.
+pub fn stamp_kaihuman(html: &str, app_url: &str) -> String {
+    let v = app_url
+        .replace('&', "&amp;")
+        .replace('"', "&quot;")
+        .replace('<', "&lt;");
+    html.replacen(
+        "<head>",
+        &format!("<head><meta name=\"kaihuman-app-url\" content=\"{v}\">"),
+        1,
+    )
+}
+
 /// Embedded `index.html` links the fixed-name bundles (`/assets/app.js`, `app.css`) without a version.
 /// A copy cached at the edge or in a browser then outlived a deploy (production kept a pre-calendar
 /// `app.js`, so `g k` did nothing). `app.css` gets the content-hash query via `ver` (`asset_url`).
@@ -237,7 +250,6 @@ fn limited_routes() -> Router<AppState> {
         .route("/containers/{name}", get(routes::container))
         .route("/threads/{id}", get(routes::thread))
         .route("/threads/{id}/container", post(move_routes::move_thread))
-        .route("/threads/{id}/kaihuman", post(routes::promote))
         .route("/view/needs-action", get(routes::needs_action_view))
         .route("/view/label", get(routes::label_view))
         .route("/search", get(routes::search))

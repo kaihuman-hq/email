@@ -32,6 +32,7 @@ pub fn router() -> Router<AppState> {
         .route("/projects/rename", post(rename))
         .route("/projects/delete", post(delete))
         .route("/projects/bulk", post(bulk))
+        .route("/projects/export.md", get(export_md))
         .route("/view/project", get(view))
         .route(
             "/threads/{id}/projects",
@@ -242,6 +243,50 @@ pub async fn view(State(s): State<AppState>, Query(q): Query<ViewQuery>) -> AppR
         &b,
         (page, more),
     ))
+}
+
+/// `GET /projects/export.md?p=`: the project's messages, oldest first, one line each (date,
+/// sender, subject, thread link) under a header with the name and export date; a download.
+pub async fn export_md(
+    State(s): State<AppState>,
+    Query(q): Query<ExportQuery>,
+) -> AppResult<Response> {
+    let want = q.p;
+    let found =
+        s.db.call(move |c| {
+            let Some(name) = projects::find(c, &want)? else {
+                return Ok(None);
+            };
+            let rows = timeline::export_rows(c, &projects::label_of(&name))?;
+            Ok(Some((name, rows)))
+        })
+        .await?;
+    let (name, rows) = found.ok_or_else(|| AppError::not_found("no such project"))?;
+    let body = crate::export::timeline::render(&name, now_unix(), &s.cfg.server.base_url, &rows);
+    let file = format!(
+        "{}-timeline-{}.md",
+        projects::slug(&name).replace(|c: char| !c.is_alphanumeric() && c != '-', "_"),
+        crate::export::timeline::date(now_unix())
+    );
+    let mut res = Response::new(axum::body::Body::from(body));
+    let h = res.headers_mut();
+    h.insert(
+        axum::http::header::CONTENT_TYPE,
+        axum::http::HeaderValue::from_static("text/markdown; charset=utf-8"),
+    );
+    if let Ok(v) = axum::http::HeaderValue::from_str(&format!("attachment; filename=\"{file}\"")) {
+        h.insert(axum::http::header::CONTENT_DISPOSITION, v);
+    }
+    h.insert(
+        axum::http::header::CACHE_CONTROL,
+        axum::http::HeaderValue::from_static("no-store"),
+    );
+    Ok(res)
+}
+
+#[derive(Deserialize)]
+pub struct ExportQuery {
+    p: String,
 }
 
 // ---- create / rename / delete ---------------------------------------------------------------

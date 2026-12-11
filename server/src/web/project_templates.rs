@@ -51,6 +51,8 @@ pub fn page(
                 header.proj-head {
                     h1 data-proj-name { (sel.name) }
                     @let why = (!sel.editable).then_some("Made in Gmail as a nested label; rename or delete it there");
+                    a.proj-export href={"/projects/export.md?p=" (url_escape(&sel.name))} download hx-boost="false"
+                        title="Download the project's messages, oldest first, as Markdown" { "Export timeline (.md)" }
                     button type="button" data-proj-act="rename" disabled[!sel.editable] title=[why] { "Rename" }
                     button.btn-danger type="button" data-proj-act="delete" disabled[!sel.editable] title=[why] { "Delete" }
                     nav.proj-tabs {

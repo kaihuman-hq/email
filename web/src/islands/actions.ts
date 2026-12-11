@@ -7,6 +7,7 @@ import { advanceTarget } from '../advance-core.ts';
 import { composeUrl, replyPlace, replyScroll } from '../reply-slot-core.ts';
 import { dropThread, listItems } from '../prefetch';
 import { lists, shown } from '../list-cache.ts';
+import { todoLink } from '../kaihuman-core.ts';
 
 const NAMES: Record<string, string> = {
   screener: 'Screener',
@@ -400,15 +401,16 @@ export const archive = (row?: HTMLElement | null): void => moveTo('done', row);
 export const waiting = (row?: HTMLElement | null): void => moveTo('waiting', row);
 export const undo = (): void => { if (runUndo()) cursorToRestored(); };
 
+/** "Todo in kaihuman" (`p`): the console opens in a new tab with the todo prefilled; it never saves by itself. */
 export function kaihuman(): void {
   const c = currentThread();
   if (!c) return;
-  const id = encodeURIComponent(c.id);
-  // Badge host exists only when the thread is open; else promote without a swap.
-  const open = !c.row && document.getElementById('kaihuman-badge');
-  void htmx
-    .ajax('post', `/threads/${id}/kaihuman`, open ? { target: '#kaihuman-badge', swap: 'innerHTML' } : { target: '#toast-root', swap: 'none' })
-    .then(() => (open ? undefined : toast('Sent to kaihuman')));
+  const subject = c.row
+    ? c.row.querySelector<HTMLElement>('.subject')?.textContent ?? ''
+    : document.querySelector<HTMLElement>('article.thread h1')?.textContent ?? '';
+  const app = document.querySelector<HTMLMetaElement>('meta[name=kaihuman-app-url]')?.content ?? '';
+  const url = todoLink(app, subject, `${location.origin}/threads/${encodeURIComponent(c.id)}`);
+  window.open(url, '_blank', 'noopener');
 }
 
 /** Text selected in the open conversation when the reply started (quote "Selection only"). */

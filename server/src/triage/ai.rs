@@ -599,26 +599,6 @@ pub async fn draft_reply(state: &AppState, gm_thrid: i64, fresh: bool) -> Result
     Ok(text)
 }
 
-/// Extraction for a kaihuman promotion: `None` when AI is off or fails
-/// (promotion never waits longer than the AI timeout).
-pub async fn extract_for_promote(state: &AppState, gm_thrid: i64) -> Option<Value> {
-    if !enabled(state) {
-        return None;
-    }
-    let limit = state.cfg.ai.timeout() + Duration::from_secs(5);
-    match tokio::time::timeout(limit, extract_thread(state, gm_thrid)).await {
-        Ok(Ok(v)) => Some(v),
-        Ok(Err(e)) => {
-            tracing::warn!(gm_thrid, error = %e, "AI extraction failed");
-            None
-        }
-        Err(_) => {
-            tracing::warn!(gm_thrid, "AI extraction timed out");
-            None
-        }
-    }
-}
-
 const WORKER_BATCH: i64 = 10;
 const WORKER_IDLE: Duration = Duration::from_secs(120);
 const WORKER_BACKOFF: Duration = Duration::from_secs(600);

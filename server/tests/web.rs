@@ -454,59 +454,42 @@ async fn send_drops_unsafe_message_ids() {
 }
 
 #[tokio::test]
-async fn kaihuman_promote_via_mock() {
-    use axum::routing::post;
-    let seen = Arc::new(std::sync::Mutex::new(None));
-    let s2 = Arc::clone(&seen);
-    let mock = Router::new().route(
-        "/ingest",
-        post(
-            move |h: axum::http::HeaderMap, axum::Json(v): axum::Json<serde_json::Value>| {
-                let s2 = Arc::clone(&s2);
-                async move {
-                    *s2.lock().unwrap() =
-                        Some((h[header::AUTHORIZATION].to_str().unwrap().to_string(), v));
-                    axum::Json(serde_json::json!({"id": "kh-42"}))
-                }
-            },
-        ),
-    );
-    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = l.local_addr().unwrap();
-    tokio::spawn(async move { axum::serve(l, mock).await.unwrap() });
-
-    // Disabled by default.
-    let off = ctx("");
-    assert_eq!(
-        call(&off.app, form("POST", "/threads/100/kaihuman", ""), true)
-            .await
-            .0,
-        StatusCode::CONFLICT
-    );
-
-    let c = ctx(&format!(
-        "[kaihuman]\nenabled = true\nwebhook_url = \"http://{addr}/ingest\"\napi_token_env = \"PATH\"\n"
-    ));
-    let (st, body, _) = call(&c.app, form("POST", "/threads/100/kaihuman", ""), true).await;
-    assert_eq!(st, StatusCode::OK, "{body}");
-    assert!(body.contains("kh-42"));
+async fn kaihuman_promote_route_is_gone_and_thread_has_todo_button() {
+    let c = ctx("");
+    // The webhook promote (and its 409) no longer exists.
+    let (st, _, _) = call(&c.app, form("POST", "/threads/100/kaihuman", ""), true).await;
     assert!(
-        !body.contains("href="),
-        "no link without entity_url: {body}"
+        st == StatusCode::NOT_FOUND || st == StatusCode::METHOD_NOT_ALLOWED,
+        "{st}"
     );
-    let (auth, v) = seen.lock().unwrap().clone().unwrap();
-    assert_eq!(auth, format!("Bearer {}", token()));
-    assert_eq!(v["source"], "email_client");
-    assert_eq!(v["gm_thrid"], "100");
-    assert_eq!(v["from"], "alice@x.com");
-    assert!(v["extracted"].is_null());
-    let r = c
-        .state
-        .db
-        .with_conn(|conn| email_server::db::threads::get_thread(conn, 100))
-        .unwrap()
-        .unwrap();
-    assert_eq!(r.kaihuman_ref.as_deref(), Some("kh-42"));
+    let (_, body, _) = call(&c.app, hx(get("/threads/100")), true).await;
+    assert!(
+        body.contains(r#"data-act="kaihuman""#) && body.contains("Todo in kaihuman"),
+        "{body}"
+    );
+    assert!(
+        !body.contains("kaihuman-badge") && !body.contains("/kaihuman\""),
+        "{body}"
+    );
+}
+
+#[tokio::test]
+async fn kaihuman_app_url_defaults_reaches_the_shell_and_old_keys_still_load() {
+    let c = ctx("");
+    let (_, body, _) = call(&c.app, get("/"), true).await;
+    assert!(
+        body.contains(r#"<meta name="kaihuman-app-url" content="https://app.kaihuman.com">"#),
+        "{body}"
+    );
+    let c = ctx("[kaihuman]\napp_url = \"https://k.example\"\n");
+    let (_, body, _) = call(&c.app, get("/"), true).await;
+    assert!(body.contains(r#"content="https://k.example""#), "{body}");
+    // Config written for the webhook promote must keep parsing.
+    let old = Config::from_toml_str(&cfg_toml(
+        "[kaihuman]\nenabled = true\nwebhook_url = \"http://x/in\"\napi_token_env = \"T\"\nentity_url = \"http://x/{id}\"\n",
+    ))
+    .unwrap();
+    assert_eq!(old.kaihuman.app_url, "https://app.kaihuman.com");
 }
 
 #[tokio::test]
@@ -585,20 +568,6 @@ async fn full_imap_channel_does_not_block_move() {
         .container;
     assert_eq!(cont, "feed");
     drop(c.imap_rx);
-}
-
-#[tokio::test]
-async fn kaihuman_badge_links_with_entity_url() {
-    let c = ctx("[kaihuman]\nentity_url = \"https://kh.example/e/{id}\"\n");
-    c.state
-        .db
-        .with_conn(|conn| email_server::db::threads::set_kaihuman_ref(conn, 100, "kh 7"))
-        .unwrap();
-    let (_, body, _) = call(&c.app, hx(get("/threads/100")), true).await;
-    assert!(
-        body.contains(r#"href="https://kh.example/e/kh%207""#),
-        "{body}"
-    );
 }
 
 #[tokio::test]

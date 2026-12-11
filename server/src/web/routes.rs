@@ -38,14 +38,20 @@ pub async fn healthz(State(state): State<AppState>) -> Response {
 }
 
 /// App shell HTML: embedded `index.html` (web build) or the maud fallback.
-fn shell_html(remap: &std::collections::BTreeMap<String, String>) -> String {
+fn shell_html(
+    remap: &std::collections::BTreeMap<String, String>,
+    kaihuman_app_url: &str,
+) -> String {
     match Assets::get("index.html") {
-        Some(f) => super::stamp_build(
-            &super::version_shell_assets(
-                &super::help::inject_calendar_keys(&String::from_utf8_lossy(&f.data), remap),
-                super::asset_url,
+        Some(f) => super::stamp_kaihuman(
+            &super::stamp_build(
+                &super::version_shell_assets(
+                    &super::help::inject_calendar_keys(&String::from_utf8_lossy(&f.data), remap),
+                    super::asset_url,
+                ),
+                super::build_id(),
             ),
-            super::build_id(),
+            kaihuman_app_url,
         ),
         None => templates::shell().into_string(),
     }
@@ -72,7 +78,10 @@ fn private_shell(mut r: Response) -> Response {
 
 /// `GET /`: the app shell. Identical whatever the mailbox holds (no state oracle).
 pub async fn index(State(s): State<AppState>, headers: HeaderMap) -> Response {
-    private_shell(html_response(shell_html(&key_remap(&s, &headers).await)))
+    private_shell(html_response(shell_html(
+        &key_remap(&s, &headers).await,
+        &s.cfg.kaihuman.app_url,
+    )))
 }
 
 /// The signed-in user's key remap (pref `keymap`) for the help dialog's calendar column. `/` is
@@ -139,6 +148,7 @@ pub async fn static_asset(State(s): State<AppState>, uri: Uri, headers: HeaderMa
         None if path.contains('.') => StatusCode::NOT_FOUND.into_response(),
         None => private_shell(vary_hx(html_response(shell_html(
             &key_remap(&s, &headers).await,
+            &s.cfg.kaihuman.app_url,
         )))),
     }
 }
@@ -679,7 +689,11 @@ pub async fn thread(
                 .ok_or_else(|| AppError::not_found("thread not found"))?;
         let c = parse_container(&t.container).unwrap_or(Container::NeedsAnswer);
         return Ok(private_shell(vary_hx(html_response(
-            templates::deep_link_shell(&shell_html(&key_remap(&s, &headers).await), c, id),
+            templates::deep_link_shell(
+                &shell_html(&key_remap(&s, &headers).await, &s.cfg.kaihuman.app_url),
+                c,
+                id,
+            ),
         ))));
     }
     if !q.preview.is_empty() && q.preview != "0" {
@@ -740,7 +754,6 @@ pub async fn thread(
         &t,
         &msgs,
         &from,
-        &s.cfg.kaihuman.entity_url,
         info.as_ref().map_or(&[], |i| i.labels.as_slice()),
         info.as_ref().is_some_and(|i| i.needs_action),
         &my_addrs(&s),
@@ -1081,20 +1094,6 @@ pub async fn delete_rule(
         return Err(AppError::not_found("rule not found"));
     }
     Ok(hx_changed(templates::rules_view(&list)))
-}
-
-pub async fn promote(State(s): State<AppState>, Path(id): Path<i64>) -> AppResult<Response> {
-    use crate::kaihuman::KaihumanError as K;
-    match crate::kaihuman::promote(&s, id).await {
-        Ok(r) => Ok(templates::kaihuman_badge(&r, &s.cfg.kaihuman.entity_url).into_response()),
-        Err(K::Disabled) => Err(AppError(
-            StatusCode::CONFLICT,
-            "kaihuman is disabled".into(),
-        )),
-        Err(K::NotFound(_)) => Err(AppError::not_found("thread not found")),
-        Err(K::Http(e)) => Err(AppError(StatusCode::BAD_GATEWAY, e)),
-        Err(K::Db(e)) => Err(e.into()),
-    }
 }
 
 /// How often `/events` re-checks that its session still exists.

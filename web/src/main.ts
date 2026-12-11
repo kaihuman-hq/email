@@ -40,7 +40,7 @@ import { initImages, loadVisibleImages } from './images';
 import { initTheme, initBarMenu } from './theme';
 import { localizeTimes } from './time';
 import { autoLoadImages, sizeFrames } from './images';
-import { archive, closeReader, disarmAdvance, wantThread, wantedThread, markStackRead, moveTo, openRow, trash, waiting } from './islands/actions';
+import { archive, closeReader, disarmAdvance, kaihuman, wantThread, wantedThread, markStackRead, moveTo, openRow, trash, waiting } from './islands/actions';
 import { cacheable, lists, shown } from './list-cache.ts';
 import { threadIdOf, threads } from './thread-cache.ts';
 import { initPrefetch } from './prefetch';
@@ -388,6 +388,7 @@ document.addEventListener('click', (e) => {
       case 'move': palette('move'); break;
       case 'label': palette('label'); break;
       case 'project': openProjectPicker(); break;
+      case 'kaihuman': kaihuman(); break;
       case 'read': markStackRead(row); break;
       case 'clear': clearPicks(); break;
       case 'pick-all': pickAll(true); break;
