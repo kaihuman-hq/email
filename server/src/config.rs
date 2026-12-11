@@ -545,19 +545,37 @@ fn default_gcal_api_base() -> String {
     "https://www.googleapis.com/calendar/v3".into()
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct KaihumanConfig {
+    /// kaihuman console; "Todo in kaihuman" (`p`) opens `{app_url}/quick-todo#text=..&url=..`.
+    #[serde(default = "default_kaihuman_app_url")]
+    pub app_url: String,
+    /// Removed (the webhook promote is gone); still accepted so an old `config.toml` loads.
     #[serde(default)]
     pub enabled: bool,
     #[serde(default)]
     pub webhook_url: String,
     #[serde(default)]
     pub api_token_env: String,
-    /// Optional link for the thread-header badge; `{id}` is replaced by the
-    /// stored `kaihuman_ref` (e.g. `https://kaihuman.example/items/{id}`).
     #[serde(default)]
     pub entity_url: String,
+}
+
+impl Default for KaihumanConfig {
+    fn default() -> Self {
+        Self {
+            app_url: default_kaihuman_app_url(),
+            enabled: false,
+            webhook_url: String::new(),
+            api_token_env: String::new(),
+            entity_url: String::new(),
+        }
+    }
+}
+
+fn default_kaihuman_app_url() -> String {
+    "https://app.kaihuman.com".into()
 }
 
 /// `[push]`: payload-less Web Push (VAPID) so notifications arrive with the tab closed.

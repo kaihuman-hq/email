@@ -107,11 +107,18 @@ refresh_url = "https://auth.kaihuman.com/refresh"
 
 ## Other integration points
 
-- **Promote webhook** (exists: `p`, `POST /threads/{id}/kaihuman`, `server/src/kaihuman.rs`,
-  spec §7.5). kaihuman stores everything as files in the user's GitHub repos and the public
-  repo has no HTTP ingest endpoint for the configured `webhook_url`. The export
-  above can therefore replace the webhook: promote = commit the thread's Markdown into the
-  kaihuman repo's inbox folder, `kaihuman_ref` = the file path, badge link = the console URL.
+- **Todo link** (replaces the webhook promote, removed 2026-12-11; design
+  `docs/superpowers/specs/2026-12-11-kaihuman-quick-links-design.md`): `p`, the thread toolbar
+  button and the palette entry "Todo in kaihuman" open
+  `{app_url}/quick-todo#text=<subject>&url=<thread url>` in a new tab (`noopener`). `app_url` =
+  `[kaihuman] app_url` (default `https://app.kaihuman.com`), reaches the browser as
+  `meta[name=kaihuman-app-url]` in the shell; the thread URL is `{origin}/threads/<gm_thrid>`.
+  The link only prefills (data in the fragment, never the query); kaihuman saves it with its own
+  token after the user confirms. Builder: `web/src/kaihuman-core.ts` (text capped at 500, non-http
+  `url` dropped). Old keys `enabled`, `webhook_url`, `api_token_env`, `entity_url` still parse and
+  do nothing. kaihuman side (`/quick-todo`, `due`, `stream`) is the other repo's PR.
+- **Timeline export**: project view "Export timeline (.md)", `GET /projects/export.md?p=<name>`
+  (`docs/workflow-api.md`, "Projects").
 - **Deep links back**: exported Markdown could carry `{base_url}/threads/{gm_thrid}` in its
   front matter so kaihuman can open the conversation.
 - **Capture**: kaihuman's share / capture apps could open the mail composer with a prefilled

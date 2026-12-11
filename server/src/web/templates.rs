@@ -1825,7 +1825,6 @@ pub fn thread_view(
     t: &ThreadRow,
     messages: &[MessageRow],
     reply_from: &str,
-    kaihuman_url: &str,
     labels: &[String],
     needs: bool,
     me: &[String],
@@ -1860,9 +1859,6 @@ pub fn thread_view(
                         @for p in projects { (super::project_templates::header_chip(p)) }
                         @for l in labels { (label_chip(l)) }
                         span { (messages.len()) @if messages.len() == 1 { " message" } @else { " messages" } }
-                        span #kaihuman-badge {
-                            @if let Some(r) = &t.kaihuman_ref { (kaihuman_badge(r, kaihuman_url)) }
-                        }
                     }
                 }
             }
@@ -1886,8 +1882,7 @@ pub fn thread_view(
                 }
                 span.tb-sep aria-hidden="true" {}
                 div.tb-extra {
-                    button.btn.btn-ghost data-action="promote" hx-post={"/threads/" (t.gm_thrid) "/kaihuman"}
-                        hx-target="#kaihuman-badge" title="Send to kaihuman (p)" aria-label="Send to kaihuman" {
+                    button.btn.btn-ghost type="button" data-act="kaihuman" title="Todo in kaihuman (p)" aria-label="Todo in kaihuman" {
                         (icon("out")) span.label { "kaihuman" }
                     }
                     button.btn.btn-ghost type="button" data-act="project" title="Project (Shift P)" aria-label="Project" {
@@ -1991,26 +1986,6 @@ pub fn thread_preview(t: &ThreadRow, messages: &[MessageRow]) -> Markup {
             footer.preview-foot.muted.small {
                 kbd { "↵" } " open · " kbd { "e" } " done · " kbd { "v" } " hide preview"
             }
-        }
-    }
-}
-
-/// Badge for a promoted thread. Links to `url_template` (`{id}` replaced) when
-/// set, else to the reference itself when it is already a URL.
-pub fn kaihuman_badge(reference: &str, url_template: &str) -> Markup {
-    let href = if !url_template.is_empty() {
-        Some(url_template.replace("{id}", &url_escape(reference)))
-    } else if reference.starts_with("https://") || reference.starts_with("http://") {
-        Some(reference.to_string())
-    } else {
-        None
-    };
-    html! {
-        span.badge {
-            "kaihuman: "
-            @if let Some(h) = href {
-                a href=(h) target="_blank" rel="noopener noreferrer" { (reference) }
-            } @else { (reference) }
         }
     }
 }
@@ -2557,7 +2532,6 @@ mod tests {
             &t,
             std::slice::from_ref(&m),
             "me@x.com",
-            "",
             &[],
             false,
             &me,
@@ -2574,7 +2548,6 @@ mod tests {
             &t,
             &[m],
             "me@x.com",
-            "",
             &[],
             false,
             &me,
@@ -2802,7 +2775,6 @@ mod tests {
             &row(1, "S", "", 0),
             &[m],
             "me@x.com",
-            "",
             &[],
             false,
             &[],
@@ -2909,7 +2881,6 @@ mod tests {
                 &t,
                 &[m],
                 "me@x.com",
-                "",
                 &[],
                 false,
                 &[],
@@ -2932,7 +2903,7 @@ mod tests {
         assert!(main < sep && sep < extra && extra < more, "{with}");
         let sec = &with[extra..more];
         for act in [
-            r#"data-action="promote""#,
+            r#"data-act="kaihuman""#,
             r#"data-act="export-github""#,
             r#"data-act="load-images""#,
         ] {
@@ -3023,7 +2994,6 @@ mod tests {
             &t,
             &[m],
             "me@x.com",
-            "",
             &[],
             false,
             &[],

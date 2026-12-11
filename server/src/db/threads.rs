@@ -553,13 +553,6 @@ pub fn mark_thread_read(conn: &Connection, gm_thrid: i64) -> DbResult<Vec<u32>> 
     Ok(uids)
 }
 
-pub fn set_kaihuman_ref(conn: &Connection, gm_thrid: i64, reference: &str) -> DbResult<bool> {
-    Ok(conn.execute(
-        "UPDATE threads SET kaihuman_ref = ?2 WHERE gm_thrid = ?1",
-        params![gm_thrid, reference],
-    )? > 0)
-}
-
 /// Newest message of the thread (reply headers, auto-clear checks).
 pub fn latest_message(conn: &Connection, gm_thrid: i64) -> DbResult<Option<MessageRow>> {
     Ok(conn
@@ -940,11 +933,6 @@ mod tests {
             assert!(counts.contains(&(Container::Done, 1)));
             assert!(counts.contains(&(Container::Waiting, 0)));
 
-            assert!(set_kaihuman_ref(c, 20, "kh-1")?);
-            assert_eq!(
-                get_thread(c, 20)?.unwrap().kaihuman_ref.as_deref(),
-                Some("kh-1")
-            );
             assert_eq!(latest_message(c, 20)?.unwrap().gm_msgid, 2);
             Ok(())
         })

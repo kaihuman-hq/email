@@ -41,6 +41,34 @@ pub fn read(conn: &Connection, label: &str, me: &[String]) -> DbResult<Vec<Point
     Ok(out)
 }
 
+/// Most messages one `.md` export holds.
+pub const EXPORT_MAX: i64 = 20_000;
+
+/// Every live message of the project (label), oldest first, for the Markdown export.
+pub fn export_rows(
+    conn: &Connection,
+    label: &str,
+) -> DbResult<Vec<crate::export::timeline::Entry>> {
+    let mut st = conn.prepare_cached(
+        "SELECT m.gm_thrid, m.received_at, m.from_name, m.from_addr, m.subject
+         FROM thread_labels tl
+         JOIN threads t ON t.gm_thrid = tl.gm_thrid
+         JOIN messages m ON m.gm_thrid = tl.gm_thrid
+         WHERE tl.label = ?1 AND t.trashed_at IS NULL
+         ORDER BY m.received_at ASC, m.id ASC LIMIT ?2",
+    )?;
+    let rows = st.query_map(rusqlite::params![label, EXPORT_MAX], |r| {
+        Ok(crate::export::timeline::Entry {
+            gm_thrid: r.get(0)?,
+            at: r.get(1)?,
+            from_name: r.get(2)?,
+            from_addr: r.get(3)?,
+            subject: r.get(4)?,
+        })
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
 /// Compact form for `data-*` attributes (points oldest first):
 /// `t0` = first time (unix s), `thr` = distinct thread ids (space separated, first-seen order),
 /// `pts` = per point `<seconds since t0, base 36><+ sent | - received><thread index, base 36>`,

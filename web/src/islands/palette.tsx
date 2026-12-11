@@ -173,7 +173,7 @@ const threadCommands: Cmd[] = [
   { group: 'Conversation', label: 'Label…', id: 'label', run: () => window.dispatchEvent(new CustomEvent('open-palette', { detail: { mode: 'label' } })) },
   { group: 'Conversation', label: 'Flag or unflag “needs you”', id: 'needs-you', run: toggleNeeds },
   { group: 'Conversation', label: 'Move to Dev', dev: true, run: moveToDev },
-  { group: 'Conversation', label: 'Send to kaihuman', id: 'kaihuman', run: kaihuman },
+  { group: 'Conversation', label: 'Todo in kaihuman', id: 'kaihuman', run: kaihuman },
   { group: 'Conversation', label: 'All mail from this sender', run: () => searchFrom(document.querySelector<HTMLElement>('#pane article[data-thrid]')?.dataset.from ?? currentRowFrom()) },
   { group: 'Export', label: 'Export this conversation (Markdown)', run: () => { const t = currentThread(); if (t) exportThreads([t.id], 'combined'); } },
   { group: 'Export', label: 'Export this conversation to GitHub…', run: () => { const t = currentThread(); if (t) exportToGithub([t.id]); } },

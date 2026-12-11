@@ -83,7 +83,7 @@
   {"id":"reply-all","keys":"a","label":"Reply all","group":"Handle mail","when":"any","remap":true},
   {"id":"any:Shift F","keys":"Shift F","label":"Forward","group":"Handle mail","when":"any"},
   {"id":"compose","keys":"c","label":"Compose","group":"Handle mail","when":"any","remap":true},
-  {"id":"kaihuman","keys":"p","label":"Send to kaihuman","group":"Handle mail","when":"any","remap":true},
+  {"id":"kaihuman","keys":"p","label":"Todo in kaihuman","group":"Handle mail","when":"any","remap":true},
   {"id":"list:Shift Y / Shift T / Shift N","keys":"Shift Y / Shift T / Shift N","label":"Calendar invite on the row: accept / maybe / decline","group":"Handle mail","when":"list"},
   {"id":"list:Shift C","keys":"Shift C","label":"Invite rows: swap hover buttons between calendar and mail","group":"Handle mail","when":"list"},
   {"id":"any:Shift O","keys":"Shift O","label":"Unsubscribe and move to Done","group":"Handle mail","when":"any"},

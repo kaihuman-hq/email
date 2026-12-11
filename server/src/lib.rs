@@ -8,7 +8,6 @@ pub mod export;
 pub mod github;
 pub mod ics;
 pub mod imap;
-pub mod kaihuman;
 pub mod keymap;
 pub mod proposals;
 pub mod push;
