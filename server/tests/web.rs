@@ -456,11 +456,13 @@ async fn send_drops_unsafe_message_ids() {
 #[tokio::test]
 async fn kaihuman_promote_route_is_gone_and_thread_has_todo_button() {
     let c = ctx("");
-    // The webhook promote (and its 409) no longer exists.
-    let (st, _, _) = call(&c.app, form("POST", "/threads/100/kaihuman", ""), true).await;
+    // The webhook promote (and its 409) no longer exists: the path falls through to the
+    // static fallback (app shell), never the old handler.
+    let (st, body, _) = call(&c.app, form("POST", "/threads/100/kaihuman", ""), true).await;
+    assert_ne!(st, StatusCode::CONFLICT);
     assert!(
-        st == StatusCode::NOT_FOUND || st == StatusCode::METHOD_NOT_ALLOWED,
-        "{st}"
+        !body.contains("kaihuman is disabled") && !body.contains("kaihuman-badge"),
+        "{body}"
     );
     let (_, body, _) = call(&c.app, hx(get("/threads/100")), true).await;
     assert!(
