@@ -42,19 +42,18 @@ fn shell_html(
     remap: &std::collections::BTreeMap<String, String>,
     kaihuman_app_url: &str,
 ) -> String {
-    match Assets::get("index.html") {
-        Some(f) => super::stamp_kaihuman(
-            &super::stamp_build(
-                &super::version_shell_assets(
-                    &super::help::inject_calendar_keys(&String::from_utf8_lossy(&f.data), remap),
-                    super::asset_url,
-                ),
-                super::build_id(),
+    // Both shells carry the kaihuman link base, so `p` works without a web build too.
+    let html = match Assets::get("index.html") {
+        Some(f) => super::stamp_build(
+            &super::version_shell_assets(
+                &super::help::inject_calendar_keys(&String::from_utf8_lossy(&f.data), remap),
+                super::asset_url,
             ),
-            kaihuman_app_url,
+            super::build_id(),
         ),
         None => templates::shell().into_string(),
-    }
+    };
+    super::stamp_kaihuman(&html, kaihuman_app_url)
 }
 
 fn html_response(body: String) -> Response {
