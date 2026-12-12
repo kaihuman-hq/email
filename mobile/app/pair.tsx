@@ -9,9 +9,13 @@ import { ApiFailure } from '../src/api/http';
 import { enter, gutter, useTheme } from '../src/theme';
 import { Bar } from '../src/ui/Bar';
 import { Button } from '../src/ui/Button';
+import { PairScan, canScan } from '../src/native/pair-scan';
+import { parseManual } from '../src/native/pair-core';
 import { T } from '../src/ui/T';
 
-type Step = 'start' | 'address' | 'code';
+type Step = 'start' | 'address' | 'code' | 'scan';
+
+const after = () => router.replace((Platform.OS === 'web' ? '/today' : '/onboarding/notify') as never);
 
 function words(e: unknown, step: Step): string {
   if (e instanceof ApiFailure) {
@@ -84,7 +88,8 @@ export default function Pair() {
   const pair = async () => {
     if (code.trim().length < 8) { setError('The code has 8 characters.'); return; }
     setBusy(true); setError('');
-    try { await session.connectServer(base, code); router.replace('/today'); }
+    const p = parseManual(base, code);
+    try { await session.connectServer(p?.baseUrl ?? base, p?.code ?? code); after(); }
     catch (e) { setError(words(e, 'code')); }
     finally { setBusy(false); }
   };
@@ -103,12 +108,26 @@ export default function Pair() {
         </Animated.View>
         <Animated.View entering={enter(reduceMotion, 2)} style={{ gap: 10 }}>
           <Button kind="accent" wide label="Connect to my server" onPress={() => go('address')} />
+          {canScan ? <Button kind="plain" wide label="Scan the code" onPress={() => go('scan')} /> : null}
           <Button kind="plain" wide label="Try the demo" onPress={demo} disabled={busy} />
         </Animated.View>
       </View>
     );
   }
 
+  if (step === 'scan') {
+    return (
+      <PairScan
+        onCancel={() => go('address')}
+        onScan={async (p) => {
+          setBusy(true); setError('');
+          try { await session.connectServer(p.baseUrl, p.code); after(); }
+          catch (e) { setError(words(e, 'code')); setBase(p.baseUrl); go('code'); }
+          finally { setBusy(false); }
+        }}
+      />
+    );
+  }
   const isAddress = step === 'address';
   return (
     <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1, backgroundColor: c.bg }}>

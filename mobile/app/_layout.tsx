@@ -1,4 +1,5 @@
 // Root: providers, then one headerless Stack. No session -> Pair; a session -> Today.
+import { useEffect } from 'react';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { View } from 'react-native';
@@ -6,11 +7,15 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { ThemeProvider, useTheme } from '../src/theme';
 import { SessionProvider, useSession } from '../src/data/session';
-import { DataProvider, useLive } from '../src/data/queries';
+import { DataProvider, useHome, useLive } from '../src/data/queries';
+import { setBadge } from '../src/native/push';
 import { useThemePref } from '../src/data/prefs';
 
 function Live() {
   useLive();
+  const home = useHome();
+  const open = home.data?.open;
+  useEffect(() => { if (open !== undefined) void setBadge(open).catch(() => {}); }, [open]);
   return null;
 }
 

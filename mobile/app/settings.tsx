@@ -5,6 +5,7 @@ import { View } from 'react-native';
 import { router } from 'expo-router';
 import { useSession } from '../src/data/session';
 import { gutter, useTheme, type ThemePref } from '../src/theme';
+import { unregisterPush } from '../src/native/push';
 import { Button } from '../src/ui/Button';
 import { Hairline } from '../src/ui/Hairline';
 import { Sheet, SheetItem } from '../src/ui/Sheet';
@@ -44,7 +45,7 @@ export default function Settings() {
       <SheetItem label="As on the web" sub="Set on the web under Settings" />
       <View style={{ paddingHorizontal: gutter, paddingTop: 18, paddingBottom: 6 }}>
         <Button kind="danger" wide label={demo ? 'Leave the demo' : 'Disconnect this phone'}
-          onPress={() => close(async () => { await session.disconnect(); router.replace('/pair'); })} />
+          onPress={() => close(async () => { await unregisterPush().catch(() => {}); await session.disconnect(); router.replace('/pair'); })} />
       </View>
     </Sheet>
   );
