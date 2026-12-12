@@ -4,10 +4,25 @@
 //! session (WP-S2 exempts it from auth and adds `/pair`). Other work packages add one
 //! `.merge(..)` / `.route(..)` line each in `router()` / `public_routes()`.
 
-use axum::{Json, Router, routing::get};
+use axum::{
+    Json, Router,
+    routing::{get, post},
+};
+pub mod conv;
+pub mod home;
+pub mod identities;
+pub mod list;
+pub mod model;
+pub mod screener;
+pub mod search;
+pub mod thread;
+
 use serde_json::{Value, json};
 
-use super::AppState;
+use super::{
+    AppState, attachments, compose, draft_routes, mock, routes, settings_routes, upload_routes,
+    zero_routes,
+};
 
 /// Routes that need a session (cookie, or Bearer once WP-S2 lands).
 pub fn router() -> Router<AppState> {
@@ -16,6 +31,24 @@ pub fn router() -> Router<AppState> {
 
 fn private_routes() -> Router<AppState> {
     Router::new()
+        .route("/home", get(home::home))
+        .route("/list/{view}", get(list::list))
+        .route("/screener", get(screener::screener))
+        .route("/threads/{id}", get(thread::thread))
+        .route("/messages/{id}/html", get(thread::html))
+        .route("/search", get(search::search))
+        .route(
+            "/messages/{gm_msgid}/attachments/{n}",
+            get(attachments::download),
+        )
+        .route("/identities", get(identities::identities))
+        // Aliases: the web's own handlers (JSON in and out), reused as they are.
+        .merge(draft_routes::router())
+        .merge(upload_routes::router())
+        .route("/contacts/suggest", get(compose::suggest_contacts))
+        .route("/prefs.json", get(settings_routes::json))
+        .route("/zero/tick", post(zero_routes::tick))
+        .route("/events", get(routes::events))
 }
 
 /// Routes without a session.
@@ -28,6 +61,6 @@ async fn meta() -> Json<Value> {
         "api": 1,
         "name": "kaihuman Mail",
         "build": super::build_id(),
-        "demo": false,
+        "demo": mock::is_mock(),
     }))
 }

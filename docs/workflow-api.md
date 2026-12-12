@@ -1389,3 +1389,14 @@ rolling window, not a calendar day.
 Storage: migration 039 `arrival_hours(hour, n)` (insert trigger on `messages` for mail not in `app_kv` `stats_me`, last 28 days; seeded once; the trigger prunes rows older than 28 days; deleting mail does not lower it) + index `idx_messages_received(received_at, from_addr)`. Migration 040 `action_hours(hour, kind, n)`, kinds `archived` / `deleted` / `spam`, kept by triggers on `threads` (container to `done`, `trashed_at` set; `trash_dest = 'junk'` = spam); an undo (leaving Done, trash cleared within 15 min) takes one back from the current hour; pruned at 28 days on insert. Hours, not days: the server has no time zone, local days are cut from hours.
 
 Browser: `home.ts` chunk (loaded with `late.ts`): tooltips for `.home [data-tip]`, remembered radios (localStorage `home:home-ar`, `home:home-rep`), heat map scrolled to the newest week on narrow screens. `today-core.ts::isTodayPath` adds `tzo` to `/home` as for `/today`.
+
+## Mobile API (`/api/v1`, WP-S1 read side)
+
+Shapes: `server/src/web/api/model.rs` (plan `docs/plans/mobile-plan.md`, section 3). Errors are
+`{"error":{"code","message"}}`. Read routes: `GET /home?tzo=`, `/list/{view}?after&asof&n&stack`
+(containers by keyset, `todos` / `set-aside` / `snoozed` by position: `next` = rows already sent),
+`/screener`, `/threads/{id}` (does not mark read), `/messages/{gm_msgid}/html?images=0|1`,
+`/messages/{gm_msgid}/attachments/{n}`, `/search?q=&snap=&n=` (also `after=<snap>.<pos>`; `next` is
+`<snap>.<pos>`; a gone snapshot answers 409 `stale`), `/identities`. Aliases of the web handlers:
+`/drafts*`, `/uploads*`, `/contacts/suggest`, `/prefs.json`, `/zero/tick` (form body), `/events`.
+`/meta` has `demo: true` only for the mock router.

@@ -4,9 +4,9 @@ use maud::{DOCTYPE, Markup, PreEscaped, html};
 
 mod devmail;
 mod invite_chip;
-mod services;
+pub(crate) mod services;
 mod snippet;
-mod trackers;
+pub(crate) mod trackers;
 use devmail::{DevInfo, Kind, Status};
 pub use invite_chip::{InviteKind, RowInvite};
 
@@ -21,6 +21,7 @@ use crate::db::rules::SenderRule;
 use crate::db::threads::{MessageRow, ScreenerRow, SearchHit, ThreadRow};
 use crate::db::workflow::LabelSummary;
 use crate::workflow::Group;
+use crate::workflow::stack_group::{Cand, Slot, group};
 use std::collections::{BTreeMap, HashMap};
 
 fn head(title: &str) -> Markup {
@@ -499,7 +500,7 @@ pub(super) fn hue(s: &str) -> u32 {
         % 360
 }
 
-fn initial(name: &str) -> String {
+pub(crate) fn initial(name: &str) -> String {
     name.chars()
         .find(|c| c.is_alphanumeric())
         .map(|c| c.to_uppercase().collect())
@@ -544,7 +545,7 @@ fn link_warning(m: &MessageRow) -> Markup {
     }
 }
 
-fn display_name<'a>(name: &'a str, addr: &'a str) -> &'a str {
+pub(crate) fn display_name<'a>(name: &'a str, addr: &'a str) -> &'a str {
     if name.trim().is_empty() { addr } else { name }
 }
 
@@ -704,7 +705,7 @@ fn sender_n(n: i64) -> Markup {
 
 /// Ring class for sender activity (emails received from the sender): many / mid / few.
 /// Empty for unknown (0).
-fn activity_class(n: i64) -> &'static str {
+pub(crate) fn activity_class(n: i64) -> &'static str {
     match n {
         20.. => "act-hi",
         5..=19 => "act-mid",
@@ -842,64 +843,6 @@ fn thread_row(
             }
         }
     }
-}
-
-/// Input for [`group`]: what the stacking rules need to know about one row.
-#[derive(Debug, Clone)]
-struct Cand {
-    /// The thread's stack key (`group.key`).
-    key: Option<String>,
-    needs: bool,
-    ts: i64,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-enum Slot {
-    One(usize),
-    /// Group key and member indices: needs-attention first, then newest first.
-    Stack(String, Vec<usize>),
-}
-
-/// Stacks rows by key (two or more); a stack sits at its newest member.
-fn group(c: &[Cand]) -> Vec<Slot> {
-    use std::collections::HashMap;
-    let mut by_key: HashMap<&str, Vec<usize>> = HashMap::new();
-    for (i, x) in c.iter().enumerate() {
-        if let Some(k) = &x.key {
-            by_key.entry(k).or_default().push(i);
-        }
-    }
-    let mut out = Vec::new();
-    let mut done: Vec<bool> = vec![false; c.len()];
-    for i in 0..c.len() {
-        if done[i] {
-            continue;
-        }
-        let Some(k) = c[i].key.as_deref() else {
-            out.push(Slot::One(i));
-            continue;
-        };
-        let members = &by_key[k];
-        if members.len() < 2 {
-            out.push(Slot::One(i));
-            continue;
-        }
-        let newest = members
-            .iter()
-            .copied()
-            .min_by_key(|&j| (std::cmp::Reverse(c[j].ts), j))
-            .unwrap_or(i);
-        if newest != i {
-            continue; // emitted at its newest member's position
-        }
-        let mut ms = members.clone();
-        ms.sort_by_key(|&j| (!c[j].needs, std::cmp::Reverse(c[j].ts), j));
-        for &j in &ms {
-            done[j] = true;
-        }
-        out.push(Slot::Stack(k.to_string(), ms));
-    }
-    out
 }
 
 /// Stack icon by group kind.
@@ -1705,7 +1648,7 @@ fn rewrite_cid_images(h: &str, gm_msgid: i64) -> String {
     out
 }
 
-fn message_doc(h: &str, gm_msgid: i64) -> String {
+pub(crate) fn message_doc(h: &str, gm_msgid: i64) -> String {
     format!(
         "<!doctype html><meta charset=utf-8>\
          <meta http-equiv=\"Content-Security-Policy\" content=\"{FRAME_CSP}\"><base target=_blank>\

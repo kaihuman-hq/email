@@ -1,0 +1,508 @@
+//! JSON shapes of `/api/v1` (plan `docs/plans/mobile-plan.md`, section 3). The app's copy is
+//! `mobile/src/api/types.ts`; change both together.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+/// Ids travel as decimal strings.
+pub type Id = String;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Tile {
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hue: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub svc: Option<String>,
+    /// `hi` / `mid` / `lo` / `me`.
+    pub ring: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Who {
+    pub name: String,
+    pub addr: String,
+    pub mine: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tile: Option<Tile>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct State {
+    pub todo: bool,
+    pub aside: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snoozed_until: Option<i64>,
+    pub muted: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StackRef {
+    pub key: String,
+    pub title: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Thread {
+    pub id: Id,
+    pub subject: String,
+    pub snippet: String,
+    pub at: i64,
+    pub unread: bool,
+    pub n: i64,
+    pub container: String,
+    pub from: Who,
+    pub att: bool,
+    pub needs: bool,
+    pub labels: Vec<String>,
+    pub state: State,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stack: Option<StackRef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub excerpt: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Stack {
+    pub key: String,
+    pub title: String,
+    pub kind: String,
+    pub n: i64,
+    pub unread: i64,
+    pub at: i64,
+    pub newest: Thread,
+}
+
+/// A list entry, tagged `t`: `thread` or `stack`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "t", rename_all = "lowercase")]
+pub enum Item {
+    Thread(Thread),
+    Stack(Stack),
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Count {
+    pub total: i64,
+    pub unread: i64,
+}
+
+pub type Counts = BTreeMap<String, Count>;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Zero {
+    pub streak: i64,
+    pub best: i64,
+    pub done_today: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Sync {
+    pub backfill_done: bool,
+    pub stored: i64,
+    pub last_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ScreenerBox {
+    pub senders: i64,
+    pub tiles: Vec<Tile>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgendaItem {
+    pub start: i64,
+    pub end: i64,
+    pub all_day: bool,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub r#where: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Section {
+    /// `needs-you` / `todo` / `due` / `stale` / `problems`.
+    pub key: String,
+    pub title: String,
+    pub total: i64,
+    pub items: Vec<Item>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes: Option<BTreeMap<String, String>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Home {
+    pub open: i64,
+    pub needs_you: i64,
+    pub handled_today: i64,
+    pub counts: Counts,
+    pub zero: Zero,
+    pub sync: Sync,
+    pub screener: ScreenerBox,
+    pub agenda: Vec<AgendaItem>,
+    pub sections: Vec<Section>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_wake: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ListPage {
+    pub items: Vec<Item>,
+    pub next: Option<String>,
+    pub asof: String,
+    pub total: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Sender {
+    pub addr: String,
+    pub name: String,
+    pub domain: String,
+    pub n: i64,
+    pub subjects: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub category: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warn: Option<String>,
+    pub tile: Tile,
+    pub thread_ids: Vec<Id>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Att {
+    pub n: i64,
+    pub name: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Msg {
+    pub id: Id,
+    pub from: Who,
+    pub to: Vec<String>,
+    pub cc: Vec<String>,
+    pub at: i64,
+    pub read: bool,
+    pub text: String,
+    pub has_html: bool,
+    pub show_html: bool,
+    pub blocked_images: bool,
+    pub trackers: Vec<String>,
+    pub attachments: Vec<Att>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReplyHint {
+    pub from: String,
+    pub to: Vec<String>,
+    pub cc: Vec<String>,
+    pub subject: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ThreadDoc {
+    pub thread: Thread,
+    pub messages: Vec<Msg>,
+    pub reply: ReplyHint,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Identity {
+    pub addr: String,
+    pub name: String,
+    pub via: String,
+    pub default: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signature: Option<String>,
+}
+
+/// One action; the app posts `undo` lists back unchanged.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum Op {
+    Done {
+        ids: Vec<Id>,
+    },
+    Trash {
+        ids: Vec<Id>,
+    },
+    Untrash {
+        ids: Vec<Id>,
+    },
+    Read {
+        ids: Vec<Id>,
+    },
+    Unread {
+        ids: Vec<Id>,
+    },
+    Unsnooze {
+        ids: Vec<Id>,
+    },
+    Move {
+        ids: Vec<Id>,
+        to: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        always: Option<bool>,
+    },
+    Snooze {
+        ids: Vec<Id>,
+        until: i64,
+    },
+    Todo {
+        ids: Vec<Id>,
+        on: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        prev: Option<String>,
+    },
+    Aside {
+        ids: Vec<Id>,
+        on: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        prev: Option<String>,
+    },
+    Screen {
+        addr: String,
+        decision: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        target: Option<String>,
+    },
+    StackDone {
+        key: String,
+        from: String,
+    },
+    StackTrash {
+        key: String,
+        from: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OpResult {
+    pub ok: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undo: Option<Vec<Op>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ActionsIn {
+    pub ops: Vec<Op>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ActionsOut {
+    pub results: Vec<OpResult>,
+    pub counts: Counts,
+    pub open: i64,
+    pub needs_you: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SendIn {
+    pub from: String,
+    pub to: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cc: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bcc: Option<Vec<String>>,
+    pub subject: String,
+    pub body: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread: Option<Id>,
+    /// `new` / `reply` / `reply_all`.
+    pub mode: String,
+    /// `below` / `none`.
+    pub quote: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uploads: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draft_key: Option<String>,
+    pub tzo: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SendOut {
+    pub outbox_id: String,
+    pub undo_until: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moved_to: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ErrorBody {
+    pub error: ErrorDetail,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ErrorDetail {
+    pub code: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SenderList {
+    pub senders: Vec<Sender>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct IdentityList {
+    pub identities: Vec<Identity>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SearchOut {
+    pub items: Vec<Thread>,
+    pub next: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub did_you_mean: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notice: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde::de::DeserializeOwned;
+    use serde_json::{Value, json};
+
+    /// Parses the plan's JSON into the shape and back: the output must equal the input.
+    fn rt<T: DeserializeOwned + Serialize>(v: Value) -> T {
+        let t: T = serde_json::from_value(v.clone()).expect("parse");
+        assert_eq!(serde_json::to_value(&t).expect("ser"), v);
+        t
+    }
+
+    fn who() -> Value {
+        json!({"name":"Ann","addr":"ann@x.example","mine":false,
+               "tile":{"text":"A","hue":210,"svc":"github","ring":"hi"}})
+    }
+
+    fn thread() -> Value {
+        json!({"id":"42","subject":"Hi","snippet":"hello","at":1700000000,"unread":true,"n":3,
+               "container":"needs-answer","from":who(),"att":false,"needs":true,
+               "labels":["Work"],
+               "state":{"todo":false,"aside":true,"snoozed_until":1700001000,"muted":false},
+               "stack":{"key":"github","title":"GitHub"},"excerpt":"a <mark>b</mark>"})
+    }
+
+    #[test]
+    fn id_who_tile_state() {
+        rt::<Who>(who());
+        rt::<Who>(json!({"name":"","addr":"a@b.example","mine":true}));
+        rt::<Tile>(json!({"text":"M","ring":"me"}));
+        rt::<State>(json!({"todo":false,"aside":false,"muted":true}));
+    }
+
+    #[test]
+    fn thread_and_stack_items() {
+        rt::<Thread>(thread());
+        let mut bare = thread();
+        for k in ["stack", "excerpt"] {
+            bare.as_object_mut().unwrap().remove(k);
+        }
+        rt::<Thread>(bare);
+        let mut item = thread();
+        item["t"] = json!("thread");
+        assert!(matches!(rt::<Item>(item.clone()), Item::Thread(_)));
+        let stack = json!({"t":"stack","key":"github","title":"GitHub","kind":"github","n":5,
+                           "unread":2,"at":1700000000,"newest":thread()});
+        assert!(matches!(rt::<Item>(stack), Item::Stack(_)));
+    }
+
+    #[test]
+    fn counts_and_home() {
+        rt::<Counts>(json!({"needs-answer":{"total":4,"unread":1},"feed":{"total":0,"unread":0}}));
+        let mut item = thread();
+        item["t"] = json!("thread");
+        rt::<Home>(json!({
+            "open":9,"needs_you":2,"handled_today":3,
+            "counts":{"done":{"total":1,"unread":0}},
+            "zero":{"streak":4,"best":9,"done_today":false},
+            "sync":{"backfill_done":true,"stored":100,"last_at":1700000000},
+            "screener":{"senders":2,"tiles":[{"text":"A","ring":"lo"}]},
+            "agenda":[{"start":1,"end":2,"all_day":false,"title":"Lunch","where":"Cafe"}],
+            "sections":[{"key":"due","title":"Due today","total":1,"items":[item],
+                         "notes":{"42":"wakes 14:00"}}],
+            "next_wake":1700003600}));
+    }
+
+    #[test]
+    fn list_page_and_search() {
+        let mut item = thread();
+        item["t"] = json!("thread");
+        rt::<ListPage>(json!({"items":[item],"next":"1.2","asof":"77","total":1}));
+        rt::<ListPage>(json!({"items":[],"next":null,"asof":"0","total":0}));
+        rt::<SearchOut>(json!({"items":[thread()],"next":null,"did_you_mean":"mail","notice":"n"}));
+    }
+
+    #[test]
+    fn sender_and_thread_doc() {
+        rt::<SenderList>(
+            json!({"senders":[{"addr":"a@b.example","name":"A","domain":"b.example",
+            "n":2,"subjects":["s"],"category":"finance","warn":"x",
+            "tile":{"text":"A","ring":"lo"},"thread_ids":["1","2"]}]}),
+        );
+        rt::<ThreadDoc>(json!({"thread":thread(),
+            "messages":[{"id":"9","from":who(),"to":["a@b.example"],"cc":[],"at":5,"read":false,
+                "text":"t","has_html":true,"show_html":false,"blocked_images":true,
+                "trackers":["t.example"],
+                "attachments":[{"n":0,"name":"a.pdf","type":"application/pdf","size":10}]}],
+            "reply":{"from":"me@x.example","to":["a@b.example"],"cc":[],"subject":"Re: Hi"}}));
+        rt::<Att>(json!({"n":1,"name":"b","type":"text/plain"}));
+    }
+
+    #[test]
+    fn identities() {
+        rt::<IdentityList>(json!({"identities":[{"addr":"me@x.example","name":"Me",
+            "via":"Gmail","default":true,"signature":"-- me"},
+            {"addr":"b@x.example","name":"B","via":"Resend","default":false}]}));
+    }
+
+    #[test]
+    fn ops() {
+        for v in [
+            json!({"op":"done","ids":["1"]}),
+            json!({"op":"trash","ids":["1"]}),
+            json!({"op":"untrash","ids":["1"]}),
+            json!({"op":"read","ids":["1"]}),
+            json!({"op":"unread","ids":["1"]}),
+            json!({"op":"unsnooze","ids":["1"]}),
+            json!({"op":"move","ids":["1"],"to":"feed","always":false}),
+            json!({"op":"move","ids":["1"],"to":"feed"}),
+            json!({"op":"snooze","ids":["1"],"until":5}),
+            json!({"op":"todo","ids":["1"],"on":true,"prev":"needs-answer"}),
+            json!({"op":"aside","ids":["1"],"on":false}),
+            json!({"op":"screen","addr":"a@b.example","decision":"allow","target":"feed"}),
+            json!({"op":"screen","addr":"a@b.example","decision":"block"}),
+            json!({"op":"stack_done","key":"github","from":"feed"}),
+            json!({"op":"stack_trash","key":"github","from":"feed"}),
+        ] {
+            rt::<Op>(v);
+        }
+        assert!(serde_json::from_value::<Op>(json!({"op":"nope","ids":[]})).is_err());
+    }
+
+    #[test]
+    fn actions_send_error() {
+        rt::<OpResult>(json!({"ok":true,"undo":[{"op":"move","ids":["1"],"to":"done"}]}));
+        rt::<OpResult>(json!({"ok":false,"error":"not found"}));
+        rt::<ActionsIn>(json!({"ops":[{"op":"done","ids":["1"]}]}));
+        rt::<ActionsOut>(json!({"results":[{"ok":true}],"counts":{},"open":1,"needs_you":0}));
+        rt::<SendIn>(
+            json!({"from":"me@x.example","to":["a@b.example"],"cc":[],"bcc":[],
+            "subject":"s","body":"b","thread":"7","mode":"reply_all","quote":"below",
+            "uploads":["u1"],"draft_key":"7","tzo":-60}),
+        );
+        rt::<SendIn>(
+            json!({"from":"me@x.example","to":["a@b.example"],"subject":"s","body":"b",
+            "mode":"new","quote":"none","tzo":0}),
+        );
+        rt::<SendOut>(json!({"outbox_id":"5","undo_until":1700000010,"moved_to":"done"}));
+        rt::<ErrorBody>(json!({"error":{"code":"too_late","message":"sent"}}));
+    }
+}
