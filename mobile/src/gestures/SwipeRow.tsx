@@ -1,9 +1,168 @@
-// Pass-through stub; WP-M2 replaces it with the swipe gesture (right = Done, left = Later).
-import type { ReactNode } from 'react';
+// Row swipe (R2 3.4): right = Done, left = Later. The row follows the finger (with resistance past
+// the commit point), the paper under it turns accent (check) or warm (clock) as it goes, one
+// `selection` tick per side, `impact` on commit. Right: slide out, close the gap (180 ms), onDone.
+// Left: park at PARK_X, onLater; `parked` false springs it back. Reduce Motion: fades, no slide.
+import { useCallback, useEffect, useMemo, useRef, type ReactNode } from 'react';
+import { StyleSheet, View, type AccessibilityActionEvent, type LayoutChangeEvent } from 'react-native';
+import { GestureDetector, usePanGesture, type PanGestureConfig } from 'react-native-gesture-handler';
+import Animated, { interpolateColor, useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
+import { scheduleOnRN } from 'react-native-worklets';
 import type { Item } from '../api/types';
+import { haptics } from '../actions/haptics';
+import { usePalette } from '../actions/palette';
+import { LOCK_PX, PARK_X, armed, decide, progress, resist, tickDue } from './swipe-core.ts';
+import { ROW_LEAVE_MS, fade, leave, settle, useReducedMotion } from './motion';
+import { Check, Clock } from './Glyphs';
 
-export interface SwipeRowProps { item: Item; onDone: () => void; onLater: () => void; children: ReactNode }
-
-export function SwipeRow({ children }: SwipeRowProps) {
-  return <>{children}</>;
+export interface SwipeRowProps {
+  item: Item;
+  onDone: () => void;
+  onLater: () => void;
+  children: ReactNode;
+  /** Label of the right action (e.g. "Back" in the Done view). */
+  doneLabel?: string;
+  /** Controlled park: true while the Later sheet is open; false springs the row back. */
+  parked?: boolean;
+  /** A full pane (Clear's reader): fills its parent and does not close the gap after Done. */
+  pane?: boolean;
 }
+
+export function SwipeRow({ item, onDone, onLater, children, doneLabel = 'Done', parked, pane = false }: SwipeRowProps) {
+  const collapse = !pane;
+  const pal = usePalette();
+  const reduce = useReducedMotion();
+  const x = useSharedValue(0);
+  const width = useSharedValue(0);
+  const rowH = useSharedValue(0);
+  const gap = useSharedValue(0); // 0 = full height, 1 = closed
+  const op = useSharedValue(1);
+  const leaving = useSharedValue(false);
+  const lastArmed = useSharedValue<-1 | 0 | 1>(0);
+  const ticked = useSharedValue(0); // bit 1 right, bit 2 left: one tick per side per gesture
+  const backTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+
+  // A different item starts fresh (keyed by identity: a re-render with a new object must not
+  // snap a leaving row back; a row put back after undo / failure mounts anew).
+  const itemKey = item.t === 'thread' ? `t:${item.id}` : `s:${item.key}`;
+  useEffect(() => {
+    leaving.value = false; gap.value = 0; op.value = 1; x.value = 0;
+  }, [itemKey, leaving, gap, op, x]);
+
+  useEffect(() => () => clearTimeout(backTimer.current), []);
+
+  const springBack = useCallback(() => {
+    x.value = reduce ? withTiming(0, fade) : withSpring(0, settle);
+  }, [reduce, x]);
+
+  useEffect(() => { if (parked === false) springBack(); }, [parked, springBack]);
+
+  const commitRight = useCallback(() => {
+    haptics.commit();
+    leaving.value = true;
+    const close = () => {
+      'worklet';
+      if (!collapse) { scheduleOnRN(onDone); return; }
+      gap.value = withTiming(1, { duration: ROW_LEAVE_MS }, (done) => { 'worklet'; if (done) scheduleOnRN(onDone); });
+    };
+    if (reduce) op.value = withTiming(0, fade, (done) => { 'worklet'; if (done) close(); });
+    else x.value = withSpring(Math.max(width.value, 320) * 1.05, leave, (done) => { 'worklet'; if (done) close(); });
+  }, [collapse, gap, leaving, onDone, op, reduce, width, x]);
+
+  const commitLeft = useCallback(() => {
+    haptics.commit();
+    x.value = reduce ? withTiming(PARK_X, fade) : withSpring(PARK_X, settle);
+    onLater();
+    // Uncontrolled caller: rest briefly, then come back.
+    if (parked === undefined) {
+      clearTimeout(backTimer.current);
+      backTimer.current = setTimeout(springBack, 450);
+    }
+  }, [onLater, parked, reduce, springBack, x]);
+
+  // `decide` is plain JS (not a worklet), so the release is judged on the JS thread.
+  const release = useCallback((dx: number, vx: number) => {
+    const o = decide({ dx, vx: vx / 1000, width: width.value, axis: 'x' });
+    if (o === 'right') commitRight();
+    else if (o === 'left') commitLeft();
+    else springBack();
+  }, [commitLeft, commitRight, springBack, width]);
+
+  const tick = useCallback(() => haptics.armed(), []);
+
+  const pan = usePanGesture(useMemo<PanGestureConfig>(() => ({
+    activeOffsetX: [-LOCK_PX, LOCK_PX],
+    failOffsetY: [-LOCK_PX, LOCK_PX],
+    onActivate: () => { 'worklet'; lastArmed.value = 0; ticked.value = 0; },
+    onUpdate: (e) => {
+      'worklet';
+      if (leaving.value) return;
+      const w = width.value;
+      x.value = resist(e.translationX, w);
+      const a = armed(e.translationX, w);
+      const bit = a === 1 ? 1 : a === -1 ? 2 : 0;
+      if (tickDue(lastArmed.value, a) && (ticked.value & bit) === 0) {
+        ticked.value = ticked.value | bit;
+        scheduleOnRN(tick);
+      }
+      lastArmed.value = a;
+    },
+    onDeactivate: (e) => {
+      'worklet';
+      if (leaving.value) return;
+      scheduleOnRN(release, e.translationX, e.velocityX);
+    },
+  }), [lastArmed, leaving, release, tick, ticked, width, x]));
+
+  const rowStyle = useAnimatedStyle(() => ({ transform: [{ translateX: x.value }], opacity: op.value }));
+  const wrapStyle = useAnimatedStyle(() => (
+    leaving.value && collapse && rowH.value > 0 ? { height: rowH.value * (1 - gap.value), opacity: 1 - gap.value } : {}
+  ));
+  const under = useAnimatedStyle(() => {
+    const p = progress(x.value, width.value);
+    const to = x.value >= 0 ? pal.acc : pal.warnBg;
+    return { backgroundColor: interpolateColor(p, [0, 1], [pal.pane, to]), opacity: x.value === 0 ? 0 : 1 };
+  });
+  const checkStyle = useAnimatedStyle(() => {
+    const p = x.value > 0 ? progress(x.value, width.value) : 0;
+    return { opacity: p, transform: [{ scale: 0.6 + 0.4 * p }] };
+  });
+  const clockStyle = useAnimatedStyle(() => {
+    const p = x.value < 0 ? progress(x.value, width.value) : 0;
+    return { opacity: p, transform: [{ scale: 0.6 + 0.4 * p }] };
+  });
+
+  const onLayout = (e: LayoutChangeEvent) => {
+    width.value = e.nativeEvent.layout.width;
+    if (!leaving.value) rowH.value = e.nativeEvent.layout.height;
+  };
+
+  const onA11y = (e: AccessibilityActionEvent) => {
+    if (e.nativeEvent.actionName === 'done') commitRight();
+    else if (e.nativeEvent.actionName === 'later') commitLeft();
+  };
+
+  return (
+    <Animated.View
+      style={[s.wrap, pane ? s.flex : null, wrapStyle]}
+      onLayout={onLayout}
+      accessibilityActions={[{ name: 'done', label: doneLabel }, { name: 'later', label: 'Later' }]}
+      onAccessibilityAction={onA11y}
+    >
+      <Animated.View style={[StyleSheet.absoluteFill, s.under, under]} pointerEvents="none">
+        <Animated.View style={[s.icon, checkStyle]}><Check color={pal.onAcc} /></Animated.View>
+        <View style={s.flex} />
+        <Animated.View style={[s.icon, clockStyle]}><Clock color={pal.warn} /></Animated.View>
+      </Animated.View>
+      <GestureDetector gesture={pan} touchAction="pan-y">
+        <Animated.View style={[{ backgroundColor: pal.bg }, pane ? s.flex : null, rowStyle]}>{children}</Animated.View>
+      </GestureDetector>
+    </Animated.View>
+  );
+}
+
+const s = StyleSheet.create({
+  wrap: { overflow: 'hidden' },
+  under: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 24 },
+  icon: { width: 28, alignItems: 'center' },
+  flex: { flex: 1 },
+});
