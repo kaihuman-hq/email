@@ -11,11 +11,19 @@ use axum::response::{IntoResponse, Redirect, Response};
 
 use super::AppState;
 
+static MOCK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// True once [`router`] built the mock app in this process (`/api/v1/meta` `demo`).
+pub fn is_mock() -> bool {
+    MOCK.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Small fixed badge injected into every full HTML page (`.mock-badge` in `app.css`).
 pub const BADGE: &str = r#"<div class="mock-badge" role="note" title="Mock mode: fake data, no login, nothing is sent">Mock data</div>"#;
 
 /// The app router with no auth: `/login` redirects to `/`, pages carry the badge.
 pub fn router(state: AppState) -> Router {
+    MOCK.store(true, std::sync::atomic::Ordering::Relaxed);
     super::routes()
         .layer(middleware::from_fn_with_state(
             state.clone(),

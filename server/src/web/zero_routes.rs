@@ -23,12 +23,12 @@ pub fn router() -> Router<AppState> {
 const WEEKS: i64 = 12;
 
 #[derive(Deserialize)]
-struct TickForm {
+pub(crate) struct TickForm {
     day: String,
 }
 
 #[derive(Serialize, Default)]
-struct Tick {
+pub(crate) struct Tick {
     on: bool,
     open: i64,
     zero: bool,
@@ -47,7 +47,10 @@ fn check_day(day: &str, now: i64) -> Result<(), AppError> {
     Ok(())
 }
 
-async fn tick(State(s): State<AppState>, Form(f): Form<TickForm>) -> AppResult<Json<Tick>> {
+pub(crate) async fn tick(
+    State(s): State<AppState>,
+    Form(f): Form<TickForm>,
+) -> AppResult<Json<Tick>> {
     let now = now_unix();
     check_day(&f.day, now)?;
     let out =
