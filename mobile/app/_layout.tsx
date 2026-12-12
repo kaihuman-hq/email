@@ -23,7 +23,6 @@ function Nav() {
     <>
       <StatusBar style={scheme === 'dark' ? 'light' : 'dark'} />
       {paired ? <Live /> : null}
-      {/* WP-N: notification listener / lock gate go here (inside the session, around the Stack). */}
       <Stack screenOptions={{
         headerShown: false,
         contentStyle: { backgroundColor: c.bg },
@@ -56,13 +55,15 @@ function Themed() {
     <ThemeProvider pref={pref} setPref={setPref}>
       <SessionProvider>
         <DataProvider>
-          {/* WP-N: <PushProvider> wraps Nav here. */}
-          <Nav />
+          <NativeGate>
+            <Nav />
+          </NativeGate>
         </DataProvider>
       </SessionProvider>
     </ThemeProvider>
   );
 }
+import { NativeGate } from '../src/native/Gate';
 
 export default function RootLayout() {
   return (

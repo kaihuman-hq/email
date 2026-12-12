@@ -1,0 +1,33 @@
+// Push: notification payload -> route, badge value, device payload. Pure.
+// Server payload (docs/plans/mobile-plan.md WP-S2): {aps:{alert,badge,"thread-id"}, thrid}.
+
+/** Route for a tapped notification (expo-notifications `request.content.data`), or null. */
+export function routeFromData(data: unknown): string | null {
+  if (!data || typeof data !== 'object') return null;
+  const d = data as Record<string, unknown>;
+  const id = d.thrid ?? d.thread;
+  if (typeof id === 'string' || typeof id === 'number') return threadRoute(String(id));
+  return null;
+}
+
+/** `kmail://thread/<id>` (or `/thread/<id>`) -> `/thread/<id>`. */
+export function routeFromUrl(url: string): string | null {
+  const m = /^(?:kmail:\/\/|\/)thread\/([^/?#]+)/.exec(url);
+  if (!m) return null;
+  try { return threadRoute(decodeURIComponent(m[1])); } catch { return null; }
+}
+
+function threadRoute(id: string): string | null {
+  return /^[A-Za-z0-9_.-]{1,64}$/.test(id) ? `/thread/${encodeURIComponent(id)}` : null;
+}
+
+/** App icon badge from the `open` count of an actions / home answer. */
+export function badgeValue(open: unknown): number {
+  const n = typeof open === 'number' ? open : Number(open);
+  return Number.isFinite(n) && n > 0 ? Math.min(Math.floor(n), 99999) : 0;
+}
+
+/** `apns_env` for the build: dev builds / simulator use the sandbox gateway. */
+export function apnsEnv(isDev: boolean): 'sandbox' | 'production' {
+  return isDev ? 'sandbox' : 'production';
+}

@@ -98,3 +98,15 @@ DEMO_MOCK=1 DEMO_CAL=error cargo run -p email-server --example demo   # Google a
 ```
 
 `curl http://127.0.0.1:8098/debug/send-updates` shows the last `sendUpdates` a write carried.
+
+## Mobile app (WP-N: push, Face ID, QR, build)
+Code: `mobile/src/native/{push,lock,pair-scan,Gate}` (every native call is behind `Platform.OS !== 'web'`, so `expo export -p web` never loads it), pure logic `pair-core` / `push-core` / `lock-core` (`cd mobile && pnpm test`), onboarding `mobile/app/onboarding/{notify,lock}.tsx`, EAS profiles `mobile/eas.json`. Placeholders to replace (no secrets are committed): `app.json` `extra.eas.projectId`, `eas.json` `submit.production.ios.{appleId,ascAppId,appleTeamId}`; bundle id `com.kaihuman.mail`, scheme `kmail`.
+- Push payload the app expects (WP-S2): `{aps:{alert,badge,"thread-id"}, thrid}`; a tap opens `/thread/<thrid>` (behind Face ID when on). The device token goes to `PUT /api/v1/device` (`apns_env` = sandbox in dev builds). The pairing screen (WP-M1) uses `PairScan` + `parseQr` (QR text `<base_url>#<code>`) or `parseManual(address, code)`.
+- Owner steps:
+  1. Apple Developer Program, App Store Connect app with bundle id `com.kaihuman.mail`.
+  2. APNs auth key (`.p8`): `fly secrets set -a kaihuman-email APNS_KEY="$(cat AuthKey_XXXX.p8)"`; config `[push] apns_key_id`, `apns_team_id`, `apns_topic = "com.kaihuman.mail"`.
+  3. `cd mobile && pnpm install && npx eas-cli login && npx eas-cli init` (writes the project id into `app.json`).
+  4. Simulator build: `npx eas-cli build -p ios --profile development`. Release: `npx eas-cli build -p ios --profile production && npx eas-cli submit -p ios --profile production` (fill the `submit` ids in `eas.json` first). A TestFlight build expires after 90 days.
+  5. Install from TestFlight; web `/security` -> "Add a phone"; scan the code.
+- Device checklist (cannot run in the cloud box): glass dock; haptics on swipe / Clear; WebView links open in Safari; APNs alert, badge count and tap -> thread (also from a killed app); Hide content shows "New mail" only; Face ID on cold start and after 30 s away, tap waits behind it; QR scan + camera denial falls back to typing; SSE stays up through Pages (background 1 min, return, new mail appears).
+- Merge items for WP-N: M1's pair screen must use `PairScan` / `parseQr` / `parseManual`, then route to `/onboarding/notify`; M1/M2 call `setBadge(open)` where `home` / `actions` answers land and `unregisterPush()` on "Disconnect this phone" (`routeFromUrl` is for `kmail://` links).
