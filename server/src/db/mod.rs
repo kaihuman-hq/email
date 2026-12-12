@@ -13,6 +13,7 @@ pub mod delete_log;
 pub mod drafts;
 pub mod filters;
 pub mod gmail_drafts;
+pub mod home;
 pub mod imap_jobs;
 pub mod imap_queue;
 pub mod keyset;
@@ -108,6 +109,8 @@ const MIGRATIONS: &[(i64, &str)] = &[
         include_str!("../../migrations/037_attachment_blob_of.sql"),
     ),
     (38, include_str!("../../migrations/038_rule_runs.sql")),
+    (39, include_str!("../../migrations/039_arrival_hours.sql")),
+    (40, include_str!("../../migrations/040_action_hours.sql")),
 ];
 
 #[derive(Debug, thiserror::Error)]

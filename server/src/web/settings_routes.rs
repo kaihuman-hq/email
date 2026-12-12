@@ -80,6 +80,7 @@ const FIELDS: &[Field] = &[
         &[
             ("needs-answer", "Needs answer"),
             ("overview", "Overview"),
+            ("home", "Home"),
             ("today", "Today"),
             ("zen", "Zen"),
         ],
