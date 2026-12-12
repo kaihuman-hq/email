@@ -92,7 +92,7 @@ fn push_line(d: &devices::DeviceRow) -> String {
 }
 
 fn shown(s: &Shown, base_url: &str) -> Markup {
-    let url = format!("{}#pair={}", base_url.trim_end_matches('/'), s.code);
+    let url = format!("{}#{}", base_url.trim_end_matches('/'), s.code);
     html! {
         div.sec-pair role="status" {
             span.sec-ico { (icon("device")) }
@@ -186,7 +186,7 @@ mod tests {
             expires: 600,
         };
         let h = shown(&s, "https://mail.test/").into_string();
-        assert!(h.contains("https://mail.test#pair=ABCDEFGH"), "{h}");
+        assert!(h.contains("https://mail.test#ABCDEFGH"), "{h}");
         assert!(h.contains(r#"data-pair-code="ABCDEFGH">ABCD-EFGH<"#), "{h}");
     }
 }

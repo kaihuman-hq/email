@@ -193,7 +193,9 @@ async fn send_one(apns: &Apns, base: &str, jwt: &str, token: &str, body: &[u8]) 
         .ok()
         .and_then(|v| v["reason"].as_str().map(str::to_string))
         .unwrap_or_else(|| format!("HTTP {st}"));
-    if st == 410 || (st == 400 && matches!(reason.as_str(), "BadDeviceToken" | "Unregistered")) {
+    // Only 410 means the token is gone; a 400 (e.g. a sandbox token sent to production) is
+    // kept with its reason so `/security` can show why.
+    if st == 410 {
         Outcome::Gone(st, reason)
     } else {
         Outcome::Failed(Some(st), reason)

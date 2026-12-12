@@ -525,7 +525,7 @@ async fn security_pairing_needs_step_up_and_shows_the_code_once() {
         "grouped code shown"
     );
     assert!(
-        r.body.contains(&format!("https://mail.test#pair={code}")),
+        r.body.contains(&format!("https://mail.test#{code}")),
         "pairing URL"
     );
     assert!(r.body.contains(r#"data-section="phones""#));

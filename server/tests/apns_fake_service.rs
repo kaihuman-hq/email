@@ -223,8 +223,8 @@ async fn status_handling_drops_gone_tokens_and_records_errors() {
     left.sort();
     assert_eq!(
         left,
-        ["a", "d", "e"],
-        "410 and BadDeviceToken drop the token"
+        ["a", "c", "d", "e"],
+        "only 410 drops the token; 400 BadDeviceToken keeps it with a reason"
     );
 
     let rows = s.db.call(|c| devices::list(c, now_unix())).await.unwrap();
@@ -236,6 +236,7 @@ async fn status_handling_drops_gone_tokens_and_records_errors() {
             .clone()
     };
     assert_eq!(err("a"), None);
+    assert_eq!(err("c").as_deref(), Some("BadDeviceToken"));
     assert_eq!(err("d").as_deref(), Some("BadTopic"));
     assert_eq!(err("e").as_deref(), Some("InvalidProviderToken"));
     // Devices stay paired when the token goes.
