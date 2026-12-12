@@ -1422,3 +1422,25 @@ sender rule for sorting targets unless `always: false`; the undo does not remove
 `uploads` = `atts`). A reply moves its thread by the `after_send` pref (default `done`); `moved_to` is
 that container when the thread moved. No send-later, forward, project or separate send over the API.
 `DELETE /api/v1/outbox/{id}` -> 204 (also a batch id; restores the after-send move) or 409 `too_late`.
+
+### Mobile API: curl list (mock demo, no token)
+
+```bash
+B=http://127.0.0.1:8099/api/v1
+curl -s $B/meta                                   # {api, name, build, demo:true}
+curl -s "$B/home?tzo=0"
+curl -s "$B/list/needs-answer?n=20"               # next -> &after=<next>&asof=<asof>
+curl -s $B/screener
+curl -s $B/threads/<id>
+curl -s "$B/messages/<id>/html?images=0"
+curl -s "$B/search?q=invoice"
+curl -s $B/identities
+curl -s $B/drafts ; curl -s $B/prefs.json ; curl -s "$B/contacts/suggest?q=a"
+curl -s -X POST $B/actions -H 'content-type: application/json' \
+  -d '{"ops":[{"op":"done","ids":["<id>"]}]}'
+curl -s -X POST $B/zero/tick -d "day=$(date -u +%F)"
+curl -s -X POST "$B/uploads?name=a.txt" -H 'content-type: text/plain' -d hi
+curl -N $B/events                                 # SSE
+```
+
+`DEMO_MOBILE_DIST=<dir>` makes the demo (mock mode) also serve an Expo web export at `/m/`.

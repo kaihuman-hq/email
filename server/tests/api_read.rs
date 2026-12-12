@@ -330,3 +330,79 @@ async fn aliases_reach_the_web_handlers() {
     let (c, _, b) = raw(&app, "/api/v1/contacts/suggest?q=a").await;
     assert_eq!(c, StatusCode::OK, "{b}");
 }
+
+async fn send(
+    app: &Router,
+    method: &str,
+    uri: &str,
+    ctype: &str,
+    body: &str,
+) -> (StatusCode, String) {
+    let req = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header(header::COOKIE, common::cookie())
+        .header(header::CONTENT_TYPE, ctype)
+        .body(Body::from(body.to_owned()))
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    let st = res.status();
+    let b = res.into_body().collect().await.unwrap().to_bytes();
+    (st, String::from_utf8_lossy(&b).into_owned())
+}
+
+#[tokio::test]
+async fn upload_zero_tick_and_events_aliases() {
+    let (app, _) = ctx();
+    let (st, b) = send(
+        &app,
+        "POST",
+        "/api/v1/uploads?name=a.txt",
+        "text/plain",
+        "hi",
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    let id = serde_json::from_str::<serde_json::Value>(&b).unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let (st, b) = send(
+        &app,
+        "DELETE",
+        &format!("/api/v1/uploads/{id}"),
+        "text/plain",
+        "",
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    let day = email_server::db::zero::day_str(email_server::db::zero::utc_day(
+        email_server::db::now_unix(),
+    ));
+    let (st, b) = send(
+        &app,
+        "POST",
+        "/api/v1/zero/tick",
+        "application/x-www-form-urlencoded",
+        &format!("day={day}"),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    assert!(
+        serde_json::from_str::<serde_json::Value>(&b)
+            .unwrap()
+            .is_object()
+    );
+    let req = Request::get("/api/v1/events")
+        .header(header::COOKIE, common::cookie())
+        .body(Body::empty())
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    assert!(
+        res.headers()[header::CONTENT_TYPE]
+            .to_str()
+            .unwrap()
+            .starts_with("text/event-stream")
+    );
+}
