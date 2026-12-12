@@ -1,0 +1,268 @@
+{
+  "open": 7,
+  "needs_you": 2,
+  "handled_today": 5,
+  "counts": {
+    "screener": {
+      "total": 3,
+      "unread": 3
+    },
+    "needs-answer": {
+      "total": 24,
+      "unread": 3
+    },
+    "waiting": {
+      "total": 4,
+      "unread": 0
+    },
+    "feed": {
+      "total": 31,
+      "unread": 2
+    },
+    "paper-trail": {
+      "total": 12,
+      "unread": 0
+    },
+    "done": {
+      "total": 412,
+      "unread": 0
+    },
+    "todos": {
+      "total": 2,
+      "unread": 0
+    },
+    "set-aside": {
+      "total": 1,
+      "unread": 0
+    },
+    "snoozed": {
+      "total": 2,
+      "unread": 0
+    }
+  },
+  "zero": {
+    "streak": 4,
+    "best": 11,
+    "done_today": false
+  },
+  "sync": {
+    "backfill_done": true,
+    "stored": 18342,
+    "last_at": 1797065910
+  },
+  "screener": {
+    "senders": 3,
+    "tiles": [
+      {
+        "text": "RB",
+        "ring": "lo",
+        "hue": 20
+      },
+      {
+        "text": "EC",
+        "ring": "lo",
+        "hue": 170
+      },
+      {
+        "text": "HQ",
+        "ring": "lo",
+        "hue": 300
+      }
+    ]
+  },
+  "agenda": [
+    {
+      "start": 1797069600,
+      "end": 1797073200,
+      "all_day": false,
+      "title": "Standing call with Jonas",
+      "where": "Video"
+    },
+    {
+      "start": 1797084000,
+      "end": 1797087600,
+      "all_day": false,
+      "title": "Lunch with Ines",
+      "where": "Café Birke"
+    },
+    {
+      "start": 1797033600,
+      "end": 1797120000,
+      "all_day": true,
+      "title": "Anika birthday"
+    }
+  ],
+  "sections": [
+    {
+      "key": "needs-you",
+      "title": "Needs you",
+      "total": 2,
+      "items": [
+        {
+          "t": "thread",
+          "id": "1001",
+          "subject": "Dinner on Friday?",
+          "snippet": "Thanks for the offer. Would 7:30 work, or is that too late for you?",
+          "at": 1797058800,
+          "unread": true,
+          "n": 3,
+          "container": "needs-answer",
+          "from": {
+            "name": "Mara Lindqvist",
+            "addr": "mara@lindqvist.example",
+            "mine": false,
+            "tile": {
+              "text": "ML",
+              "ring": "hi",
+              "hue": 210
+            }
+          },
+          "att": true,
+          "needs": true,
+          "labels": [],
+          "state": {
+            "todo": false,
+            "aside": false,
+            "muted": false
+          }
+        },
+        {
+          "t": "thread",
+          "id": "1002",
+          "subject": "Invoice 2026-114 and the revised quote",
+          "snippet": "I attached the revised quote. Could you confirm the scope before Monday?",
+          "at": 1797048000,
+          "unread": true,
+          "n": 1,
+          "container": "needs-answer",
+          "from": {
+            "name": "Tobias Brandt",
+            "addr": "tobias@brandt-studio.example",
+            "mine": false,
+            "tile": {
+              "text": "TB",
+              "ring": "mid",
+              "hue": 30
+            }
+          },
+          "att": true,
+          "needs": true,
+          "labels": [],
+          "state": {
+            "todo": false,
+            "aside": false,
+            "muted": false
+          }
+        }
+      ],
+      "notes": {
+        "1001": "Asked a question",
+        "1002": "Waiting on your confirmation"
+      }
+    },
+    {
+      "key": "todo",
+      "title": "To do",
+      "total": 2,
+      "items": [
+        {
+          "t": "thread",
+          "id": "1007",
+          "subject": "Birthday gift ideas",
+          "snippet": "I was thinking of a good pan or a trip to the market. Thoughts?",
+          "at": 1796893200,
+          "unread": false,
+          "n": 2,
+          "container": "needs-answer",
+          "from": {
+            "name": "Anika Roth",
+            "addr": "anika@roth.example",
+            "mine": false,
+            "tile": {
+              "text": "AR",
+              "ring": "mid",
+              "hue": 190
+            }
+          },
+          "att": false,
+          "needs": false,
+          "labels": [],
+          "state": {
+            "todo": true,
+            "aside": false,
+            "muted": false
+          }
+        },
+        {
+          "t": "thread",
+          "id": "1006",
+          "subject": "Floor plan, version 3",
+          "snippet": "Version 3 moves the kitchen window. Let me know what you think.",
+          "at": 1796950800,
+          "unread": false,
+          "n": 1,
+          "container": "needs-answer",
+          "from": {
+            "name": "Paul Weiss",
+            "addr": "paul@weiss-architekten.example",
+            "mine": false,
+            "tile": {
+              "text": "PW",
+              "ring": "lo",
+              "hue": 90
+            }
+          },
+          "att": true,
+          "needs": false,
+          "labels": [
+            "Home"
+          ],
+          "state": {
+            "todo": true,
+            "aside": false,
+            "muted": false
+          }
+        }
+      ]
+    },
+    {
+      "key": "stale",
+      "title": "No answer yet",
+      "total": 1,
+      "items": [
+        {
+          "t": "thread",
+          "id": "1012",
+          "subject": "Quote for the garden fence",
+          "snippet": "Could you send the quote by the end of next week?",
+          "at": 1796547600,
+          "unread": false,
+          "n": 1,
+          "container": "waiting",
+          "from": {
+            "name": "You",
+            "addr": "me@kaihuman.example",
+            "mine": true,
+            "tile": {
+              "text": "Y",
+              "ring": "me",
+              "hue": 250
+            }
+          },
+          "att": false,
+          "needs": false,
+          "labels": [],
+          "state": {
+            "todo": false,
+            "aside": false,
+            "muted": false
+          }
+        }
+      ],
+      "notes": {
+        "1012": "Sent 6 days ago"
+      }
+    }
+  ],
+  "next_wake": 1797238800
+}

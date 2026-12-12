@@ -1,0 +1,32 @@
+// Fixture back end ("Try the demo"): the bundled snapshot of the mock server, ops applied in memory.
+import type { Api, ListPage, Home, ThreadDoc, Sender, SearchOut, Identity, View } from './types';
+import home from '../../fixtures/home.json';
+import needsAnswer from '../../fixtures/list-needs-answer.json';
+import feed from '../../fixtures/list-feed.json';
+import done from '../../fixtures/list-done.json';
+import screener from '../../fixtures/screener.json';
+import thread1 from '../../fixtures/thread-1.json';
+import threadHtml from '../../fixtures/thread-html.json';
+import search from '../../fixtures/search.json';
+import identities from '../../fixtures/identities.json';
+import { createStore, type FixtureData } from './fixture-core.ts';
+
+export function fixtureData(): FixtureData {
+  const clone = <T,>(v: unknown) => JSON.parse(JSON.stringify(v)) as T;
+  return {
+    home: clone<Home>(home),
+    lists: {
+      'needs-answer': clone<ListPage>(needsAnswer),
+      feed: clone<ListPage>(feed),
+      done: clone<ListPage>(done),
+    } as Partial<Record<View, ListPage>>,
+    threads: [clone<ThreadDoc>(thread1), clone<ThreadDoc>(threadHtml)],
+    screener: clone<{ senders: Sender[] }>(screener),
+    search: clone<SearchOut>(search),
+    identities: clone<{ identities: Identity[] }>(identities),
+  };
+}
+
+export function fixtureApi(): Api {
+  return createStore(fixtureData()).api;
+}

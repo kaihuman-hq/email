@@ -1,0 +1,332 @@
+{
+  "items": [
+    {
+      "t": "thread",
+      "id": "1001",
+      "subject": "Dinner on Friday?",
+      "snippet": "Thanks for the offer. Would 7:30 work, or is that too late for you?",
+      "at": 1797058800,
+      "unread": true,
+      "n": 3,
+      "container": "needs-answer",
+      "from": {
+        "name": "Mara Lindqvist",
+        "addr": "mara@lindqvist.example",
+        "mine": false,
+        "tile": {
+          "text": "ML",
+          "ring": "hi",
+          "hue": 210
+        }
+      },
+      "att": true,
+      "needs": true,
+      "labels": [],
+      "state": {
+        "todo": false,
+        "aside": false,
+        "muted": false
+      }
+    },
+    {
+      "t": "thread",
+      "id": "1002",
+      "subject": "Invoice 2026-114 and the revised quote",
+      "snippet": "I attached the revised quote. Could you confirm the scope before Monday?",
+      "at": 1797048000,
+      "unread": true,
+      "n": 1,
+      "container": "needs-answer",
+      "from": {
+        "name": "Tobias Brandt",
+        "addr": "tobias@brandt-studio.example",
+        "mine": false,
+        "tile": {
+          "text": "TB",
+          "ring": "mid",
+          "hue": 30
+        }
+      },
+      "att": true,
+      "needs": true,
+      "labels": [],
+      "state": {
+        "todo": false,
+        "aside": false,
+        "muted": false
+      }
+    },
+    {
+      "t": "stack",
+      "key": "gh:kaihuman/mail",
+      "title": "kaihuman/mail",
+      "kind": "github",
+      "n": 5,
+      "unread": 2,
+      "at": 1797055200,
+      "newest": {
+        "t": "thread",
+        "id": "1008",
+        "subject": "Run failed: CI / build (main)",
+        "snippet": "The build job failed in 2m 14s. See the log for details.",
+        "at": 1797055200,
+        "unread": true,
+        "n": 1,
+        "container": "needs-answer",
+        "from": {
+          "name": "GitHub",
+          "addr": "notifications@github.com",
+          "mine": false,
+          "tile": {
+            "text": "GH",
+            "ring": "hi",
+            "svc": "github"
+          }
+        },
+        "att": false,
+        "needs": false,
+        "labels": [
+          "dev"
+        ],
+        "state": {
+          "todo": false,
+          "aside": false,
+          "muted": false
+        },
+        "stack": {
+          "key": "gh:kaihuman/mail",
+          "title": "kaihuman/mail"
+        }
+      }
+    },
+    {
+      "t": "thread",
+      "id": "1003",
+      "subject": "Notes from the workshop",
+      "snippet": "Here are my notes. Two open questions at the end, whenever you have a minute.",
+      "at": 1797033600,
+      "unread": false,
+      "n": 2,
+      "container": "needs-answer",
+      "from": {
+        "name": "Noor Haddad",
+        "addr": "noor@haddad.example",
+        "mine": false,
+        "tile": {
+          "text": "NH",
+          "ring": "hi",
+          "hue": 160
+        }
+      },
+      "att": false,
+      "needs": true,
+      "labels": [],
+      "state": {
+        "todo": false,
+        "aside": false,
+        "muted": false
+      }
+    },
+    {
+      "t": "thread",
+      "id": "1004",
+      "subject": "Re: Moving the standing call",
+      "snippet": "Tuesday mornings would suit me better, but I can also do Thursday.",
+      "at": 1796994000,
+      "unread": false,
+      "n": 4,
+      "container": "needs-answer",
+      "from": {
+        "name": "Jonas Keller",
+        "addr": "jonas@keller.example",
+        "mine": false,
+        "tile": {
+          "text": "JK",
+          "ring": "lo",
+          "hue": 280
+        }
+      },
+      "att": false,
+      "needs": false,
+      "labels": [],
+      "state": {
+        "todo": false,
+        "aside": false,
+        "muted": false
+      }
+    },
+    {
+      "t": "thread",
+      "id": "1005",
+      "subject": "Photos from the lake",
+      "snippet": "Finally sorted the pictures. The link is valid for two weeks.",
+      "at": 1796968800,
+      "unread": true,
+      "n": 1,
+      "container": "needs-answer",
+      "from": {
+        "name": "Ines Moreau",
+        "addr": "ines@moreau.example",
+        "mine": false,
+        "tile": {
+          "text": "IM",
+          "ring": "mid",
+          "hue": 340
+        }
+      },
+      "att": false,
+      "needs": false,
+      "labels": [],
+      "state": {
+        "todo": false,
+        "aside": false,
+        "muted": false
+      }
+    },
+    {
+      "t": "thread",
+      "id": "1006",
+      "subject": "Floor plan, version 3",
+      "snippet": "Version 3 moves the kitchen window. Let me know what you think.",
+      "at": 1796950800,
+      "unread": false,
+      "n": 1,
+      "container": "needs-answer",
+      "from": {
+        "name": "Paul Weiss",
+        "addr": "paul@weiss-architekten.example",
+        "mine": false,
+        "tile": {
+          "text": "PW",
+          "ring": "lo",
+          "hue": 90
+        }
+      },
+      "att": true,
+      "needs": false,
+      "labels": [
+        "Home"
+      ],
+      "state": {
+        "todo": false,
+        "aside": false,
+        "muted": false
+      }
+    },
+    {
+      "t": "thread",
+      "id": "1007",
+      "subject": "Birthday gift ideas",
+      "snippet": "I was thinking of a good pan or a trip to the market. Thoughts?",
+      "at": 1796893200,
+      "unread": false,
+      "n": 2,
+      "container": "needs-answer",
+      "from": {
+        "name": "Anika Roth",
+        "addr": "anika@roth.example",
+        "mine": false,
+        "tile": {
+          "text": "AR",
+          "ring": "mid",
+          "hue": 190
+        }
+      },
+      "att": false,
+      "needs": false,
+      "labels": [],
+      "state": {
+        "todo": true,
+        "aside": false,
+        "muted": false
+      }
+    },
+    {
+      "t": "thread",
+      "id": "1009",
+      "subject": "Question about the lease",
+      "snippet": "Quick question: does the lease allow a small balcony garden?",
+      "at": 1796806800,
+      "unread": false,
+      "n": 1,
+      "container": "needs-answer",
+      "from": {
+        "name": "Lena Fischer",
+        "addr": "lena@fischer.example",
+        "mine": false,
+        "tile": {
+          "text": "LF",
+          "ring": "lo",
+          "hue": 120
+        }
+      },
+      "att": false,
+      "needs": true,
+      "labels": [],
+      "state": {
+        "todo": false,
+        "aside": false,
+        "muted": false
+      }
+    },
+    {
+      "t": "thread",
+      "id": "1010",
+      "subject": "Re: Conference travel",
+      "snippet": "Booked the earlier train. I will meet you at the station.",
+      "at": 1796720400,
+      "unread": false,
+      "n": 5,
+      "container": "needs-answer",
+      "from": {
+        "name": "Omar Siddiqui",
+        "addr": "omar@siddiqui.example",
+        "mine": false,
+        "tile": {
+          "text": "OS",
+          "ring": "mid",
+          "hue": 50
+        }
+      },
+      "att": false,
+      "needs": false,
+      "labels": [],
+      "state": {
+        "todo": false,
+        "aside": false,
+        "muted": false
+      }
+    },
+    {
+      "t": "thread",
+      "id": "1011",
+      "subject": "Welcome to the book club",
+      "snippet": "We meet on the first Sunday of the month. Bring a book you love.",
+      "at": 1796634000,
+      "unread": false,
+      "n": 1,
+      "container": "needs-answer",
+      "from": {
+        "name": "Clara Voss",
+        "addr": "clara@voss.example",
+        "mine": false,
+        "tile": {
+          "text": "CV",
+          "ring": "lo",
+          "hue": 300
+        }
+      },
+      "att": false,
+      "needs": false,
+      "labels": [],
+      "state": {
+        "todo": false,
+        "aside": false,
+        "muted": false
+      }
+    }
+  ],
+  "next": "1796634000.1011",
+  "asof": "90412",
+  "total": 24
+}

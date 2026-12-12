@@ -1,0 +1,59 @@
+{
+  "senders": [
+    {
+      "addr": "hello@roastbean.example",
+      "name": "Roast & Bean",
+      "domain": "roastbean.example",
+      "n": 2,
+      "subjects": [
+        "Your first order ships soon",
+        "Welcome to the roastery"
+      ],
+      "category": "Shopping",
+      "tile": {
+        "text": "RB",
+        "ring": "lo",
+        "hue": 20
+      },
+      "thread_ids": [
+        "4001",
+        "4002"
+      ]
+    },
+    {
+      "addr": "events@citycoop.example",
+      "name": "City Coop",
+      "domain": "citycoop.example",
+      "n": 1,
+      "subjects": [
+        "Open day at the allotments"
+      ],
+      "tile": {
+        "text": "EC",
+        "ring": "lo",
+        "hue": 170
+      },
+      "thread_ids": [
+        "4003"
+      ]
+    },
+    {
+      "addr": "support@hq-secure-login.example",
+      "name": "Account Security",
+      "domain": "hq-secure-login.example",
+      "n": 1,
+      "subjects": [
+        "Verify your account within 24 hours"
+      ],
+      "warn": "Looks like a bank, but the domain does not match",
+      "tile": {
+        "text": "HQ",
+        "ring": "lo",
+        "hue": 300
+      },
+      "thread_ids": [
+        "4004"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "expo": {
+    "name": "kmail",
+    "slug": "kmail",
+    "scheme": "kmail",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "ios": {
+      "bundleIdentifier": "com.kaihuman.mail",
+      "supportsTablet": false,
+      "infoPlist": { "ITSAppUsesNonExemptEncryption": false }
+    },
+    "web": { "bundler": "metro", "output": "single" },
+    "plugins": ["expo-router", "expo-font"],
+    "experiments": { "baseUrl": "/m", "typedRoutes": false }
+  }
+}

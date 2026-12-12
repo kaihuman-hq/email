@@ -1,0 +1,17 @@
+{
+  "identities": [
+    {
+      "addr": "me@kaihuman.example",
+      "name": "Kai Hartmann",
+      "via": "Gmail",
+      "default": true,
+      "signature": "Kai"
+    },
+    {
+      "addr": "hello@kaihuman.example",
+      "name": "Kai at kaihuman",
+      "via": "Resend",
+      "default": false
+    }
+  ]
+}

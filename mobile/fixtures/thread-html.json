@@ -1,0 +1,67 @@
+{
+  "thread": {
+    "t": "thread",
+    "id": "2001",
+    "subject": "The Weekend Reader: slow mornings",
+    "snippet": "Seven essays on starting the day without a screen, plus a recipe for rye pancakes.",
+    "at": 1797051600,
+    "unread": true,
+    "n": 1,
+    "container": "feed",
+    "from": {
+      "name": "The Weekend Reader",
+      "addr": "hello@weekendreader.example",
+      "mine": false,
+      "tile": {
+        "text": "WR",
+        "ring": "lo",
+        "hue": 25
+      }
+    },
+    "att": false,
+    "needs": false,
+    "labels": [],
+    "state": {
+      "todo": false,
+      "aside": false,
+      "muted": false
+    }
+  },
+  "messages": [
+    {
+      "id": "6001",
+      "from": {
+        "name": "The Weekend Reader",
+        "addr": "hello@weekendreader.example",
+        "mine": false,
+        "tile": {
+          "text": "WR",
+          "ring": "lo",
+          "hue": 25
+        }
+      },
+      "to": [
+        "me@kaihuman.example"
+      ],
+      "cc": [],
+      "at": 1797051600,
+      "read": false,
+      "text": "The Weekend Reader\n\nSlow mornings\n\nSeven essays on starting the day without a screen.\n1. Kettle before phone\n2. The ten minute walk\n3. Rye pancakes (recipe below)\n\nRead the full issue online.",
+      "has_html": true,
+      "show_html": true,
+      "blocked_images": true,
+      "trackers": [
+        "list-manage.mailchimp.com"
+      ],
+      "attachments": []
+    }
+  ],
+  "reply": {
+    "from": "me@kaihuman.example",
+    "to": [
+      "hello@weekendreader.example"
+    ],
+    "cc": [],
+    "subject": "Re: The Weekend Reader: slow mornings"
+  }
+}
