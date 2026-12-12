@@ -25,6 +25,7 @@ pub mod github_routes;
 pub mod guard;
 pub mod headers;
 pub mod help;
+pub mod home;
 pub mod identity_routes;
 pub mod mock;
 pub mod move_routes;
@@ -284,6 +285,7 @@ fn limited_routes() -> Router<AppState> {
         .merge(empty::router())
         .merge(overview::router())
         .merge(today::router())
+        .merge(home::router())
         .merge(category_routes::router())
         .merge(zen::router())
         .merge(zero_routes::router())

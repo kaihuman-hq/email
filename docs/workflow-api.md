@@ -1350,3 +1350,16 @@ Times are UTC (the server has no time zone); `\ [ ] < > \` * _` in names and sub
 
 No API: `POST /threads/{id}/kaihuman` (webhook promote, 409 when disabled) is gone. The browser opens
 `{app_url}/quick-todo#text=..&url=..` (`docs/kaihuman-integration.md`, "Todo link").
+
+## Home (home-rules WP-B)
+
+`GET /home?tzo=<Date.getTimezoneOffset()>` (htmx into `#list`; sidebar "Home" first under Views, `g b`, `#home`, palette, pref `start=home`). HTML only, all sections server-rendered (`web/home.rs`, queries `db/home.rs`):
+
+- **Mail per day**: SVG heat map, 53 weeks (Monday rows first), received mail per local day (mail not from my identities, read from `messages` via `idx_messages_received`). Levels 0..4 = none, then quartiles of days with mail; cells carry `data-tip`.
+- **Report**: Yesterday (each number vs the 7-day daily average) / Last 7 days (the 7 full local days before today), switched by radios (`name=home-rep`, CSS `:has`). Received, sent, rules run (`rule_runs`), Done / deleted / spam (`action_hours`), unique senders, busiest local hour, Needs answer open now, top 5 senders (link = `from:` search) + "Show all" (up to 50).
+- **Arrivals**: bars 24 h (per UTC hour, labelled in local time; default) / 7 d / 4 w (per local day) from `arrival_hours`; radios `name=home-ar`; a "Table" disclosure lists the values.
+- **Rules at work**: `rule_runs` of the last 7 days grouped by rule (busiest first), each a `details` with its newest 25 runs (link to the thread, `applied` = from "apply to existing mail"); buttons "Full log" (`/rules/runs`, WP-A) and "Edit rules".
+
+Storage: migration 039 `arrival_hours(hour, n)` (insert trigger on `messages` for mail not in `app_kv` `stats_me`, last 28 days; seeded once; the trigger prunes rows older than 28 days; deleting mail does not lower it) + index `idx_messages_received(received_at, from_addr)`. Migration 040 `action_hours(hour, kind, n)`, kinds `archived` / `deleted` / `spam`, kept by triggers on `threads` (container to `done`, `trashed_at` set; `trash_dest = 'junk'` = spam); an undo (leaving Done, trash cleared within 15 min) takes one back from the current hour; pruned at 28 days on insert. Hours, not days: the server has no time zone, local days are cut from hours.
+
+Browser: `home.ts` chunk (loaded with `late.ts`): tooltips for `.home [data-tip]`, remembered radios (localStorage `home:home-ar`, `home:home-rep`), heat map scrolled to the newest week on narrow screens. `today-core.ts::isTodayPath` adds `tzo` to `/home` as for `/today`.
