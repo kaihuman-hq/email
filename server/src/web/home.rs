@@ -55,27 +55,69 @@ pub fn first_day(today: i64) -> i64 {
     today - weekday(today) - (WEEKS - 1) * 7
 }
 
-/// Heat level 0..=4: 0 = no mail, 1..=4 = quartiles of the days with mail.
+/// Heat level 0..=4: 0 = no mail, 1..=4 = quarter of the days with mail the count falls in, by
+/// mid-rank (ties share one level, so a flat year sits in the middle instead of all darkest).
 pub fn levels(counts: &[i64]) -> Vec<u8> {
     let mut nz: Vec<i64> = counts.iter().copied().filter(|n| *n > 0).collect();
     nz.sort_unstable();
-    let q = |p: usize| {
-        nz.get((nz.len() * p / 4).saturating_sub(1))
-            .copied()
-            .unwrap_or(0)
-    };
-    let (q1, q2, q3, max) = (q(1), q(2), q(3), nz.last().copied().unwrap_or(0));
+    let len = nz.len() as f64;
     counts
         .iter()
-        .map(|&n| match n {
-            0 => 0,
-            n if n >= max => 4,
-            n if n <= q1 => 1,
-            n if n <= q2 => 2,
-            n if n <= q3 => 3,
-            _ => 4,
+        .map(|&n| {
+            if n <= 0 {
+                return 0;
+            }
+            let less = nz.partition_point(|x| *x < n) as f64;
+            let eq = nz.partition_point(|x| *x <= n) as f64 - less;
+            1 + ((4.0 * (less + eq / 2.0) / len) as u8).min(3)
         })
         .collect()
+}
+
+/// Yesterday's `y` against the 7-day total `week`: `4× usual`, `+3 vs avg`, `≈ usual`, or
+/// nothing when the daily average is under 2 (too small to compare).
+pub fn compare(y: i64, week: i64) -> Option<String> {
+    let avg = week as f64 / 7.0;
+    if avg < 2.0 {
+        return None;
+    }
+    let r = y as f64 / avg;
+    if r >= 1.95 {
+        // One decimal below 3× (2.3×), whole numbers above (4×).
+        let t = if r >= 2.95 {
+            format!("{}", r.round())
+        } else {
+            format!("{r:.1}")
+        };
+        return Some(format!("{}× usual", t.strip_suffix(".0").unwrap_or(&t)));
+    }
+    let diff = (y as f64 - avg).round() as i64;
+    if (diff.abs() as f64) < (avg * 0.1).max(2.0) {
+        return Some("≈ usual".into());
+    }
+    Some(if diff > 0 {
+        format!("+{} vs avg", thousands(diff))
+    } else {
+        format!("−{} vs avg", thousands(-diff))
+    })
+}
+
+/// "+N emails from M others" for mail outside the first [`TOP`] senders (`top` = per-sender
+/// counts, most first; `received` and `senders` = totals of the period).
+pub fn others(top: &[i64], received: i64, senders: i64) -> Option<String> {
+    let shown: i64 = top.iter().take(TOP).sum();
+    let n = received - shown;
+    let m = senders - top.len().min(TOP) as i64;
+    if n <= 0 || m <= 0 {
+        return None;
+    }
+    Some(format!(
+        "+{} {} from {} {}",
+        thousands(n),
+        if n == 1 { "email" } else { "emails" },
+        thousands(m),
+        if m == 1 { "other" } else { "others" }
+    ))
 }
 
 const MONTHS: [&str; 12] = [
@@ -251,21 +293,12 @@ fn heat_map(d: &Data) -> Markup {
 // ---------------------------------------------------------------- report
 
 fn delta(y: i64, week: i64) -> Markup {
-    let avg = week as f64 / 7.0;
-    if avg < 0.5 && y == 0 {
-        return html! {};
-    }
-    let txt = if avg == 0.0 {
-        "new".to_string()
-    } else {
-        let p = ((y as f64 - avg) / avg * 100.0).round() as i64;
-        match p {
-            0 => "= avg".into(),
-            p if p > 0 => format!("↑ {p}%"),
-            p => format!("↓ {}%", -p),
+    match compare(y, week) {
+        Some(t) => {
+            html! { span.delta title={"7-day daily average " (format!("{:.1}", week as f64 / 7.0))} { (t) } }
         }
-    };
-    html! { span.delta title={"7-day daily average " (format!("{avg:.1}"))} { (txt) } }
+        None => html! {},
+    }
 }
 
 fn tile(label: &str, v: &str, extra: Markup) -> Markup {
@@ -305,6 +338,9 @@ fn senders(r: &Report, key: &str) -> Markup {
                 p.muted { "No mail." }
             } @else {
                 ol.snd-list { @for s in r.top.iter().take(TOP) { (row(s)) } }
+                @if let Some(t) = others(&r.top.iter().map(|s| s.n).collect::<Vec<_>>(), r.received, r.senders) {
+                    p.muted.snd-others { (t) }
+                }
                 @if r.top.len() > TOP {
                     details.snd-all {
                         summary { "Show all " (r.top.len()) @if r.top.len() as i64 >= home::TOP_ALL { "+" } }
@@ -408,6 +444,7 @@ fn rules(d: &Data) -> Markup {
                                 span.hr-n { (thousands(g.total)) }
                                 span.hr-last.muted title="Last run" { (day_short(local_day(g.last_at, d.tzo), d.today)) " " (hhmm(g.last_at, d.tzo)) }
                             }
+                            p.hr-does { "Does: " @for (i, a) in g.actions.iter().enumerate() { @if i > 0 { ", " } (a) } }
                             ol.runs {
                                 @for r in &g.runs {
                                     li {
@@ -609,9 +646,11 @@ pub fn page(d: &Data) -> Markup {
             (heat_map(d))
             div.home-row {
                 (report(d))
-                (arrivals(d))
+                div.home-col {
+                    (arrivals(d))
+                    (rules(d))
+                }
             }
-            (rules(d))
         }
     }
 }
@@ -644,11 +683,68 @@ mod tests {
         assert_eq!((sat - f) / 7, WEEKS - 1);
     }
 
+    fn share(lv: &[u8], l: u8) -> usize {
+        lv.iter().filter(|x| **x == l).count()
+    }
+
     #[test]
-    fn levels_split_days_with_mail_in_quartiles() {
-        assert_eq!(levels(&[0, 1, 2, 3, 4, 0]), vec![0, 1, 2, 3, 4, 0]);
-        assert_eq!(levels(&[0, 5, 5]), vec![0, 4, 4]);
+    fn levels_keep_zero_and_empty() {
         assert_eq!(levels(&[]), Vec::<u8>::new());
+        assert_eq!(levels(&[0, 0]), vec![0, 0]);
+        assert_eq!(levels(&[0, 5, 5]), vec![0, 3, 3]);
+    }
+
+    #[test]
+    fn levels_spread_even_data_over_four_steps() {
+        // A busy year: weekdays 30..40, weekends 8..12. Few days may be darkest.
+        let counts: Vec<i64> = (0..371)
+            .map(|i| if i % 7 >= 5 { 8 + i % 5 } else { 30 + i % 11 })
+            .collect();
+        let lv = levels(&counts);
+        for l in 1..=4 {
+            assert!(share(&lv, l) > 0, "level {l} unused: {lv:?}");
+        }
+        assert!(share(&lv, 4) * 3 < counts.len(), "too many darkest");
+        // Weekends are lighter than weekdays.
+        assert!(lv[5] < lv[0] && lv[6] < lv[1]);
+    }
+
+    #[test]
+    fn levels_order_follows_counts_and_one_outlier_does_not_flatten() {
+        let mut counts: Vec<i64> = (1..=100).collect();
+        counts.push(5000);
+        let lv = levels(&counts);
+        assert!(lv.windows(2).all(|w| w[0] <= w[1]));
+        assert_eq!(lv[0], 1);
+        assert_eq!(*lv.last().unwrap(), 4);
+        assert!(share(&lv, 2) > 10 && share(&lv, 3) > 10, "{lv:?}");
+    }
+
+    #[test]
+    fn compare_text_is_compact() {
+        // 7-day totals; avg = week / 7.
+        assert_eq!(compare(0, 0), None);
+        assert_eq!(compare(3, 7), None, "avg 1: too small to compare");
+        assert_eq!(compare(45, 77).as_deref(), Some("4× usual"));
+        assert_eq!(compare(59, 7 * 26).as_deref(), Some("2.3× usual"));
+        assert_eq!(compare(41, 7 * 41).as_deref(), Some("≈ usual"));
+        assert_eq!(compare(19, 7 * 18).as_deref(), Some("≈ usual"));
+        assert_eq!(compare(14, 7 * 11).as_deref(), Some("+3 vs avg"));
+        assert_eq!(compare(4, 7 * 20).as_deref(), Some("−16 vs avg"));
+        assert_eq!(compare(0, 7 * 20).as_deref(), Some("−20 vs avg"));
+    }
+
+    #[test]
+    fn others_line_counts_mail_outside_the_top() {
+        assert_eq!(others(&[10, 5, 4, 3, 2], 24, 5), None);
+        assert_eq!(
+            others(&[10, 5, 4, 3, 2, 1, 1], 30, 9).as_deref(),
+            Some("+6 emails from 4 others")
+        );
+        assert_eq!(
+            others(&[1, 1, 1, 1, 1, 1], 6, 6).as_deref(),
+            Some("+1 email from 1 other")
+        );
     }
 
     #[test]

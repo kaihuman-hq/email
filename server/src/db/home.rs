@@ -428,7 +428,8 @@ mod tests {
     #[test]
     fn arrival_trigger_counts_recent_mail_and_chart_buckets_it() {
         let db = Db::open_in_memory().unwrap();
-        let now = crate::db::now_unix();
+        // Mid-hour, so `now - 60` stays in the current hour bucket whatever the clock says.
+        let now = crate::db::now_unix() / 3600 * 3600 + 1800;
         db.with_conn(|c| {
             c.execute(
                 "INSERT INTO app_kv (key, value) VALUES ('stats_me', '[\"me@example.com\"]')",

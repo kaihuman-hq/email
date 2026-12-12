@@ -1,5 +1,5 @@
 //! Home view data (WP-B, mock mode only; `DEMO_HOME=off` skips it): a year of received mail in
-//! Done threads 9_800_000+ (weekday rhythm, office hours, a few busy weeks) so the heat map, the
+//! Done threads 9_800_000+ (weekday rhythm, office hours, busy weeks, holidays, daily noise) so the heat map, the
 //! report and the arrival chart are full; `action_hours` for the last 28 days (Done / deleted /
 //! spam) and `rule_runs` for the last 14 days (the WP-A log, seeded here). Fake `*.example`
 //! senders; `notifications@github.com` stays real for the brand avatar.
@@ -139,19 +139,32 @@ impl Lcg {
     }
 }
 
-/// Mail on a day `ago` days back with weekday `wd` (0 = Monday).
+/// Mail on a day `ago` days back with weekday `wd` (0 = Monday): Monday peak, quiet weekends,
+/// a mild monthly swing, two holidays, a few launch weeks and day-to-day noise (some days empty).
 fn day_volume(r: &mut Lcg, ago: i64, wd: i64) -> u32 {
-    let base: f64 = if wd >= 5 { 5.0 } else { 17.0 };
-    let season = 1.0 + 0.25 * ((ago as f64) / 58.0).sin();
-    let busy = if (40..47).contains(&ago) || (150..157).contains(&ago) || (300..304).contains(&ago)
+    const WD: [f64; 7] = [1.2, 1.05, 1.0, 0.95, 0.8, 0.25, 0.18];
+    let season = 1.0 + 0.12 * ((ago as f64) / 15.0).sin();
+    let busy = if (40..45).contains(&ago) || (150..153).contains(&ago) || (300..304).contains(&ago)
     {
-        1.9
+        1.8
     } else {
         1.0
     };
-    let quiet = if (200..214).contains(&ago) { 0.25 } else { 1.0 }; // holiday
-    let v = base * season * busy * quiet + r.below(9) as f64 - 4.0;
-    v.max(0.0) as u32
+    // Summer holiday (two weeks) and a long weekend.
+    let quiet = if (180..194).contains(&ago) {
+        0.12
+    } else if (95..99).contains(&ago) {
+        0.3
+    } else {
+        1.0
+    };
+    let noise = 0.55 + f64::from(r.below(100)) / 100.0; // 0.55 .. 1.54
+    let v = 15.0 * WD[wd as usize] * season * busy * quiet * noise;
+    // About one weekend day in four without any mail.
+    if wd >= 5 && r.below(4) == 0 {
+        return 0;
+    }
+    v.round().max(0.0) as u32
 }
 
 /// Hour of day weighted to office hours.

@@ -1381,8 +1381,8 @@ rolling window, not a calendar day.
 
 `GET /home?tzo=<Date.getTimezoneOffset()>` (htmx into `#list`; sidebar "Home" first under Views, `g b`, `#home`, palette, pref `start=home`). HTML only, all sections server-rendered (`web/home.rs`, queries `db/home.rs`):
 
-- **Mail per day**: SVG heat map, 53 weeks (Monday rows first), received mail per local day (mail not from my identities, read from `messages` via `idx_messages_received`). Levels 0..4 = none, then quartiles of days with mail; cells carry `data-tip`.
-- **Report**: Yesterday (each number vs the 7-day daily average) / Last 7 days (the 7 full local days before today), switched by radios (`name=home-rep`, CSS `:has`). Received, sent, rules run (`rule_runs`), Done / deleted / spam (`action_hours`), unique senders, busiest local hour, Needs answer open now, top 5 senders (link = `from:` search) + "Show all" (up to 50).
+- **Mail per day**: SVG heat map, 53 weeks (Monday rows first), received mail per local day (mail not from my identities, read from `messages` via `idx_messages_received`). Levels 0..4 = none, then the quarter of days with mail each count falls in by mid-rank (ties share a level); cells carry `data-tip`.
+- **Report**: Yesterday (each number vs the 7-day daily average as `N× usual` from 2×, `+N` / `−N vs avg`, `≈ usual` within max(2, 10%), nothing when the average is under 2) / Last 7 days (the 7 full local days before today), switched by radios (`name=home-rep`, CSS `:has`). Received, sent, rules run (`rule_runs`), Done / deleted / spam (`action_hours`), unique senders, busiest local hour, Needs answer open now, top 5 senders (link = `from:` search), "+N emails from M others" + "Show all" (up to 50).
 - **Arrivals**: bars 24 h (per UTC hour, labelled in local time; default) / 7 d / 4 w (per local day) from `arrival_hours`; radios `name=home-ar`; a "Table" disclosure lists the values.
 - **Rules at work**: `rule_runs` of the last 7 days grouped by rule (busiest first), each a `details` with its newest 25 runs (link to the thread, `applied` = from "apply to existing mail"); buttons "Full log" (`/rules/runs`, WP-A) and "Edit rules".
 

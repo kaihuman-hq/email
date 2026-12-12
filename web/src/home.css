@@ -23,8 +23,11 @@
 #list:has(> .home) { display: block; overflow: auto; }
 .home-head .muted { font-variant-numeric: tabular-nums; }
 .home { display: grid; gap: 16px; padding: 4px 20px 32px; max-width: 1180px; margin: 0 auto; align-content: start; }
+/* Report left; Arrivals over Rules at work right, so neither column ends in a blank area. */
 .home-row { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; }
+.home-col { display: grid; gap: 16px; min-width: 0; align-content: start; }
 @media (max-width: 1100px) { .home-row { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 720px) { .home-row, .home-col { gap: 12px; } }
 @media (max-width: 720px) { .home { padding: 4px 12px 24px; gap: 12px; } }
 
 .home-card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px 18px; box-shadow: var(--shadow); min-width: 0; }
@@ -83,6 +86,7 @@
 .snd-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .snd-bar { height: 8px; border-radius: 4px; background: linear-gradient(var(--home-bar), var(--home-bar)) left / var(--w) 100% no-repeat, var(--home-track); }
 .snd-n { text-align: right; font-variant-numeric: tabular-nums; color: var(--fg2); }
+.snd-others { margin: 4px 0 0; font-size: var(--fs-12_5); font-variant-numeric: tabular-nums; }
 .snd-all summary { cursor: pointer; font-size: var(--fs-12_5); color: var(--acc-text); padding: 6px 0 2px; width: fit-content; }
 .snd-all[open] summary { margin-bottom: 2px; }
 
@@ -133,6 +137,17 @@
 .run-from { color: var(--fg2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .run-subj { color: var(--fg); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .run-subj:hover { text-decoration: underline; }
+/* Narrow card (side column): one line per rule (name, bar, count, last run); the actions move
+   into the expanded body (`.hr-does`). */
+.home-rules { container-type: inline-size; }
+.hr-does { display: none; margin: 2px 0 4px 19px; font-size: var(--fs-12_5); color: var(--fg2); }
+@container (max-width: 700px) {
+  .hr-rule > summary { grid-template-columns: minmax(7em, 1.2fr) minmax(32px, 1fr) 2.2em 8.8em; gap: 10px; }
+  .hr-rule summary .hr-acts { display: none; }
+  .hr-does { display: block; }
+  .runs li { grid-template-columns: 9em minmax(0, 1fr); row-gap: 0; padding: 3px 0; }
+  .runs li .run-subj { grid-column: 1 / -1; }
+}
 @media (max-width: 720px) {
   .hr-rule > summary { grid-template-columns: minmax(0, 1fr) 3em; }
   .hr-rule summary :is(.hr-acts, .hr-bar, .hr-last) { display: none; }
