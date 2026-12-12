@@ -236,6 +236,16 @@ fn op_text(op: Op, negate: bool) -> &'static str {
         (Op::Equals, true) => "is not",
         (Op::Regex, false) => "matches",
         (Op::Regex, true) => "does not match",
+        (Op::StartsWith, false) => "starts with",
+        (Op::StartsWith, true) => "does not start with",
+        (Op::EndsWith, false) => "ends with",
+        (Op::EndsWith, true) => "does not end with",
+        (Op::NotContains, false) => "does not contain",
+        (Op::NotContains, true) => "contains",
+        (Op::IsEmpty, false) => "is empty",
+        (Op::IsEmpty, true) => "is not empty",
+        (Op::NotEmpty, false) => "is not empty",
+        (Op::NotEmpty, true) => "is empty",
     }
 }
 
@@ -275,7 +285,7 @@ pub fn smart_rule(r: &SmartRule) -> Markup {
                     @for (i, c) in r.conditions.conditions.iter().enumerate() {
                         " "
                         @if i > 0 { span.rule-kw { (join) } " " }
-                        span.cond { b { (field_name(c)) } " " (op_text(c.op, c.negate)) " " q { (c.value) } }
+                        span.cond { b { (field_name(c)) } " " (op_text(c.op, c.negate)) @if !matches!(c.op, Op::IsEmpty | Op::NotEmpty) { " " q { (c.value) } } }
                     }
                 }
                 p.rule-then {
@@ -314,6 +324,7 @@ pub fn smart_rules(list: &[SmartRule], from_mail: Option<&str>) -> Markup {
                     h1 { "Rules" }
                     p.muted { "Smart rules run on new mail, top to bottom. Every matching rule applies." }
                 }
+                a.btn.btn-ghost href="#rules-runs" hx-get="/rules/runs" hx-target="#pane" { "Rule log" }
                 button.btn.btn-primary type="button" data-rule-new { "New rule" }
             }
             nav.tabs {

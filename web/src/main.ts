@@ -23,6 +23,7 @@ import './v20-b.css';
 import './v20-c.css';
 import './v21-e.css';
 import './v21-b.css';
+import './home.css';
 import './v21-d.css';
 import './v21-a.css';
 import './forced-colors.css';

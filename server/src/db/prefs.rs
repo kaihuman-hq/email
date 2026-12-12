@@ -16,7 +16,10 @@ const KEY: &str = "prefs";
 pub const SPEC: &[(&str, &[&str])] = &[
     ("advance", &["next", "previous", "list"]),
     ("zoom", &["auto", "1", "1.15", "1.34", "1.66"]),
-    ("start", &["needs-answer", "overview", "today", "zen"]),
+    (
+        "start",
+        &["needs-answer", "overview", "home", "today", "zen"],
+    ),
     ("keys", &["on", "off"]),
     ("preview", &["off", "on"]),
     ("theme", &["auto", "light", "dark"]),

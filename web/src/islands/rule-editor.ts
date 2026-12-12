@@ -4,18 +4,10 @@ import htmx from 'htmx.org';
 import { fetchLabels, openThread } from './actions';
 import { toast } from '../toast';
 import { conditionsFor, initialChosen, labelMissing, nameFor, toggle, type Act, type Cond, type FromMail } from '../rule-mail-core';
+import { ADVANCED_OPS, DOMAIN_OPS, FIELDS, PLAIN_OPS, decode, encode, sentence, valueless } from '../rule-text';
 
 interface Rule { id?: number; name: string; enabled: boolean; conditions: { match?: string; conditions: Cond[] }; actions: Act[] }
 
-const FIELDS: [string, string][] = [
-  ['from', 'From'], ['to', 'To / Cc'], ['subject', 'Subject'], ['list_id', 'List-ID'],
-  ['header', 'Header'], ['group_key', 'Stack'], ['has_label', 'Label'],
-];
-// op + negate in one select.
-const OPS: [string, string][] = [
-  ['contains', 'contains'], ['!contains', 'does not contain'], ['equals', 'is'], ['!equals', 'is not'],
-  ['regex', 'matches regex'], ['!regex', 'does not match'],
-];
 const ACTIONS: [string, string][] = [
   ['add_label', 'Add label'], ['remove_label', 'Remove label'], ['archive', 'Archive (Done)'],
   ['move', 'Move to'], ['mark_read', 'Mark read'], ['move_to_dev', 'Move to Dev'], ['flag', 'Flag: needs you'], ['unflag', 'Clear flag'],
@@ -43,15 +35,42 @@ const select = (name: string, opts: [string, string][], value: string, label: st
 };
 const removeBtn = () => h('button', { type: 'button', class: 'btn btn-ghost btn-icon btn-sm act', 'data-remove': true, 'aria-label': 'Remove', title: 'Remove', text: '×' });
 
-function condRow(c: Cond): HTMLElement {
+const opSelect = (field: string, value: string) => {
+  const s = h('select', { name: 'op', 'aria-label': 'Comparison' });
+  const add = (parent: Element, ops: [string, string][]) => ops.forEach(([v, t]) => parent.append(h('option', { value: v, selected: v === value, text: t })));
+  if (field === 'from_domain') add(s, DOMAIN_OPS);
+  else {
+    add(s, PLAIN_OPS);
+    const adv = h('optgroup', { label: 'Advanced' });
+    add(adv, ADVANCED_OPS);
+    s.append(adv);
+  }
+  return s;
+};
+
+function condRow(stored: Cond): HTMLElement {
+  const c = decode(stored);
   const row = h('div', { class: 'rule-row cond-row' });
   const field = select('field', FIELDS, c.field, 'Field');
   const header = h('input', { class: 'input', name: 'header', type: 'text', placeholder: 'X-Header-Name', 'aria-label': 'Header name', value: c.header ?? '' });
-  const sync = () => { header.hidden = field.value !== 'header'; };
-  field.addEventListener('change', sync);
+  const value = h('input', { class: 'input', name: 'value', type: 'text', placeholder: 'text to match', 'aria-label': 'Value', value: c.value });
+  let op = opSelect(c.field, (c.negate ? '!' : '') + (c.op ?? 'contains'));
+  const sync = () => {
+    header.hidden = field.value !== 'header';
+    value.hidden = valueless(op.value);
+    value.placeholder = field.value === 'from_domain' ? 'shop.example' : 'text to match';
+  };
+  field.addEventListener('change', () => {
+    const next = opSelect(field.value, op.value);
+    if (next.value !== op.value) next.selectedIndex = 0;
+    op.replaceWith(next);
+    op = next;
+    op.addEventListener('change', sync);
+    sync();
+  });
+  op.addEventListener('change', sync);
+  row.append(field, header, op, value, removeBtn());
   sync();
-  row.append(field, header, select('op', OPS, (c.negate ? '!' : '') + (c.op ?? 'contains'), 'Comparison'),
-    h('input', { class: 'input', name: 'value', type: 'text', placeholder: 'text to match', 'aria-label': 'Value', value: c.value }), removeBtn());
   return row;
 }
 
@@ -80,11 +99,11 @@ function rawActs(form: HTMLFormElement): Act[] {
 function read(form: HTMLFormElement): Rule {
   const conds = [...form.querySelectorAll('.cond-row')].map((r): Cond => {
     const op = val(r, 'op');
-    const c: Cond = { field: val(r, 'field'), op: op.replace('!', ''), value: val(r, 'value') };
+    const c: Cond = { field: val(r, 'field'), op: op.replace('!', ''), value: valueless(op) ? '' : val(r, 'value') };
     if (c.field === 'header') c.header = val(r, 'header');
     if (op.startsWith('!')) c.negate = true;
-    return c;
-  }).filter((c) => c.value);
+    return encode(c);
+  }).filter((c) => c.value || valueless(c.op ?? ''));
   const acts = [...form.querySelectorAll('.act-row')].map((r): Act => {
     const t = val(r, 'type');
     if (t === 'flag' || t === 'unflag') return { type: 'set_needs_action', value: t === 'flag' };
@@ -116,6 +135,7 @@ export function ruleEditor(host: HTMLElement): void {
     if (mail) rule = { ...rule, conditions: { match: 'all', conditions: conditionsFor(mail.candidates, chosen) }, actions: mail.actions?.length ? mail.actions : rule.actions };
     (rule.conditions.conditions.length ? rule.conditions.conditions : [{ field: 'from', value: '' }]).forEach((c) => conds.append(condRow(c)));
     (rule.actions.length ? rule.actions : [{ type: 'add_label' }]).forEach((a) => acts.append(actRow(a)));
+    const said = h('p', { class: 'rule-sentence', 'aria-live': 'polite' });
     const count = h('p', { class: 'rule-count muted', 'aria-live': 'polite', text: 'Add a condition to see what it matches.' });
     const sample = h('ol', { class: 'rule-sample' });
     const error = h('p', { class: 'error', role: 'alert' });
@@ -128,13 +148,13 @@ export function ruleEditor(host: HTMLElement): void {
           conds, h('button', { type: 'button', class: 'btn btn-sm btn-ghost', 'data-add': 'cond', text: '+ Condition' })),
         h('fieldset', {}, h('legend', { text: 'Then' }),
           acts, h('button', { type: 'button', class: 'btn btn-sm btn-ghost', 'data-add': 'act', text: '+ Action' }))),
-      h('div', { class: 'rule-dry' }, count, sample),
+      h('div', { class: 'rule-dry' }, said, count, sample),
       ...(mail ? [h('label', { class: 'rule-apply-now' }, h('input', { type: 'checkbox', name: 'apply-now', checked: true }), h('span', { text: 'Also apply to matching mail already here' }))] : []),
       error,
       h('footer', { class: 'rule-foot' },
         h('button', { type: 'submit', class: 'btn btn-primary', text: rule.id ? 'Save changes' : 'Create rule' }),
         h('button', { type: 'button', class: 'btn btn-ghost', 'data-cancel': true, text: 'Cancel' }),
-        h('span', { class: 'muted small', text: 'New mail only. Use “Apply to existing mail” on a saved rule for the rest.' })),
+        h('span', { class: 'muted small', text: 'New mail only. Use “Apply to existing mail” on a saved rule for the rest. ' }, h('a', { href: '#rules-runs', 'hx-get': '/rules/runs', 'hx-target': '#pane', text: 'See what rules did' }))),
       h('datalist', { id: 'rule-labels' }));
     void fetchLabels().then((names) => form.querySelector('datalist')?.append(...names.map((n) => h('option', { value: n }))));
 
@@ -160,7 +180,9 @@ export function ruleEditor(host: HTMLElement): void {
           h('li', {}, h('span', { class: 'subject', text: t.subject || '(no subject)' }), h('span', { class: 'snippet', text: t.snippet }))));
       } catch { if (mine === seq) count.textContent = 'Could not run the dry run.'; }
     };
+    const say = () => { const r = read(form); said.textContent = sentence(r.conditions.match ?? 'all', r.conditions.conditions, r.actions); };
     const schedule = () => {
+      say();
       clearTimeout(timer);
       // Never show a count of the previous conditions while the new one runs.
       seq++;
@@ -190,7 +212,7 @@ export function ruleEditor(host: HTMLElement): void {
       const r = read(form);
       const fail = (m: string) => { error.textContent = m; error.hidden = false; };
       if (!r.name) return fail('Give the rule a name.');
-      if ([...form.querySelectorAll('.cond-row')].some((row) => !val(row, 'value'))) return fail('Fill in or remove the empty condition.');
+      if ([...form.querySelectorAll('.cond-row')].some((row) => !val(row, 'value') && !valueless(val(row, 'op')))) return fail('Fill in or remove the empty condition.');
       if (!r.conditions.conditions.length) return fail('Add at least one condition with a value.');
       if (labelMissing(rawActs(form))) return fail('Choose or type a label.');
       if (!r.actions.length) return fail('Add at least one action.');
@@ -238,6 +260,8 @@ export function ruleEditor(host: HTMLElement): void {
       autoName();
     }
     host.replaceChildren(form);
+    htmx.process(form);
+    say();
     host.hidden = false;
     gate();
     if (mail) form.querySelector<HTMLInputElement>('.act-row [name=label]')?.focus();

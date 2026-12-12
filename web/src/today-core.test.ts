@@ -27,3 +27,9 @@ test('stripTzo removes every tzo so htmx adds exactly one', () => {
   assert.equal(stripTzo('/today?a=1&tzo=-60&b=2'), '/today?a=1&b=2');
   assert.equal(stripTzo('/today'), '/today');
 });
+
+test('Home also carries the time zone', () => {
+  assert.equal(isTodayPath('/home'), true);
+  assert.equal(isTodayPath('/home?x=1'), true);
+  assert.equal(isTodayPath('/homes'), false);
+});

@@ -198,6 +198,9 @@ pub fn icon(name: &str) -> Markup {
             r#"<rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/>"#
         }
         "x" => r#"<path d="M6 6l12 12M18 6L6 18"/>"#,
+        "home" => {
+            r#"<path d="M4 11l8-7 8 7"/><path d="M6 9.5V20h12V9.5"/><path d="M10 20v-5h4v5"/>"#
+        }
         "flag" => r#"<path d="M5 21V4M5 4h11l-2 4 2 4H5"/>"#,
         "todo" => {
             r#"<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8.5 12.5l2.5 2.5 4.5-5"/>"#
@@ -272,6 +275,11 @@ pub fn sidebar(
             }
         }
         nav.side-section aria-label="Views" {
+            a.container-link href="#home" hx-get="/home" hx-target="#list" hx-push-url="false"
+                title="Home: mail per day, yesterday's report, rules at work and arrivals (g b)" {
+                (icon("home"))
+                span.label { "Home" }
+            }
             a.container-link href="#today" hx-get="/today" hx-target="#list" hx-push-url="false"
                 title="Today: agenda, what needs you, what is due and what waits for an answer (g h)" {
                 (icon("calendar"))

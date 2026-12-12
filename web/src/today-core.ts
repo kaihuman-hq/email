@@ -1,7 +1,8 @@
 // Today view (`/today`, server: web/today.rs): pure helpers.
 
+/** Views that need the browser's offset: Today and Home. */
 export function isTodayPath(path: string): boolean {
-  return path === '/today' || path.startsWith('/today?');
+  return /^\/(today|home)(\?|$)/.test(path);
 }
 
 /** Drop every `tzo` from a path's query (htmx appends the parameter itself, so a second one would be a 400). */
