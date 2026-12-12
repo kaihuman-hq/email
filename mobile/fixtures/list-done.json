@@ -1,0 +1,175 @@
+{
+  "items": [
+    {
+      "t": "thread",
+      "id": "3001",
+      "subject": "Re: Plumber appointment",
+      "snippet": "Perfect, see you Wednesday at 10.",
+      "at": 1797044400,
+      "unread": false,
+      "n": 3,
+      "container": "done",
+      "from": {
+        "name": "Stefan Maurer",
+        "addr": "stefan@maurer-sanitaer.example",
+        "mine": false,
+        "tile": {
+          "text": "SM",
+          "ring": "lo",
+          "hue": 220
+        }
+      },
+      "att": false,
+      "needs": false,
+      "labels": [],
+      "state": {
+        "todo": false,
+        "aside": false,
+        "muted": false
+      }
+    },
+    {
+      "t": "thread",
+      "id": "3002",
+      "subject": "Your parcel was delivered",
+      "snippet": "Left with a neighbour at number 14.",
+      "at": 1796979600,
+      "unread": false,
+      "n": 1,
+      "container": "done",
+      "from": {
+        "name": "ParcelPost",
+        "addr": "status@parcelpost.example",
+        "mine": false,
+        "tile": {
+          "text": "PP",
+          "ring": "lo",
+          "hue": 45
+        }
+      },
+      "att": false,
+      "needs": false,
+      "labels": [],
+      "state": {
+        "todo": false,
+        "aside": false,
+        "muted": false
+      }
+    },
+    {
+      "t": "thread",
+      "id": "3003",
+      "subject": "Receipt for your order",
+      "snippet": "Thank you for shopping with us. Your receipt is attached.",
+      "at": 1796893200,
+      "unread": false,
+      "n": 1,
+      "container": "done",
+      "from": {
+        "name": "Hofladen Nord",
+        "addr": "shop@hofladen-nord.example",
+        "mine": false,
+        "tile": {
+          "text": "HN",
+          "ring": "lo",
+          "hue": 130
+        }
+      },
+      "att": true,
+      "needs": false,
+      "labels": [],
+      "state": {
+        "todo": false,
+        "aside": false,
+        "muted": false
+      }
+    },
+    {
+      "t": "thread",
+      "id": "3004",
+      "subject": "Re: Rent increase",
+      "snippet": "Understood, thank you for explaining.",
+      "at": 1796806800,
+      "unread": false,
+      "n": 6,
+      "container": "done",
+      "from": {
+        "name": "Hausverwaltung Klein",
+        "addr": "info@klein-verwaltung.example",
+        "mine": false,
+        "tile": {
+          "text": "HK",
+          "ring": "mid",
+          "hue": 5
+        }
+      },
+      "att": false,
+      "needs": false,
+      "labels": [],
+      "state": {
+        "todo": false,
+        "aside": false,
+        "muted": false
+      }
+    },
+    {
+      "t": "thread",
+      "id": "3005",
+      "subject": "Great talk yesterday",
+      "snippet": "It was lovely to meet you. Let us stay in touch.",
+      "at": 1796634000,
+      "unread": false,
+      "n": 2,
+      "container": "done",
+      "from": {
+        "name": "Noor Haddad",
+        "addr": "noor@haddad.example",
+        "mine": false,
+        "tile": {
+          "text": "NH",
+          "ring": "hi",
+          "hue": 160
+        }
+      },
+      "att": false,
+      "needs": false,
+      "labels": [],
+      "state": {
+        "todo": false,
+        "aside": false,
+        "muted": false
+      }
+    },
+    {
+      "t": "thread",
+      "id": "3006",
+      "subject": "Sent: Tax documents",
+      "snippet": "Attached are the documents for this year.",
+      "at": 1796547600,
+      "unread": false,
+      "n": 2,
+      "container": "done",
+      "from": {
+        "name": "You",
+        "addr": "me@kaihuman.example",
+        "mine": true,
+        "tile": {
+          "text": "Y",
+          "ring": "me",
+          "hue": 250
+        }
+      },
+      "att": true,
+      "needs": false,
+      "labels": [],
+      "state": {
+        "todo": false,
+        "aside": false,
+        "muted": false
+      }
+    }
+  ],
+  "next": null,
+  "asof": "90412",
+  "total": 6
+}

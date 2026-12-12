@@ -74,7 +74,7 @@ and commits `pnpm-lock.yaml`.
 | dev: `playwright` | 1.63.0 (as `web/`; never run `playwright install`) | | |
 
 Where the SDK lists a `~` range, the pin is the version named in that range. WP-M1 step 0 runs
-`npx expo install --check`; if it asks for another patch version, that version is pinned and this
+`npx expo install --check` (it wants `typescript ~6.0.3`; `typescript` is in `expo.install.exclude`, 7.0.2 typechecks the app); if it asks for another patch version, that version is pinned and this
 table is corrected in the same commit. No state library, no UI kit, no jest: pure logic lives in
 `*-core.ts` files tested with `node --test` (type stripping, as in `web/`).
 

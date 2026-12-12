@@ -1,0 +1,35 @@
+// "Ink & paper": the web's tokens (web/src/app.css :root, dark) as sRGB hex for React Native.
+
+export interface Palette {
+  bg: string; pane: string; card: string; fg: string; fg2: string; mut: string;
+  line: string; line2: string; acc: string; accSub: string; accText: string; onAcc: string;
+  ok: string; bad: string; warn: string; warnBg: string;
+  ringHi: string; ringMid: string; ringLo: string; scrim: string;
+}
+
+export const light: Palette = {
+  bg: '#fdfcfa', pane: '#fbfaf7', card: '#ffffff', fg: '#16181d', fg2: '#3b3d44', mut: '#666970',
+  line: '#e9e8e5', line2: '#d3d1cd', acc: '#3552bc', accSub: '#eaf0ff', accText: '#2941a3', onAcc: '#ffffff',
+  ok: '#137d41', bad: '#ba1d27', warn: '#8d4400', warnBg: '#ffe8b6',
+  ringHi: '#3b3d44', ringMid: '#8a8c93', ringLo: '#d3d1cd', scrim: 'rgba(22,24,29,0.28)',
+};
+
+export const dark: Palette = {
+  bg: '#0f1013', pane: '#121417', card: '#18191d', fg: '#edebe7', fg2: '#c6c4be', mut: '#8d8f95',
+  line: '#202126', line2: '#313338', acc: '#7fa0fc', accSub: '#212a44', accText: '#a8c2ff', onAcc: '#0a111f',
+  ok: '#63ca84', bad: '#fd736d', warn: '#f2b966', warnBg: '#523709',
+  ringHi: '#a9abb0', ringMid: '#63656b', ringLo: '#3a3c41', scrim: 'rgba(0,0,0,0.5)',
+};
+
+export const font = {
+  serif: 'Newsreader_400Regular',
+  serifItalic: 'Newsreader_400Regular_Italic',
+  serifMedium: 'Newsreader_500Medium',
+  sans: 'Inter_400Regular',
+  sansMedium: 'Inter_500Medium',
+  sansSemi: 'Inter_600SemiBold',
+} as const;
+
+export const space = { xs: 4, s: 8, m: 12, l: 16, xl: 24, xxl: 32 } as const;
+export const radius = { card: 20, pill: 999, tile: 999, row: 0 } as const;
+export const size = { row: 64, dock: 56, tile: 36, hit: 44 } as const;

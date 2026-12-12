@@ -1,0 +1,122 @@
+{
+  "thread": {
+    "t": "thread",
+    "id": "1001",
+    "subject": "Dinner on Friday?",
+    "snippet": "Thanks for the offer. Would 7:30 work, or is that too late for you?",
+    "at": 1797058800,
+    "unread": true,
+    "n": 3,
+    "container": "needs-answer",
+    "from": {
+      "name": "Mara Lindqvist",
+      "addr": "mara@lindqvist.example",
+      "mine": false,
+      "tile": {
+        "text": "ML",
+        "ring": "hi",
+        "hue": 210
+      }
+    },
+    "att": true,
+    "needs": true,
+    "labels": [],
+    "state": {
+      "todo": false,
+      "aside": false,
+      "muted": false
+    }
+  },
+  "messages": [
+    {
+      "id": "5001",
+      "from": {
+        "name": "You",
+        "addr": "me@kaihuman.example",
+        "mine": true,
+        "tile": {
+          "text": "Y",
+          "ring": "me",
+          "hue": 250
+        }
+      },
+      "to": [
+        "mara@lindqvist.example"
+      ],
+      "cc": [],
+      "at": 1796965200,
+      "read": true,
+      "text": "Hi Mara,\n\nIt has been too long. Would you like to have dinner on Friday? I know a small place near the river.\n\nBest,\nKai",
+      "has_html": false,
+      "show_html": false,
+      "blocked_images": false,
+      "trackers": [],
+      "attachments": []
+    },
+    {
+      "id": "5002",
+      "from": {
+        "name": "Mara Lindqvist",
+        "addr": "mara@lindqvist.example",
+        "mine": false,
+        "tile": {
+          "text": "ML",
+          "ring": "hi",
+          "hue": 210
+        }
+      },
+      "to": [
+        "me@kaihuman.example"
+      ],
+      "cc": [],
+      "at": 1796976000,
+      "read": true,
+      "text": "Hi Kai,\n\nI would love that! The river place sounds perfect. I put the menu in the attachment so you can look at it.\n\nMara",
+      "has_html": false,
+      "show_html": false,
+      "blocked_images": false,
+      "trackers": [],
+      "attachments": [
+        {
+          "n": 0,
+          "name": "menu-riverside.pdf",
+          "type": "application/pdf",
+          "size": 184320
+        }
+      ]
+    },
+    {
+      "id": "5003",
+      "from": {
+        "name": "Mara Lindqvist",
+        "addr": "mara@lindqvist.example",
+        "mine": false,
+        "tile": {
+          "text": "ML",
+          "ring": "hi",
+          "hue": 210
+        }
+      },
+      "to": [
+        "me@kaihuman.example"
+      ],
+      "cc": [],
+      "at": 1797058800,
+      "read": false,
+      "text": "Thanks for the offer. Would 7:30 work, or is that too late for you?\n\nAlso, I will bring the book.\n\nMara",
+      "has_html": false,
+      "show_html": false,
+      "blocked_images": false,
+      "trackers": [],
+      "attachments": []
+    }
+  ],
+  "reply": {
+    "from": "me@kaihuman.example",
+    "to": [
+      "mara@lindqvist.example"
+    ],
+    "cc": [],
+    "subject": "Re: Dinner on Friday?"
+  }
+}

@@ -1,0 +1,121 @@
+{
+  "items": [
+    {
+      "t": "thread",
+      "id": "1001",
+      "subject": "Dinner on Friday?",
+      "snippet": "Thanks for the offer...",
+      "at": 1797058800,
+      "unread": false,
+      "n": 3,
+      "container": "needs-answer",
+      "from": {
+        "name": "Mara Lindqvist",
+        "addr": "mara@lindqvist.example",
+        "mine": false,
+        "tile": {
+          "text": "ML",
+          "ring": "hi",
+          "hue": 210
+        }
+      },
+      "att": true,
+      "needs": false,
+      "labels": [],
+      "state": {
+        "todo": false,
+        "aside": false,
+        "muted": false
+      },
+      "excerpt": "Would you like to have <mark>dinner</mark> on Friday? I know a small place near the river."
+    },
+    {
+      "t": "thread",
+      "id": "7001",
+      "subject": "Dinner reservation confirmed",
+      "snippet": "Your table for two",
+      "at": 1796288400,
+      "unread": false,
+      "n": 1,
+      "container": "paper-trail",
+      "from": {
+        "name": "Riverside Bistro",
+        "addr": "booking@riverside-bistro.example",
+        "mine": false,
+        "tile": {
+          "text": "RB",
+          "ring": "lo",
+          "hue": 15
+        }
+      },
+      "att": false,
+      "needs": false,
+      "labels": [],
+      "state": {
+        "todo": false,
+        "aside": false,
+        "muted": false
+      },
+      "excerpt": "Your table for two is reserved. <mark>Dinner</mark> is served from 18:00."
+    },
+    {
+      "t": "thread",
+      "id": "7002",
+      "subject": "Re: Team dinner",
+      "snippet": "Sounds good",
+      "at": 1794387600,
+      "unread": false,
+      "n": 4,
+      "container": "done",
+      "from": {
+        "name": "Jonas Keller",
+        "addr": "jonas@keller.example",
+        "mine": false,
+        "tile": {
+          "text": "JK",
+          "ring": "lo",
+          "hue": 280
+        }
+      },
+      "att": false,
+      "needs": false,
+      "labels": [],
+      "state": {
+        "todo": false,
+        "aside": false,
+        "muted": false
+      },
+      "excerpt": "Let us do the team <mark>dinner</mark> after the release, maybe the Italian place."
+    },
+    {
+      "t": "thread",
+      "id": "7003",
+      "subject": "Recipe: dinner in 20 minutes",
+      "snippet": "Quick pasta",
+      "at": 1793610000,
+      "unread": false,
+      "n": 1,
+      "container": "feed",
+      "from": {
+        "name": "Kitchen Table",
+        "addr": "cook@kitchentable.example",
+        "mine": false,
+        "tile": {
+          "text": "KT",
+          "ring": "lo",
+          "hue": 15
+        }
+      },
+      "att": false,
+      "needs": false,
+      "labels": [],
+      "state": {
+        "todo": false,
+        "aside": false,
+        "muted": false
+      },
+      "excerpt": "A fast weeknight <mark>dinner</mark> with lemon, garlic and whatever greens you have."
+    }
+  ],
+  "next": null
+}
