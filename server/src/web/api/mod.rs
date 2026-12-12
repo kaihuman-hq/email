@@ -6,8 +6,9 @@
 
 use axum::{
     Json, Router,
-    routing::{get, post},
+    routing::{delete, get, post},
 };
+pub mod actions;
 pub mod conv;
 pub mod home;
 pub mod identities;
@@ -15,6 +16,7 @@ pub mod list;
 pub mod model;
 pub mod screener;
 pub mod search;
+pub mod send;
 pub mod thread;
 
 use serde_json::{Value, json};
@@ -42,6 +44,9 @@ fn private_routes() -> Router<AppState> {
             get(attachments::download),
         )
         .route("/identities", get(identities::identities))
+        .route("/actions", post(actions::actions))
+        .route("/send", post(send::send))
+        .route("/outbox/{id}", delete(send::cancel))
         // Aliases: the web's own handlers (JSON in and out), reused as they are.
         .merge(draft_routes::router())
         .merge(upload_routes::router())

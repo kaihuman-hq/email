@@ -43,7 +43,7 @@ pub struct TrashForm {
 }
 
 #[derive(Serialize)]
-pub(super) struct RuleOut {
+pub(crate) struct RuleOut {
     pub(super) id: i64,
     pub(super) name: String,
     /// Newly created by this request (undo deletes it, `DELETE /smart-rules/{id}`).
@@ -53,27 +53,27 @@ pub(super) struct RuleOut {
 }
 
 #[derive(Serialize)]
-struct Prev {
-    gm_thrid: i64,
-    previous: Container,
+pub(crate) struct Prev {
+    pub gm_thrid: i64,
+    pub previous: Container,
 }
 
 #[derive(Serialize)]
-struct StackMoved {
-    key: String,
-    title: String,
-    to: Container,
-    threads: usize,
-    moved: Vec<Prev>,
-    rule: Option<RuleOut>,
+pub(crate) struct StackMoved {
+    pub key: String,
+    pub title: String,
+    pub to: Container,
+    pub threads: usize,
+    pub moved: Vec<Prev>,
+    pub rule: Option<RuleOut>,
 }
 
 #[derive(Serialize)]
-struct StackTrashed {
-    key: String,
-    title: String,
-    threads: usize,
-    ids: Vec<i64>,
+pub(crate) struct StackTrashed {
+    pub key: String,
+    pub title: String,
+    pub threads: usize,
+    pub ids: Vec<i64>,
 }
 
 fn scope(f: &Option<String>) -> AppResult<Option<Container>> {
@@ -116,7 +116,26 @@ pub async fn group_move(
 ) -> AppResult<Response> {
     let to: Container = f.to.parse().map_err(AppError::bad)?;
     let from = scope(&f.from)?;
-    let key = f.key.clone();
+    let out = group_move_core(&s, f.key, to, from).await?;
+    Ok(changed(&h, &out, |o| {
+        templates::note(&format!(
+            "Stack {} ({}) moved to {}",
+            o.title,
+            o.threads,
+            templates::label(o.to)
+        ))
+    }))
+}
+
+/// Every thread of the stack (optionally only those in `from`) to `to`; sorting containers
+/// also save the stack rule.
+pub(crate) async fn group_move_core(
+    s: &AppState,
+    key: String,
+    to: Container,
+    from: Option<Container>,
+) -> AppResult<StackMoved> {
+    let key0 = key.clone();
     let (title, before) =
         s.db.call(move |c| {
             let mut before = Vec::new();
@@ -138,7 +157,7 @@ pub async fn group_move(
     }
     let ids = before.iter().map(|p| p.gm_thrid).collect();
     apply_bulk(
-        &s,
+        s,
         ids,
         Effects {
             container: Some(to),
@@ -147,26 +166,18 @@ pub async fn group_move(
     )
     .await?;
     let rule = if always_allowed(to) {
-        Some(save_rule(&s, &f.key, to).await?)
+        Some(save_rule(s, &key0, to).await?)
     } else {
         None
     };
-    let out = StackMoved {
-        key: f.key,
+    Ok(StackMoved {
+        key: key0,
         threads: before.len(),
         moved: before,
         to,
         rule,
         title,
-    };
-    Ok(changed(&h, &out, |o| {
-        templates::note(&format!(
-            "Stack {} ({}) moved to {}",
-            o.title,
-            o.threads,
-            templates::label(o.to)
-        ))
-    }))
+    })
 }
 
 pub(super) async fn save_rule(s: &AppState, key: &str, to: Container) -> AppResult<RuleOut> {
@@ -219,7 +230,19 @@ pub async fn group_trash(
     Form(f): Form<TrashForm>,
 ) -> AppResult<Response> {
     let from = scope(&f.from)?;
-    let key = f.key.clone();
+    let out = group_trash_core(&s, f.key, from).await?;
+    Ok(changed(&h, &out, |o| {
+        templates::note(&format!("Stack {} ({}) deleted", o.title, o.threads))
+    }))
+}
+
+/// Delete every thread of the stack (optionally only those in `from`).
+pub(crate) async fn group_trash_core(
+    s: &AppState,
+    key: String,
+    from: Option<Container>,
+) -> AppResult<StackTrashed> {
+    let key0 = key.clone();
     let (title, ids, known) =
         s.db.call(move |c| {
             let ids = wf::group_thread_ids(c, &key, from)?;
@@ -244,16 +267,13 @@ pub async fn group_trash(
         return Err(AppError::not_found("stack not found"));
     }
     for &id in &ids {
-        crate::trash::schedule(&s, id);
+        crate::trash::schedule(s, id);
         let _ = s.ui_tx.send(UiEvent::ThreadUpdated { gm_thrid: id });
     }
-    let out = StackTrashed {
-        key: f.key,
+    Ok(StackTrashed {
+        key: key0,
         threads: ids.len(),
         ids,
         title,
-    };
-    Ok(changed(&h, &out, |o| {
-        templates::note(&format!("Stack {} ({}) deleted", o.title, o.threads))
-    }))
+    })
 }

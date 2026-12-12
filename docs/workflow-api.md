@@ -1400,3 +1400,25 @@ Shapes: `server/src/web/api/model.rs` (plan `docs/plans/mobile-plan.md`, section
 `<snap>.<pos>`; a gone snapshot answers 409 `stale`), `/identities`. Aliases of the web handlers:
 `/drafts*`, `/uploads*`, `/contacts/suggest`, `/prefs.json`, `/zero/tick` (form body), `/events`.
 `/meta` has `demo: true` only for the mock router.
+
+### Actions and send (WP-S1 write side)
+
+`POST /api/v1/actions` `{ops: Op[]}` (at most 50, else 400 `too_many_ops`; at most 500 ids per op) ->
+`{results: [{ok, error?, undo?: Op[]}], counts, open, needs_you}`. Ops run in order on the web's own
+cores (`routes::apply_container`, `move_routes::move_thread_core`, `stack_routes::group_move_core` /
+`group_trash_core`, `routes::screener_decide_core`, `state_routes::snooze_core` / `unsnooze_core`,
+`thread_state::set_todo` / `set_pinned`, `trash`); each thread is one transaction that also stores
+its Gmail rows in `imap_queue`. A failing op (unknown id, bad container, 409 for `untrash` after the
+undo window) answers `ok: false` + `error` and does not stop the next; ids of that op before the
+failure stay applied and no `undo` is returned. `undo` is the inverse op list (`done` / `move` / `screen` /
+`stack_done` -> `move` back per previous container with `always: false`; `trash` / `stack_trash` ->
+`untrash`; `read` / `unread` -> the other, only when `\Seen` changed; `snooze` / `unsnooze` -> `snooze`
+with the old time or `unsnooze`; `todo` / `aside` -> same op with the old `on`). `move` saves a stack /
+sender rule for sorting targets unless `always: false`; the undo does not remove that rule (gap).
+`screen` takes every Screener thread of `addr` (no domain scope).
+
+`POST /api/v1/send` (`SendIn`) -> `SendOut {outbox_id, undo_until, moved_to?}`: the web's `POST /send`
+(`compose::send_core`; `SendForm::from_api`: `reply_all` = web `all`, `tzo` = minus the web's `tz`,
+`uploads` = `atts`). A reply moves its thread by the `after_send` pref (default `done`); `moved_to` is
+that container when the thread moved. No send-later, forward, project or separate send over the API.
+`DELETE /api/v1/outbox/{id}` -> 204 (also a batch id; restores the after-send move) or 409 `too_late`.
