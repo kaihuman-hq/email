@@ -106,6 +106,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
         37,
         include_str!("../../migrations/037_attachment_blob_of.sql"),
     ),
+    (38, include_str!("../../migrations/038_rule_runs.sql")),
 ];
 
 #[derive(Debug, thiserror::Error)]
