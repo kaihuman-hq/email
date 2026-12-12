@@ -37,7 +37,7 @@ export function MailList({ view, stack, header, onScroll, emptyText }: {
       return;
     }
     setQueue(items.filter((i) => i.t === 'thread').map((i) => (i as { id: string }).id));
-    router.push(`/thread/${item.id}`);
+    router.push({ pathname: '/thread/[id]', params: { id: item.id, view } });
   }, [items, view]);
 
   const refresh = useCallback(async () => {
@@ -47,13 +47,13 @@ export function MailList({ view, stack, header, onScroll, emptyText }: {
 
   const renderItem = useCallback(({ item }: { item: Item }) => (
     <Animated.View exiting={rowExit(reduceMotion)}>
-      <SwipeRow item={item} onDone={() => done(item)} onLater={() => later(item)}>
+      <SwipeRow item={item} onDone={() => done(item, view)} onLater={() => later(item)}>
         {item.t === 'stack'
           ? <StackRow stack={item} onPress={() => open(item)} />
           : <Row thread={item} onPress={() => open(item)} />}
       </SwipeRow>
     </Animated.View>
-  ), [open, reduceMotion]);
+  ), [open, reduceMotion, view]);
 
   return (
     <Animated.FlatList

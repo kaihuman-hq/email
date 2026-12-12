@@ -16,8 +16,8 @@ export function HtmlFrame({ url, headers }: { url: string; headers?: Record<stri
       setSupportMultipleWindows={false}
       onShouldStartLoadWithRequest={(req) => {
         if (req.url === url || req.url.startsWith('about:')) return true;
-        if (req.navigationType === 'click') { Linking.openURL(req.url).catch(() => {}); return false; }
-        return true;
+        Linking.openURL(req.url).catch(() => {});
+        return false;
       }}
     />
   );

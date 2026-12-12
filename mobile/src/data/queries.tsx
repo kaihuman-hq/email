@@ -61,6 +61,7 @@ export function useMarkRead(id: string | undefined, unread: boolean): void {
   useEffect(() => {
     if (!id || !unread) return;
     const t = setTimeout(() => {
+      // Bypasses runOps on purpose: marking read is silent (no undo pill, no haptics).
       api.actions([{ op: 'read', ids: [id] }]).then((out) => {
         refreshAfterActions(out);
         queryClient.invalidateQueries({ queryKey: ['thread', id] });

@@ -18,8 +18,9 @@ export function httpApi(cfg: HttpConfig): Api {
     ...extra,
   });
 
-  async function call<T>(method: string, path: string, body?: unknown, raw = false): Promise<T> {
-    const init: RequestInit = { method, headers: headers(body !== undefined && !raw ? { 'Content-Type': 'application/json' } : undefined) };
+  async function call<T>(method: string, path: string, body?: unknown, raw = false, contentType?: string): Promise<T> {
+    const ct = contentType ?? (body !== undefined && !raw ? 'application/json' : undefined);
+    const init: RequestInit = { method, headers: headers(ct ? { 'Content-Type': ct } : undefined) };
     if (body !== undefined) init.body = raw ? (body as BodyInit) : JSON.stringify(body);
     let res: Response;
     try { res = await fetch(root + path, init); } catch (e) {
@@ -60,10 +61,10 @@ export function httpApi(cfg: HttpConfig): Api {
       del: (key) => call<void>('DELETE', `/drafts/${encodeURIComponent(key)}`),
     },
     upload: (name, type, bytes) =>
-      call<Upload>('POST', '/uploads' + qs({ name, type }), bytes as BodyInit, true),
+      call<Upload>('POST', '/uploads' + qs({ name, type }), bytes as BodyInit, true, type),
     suggest: (q) => call<Suggestion[]>('GET', '/contacts/suggest' + qs({ q })),
     prefs: () => call<Prefs>('GET', '/prefs.json'),
-    zeroTick: (day) => call<unknown>('POST', '/zero/tick', `day=${day}`, true),
+    zeroTick: (day) => call<unknown>('POST', '/zero/tick', `day=${day}`, true, 'application/x-www-form-urlencoded'),
     device: {
       put: (d: DevicePut) => call<void>('PUT', '/device', d),
       del: () => call<void>('DELETE', '/device'),
@@ -72,21 +73,27 @@ export function httpApi(cfg: HttpConfig): Api {
   };
 }
 
-/** SSE: EventSource on web (cookie / mock), react-native-sse on native (Bearer header). */
+const EVENTS = ['message', 'new_mail', 'mail-changed', 'resync', 'list-stale', 'draft-changed', 'cal-changed'];
+
+/** SSE: EventSource on web with the mock (no header needed), react-native-sse elsewhere (Bearer header, also on web via XHR). */
 function openEvents(url: string, token: string | undefined, onEvent: (e: LiveEvent) => void): () => void {
   const ES: typeof EventSource | undefined = (globalThis as { EventSource?: typeof EventSource }).EventSource;
-  if (ES && !token) {
+  if (ES && (!token || token === 'mock')) {
     const es = new ES(url);
     const handler = (e: MessageEvent) => onEvent({ type: e.type, data: e.data });
-    for (const t of ['message', 'new_mail', 'mail-changed', 'resync', 'list-stale']) es.addEventListener(t, handler as EventListener);
+    for (const t of EVENTS) es.addEventListener(t, handler as EventListener);
     return () => es.close();
   }
-  // Native: loaded lazily so the web bundle never needs it.
   let stop = () => {};
+  let closed = false;
   import('react-native-sse').then(({ default: RNES }) => {
-    const es = new RNES(url, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
-    es.addEventListener('message', (e) => onEvent({ type: 'message', data: (e as { data?: string }).data ?? undefined }));
+    if (closed) return;
+    const es = new RNES<string>(url, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+    for (const t of EVENTS) {
+      (es as unknown as { addEventListener(t: string, f: (e: { data?: string | null }) => void): void })
+        .addEventListener(t, (e) => onEvent({ type: t, data: e.data ?? undefined }));
+    }
     stop = () => es.close();
   }).catch(() => {});
-  return () => stop();
+  return () => { closed = true; stop(); };
 }

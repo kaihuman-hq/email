@@ -37,7 +37,7 @@ function openItem(item: Item, view: MailView | undefined, all: Item[]) {
     return;
   }
   setQueue(all.filter((i) => i.t === 'thread').map((i) => (i as { id: string }).id));
-  router.push(`/thread/${item.id}`);
+  router.push({ pathname: '/thread/[id]', params: { id: item.id, view: view ?? item.container } });
 }
 
 function Header({ home }: { home: Home }) {
@@ -140,7 +140,7 @@ function SectionCard({ s }: { s: Section }) {
         {s.items.slice(0, 4).map((item, i) => (
           <Animated.View key={item.t === 'stack' ? item.key : item.id} exiting={rowExit(reduceMotion)} layout={listLayout(reduceMotion)}>
             {i ? <Hairline inset={ROW_TEXT_INSET - gutter + CARD_PAD} /> : null}
-            <SwipeRow item={item} onDone={() => done(item)} onLater={() => later(item)}>
+            <SwipeRow item={item} onDone={() => done(item, view ?? (item.t === 'stack' ? item.newest.container : item.container))} onLater={() => later(item)}>
               {item.t === 'stack'
                 ? <StackRow stack={item} pad={CARD_PAD} onPress={() => openItem(item, view, s.items)} />
                 : <Row thread={item} pad={CARD_PAD} note={s.notes?.[item.id]} onPress={() => openItem(item, view, s.items)} />}

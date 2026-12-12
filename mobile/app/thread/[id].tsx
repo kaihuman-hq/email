@@ -2,11 +2,11 @@
 // Plain text is native; HTML mail shows its text first with "Show original" (newsletters open the
 // original at once). Fixed footer: Done · Later · Reply, overflow in a sheet. Marks read after 1 s.
 import { useEffect, useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router, useLocalSearchParams } from 'expo-router';
-import type { Msg, ThreadDoc } from '../../src/api/types';
+import type { Msg, ThreadDoc, View as MailView } from '../../src/api/types';
 import { useApi, useMode } from '../../src/api/client';
 import { useMarkRead, useThread } from '../../src/data/queries';
 import { foldDate } from '../../src/time-core';
@@ -23,6 +23,7 @@ import { T } from '../../src/ui/T';
 import { Tile } from '../../src/ui/Tile';
 import { act, done, later } from '../../src/ui/acts';
 import { nowS, tzo } from '../../src/ui/clock';
+import { allOk, canLater } from '../../src/ui/acts-core';
 import { nextAfter } from '../../src/ui/queue';
 import { VIEW_TITLE } from '../../src/ui/views';
 
@@ -124,7 +125,7 @@ function Marks({ doc }: { doc: ThreadDoc }) {
 }
 
 export default function ThreadScreen() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, view: viewParam } = useLocalSearchParams<{ id: string; view?: string }>();
   const { c, reduceMotion } = useTheme();
   const insets = useSafeAreaInsets();
   const api = useApi();
@@ -135,7 +136,10 @@ export default function ThreadScreen() {
 
   const last = doc?.messages[doc.messages.length - 1];
   // The demo back end has no HTML documents (htmlUrl = about:blank): stay on the text there.
-  const frameOk = !api.htmlUrl('0', false).startsWith('about:');
+  // A real server needs a Bearer header, which an iframe cannot send: text only on web there.
+  const frameOk = !api.htmlUrl('0', false).startsWith('about:')
+    && !(Platform.OS === 'web' && mode?.kind === 'server' && mode.token !== 'mock');
+  const [failed, setFailed] = useState(false);
   const [opened, setOpened] = useState<Set<string>>(new Set());
   const [original, setOriginal] = useState<string | null>(null);
   const [images, setImages] = useState(false);
@@ -157,9 +161,11 @@ export default function ThreadScreen() {
   };
   const reply = (m: 'reply' | 'reply_all') => router.push(`/compose?thread=${id}&mode=${m}`);
   const overflow = async (fn: () => Promise<unknown> | void, leave: boolean) => {
-    setMore(false); setMoving(false);
-    await fn();
-    if (leave) advance();
+    setMore(false); setMoving(false); setFailed(false);
+    const out = await fn();
+    if (!leave) return;
+    if (allOk(out as Parameters<typeof allOk>[0])) advance();
+    else setFailed(true);
   };
 
   if (!doc) {
@@ -223,12 +229,15 @@ export default function ThreadScreen() {
         </ScrollView>
       )}
 
+      {failed ? (
+        <View style={{ paddingHorizontal: gutter, paddingBottom: 8 }}><T v="meta" c="warn" accessibilityRole="alert">That did not go through. The mail stays here.</T></View>
+      ) : null}
       <View style={{ borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.line, backgroundColor: c.bg,
         paddingHorizontal: gutter - 6, paddingTop: 10, paddingBottom: insets.bottom + 10, flexDirection: 'row', gap: 8 }}>
-        <Button label="Done" left={<Icon name="check" color={c.fg} size={14} />} onPress={() => overflow(() => done(t), true)}
-          style={{ flex: 1, paddingHorizontal: 10 }} accessibilityLabel={t.container === 'done' ? 'Back to Needs answer' : 'Done'} />
-        <Button label="Later" left={<Icon name="clock" color={c.fg} size={14} />} onPress={() => overflow(() => later(t), true)}
-          style={{ flex: 1, paddingHorizontal: 10 }} />
+        <Button label="Done" left={<Icon name="check" color={c.fg} size={14} />} onPress={() => overflow(() => done(t, (viewParam as MailView | undefined) ?? t.container), true)}
+          style={{ flex: 1, paddingHorizontal: 10 }} accessibilityLabel={(viewParam ?? t.container) === 'done' ? 'Back to Needs answer' : 'Done'} />
+        {canLater(t) ? <Button label="Later" left={<Icon name="clock" color={c.fg} size={14} />} onPress={() => overflow(() => later(t), true)}
+          style={{ flex: 1, paddingHorizontal: 10 }} /> : null}
         <Button kind="accent" label="Reply" onPress={() => reply('reply')} style={{ flex: 1.3, paddingHorizontal: 10 }} />
       </View>
 
