@@ -8,6 +8,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { ThemeProvider, useTheme } from '../src/theme';
 import { SessionProvider, useSession } from '../src/data/session';
 import { DataProvider, useHome, useLive } from '../src/data/queries';
+import { PillHost } from '../src/actions/PillHost';
 import { setBadge } from '../src/native/push';
 import { useThemePref } from '../src/data/prefs';
 
@@ -50,6 +51,7 @@ function Nav() {
           <Stack.Screen name="zero" options={{ animation: 'fade' }} />
         </Stack.Protected>
       </Stack>
+      {paired ? <PillHost /> : null}
     </>
   );
 }
