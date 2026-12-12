@@ -451,6 +451,15 @@ pub async fn send(State(s): State<AppState>, Form(f): Form<SendForm>) -> AppResu
     Ok(templates::toast(&r.id, outbox::UNDO_DELAY_SECS))
 }
 
+/// One API array element = one address (`Doe, John <a@b>` has a comma inside the name), so
+/// each is reduced to its bare address before the list is joined for the form's splitter.
+fn join_addrs(v: &[String]) -> String {
+    v.iter()
+        .map(|a| bare_addr(a))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 impl SendForm {
     /// Build the form from the mobile API's `SendIn`; `after` is `stay` / `done` / `waiting`.
     pub(crate) fn from_api(i: &super::api::model::SendIn, after: &str) -> Self {
@@ -462,9 +471,9 @@ impl SendForm {
         let thread = i.thread.as_deref().and_then(|t| t.parse().ok());
         Self {
             from: i.from.clone(),
-            to: i.to.join(", "),
-            cc: i.cc.clone().unwrap_or_default().join(", "),
-            bcc: i.bcc.clone().unwrap_or_default().join(", "),
+            to: join_addrs(&i.to),
+            cc: join_addrs(i.cc.as_deref().unwrap_or_default()),
+            bcc: join_addrs(i.bcc.as_deref().unwrap_or_default()),
             subject: i.subject.clone(),
             body: i.body.clone(),
             thread,
@@ -473,6 +482,7 @@ impl SendForm {
             mode: mode.into(),
             quote: if i.quote == "none" { "none" } else { "below" }.into(),
             quote_body: None,
+            // `tzo` is `getTimezoneOffset()` (minutes west of UTC); the form's `tz` is east.
             tz: Some(-i.tzo),
             atts: i.uploads.clone().unwrap_or_default().join(","),
             fwd_drop: String::new(),

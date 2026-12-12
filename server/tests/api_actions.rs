@@ -370,3 +370,34 @@ async fn more_than_fifty_ops_is_a_400() {
     assert_eq!(st, StatusCode::BAD_REQUEST);
     assert_eq!(v["error"]["code"], "too_many_ops");
 }
+
+#[tokio::test]
+async fn a_op_failing_partway_reports_the_undo_of_the_ids_already_applied() {
+    let c = ctx();
+    let (st, v) = actions(&c.app, json!([{"op":"done","ids":["1","999"]}])).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    let r = &v["results"][0];
+    assert_eq!(r["ok"], false, "{v}");
+    assert!(r["error"].is_string());
+    assert_eq!(container(&c.state, 1), "done");
+    let undo = r["undo"].as_array().expect("partial undo");
+    assert_eq!(undo.len(), 1);
+    assert_eq!(undo[0]["op"], "move");
+    assert_eq!(undo[0]["ids"], json!(["1"]));
+    assert_eq!(undo[0]["to"], "needs-answer");
+}
+
+#[tokio::test]
+async fn snooze_wakes_the_worker_once() {
+    let mut c = ctx();
+    let until = email_server::db::now_unix() + 3600;
+    let (st, v) = actions(&c.app, json!([{"op":"snooze","ids":["1"],"until":until}])).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    let mut wakes = 0;
+    while let Ok(cmd) = c._rx.try_recv() {
+        if matches!(cmd, email_server::imap::ImapCommand::Wake) {
+            wakes += 1;
+        }
+    }
+    assert_eq!(wakes, 1);
+}

@@ -7,6 +7,7 @@ use axum::http::StatusCode;
 
 use super::conv::{ApiError, ApiResult};
 use super::model::{SendIn, SendOut};
+use crate::db::drafts;
 use crate::db::outbox::UNDO_DELAY_SECS;
 use crate::web::AppState;
 use crate::web::compose::{SendForm, cancel_core, send_core};
@@ -25,6 +26,12 @@ pub async fn send(State(s): State<AppState>, Json(i): Json<SendIn>) -> ApiResult
     }
     let after = s.db.call(|c| crate::db::prefs::load(c)).await?.after_send;
     let r = send_core(&s, SendForm::from_api(&i, &after)).await?;
+    // Like the web composer after a successful /send: the server draft is done with.
+    if let Some(key) = i.draft_key.as_deref().filter(|k| drafts::valid_key(k)) {
+        let key = key.to_string();
+        s.db.call(move |c| drafts::delete(c, &key)).await?;
+        let _ = s.imap_tx.try_send(crate::imap::ImapCommand::Wake);
+    }
     Ok(Json(SendOut {
         outbox_id: r.id,
         undo_until: r.now + UNDO_DELAY_SECS,

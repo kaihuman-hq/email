@@ -196,3 +196,75 @@ async fn new_mail_has_no_thread_and_no_move() {
     assert!(v.get("moved_to").is_none());
     assert_eq!(outbox_rows(&c.state).len(), 1);
 }
+
+#[tokio::test]
+async fn draft_key_deletes_the_server_draft_on_success_only() {
+    let c = ctx();
+    let put = |key: &'static str| {
+        let r = Request::builder()
+            .method("PUT")
+            .uri(format!("/drafts/{key}"))
+            .header(header::COOKIE, cookie())
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                json!({"body":"x","fields":{},"updated_at":1}).to_string(),
+            ))
+            .unwrap();
+        c.app.clone().oneshot(r)
+    };
+    assert!(put("7").await.unwrap().status().is_success());
+    let count = || {
+        c.state
+            .db
+            .with_conn(|q| {
+                Ok(
+                    q.query_row("SELECT count(*) FROM drafts WHERE key = '7'", [], |r| {
+                        r.get::<_, i64>(0)
+                    })?,
+                )
+            })
+            .unwrap()
+    };
+    assert_eq!(count(), 1);
+    let mut bad = reply("reply");
+    bad["to"] = json!(["nobody"]);
+    bad["draft_key"] = json!("7");
+    let (st, _) = call(&c.app, "POST", "/api/v1/send", Some(bad)).await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    assert_eq!(count(), 1, "a failed send keeps the draft");
+    let mut ok = reply("reply");
+    ok["draft_key"] = json!("7");
+    let (st, v) = call(&c.app, "POST", "/api/v1/send", Some(ok)).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    assert_eq!(count(), 0);
+}
+
+#[tokio::test]
+async fn display_name_with_a_comma_is_one_recipient() {
+    let c = ctx();
+    let mut m = reply("new");
+    m.as_object_mut().unwrap().remove("thread");
+    m["to"] = json!(["Doe, John <a@b.example>", "c@d.example"]);
+    let (st, v) = call(&c.app, "POST", "/api/v1/send", Some(m)).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    let p: Value = serde_json::from_str(&outbox_rows(&c.state)[0].1).unwrap();
+    assert_eq!(p["to"], json!(["a@b.example", "c@d.example"]));
+}
+
+#[tokio::test]
+async fn api_home_is_not_served_without_a_session() {
+    let c = ctx();
+    for uri in ["/api/v1/home", "/api/v1/meta"] {
+        let res = c
+            .app
+            .clone()
+            .oneshot(Request::get(uri).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert!(
+            res.status() != StatusCode::OK,
+            "{uri} served without auth: {}",
+            res.status()
+        );
+    }
+}

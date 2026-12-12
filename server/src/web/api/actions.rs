@@ -30,16 +30,19 @@ pub async fn actions(
     }
     let mut results = Vec::with_capacity(input.ops.len());
     for op in &input.ops {
-        results.push(match run(&s, op).await {
-            Ok(undo) => OpResult {
+        let mut undo = Vec::new();
+        let r = run(&s, op, &mut undo).await;
+        let undo = (!undo.is_empty()).then_some(undo);
+        results.push(match r {
+            Ok(()) => OpResult {
                 ok: true,
                 error: None,
-                undo: (!undo.is_empty()).then_some(undo),
+                undo,
             },
             Err(e) => OpResult {
                 ok: false,
                 error: Some(e.1),
-                undo: None,
+                undo,
             },
         });
     }
@@ -77,9 +80,8 @@ fn strs(ids: &[i64]) -> Vec<String> {
     ids.iter().map(i64::to_string).collect()
 }
 
-/// `Move` ops that put threads back where they were, one op per previous container.
-fn move_back(prev: &[(i64, Container)]) -> Vec<Op> {
-    let mut out: Vec<Op> = Vec::new();
+/// Add `Move` ops that put threads back where they were, one op per previous container.
+fn move_back(out: &mut Vec<Op>, prev: &[(i64, Container)]) {
     for (id, c) in prev {
         match out.iter_mut().find_map(|o| match o {
             Op::Move { to, ids, .. } if to == c.as_str() => Some(ids),
@@ -93,7 +95,6 @@ fn move_back(prev: &[(i64, Container)]) -> Vec<Op> {
             }),
         }
     }
-    out
 }
 
 fn container(s: &str) -> AppResult<Container> {
@@ -111,21 +112,19 @@ async fn prior(s: &AppState, id: i64) -> AppResult<(Container, thread_state::Thr
     .ok_or_else(|| AppError::not_found("thread not found"))
 }
 
-/// Run one op over its ids; the first failure ends the op (earlier ids stay applied and
-/// their inverse is still reported through the error-free part only when all succeed, so a
-/// failed op carries no undo).
-async fn run(s: &AppState, op: &Op) -> AppResult<Vec<Op>> {
+/// Run one op over its ids; the first failure ends the op. Earlier ids stay applied, and
+/// `undo` holds the inverse of exactly those (also when this returns an error).
+async fn run(s: &AppState, op: &Op, undo: &mut Vec<Op>) -> AppResult<()> {
     match op {
         Op::Done { ids } => {
-            let mut prev = Vec::new();
             for id in parse_ids(ids)? {
                 let (c, _) = prior(s, id).await?;
                 routes::apply_container(s, id, Container::Done).await?;
                 if c != Container::Done {
-                    prev.push((id, c));
+                    move_back(undo, &[(id, c)]);
                 }
             }
-            Ok(move_back(&prev))
+            Ok(())
         }
         Op::Move { ids, to, always } => {
             let to = container(to)?;
@@ -134,35 +133,31 @@ async fn run(s: &AppState, op: &Op) -> AppResult<Vec<Op>> {
             } else {
                 Always::Implicit
             };
-            let mut prev = Vec::new();
             for id in parse_ids(ids)? {
                 let (m, _) = move_thread_core(s, id, to, mode).await?;
                 if m.previous != to {
-                    prev.push((id, m.previous));
+                    move_back(undo, &[(id, m.previous)]);
                 }
             }
-            Ok(move_back(&prev))
+            Ok(())
         }
         Op::Trash { ids } => {
-            let ids = parse_ids(ids)?;
-            let mut done = Vec::new();
-            for id in ids {
+            for id in parse_ids(ids)? {
                 if !s.db.call(move |c| trash::trash(c, id)).await? {
                     return Err(AppError::not_found("thread not found"));
                 }
                 crate::trash::schedule(s, id);
                 let _ = s.ui_tx.send(UiEvent::ThreadUpdated { gm_thrid: id });
-                done.push(id);
+                add_id(undo, id, |ids| Op::Untrash { ids });
             }
-            Ok(vec![Op::Untrash { ids: strs(&done) }])
+            Ok(())
         }
         Op::Untrash { ids } => {
-            let mut done = Vec::new();
             for id in parse_ids(ids)? {
                 match s.db.call(move |c| trash::untrash(c, id)).await? {
                     Untrash::Restored => {
                         let _ = s.ui_tx.send(UiEvent::ThreadUpdated { gm_thrid: id });
-                        done.push(id);
+                        add_id(undo, id, |ids| Op::Trash { ids });
                     }
                     Untrash::Committed => {
                         return Err(AppError(
@@ -173,28 +168,22 @@ async fn run(s: &AppState, op: &Op) -> AppResult<Vec<Op>> {
                     Untrash::NotFound => return Err(AppError::not_found("thread not found")),
                 }
             }
-            Ok(vec![Op::Trash { ids: strs(&done) }])
+            Ok(())
         }
         Op::Read { ids } | Op::Unread { ids } => {
             let read = matches!(op, Op::Read { .. });
-            let mut changed = Vec::new();
             for id in parse_ids(ids)? {
                 if set_read(s, id, read).await? {
-                    changed.push(id);
+                    if read {
+                        add_id(undo, id, |ids| Op::Unread { ids });
+                    } else {
+                        add_id(undo, id, |ids| Op::Read { ids });
+                    }
                 }
             }
-            if changed.is_empty() {
-                return Ok(Vec::new());
-            }
-            let ids = strs(&changed);
-            Ok(vec![if read {
-                Op::Unread { ids }
-            } else {
-                Op::Read { ids }
-            }])
+            Ok(())
         }
         Op::Snooze { ids, until } => {
-            let mut undo = Vec::new();
             for id in parse_ids(ids)? {
                 let (_, st) = prior(s, id).await?;
                 if !state_routes::snooze_core(s, id, *until).await? {
@@ -202,10 +191,9 @@ async fn run(s: &AppState, op: &Op) -> AppResult<Vec<Op>> {
                 }
                 undo.push(snooze_undo(id, st.snoozed_until));
             }
-            Ok(undo)
+            Ok(())
         }
         Op::Unsnooze { ids } => {
-            let mut undo = Vec::new();
             for id in parse_ids(ids)? {
                 let (_, st) = prior(s, id).await?;
                 if !state_routes::unsnooze_core(s, id).await? {
@@ -215,12 +203,11 @@ async fn run(s: &AppState, op: &Op) -> AppResult<Vec<Op>> {
                     undo.push(snooze_undo(id, st.snoozed_until));
                 }
             }
-            Ok(undo)
+            Ok(())
         }
         Op::Todo { ids, on, prev } | Op::Aside { ids, on, prev } => {
             let todo = matches!(op, Op::Todo { .. });
             let (on, prev) = (*on, prev.clone());
-            let mut undo = Vec::new();
             for id in parse_ids(ids)? {
                 let (_, st) = prior(s, id).await?;
                 let before = if todo { st.todo } else { st.pinned };
@@ -264,7 +251,7 @@ async fn run(s: &AppState, op: &Op) -> AppResult<Vec<Op>> {
                     });
                 }
             }
-            Ok(undo)
+            Ok(())
         }
         Op::Screen {
             addr,
@@ -294,24 +281,42 @@ async fn run(s: &AppState, op: &Op) -> AppResult<Vec<Op>> {
                 .iter()
                 .map(|(id, _)| (*id, Container::Screener))
                 .collect();
-            Ok(move_back(&back))
+            move_back(undo, &back);
+            Ok(())
         }
         Op::StackDone { key, from } => {
             let from = container(from)?;
             let m = group_move_core(s, key.clone(), Container::Done, Some(from)).await?;
             let back: Vec<_> = m.moved.iter().map(|p| (p.gm_thrid, p.previous)).collect();
-            Ok(move_back(&back))
+            move_back(undo, &back);
+            Ok(())
         }
         Op::StackTrash { key, from } => {
             let from = container(from)?;
             let t = group_trash_core(s, key.clone(), Some(from)).await?;
-            Ok(if t.ids.is_empty() {
-                Vec::new()
-            } else {
-                vec![Op::Untrash { ids: strs(&t.ids) }]
-            })
+            if !t.ids.is_empty() {
+                undo.push(Op::Untrash { ids: strs(&t.ids) });
+            }
+            Ok(())
         }
     }
+}
+
+/// Add `id` to the undo op of the kind `mk` builds (one op per kind).
+fn add_id(undo: &mut Vec<Op>, id: i64, mk: fn(Vec<String>) -> Op) {
+    let kind = std::mem::discriminant(&mk(Vec::new()));
+    for o in undo.iter_mut() {
+        if std::mem::discriminant(&*o) == kind {
+            match o {
+                Op::Untrash { ids } | Op::Trash { ids } | Op::Read { ids } | Op::Unread { ids } => {
+                    ids.push(id.to_string());
+                    return;
+                }
+                _ => {}
+            }
+        }
+    }
+    undo.push(mk(vec![id.to_string()]));
 }
 
 fn snooze_undo(id: i64, before: Option<i64>) -> Op {

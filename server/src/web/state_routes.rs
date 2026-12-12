@@ -71,8 +71,15 @@ async fn finish(s: &AppState, h: &HeaderMap, id: i64, found: bool) -> AppResult<
     if !found {
         return Err(AppError::not_found("thread not found"));
     }
-    let _ = s.imap_tx.try_send(crate::imap::ImapCommand::Wake);
-    notify(s, &[id]);
+    wake_notify(s, id);
+    respond(s, h, id, true).await
+}
+
+/// Answer with the thread's state (the caller already woke the worker and notified the UI).
+async fn respond(s: &AppState, h: &HeaderMap, id: i64, found: bool) -> AppResult<Response> {
+    if !found {
+        return Err(AppError::not_found("thread not found"));
+    }
     let st =
         s.db.call(move |c| load(c, id))
             .await?
@@ -94,7 +101,7 @@ async fn snooze(
     Form(f): Form<SnoozeForm>,
 ) -> AppResult<Response> {
     let found = snooze_core(&s, id, f.until).await?;
-    finish(&s, &h, id, found).await
+    respond(&s, &h, id, found).await
 }
 
 /// Snooze until `until` (unix seconds; `0` wakes). Returns whether the thread exists.
@@ -138,7 +145,7 @@ async fn unsnooze(
     Path(id): Path<i64>,
 ) -> AppResult<Response> {
     let found = unsnooze_core(&s, id).await?;
-    finish(&s, &h, id, found).await
+    respond(&s, &h, id, found).await
 }
 
 /// Wake a snoozed thread now. Returns whether the thread exists.
