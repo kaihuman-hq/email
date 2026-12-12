@@ -35,15 +35,30 @@ pub enum Field {
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
 pub enum Op {
     /// Case-insensitive substring.
     #[default]
+    #[serde(rename = "contains")]
     Contains,
     /// Case-insensitive equality.
+    #[serde(rename = "equals")]
     Equals,
-    /// Case-insensitive regex.
+    /// Case-insensitive regex (advanced).
+    #[serde(rename = "regex")]
     Regex,
+    #[serde(rename = "starts_with")]
+    StartsWith,
+    #[serde(rename = "ends_with")]
+    EndsWith,
+    /// No text of the field contains the value.
+    #[serde(rename = "not_contains")]
+    NotContains,
+    /// Field missing or blank; takes no value.
+    #[serde(rename = "is_empty")]
+    IsEmpty,
+    /// Field present and not blank; takes no value.
+    #[serde(rename = "not_empty")]
+    NotEmpty,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -54,6 +69,7 @@ pub struct Condition {
     pub header: Option<String>,
     #[serde(default)]
     pub op: Op,
+    #[serde(default)]
     pub value: String,
     /// Invert the result.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -158,6 +174,11 @@ enum Matcher {
     Contains(String),
     Equals(String),
     Regex(Regex),
+    StartsWith(String),
+    EndsWith(String),
+    NotContains(String),
+    IsEmpty,
+    NotEmpty,
 }
 
 impl Matcher {
@@ -166,6 +187,19 @@ impl Matcher {
             Matcher::Contains(v) => text.to_lowercase().contains(v),
             Matcher::Equals(v) => text.trim().to_lowercase() == *v,
             Matcher::Regex(re) => re.is_match(text),
+            Matcher::StartsWith(v) => text.trim_start().to_lowercase().starts_with(v),
+            Matcher::EndsWith(v) => text.trim_end().to_lowercase().ends_with(v),
+            Matcher::NotContains(v) => !text.to_lowercase().contains(v),
+            Matcher::IsEmpty => text.trim().is_empty(),
+            Matcher::NotEmpty => !text.trim().is_empty(),
+        }
+    }
+
+    /// Test every text the field offers (no text = field missing).
+    fn test(&self, texts: &[&str]) -> bool {
+        match self {
+            Matcher::NotContains(_) | Matcher::IsEmpty => texts.iter().all(|t| self.is_match(t)),
+            _ => texts.iter().any(|t| self.is_match(t)),
         }
     }
 }
@@ -224,6 +258,14 @@ pub fn compile(
                 Op::Contains => Matcher::Contains(c.value.to_lowercase()),
                 Op::Equals => Matcher::Equals(c.value.trim().to_lowercase()),
                 Op::Regex => Matcher::Regex(ci_regex(&c.value)?),
+                Op::StartsWith | Op::EndsWith | Op::NotContains if c.value.trim().is_empty() => {
+                    return Err("this comparison needs a value".into());
+                }
+                Op::StartsWith => Matcher::StartsWith(c.value.trim().to_lowercase()),
+                Op::EndsWith => Matcher::EndsWith(c.value.trim().to_lowercase()),
+                Op::NotContains => Matcher::NotContains(c.value.to_lowercase()),
+                Op::IsEmpty => Matcher::IsEmpty,
+                Op::NotEmpty => Matcher::NotEmpty,
             };
             Ok(CompiledCondition {
                 field: c.field,
@@ -241,23 +283,31 @@ pub fn compile(
     })
 }
 
+fn one(v: Option<&str>) -> Vec<&str> {
+    v.into_iter().collect()
+}
+
 impl CompiledRule {
     pub fn matches(&self, m: &RuleInput<'_>) -> bool {
         let test = |c: &CompiledCondition| {
             let hit = match c.field {
-                Field::From => c.matcher.is_match(m.from_addr) || c.matcher.is_match(m.from_name),
-                Field::To => m.to.iter().any(|t| c.matcher.is_match(t)),
-                Field::Subject => c.matcher.is_match(m.subject),
-                Field::ListId => m
-                    .headers
-                    .get("list-id")
-                    .is_some_and(|v| c.matcher.is_match(v)),
-                Field::Header => m
-                    .headers
-                    .get(&c.header)
-                    .is_some_and(|v| c.matcher.is_match(v)),
-                Field::GroupKey => m.group_key.is_some_and(|k| c.matcher.is_match(k)),
-                Field::HasLabel => m.labels.iter().any(|l| c.matcher.is_match(l)),
+                Field::From => c.matcher.test(&[m.from_addr, m.from_name]),
+                Field::To => {
+                    let t: Vec<&str> = m.to.iter().map(String::as_str).collect();
+                    c.matcher.test(&t)
+                }
+                Field::Subject => c.matcher.test(&[m.subject]),
+                Field::ListId => c
+                    .matcher
+                    .test(&one(m.headers.get("list-id").map(String::as_str))),
+                Field::Header => c
+                    .matcher
+                    .test(&one(m.headers.get(&c.header).map(String::as_str))),
+                Field::GroupKey => c.matcher.test(&one(m.group_key)),
+                Field::HasLabel => {
+                    let t: Vec<&str> = m.labels.iter().map(String::as_str).collect();
+                    c.matcher.test(&t)
+                }
             };
             hit != c.negate
         };
@@ -480,6 +530,44 @@ mod tests {
             group_key: Some("domain:letter.com"),
             labels,
         }
+    }
+
+    fn run(json: &str, subject_to: Option<&[String]>) -> bool {
+        let h = Headers::default();
+        let none: Vec<String> = Vec::new();
+        let to = subject_to.unwrap_or(&none);
+        let r = compile(1, &cond(json), &[Action::Archive]).unwrap();
+        r.matches(&input(&h, &none, to))
+    }
+
+    #[test]
+    fn plain_ops() {
+        let c = |op: &str, v: &str| {
+            format!(r#"{{"conditions":[{{"field":"subject","op":"{op}","value":"{v}"}}]}}"#)
+        };
+        assert!(run(&c("starts_with", "weekly"), None));
+        assert!(!run(&c("starts_with", "digest"), None));
+        assert!(run(&c("ends_with", "#12"), None));
+        assert!(!run(&c("ends_with", "weekly"), None));
+        assert!(run(&c("not_contains", "invoice"), None));
+        assert!(!run(&c("not_contains", "DIGEST"), None));
+        assert!(!run(&c("is_empty", ""), None));
+        assert!(run(&c("not_empty", ""), None));
+        // Empty ops take no value; a missing header counts as empty.
+        let h = r#"{"conditions":[{"field":"header","header":"X-Nope","op":"is_empty"}]}"#;
+        assert!(run(h, None));
+        let to = r#"{"conditions":[{"field":"to","op":"is_empty"}]}"#;
+        assert!(run(to, None));
+        assert!(!run(to, Some(&["a@b.c".to_string()])));
+        // Old shapes parse unchanged.
+        assert!(run(
+            r#"{"conditions":[{"field":"subject","value":"digest"}]}"#,
+            None
+        ));
+        // Value is needed for text ops.
+        assert!(compile(1, &cond(&c("starts_with", "")), &[Action::Archive]).is_err());
+        assert!(compile(1, &cond(&c("not_contains", "")), &[Action::Archive]).is_err());
+        assert!(compile(1, &cond(&c("not_empty", "")), &[Action::Archive]).is_ok());
     }
 
     #[test]

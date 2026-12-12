@@ -19,3 +19,15 @@ a.sync-subject:hover { text-decoration: underline; }
   .sync-actions { grid-column: 2; grid-row: 1 / 3; flex-direction: column; }
   .sync-actions .btn, .sync-all .btn { min-height: 44px; }
 }
+
+/* Rule log (`GET /rules/runs`) */
+.rr-filter { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.rr-filter .chip[aria-current=true] { background: var(--accent); color: var(--on-accent, #fff); }
+.rr-list { list-style: none; margin: 0 0 12px; padding: 0; }
+.rr-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 2px 14px; padding: 10px 0; border-bottom: 1px solid var(--line); align-items: baseline; }
+.rr-subject { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rr-acts, .rr-from { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 720px) { .rr-row { grid-template-columns: minmax(0, 1fr) auto; } }
+
+/* Rule editor: one-sentence summary */
+.rule-sentence { margin: 0 0 6px; padding: 8px 10px; border-left: 3px solid var(--accent); background: var(--bg2, transparent); font-size: var(--fs-12_5, 13px); }

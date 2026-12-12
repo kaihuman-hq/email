@@ -436,6 +436,17 @@ pub fn apply_to_existing(
         if dry_run {
             continue;
         }
+        super::rule_runs::insert(
+            &tx,
+            now_unix(),
+            rule.id,
+            "apply",
+            id,
+            None,
+            &src.from_addr,
+            &src.subject,
+            &rule.actions,
+        )?;
         let mut eff = smart::Effects::default();
         for a in &rule.actions {
             eff.push(a);
@@ -541,6 +552,11 @@ mod tests {
             .unwrap();
             let dry = apply_to_existing(c, &cfg, &rule, true)?;
             assert_eq!((dry.matched.clone(), dry.changed.len()), (vec![10, 20], 0));
+            let all = crate::db::rule_runs::Range {
+                since: 0,
+                until: i64::MAX,
+            };
+            assert_eq!(crate::db::rule_runs::count(c, all)?, 0); // a dry run logs nothing
             assert_eq!(
                 crate::db::threads::get_thread(c, 10)?.unwrap().container,
                 "feed"
@@ -548,6 +564,16 @@ mod tests {
             let r = apply_to_existing(c, &cfg, &rule, false)?;
             assert_eq!((r.matched, r.changed), (vec![10, 20], vec![10]));
             assert_eq!(r.ops.len(), 1);
+            let runs = crate::db::rule_runs::list(c, all, None, 10, 0)?;
+            let mut thr: Vec<(i64, String, Option<i64>)> = runs
+                .iter()
+                .map(|x| (x.gm_thrid, x.source.clone(), x.gm_msgid))
+                .collect();
+            thr.sort();
+            assert_eq!(
+                thr,
+                vec![(10, "apply".into(), None), (20, "apply".into(), None)]
+            );
             assert_eq!(
                 crate::db::threads::get_thread(c, 10)?.unwrap().container,
                 "done"

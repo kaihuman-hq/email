@@ -1,0 +1,85 @@
+// Plain-language side of the rule editor: op names, the "From domain" shortcut and the
+// one-sentence summary. Pure (no DOM); the island in `islands/rule-editor.ts` uses it.
+import type { Act, Cond } from './rule-mail-core';
+
+/** `[select value, label]`; a leading `!` means `negate`. Regex is last, under "Advanced". */
+export const PLAIN_OPS: [string, string][] = [
+  ['contains', 'contains'], ['!contains', "doesn't contain"],
+  ['starts_with', 'starts with'], ['!starts_with', "doesn't start with"],
+  ['ends_with', 'ends with'], ['!ends_with', "doesn't end with"],
+  ['equals', 'is exactly'], ['!equals', 'is not'],
+  ['is_empty', 'is empty'], ['not_empty', 'is not empty'],
+];
+export const ADVANCED_OPS: [string, string][] = [['regex', 'matches pattern (regex)'], ['!regex', "doesn't match pattern"]];
+export const DOMAIN_OPS: [string, string][] = [['equals', 'is'], ['!equals', 'is not']];
+
+export const FIELDS: [string, string][] = [
+  ['from', 'From'], ['from_domain', 'From domain'], ['to', 'To / Cc'], ['subject', 'Subject'],
+  ['list_id', 'Mailing list (List-ID)'], ['header', 'Header'], ['group_key', 'Stack'], ['has_label', 'Label'],
+];
+
+/** Ops that take no value. */
+export const valueless = (op: string): boolean => /^!?(is_empty|not_empty)$/.test(op);
+
+const bare = (d: string) => d.trim().replace(/^@/, '');
+
+/** UI condition (field may be `from_domain`) to the stored shape. */
+export function encode(c: Cond): Cond {
+  if (c.field !== 'from_domain') return c;
+  const out: Cond = { field: 'from', op: 'ends_with', value: `@${bare(c.value)}` };
+  if (c.negate) out.negate = true;
+  return out;
+}
+
+/** Stored condition to the UI shape: `From ends with @x` shows as `From domain is x`. */
+export function decode(c: Cond): Cond {
+  if (c.field === 'from' && c.op === 'ends_with' && c.value.startsWith('@') && c.value.length > 1) {
+    const out: Cond = { field: 'from_domain', op: 'equals', value: c.value.slice(1) };
+    if (c.negate) out.negate = true;
+    return out;
+  }
+  return c;
+}
+
+const fieldName = (c: Cond): string => (c.field === 'header' ? `header ${c.header ?? ''}`.trim() : (FIELDS.find(([k]) => k === c.field)?.[1] ?? c.field));
+
+/** The label of op + negate, e.g. `!starts_with` -> "doesn't start with". */
+export function opLabel(c: Cond): string {
+  const key = (c.negate ? '!' : '') + (c.op ?? 'contains');
+  if (c.field === 'from_domain') return DOMAIN_OPS.find(([k]) => k === key)?.[1] ?? 'is';
+  const flip = c.negate && /^(is_empty|not_empty)$/.test(c.op ?? '');
+  if (flip) return c.op === 'is_empty' ? 'is not empty' : 'is empty';
+  return [...PLAIN_OPS, ...ADVANCED_OPS].find(([k]) => k === key)?.[1] ?? key;
+}
+
+export function describeCond(c: Cond): string {
+  const head = `${fieldName(c)} ${opLabel(c)}`;
+  return valueless(c.op ?? '') ? head : `${head} “${c.value}”`;
+}
+
+const where: Record<string, string> = { 'needs-answer': 'Needs answer', waiting: 'Waiting', feed: 'Feed', 'paper-trail': 'Records', done: 'Done', screener: 'Screener' };
+
+export function describeAct(a: Act): string {
+  switch (a.type) {
+    case 'add_label': return `add label “${a.label ?? ''}”`;
+    case 'remove_label': return `remove label “${a.label ?? ''}”`;
+    case 'archive': return 'move it to Done';
+    case 'move': return `move it to ${where[a.container ?? ''] ?? a.container ?? ''}`;
+    case 'mark_read': return 'mark it read';
+    case 'move_to_dev': return 'move it to Dev';
+    case 'set_needs_action': return a.value === false ? 'clear the “needs you” flag' : 'flag it “needs you”';
+    default: return a.type;
+  }
+}
+
+const list = (xs: string[], word: string): string =>
+  xs.length < 2 ? (xs[0] ?? '') : `${xs.slice(0, -1).join(', ')} ${word} ${xs[xs.length - 1]}`;
+
+/** "When From starts with “news@” and Subject contains “digest”, add label “News” and move it to Done." */
+export function sentence(mode: string, conds: Cond[], acts: Act[]): string {
+  const cs = conds.filter((c) => valueless(c.op ?? '') || c.value.trim()).map(describeCond);
+  const as = acts.map(describeAct);
+  if (!cs.length) return 'Add a condition to describe the rule.';
+  const when = `When ${list(cs, mode === 'any' ? 'or' : 'and')}`;
+  return as.length ? `${when}, ${list(as, 'and')}.` : `${when}, …`;
+}

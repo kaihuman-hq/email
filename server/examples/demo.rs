@@ -18,6 +18,8 @@ mod empty;
 mod extra;
 #[path = "demo/failed.rs"]
 mod failed;
+#[path = "demo/home.rs"]
+mod home;
 #[path = "demo/invites.rs"]
 mod invites;
 #[path = "demo/projects.rs"]
@@ -1038,6 +1040,9 @@ async fn main() -> anyhow::Result<()> {
     today::seed(&db)?;
     projects::seed(&db)?;
     bulk::seed(&db)?;
+    if mock_mode() {
+        home::seed(&db)?;
+    }
     empty::seed(&db)?; // last: wipes the threads
     if mock_mode() {
         security::seed(&db)?;

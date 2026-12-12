@@ -34,6 +34,7 @@
   {"id":"any:g e","keys":"g e","label":"Done","group":"Go to","when":"any"},
   {"id":"any:g n","keys":"g n","label":"Needs you","group":"Go to","when":"any"},
   {"id":"any:g t","keys":"g t","label":"To do","group":"Go to","when":"any"},
+  {"id":"any:g b","keys":"g b","label":"Home: mail stats, rules at work","group":"Go to","when":"any"},
   {"id":"any:g h","keys":"g h","label":"Today","group":"Go to","when":"any"},
   {"id":"any:g o","keys":"g o","label":"Overview (four lists at once)","group":"Go to","when":"any"},
   {"id":"any:g x","keys":"g x","label":"To be deleted (delete proposals)","group":"Go to","when":"any"},
