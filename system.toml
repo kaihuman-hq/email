@@ -159,3 +159,17 @@ keyless_exempt = "Local encryption key; no federation applies"
 rotation = { strategy = "manual", command = "hoist secrets rotate cal-token-key", steps = ["Generate a random value (32 random bytes, hex)", "Set CAL_TOKEN_KEY as a Fly secret on kaihuman-email", "Reconnect Google Calendar in the app (the old sealed token no longer opens)"] }
 storage = [{ kind = "fly-secret", app = "kaihuman-email", key = "CAL_TOKEN_KEY" }]
 consumers = [{ app = "kaihuman-email", service = "email-server" }]
+
+[[credential]]
+id = "apns-key"
+provider = "fly"
+kind = "app_key"
+role = "apns-provider-token"
+purpose = "APNS_KEY (push.apns_key_env): Apple APNs auth key (.p8, ES256) that signs the provider JWT for pushes to paired phones; Key ID and Team ID are plain config"
+owner = "TODO"
+expires_at = "never"
+rotate_every = "1y"
+keyless_exempt = "Apple offers no federation for APNs provider tokens"
+rotation = { strategy = "manual", command = "hoist secrets rotate apns-key", steps = ["Create a second APNs key in Apple Developer (Keys) and note its Key ID", "Set APNS_KEY as a Fly secret on kaihuman-email (the .p8 text) and push.apns_key_id in the config", "Check a push on a phone, then revoke the old key in Apple Developer"] }
+storage = [{ kind = "fly-secret", app = "kaihuman-email", key = "APNS_KEY" }]
+consumers = [{ app = "kaihuman-email", service = "email-server" }]

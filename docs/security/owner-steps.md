@@ -122,4 +122,17 @@ Pairing a phone (WP-S2; code `db/devices.rs`, `web/api/{pair,device}.rs`, `/secu
 3. Remove a phone: `/security` -> Phones -> Revoke (step-up needed); the row goes, the token stops at once. A phone
    unused for 90 days is dropped. "Revoke all sessions" ends browser sessions only; phones stay paired.
 
-APNs (push): TODO (APNs work package): `.p8` key secret, Key ID, Team ID, topic, `[push] apns_*` config.
+APNs (push; code `server/src/push/apns.rs`, sent by `push::run_dispatcher` next to Web Push):
+
+1. Apple Developer -> Certificates, Identifiers & Profiles -> Keys -> "+": enable "Apple Push Notifications service
+   (APNs)", download the `.p8` once (Apple keeps no copy) and note its Key ID; the Team ID is under Membership.
+2. `fly secrets set -a kaihuman-email APNS_KEY="$(cat AuthKey_<KEYID>.p8)"` (PEM as is, or the DER as base64), then
+   delete the local file. The key stays in Fly secrets only.
+3. Config: `[push] apns_key_env = "APNS_KEY"`, `apns_key_id = "<Key ID>"`, `apns_team_id = "<Team ID>"`,
+   `apns_topic = "<bundle id>"` (default `com.kaihuman.mail`). With `apns_key_env` empty APNs is off; a set but
+   incomplete / unreadable config is logged once at start and APNs stays off (Web Push is unaffected).
+4. The phone picks the host: `apns_env` `sandbox` (development builds) or `production` (TestFlight / App Store). A
+   410 or `BadDeviceToken` drops that phone's token (it stays paired); other errors show as the phone's last push error.
+5. Real delivery is a device check (alert with sender + subject, or "New mail" with "Hide content"; badge; tap opens the
+   thread). Rotation: create a second key in Apple Developer, update `APNS_KEY` and `apns_key_id`, restart, check a
+   push, then revoke the old key.
