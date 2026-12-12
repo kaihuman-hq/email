@@ -12,6 +12,7 @@ test('route from url', () => {
   assert.equal(routeFromUrl('kmail://thread/12'), '/thread/12');
   assert.equal(routeFromUrl('/thread/12?x=1'), '/thread/12');
   assert.equal(routeFromUrl('kmail://settings'), null);
+  assert.equal(routeFromUrl('kmail://thread/%E0'), null);
   assert.equal(routeFromUrl('kmail://thread/%2E%2E%2Fx'), null);
 });
 test('badge', () => {

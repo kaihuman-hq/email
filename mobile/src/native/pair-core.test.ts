@@ -27,3 +27,9 @@ test('manual', () => {
   assert.deepEqual(parseManual('mail.example.com', 'abcd 1234'), { baseUrl: 'https://mail.example.com', code: 'ABCD1234' });
   assert.equal(parseManual('mail.example.com', 'x'), null);
 });
+test('cleartext only for real private IPs / localhost', () => {
+  for (const h of ['http://10.evil.com', 'http://localhost.evil.com', 'http://192.168.attacker.net', 'http://127.0.0.1.evil.com', 'http://300.1.1.1'])
+    assert.equal(normaliseBaseUrl(h), null, h);
+  assert.equal(normaliseBaseUrl('http://172.20.0.5:80'), 'http://172.20.0.5');
+  assert.equal(normaliseBaseUrl('10.evil.com'), 'https://10.evil.com');
+});

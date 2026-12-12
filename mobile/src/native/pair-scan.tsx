@@ -1,14 +1,20 @@
 // QR scanner for pairing (expo-camera). Native only; on web the manual form is used.
+import { useRef } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { parseQr, type PairInput } from './pair-core';
 
 export const canScan = Platform.OS !== 'web';
 
-export function PairScan({ onScan, onCancel }: { onScan: (p: PairInput) => void; onCancel: () => void }) {
-  if (!canScan) return null;
+type Props = { onScan: (p: PairInput) => void; onCancel: () => void };
+
+export function PairScan(props: Props) {
+  return canScan ? <Scanner {...props} /> : null;
+}
+
+function Scanner({ onScan, onCancel }: Props) {
   const C = require('expo-camera') as typeof import('expo-camera');
   const [perm, ask] = C.useCameraPermissions();
-  let done = false;
+  const done = useRef(false);
   if (!perm) return <View style={s.fill} />;
   if (!perm.granted) {
     return (
@@ -26,9 +32,9 @@ export function PairScan({ onScan, onCancel }: { onScan: (p: PairInput) => void;
         facing="back"
         barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
         onBarcodeScanned={(e) => {
-          if (done) return;
+          if (done.current) return;
           const p = parseQr(e.data);
-          if (p) { done = true; onScan(p); }
+          if (p) { done.current = true; onScan(p); }
         }}
       />
       <Pressable accessibilityRole="button" onPress={onCancel} style={[s.btn, s.float]}><Text style={s.btnText}>Cancel</Text></Pressable>

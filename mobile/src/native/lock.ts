@@ -29,7 +29,8 @@ export function useLock(enabled: boolean): { locked: boolean; unlock: () => Prom
     if (!native) return;
     const sub = AppState.addEventListener('change', (st) => {
       const now = Date.now();
-      setS((cur) => (st === 'active' ? onForeground(cur, now) : onBackground(cur, now)));
+      if (st === 'active') setS((cur) => onForeground(cur, now));
+      else if (st === 'background') setS((cur) => onBackground(cur, now));
     });
     return () => sub.remove();
   }, []);

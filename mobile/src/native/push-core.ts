@@ -13,7 +13,8 @@ export function routeFromData(data: unknown): string | null {
 /** `kmail://thread/<id>` (or `/thread/<id>`) -> `/thread/<id>`. */
 export function routeFromUrl(url: string): string | null {
   const m = /^(?:kmail:\/\/|\/)thread\/([^/?#]+)/.exec(url);
-  return m ? threadRoute(decodeURIComponent(m[1])) : null;
+  if (!m) return null;
+  try { return threadRoute(decodeURIComponent(m[1])); } catch { return null; }
 }
 
 function threadRoute(id: string): string | null {
