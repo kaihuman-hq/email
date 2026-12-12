@@ -7,7 +7,7 @@ set -euo pipefail
 node --test web/src/*.test.ts web/src/calendar/*.test.ts
 
 # Mobile app pure-logic tests (same runner; no install needed for these).
-node --test mobile/src/*/*-core.test.ts
+node --test mobile/src/*-core.test.ts mobile/src/*/*-core.test.ts
 
 # Supply chain: every workflow `uses:` is pinned to a 40-hex commit sha. Local `./` actions and
 # lines marked `owner-pin-pending` are exempt (the owner pins those: docs/security/owner-steps.md).
