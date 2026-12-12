@@ -2,7 +2,7 @@
 //! the old state, a failing op does not stop the next.
 
 mod common;
-use common::{cookie, router};
+use common::router;
 use std::sync::Arc;
 
 use axum::Router;
@@ -91,7 +91,7 @@ fn ctx() -> Ctx {
 
 async fn actions(app: &Router, ops: Value) -> (StatusCode, Value) {
     let r = Request::post("/api/v1/actions")
-        .header(header::COOKIE, cookie())
+        .header(header::AUTHORIZATION, common::bearer())
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(json!({ "ops": ops }).to_string()))
         .unwrap();

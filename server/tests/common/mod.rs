@@ -22,6 +22,7 @@ pub const TEST_SID: &str = "7e57000000000000000000000000000000000000000000000000
 /// ([`session_cookie`]), so [`cookie`] / [`cookie_for`] authenticate.
 pub fn router(state: AppState) -> Router {
     session_cookie(&state);
+    test_device(&state);
     web::router(state).layer(middleware::from_fn(same_origin))
 }
 
@@ -104,4 +105,27 @@ pub fn take_mutation(
             ))))
         })
         .unwrap()
+}
+
+/// Raw Bearer token of the test device [`test_device`] creates.
+pub const TEST_TOKEN: &str = "7e57000000000000000000000000000000000000000000000000000000000002";
+
+/// `Authorization` value for `/api/v1` requests (the API takes Bearer device tokens only).
+pub fn bearer() -> String {
+    format!("Bearer {TEST_TOKEN}")
+}
+
+/// The test device ([`TEST_TOKEN`]) straight in the DB (once per DB).
+pub fn test_device(state: &AppState) {
+    let h = session::hash_id(TEST_TOKEN);
+    state
+        .db
+        .with_conn(|c| {
+            let now = db::now_unix();
+            if email_server::db::devices::lookup(c, &h, now)?.is_none() {
+                email_server::db::devices::insert(c, &h, "testdevice00", "Test device", now)?;
+            }
+            Ok(())
+        })
+        .unwrap();
 }

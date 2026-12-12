@@ -84,7 +84,7 @@ fn stack(state: &AppState, ids: &[i64]) {
 
 async fn raw(app: &Router, uri: &str) -> (StatusCode, header::HeaderMap, String) {
     let req = Request::get(uri)
-        .header(header::COOKIE, common::cookie())
+        .header(header::AUTHORIZATION, common::bearer())
         .body(Body::empty())
         .unwrap();
     let res = app.clone().oneshot(req).await.unwrap();
@@ -341,7 +341,7 @@ async fn send(
     let req = Request::builder()
         .method(method)
         .uri(uri)
-        .header(header::COOKIE, common::cookie())
+        .header(header::AUTHORIZATION, common::bearer())
         .header(header::CONTENT_TYPE, ctype)
         .body(Body::from(body.to_owned()))
         .unwrap();
@@ -394,7 +394,7 @@ async fn upload_zero_tick_and_events_aliases() {
             .is_object()
     );
     let req = Request::get("/api/v1/events")
-        .header(header::COOKIE, common::cookie())
+        .header(header::AUTHORIZATION, common::bearer())
         .body(Body::empty())
         .unwrap();
     let res = app.clone().oneshot(req).await.unwrap();

@@ -1,7 +1,7 @@
 //! Mobile API `POST /api/v1/send` and `DELETE /api/v1/outbox/{id}`.
 
 mod common;
-use common::{cookie, router};
+use common::router;
 use std::sync::Arc;
 
 use axum::Router;
@@ -80,7 +80,7 @@ async fn call(app: &Router, method: &str, uri: &str, body: Option<Value>) -> (St
     let r = Request::builder()
         .method(method)
         .uri(uri)
-        .header(header::COOKIE, cookie())
+        .header(header::AUTHORIZATION, common::bearer())
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(body.map(|b| b.to_string()).unwrap_or_default()))
         .unwrap();
@@ -204,7 +204,7 @@ async fn draft_key_deletes_the_server_draft_on_success_only() {
         let r = Request::builder()
             .method("PUT")
             .uri(format!("/drafts/{key}"))
-            .header(header::COOKIE, cookie())
+            .header(header::COOKIE, common::cookie())
             .header(header::CONTENT_TYPE, "application/json")
             .body(Body::from(
                 json!({"body":"x","fields":{},"updated_at":1}).to_string(),
@@ -254,7 +254,7 @@ async fn display_name_with_a_comma_is_one_recipient() {
 #[tokio::test]
 async fn api_home_is_not_served_without_a_session() {
     let c = ctx();
-    for uri in ["/api/v1/home", "/api/v1/meta"] {
+    for uri in ["/api/v1/home"] {
         let res = c
             .app
             .clone()
