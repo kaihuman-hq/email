@@ -2416,6 +2416,20 @@ fn ingest_parsed(
             };
             let (effects, hits) = smart::evaluate(rules, &input);
             let effects = effects.with_dev_label(&cfg.dev.label);
+            let now = crate::db::now_unix();
+            for r in rules.iter().filter(|r| hits.contains(&r.id)) {
+                crate::db::rule_runs::insert(
+                    conn,
+                    now,
+                    r.id,
+                    "ingest",
+                    gm_thrid,
+                    Some(nm.gm_msgid),
+                    &nm.from_addr,
+                    &nm.subject,
+                    &r.actions,
+                )?;
+            }
             if !effects.is_empty()
                 && let Some(applied) = wf::apply_effects(conn, gm_thrid, &effects)?
             {
@@ -3204,6 +3218,62 @@ mod tests {
                 |r| r.get(0),
             )?;
             assert!(h.contains("\"message-id\""));
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn ingest_logs_rule_runs() {
+        use crate::db::rule_runs::{self, Range};
+        use crate::db::smart_rules::{RuleInput as Def, create};
+        use crate::workflow::smart::Action;
+        let db = Db::open_in_memory().unwrap();
+        let cfg = cfg();
+        db.with_conn(|c| {
+            let rule = create(
+                c,
+                &Def {
+                    name: "Letters".into(),
+                    enabled: true,
+                    conditions: serde_json::from_str(
+                        r#"{"conditions":[{"field":"from","op":"starts_with","value":"news@"}]}"#,
+                    )
+                    .unwrap(),
+                    actions: vec![Action::Archive],
+                },
+            )
+            .unwrap();
+            ingest(
+                c,
+                &cfg,
+                &fetched(1, 11, 100, "other@x.example", &["\\Inbox"]),
+                false,
+            )?;
+            ingest(
+                c,
+                &cfg,
+                &fetched(2, 12, 200, "news@x.example", &["\\Inbox"]),
+                false,
+            )?;
+            let all = Range {
+                since: 0,
+                until: i64::MAX,
+            };
+            let runs = rule_runs::list(c, all, None, 10, 0)?;
+            assert_eq!(runs.len(), 1);
+            assert_eq!(
+                (
+                    runs[0].rule_id,
+                    runs[0].gm_thrid,
+                    runs[0].gm_msgid,
+                    runs[0].source.as_str()
+                ),
+                (rule.id, 200, Some(12), "ingest")
+            );
+            assert_eq!(runs[0].rule_name, "Letters");
+            assert_eq!(runs[0].from_addr, "news@x.example");
+            assert_eq!(runs[0].actions, vec![Action::Archive]);
             Ok(())
         })
         .unwrap();

@@ -26,6 +26,7 @@ pub async fn tick(state: &AppState, now: i64) -> usize {
         .db
         .call(move |c| {
             let tx = c.transaction()?;
+            crate::db::rule_runs::prune_if_due(&tx, now)?;
             let mut changed = Vec::new();
             let mut ops = Vec::new();
             for id in thread_state::due_snoozes(&tx, now)? {

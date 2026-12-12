@@ -1350,3 +1350,29 @@ Times are UTC (the server has no time zone); `\ [ ] < > \` * _` in names and sub
 
 No API: `POST /threads/{id}/kaihuman` (webhook promote, 409 when disabled) is gone. The browser opens
 `{app_url}/quick-todo#text=..&url=..` (`docs/kaihuman-integration.md`, "Todo link").
+
+## Rule ops and rule_runs API (home-rules WP-A)
+
+Condition `op` (stored in `conditions_json`; old rules parse unchanged, default `contains`):
+`contains`, `equals`, `regex` (advanced), `starts_with`, `ends_with`, `not_contains`, `is_empty`,
+`not_empty`. All case-insensitive. `value` is required except for `is_empty` / `not_empty` (any
+value is ignored; a missing header / list-id / stack counts as empty). `negate` still inverts.
+"From domain is x" is the editor's shortcut for `{field:from, op:ends_with, value:"@x"}`.
+
+### rule_runs API
+
+Table `rule_runs` (migration 038): one row per rule hit, kept 14 days (pruned hourly by the
+timers tick, `db::rule_runs::prune_if_due`). Columns: `at` (unix s), `rule_id`, `rule_name`
+(copied; empty if the rule was gone at insert), `source` (`ingest` | `apply`), `gm_thrid`,
+`gm_msgid` (NULL for `apply`), `from_addr`, `subject`, `actions` (JSON array of rule actions).
+Written by `imap/sync.rs::ingest` (every rule that matched a new live message, not backfill, not own
+mail) and `smart_rules::apply_to_existing` (not dry runs).
+
+Rust (`db/rule_runs.rs`): `insert(conn, at, rule_id, source, gm_thrid, gm_msgid, from, subject,
+&actions)`, `list(conn, Range{since,until}, rule_id?, limit, offset)` newest first,
+`counts_by_rule(conn, range)`, `count(conn, range)`, `prune(conn, now)`. `until` is exclusive.
+
+`GET /rules/runs?days=1..14&rule=<id>&limit=<=500&offset=` (default `days=1`, `limit=50`): pane
+page "Rule log" (linked from Rules and the rule editor) or, with `Accept: application/json`,
+`{days, rule, total, offset, limit, by_rule:[{rule_id, rule_name, n}], runs:[...]}`. `days` is a
+rolling window, not a calendar day.

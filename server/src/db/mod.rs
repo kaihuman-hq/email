@@ -23,6 +23,7 @@ pub mod project_timeline;
 pub mod projects;
 pub mod push;
 pub mod read_state;
+pub mod rule_runs;
 pub mod rules;
 pub mod search;
 pub mod search_compound;
