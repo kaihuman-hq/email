@@ -11,7 +11,9 @@
 //!   `Origin == server.base_url`. `Host` is never compared (behind the Pages proxy it is the
 //!   Fly host name).
 //!
-//! `/healthz` is exempt.
+//! `/healthz` is exempt, and so is the mobile API (`/api/v1/`, `auth::is_api`): only a
+//! Bearer header authorises it and cookies are ignored there, so a cross-site request
+//! carries no ambient credential (`auth::require_auth` answers 401).
 
 use axum::extract::{Request, State};
 use axum::http::{HeaderMap, Method, StatusCode};
@@ -26,7 +28,7 @@ fn hv<'a>(h: &'a HeaderMap, name: &str) -> Option<&'a str> {
 
 /// Pure decision, so the matrix can be tested without a router.
 pub fn allowed(method: &Method, path: &str, headers: &HeaderMap, base_url: &str) -> bool {
-    if path == "/healthz" {
+    if path == "/healthz" || super::auth::is_api(path) {
         return true;
     }
     let safe = matches!(*method, Method::GET | Method::HEAD);

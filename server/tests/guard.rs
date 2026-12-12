@@ -144,6 +144,35 @@ async fn healthz_and_events_keep_working() {
 }
 
 #[tokio::test]
+async fn api_is_exempt_from_the_guard_but_cookies_do_not_authorise_it() {
+    // Cookie sent (see `status`), every guard-refused shape: the guard lets them through and
+    // auth answers 401 (cookies are ignored under /api/v1/), never a 403.
+    for hs in [
+        with("cross-site", &CORS),
+        with("same-site", &NAV),
+        vec![("origin", "https://evil.test")],
+        vec![],
+    ] {
+        for (m, uri) in [("POST", "/api/v1/actions"), ("PUT", "/api/v1/device")] {
+            assert_eq!(
+                status(m, uri, &hs).await,
+                StatusCode::UNAUTHORIZED,
+                "{m} {uri} {hs:?}"
+            );
+        }
+    }
+    // Public API routes pass too; a look-alike prefix is not exempt.
+    assert_eq!(
+        status("POST", "/api/v1/pair", &with("cross-site", &CORS)).await,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        status("POST", "/api/v10/actions", &with("cross-site", &CORS)).await,
+        StatusCode::FORBIDDEN
+    );
+}
+
+#[tokio::test]
 async fn github_login_is_post_only_and_callback_keeps_its_state() {
     // GET /github/login no longer exists; a cross-site POST never reaches it.
     assert_eq!(

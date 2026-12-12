@@ -1,5 +1,8 @@
 //! `/security` (round 3, A7): passkeys (add, rename, remove), password, sessions, token state.
 //! A full-page view (it loads the `auth.js` entry); changes post back and 303 with `?ok=` / `?err=`.
+//! Paired phones (mobile WP-S2) live in [`phones`].
+
+mod phones;
 
 use axum::extract::{Extension, Path, State};
 use axum::response::{IntoResponse, Redirect, Response};
@@ -15,6 +18,7 @@ use super::error::AppResult;
 use super::session::Current;
 use super::templates::icon;
 use crate::db::auth::{DeletePasskey, PasskeyRow, SessionRow};
+use crate::db::devices::{self, DeviceRow};
 use crate::db::{self, auth as db_auth};
 
 pub fn router() -> Router<AppState> {
@@ -22,6 +26,8 @@ pub fn router() -> Router<AppState> {
         .route("/security", get(page))
         .route("/security/passkeys/{id}/rename", post(rename))
         .route("/security/passkeys/{id}/remove", post(remove))
+        .route("/security/devices/pair", post(phones::pair))
+        .route("/security/devices/{id}/revoke", post(phones::revoke))
         .layer(RequestBodyLimitLayer::new(16 * 1024))
 }
 
@@ -93,13 +99,24 @@ async fn page(
     Extension(cur): Extension<Current>,
     axum::extract::Query(flash): axum::extract::Query<Flash>,
 ) -> AppResult<impl IntoResponse> {
+    render(&s, &cur, &flash, None).await
+}
+
+/// The page; `pair` = a pairing code just made (shown on this response only).
+async fn render(
+    s: &AppState,
+    cur: &Current,
+    flash: &Flash,
+    pair: Option<&phones::Shown>,
+) -> AppResult<Markup> {
     let now = db::now_unix();
-    let (keys, sessions, has_pw) =
+    let (keys, sessions, has_pw, phones) =
         s.db.call(move |c| {
             Ok((
                 db_auth::list_passkeys(c)?,
                 db_auth::list_sessions(c, now)?,
                 db_auth::kv_get(c, "password_hash")?.is_some(),
+                devices::list(c, now)?,
             ))
         })
         .await?;
@@ -107,11 +124,14 @@ async fn page(
     Ok(view(&Model {
         keys: &keys,
         sessions: &sessions,
+        devices: &phones,
+        pair,
+        base_url: &s.cfg.server.base_url,
         has_pw,
         token_on,
-        cur: &cur,
+        cur,
         now,
-        flash: message(&flash),
+        flash: message(flash),
         flash_stepup: flash.err.as_deref() == Some("stepup"),
     }))
 }
@@ -125,6 +145,7 @@ pub(super) fn message(f: &Flash) -> Option<(bool, &'static str)> {
                 "password" => "Password saved.",
                 "renamed" => "Passkey renamed.",
                 "removed" => "Passkey removed.",
+                "device-revoked" => "Phone removed. It is signed out.",
                 _ => return None,
             },
         ));
@@ -140,6 +161,7 @@ pub(super) fn message(f: &Flash) -> Option<(bool, &'static str)> {
             "name" => "Give the passkey a name.",
             "last" => "The last passkey cannot be removed.",
             "notfound" => "That passkey no longer exists.",
+            "device-gone" => "That phone is no longer paired.",
             _ => "Something went wrong; try again.",
         },
     ))
@@ -148,6 +170,10 @@ pub(super) fn message(f: &Flash) -> Option<(bool, &'static str)> {
 struct Model<'a> {
     keys: &'a [PasskeyRow],
     sessions: &'a [SessionRow],
+    devices: &'a [DeviceRow],
+    /// A pairing code made by this request (`POST /security/devices/pair`).
+    pair: Option<&'a phones::Shown>,
+    base_url: &'a str,
     has_pw: bool,
     token_on: bool,
     cur: &'a Current,
@@ -264,7 +290,7 @@ fn status(m: &Model, st: Stepup) -> Markup {
                         span.sec-ico { (icon("lock")) }
                         div.sec-main {
                             strong { "Changes are locked" }
-                            span.muted { "Removing a passkey or changing the password needs a passkey confirmation (valid 10 minutes)." }
+                            span.muted { "Removing a passkey, changing the password or pairing a phone needs a passkey confirmation (valid 10 minutes)." }
                         }
                         button.btn.btn-primary type="button" data-auth="stepup" { (icon("key")) "Confirm with passkey" }
                     }
@@ -372,7 +398,7 @@ fn sessions(m: &Model) -> Markup {
             div.sec-danger {
                 div.sec-main {
                     strong { "Sign out everywhere" }
-                    span.muted { "Ends every session, this one included. Sign in again afterwards." }
+                    span.muted { "Ends every browser session, this one included. Paired phones stay signed in (remove them under Phones)." }
                 }
                 form method="post" action="/sessions/revoke-all" {
                     button.btn.btn-danger type="submit" { "Revoke all sessions" }
@@ -402,7 +428,7 @@ fn view(m: &Model) -> Markup {
                         a.btn.btn-ghost.btn-icon.back href="/" aria-label="Back to mail" title="Back to mail" { (icon("back")) }
                         div.pane-title {
                             h1 { "Security" }
-                            p.muted { "How you sign in: passkeys, a password and your sessions." }
+                            p.muted { "How you sign in: passkeys, a password, your sessions and phones." }
                         }
                     }
                     @if let Some((is_err, text)) = m.flash {
@@ -415,6 +441,7 @@ fn view(m: &Model) -> Markup {
                     (passkeys(m))
                     (password(m))
                     (sessions(m))
+                    (phones::card(m))
                 }
                 (auth_script())
             }
@@ -465,6 +492,9 @@ mod tests {
         view(&Model {
             keys,
             sessions: &sessions,
+            devices: &[],
+            pair: None,
+            base_url: "https://mail.test",
             has_pw: false,
             token_on: true,
             cur: &c,
@@ -484,7 +514,7 @@ mod tests {
     #[test]
     fn page_has_four_cards_and_a_back_link() {
         let b = render(&[key("a"), key("b")], 0, false);
-        for s in ["status", "passkeys", "password", "sessions"] {
+        for s in ["status", "passkeys", "password", "sessions", "phones"] {
             assert!(b.contains(&format!(r#"data-section="{s}""#)), "{s}: {b}");
         }
         assert!(b.contains(r#"href="/" aria-label="Back to mail""#), "{b}");
