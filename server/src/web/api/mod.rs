@@ -9,18 +9,26 @@ use serde_json::{Value, json};
 
 use super::AppState;
 
+mod device;
+mod pair;
+
 /// Routes that need a session (cookie, or Bearer once WP-S2 lands).
 pub fn router() -> Router<AppState> {
     Router::new().nest("/api/v1", private_routes().merge(public_routes()))
 }
 
 fn private_routes() -> Router<AppState> {
-    Router::new()
+    Router::new().route(
+        "/device",
+        axum::routing::put(device::put).delete(device::delete),
+    )
 }
 
 /// Routes without a session.
 pub fn public_routes() -> Router<AppState> {
-    Router::new().route("/meta", get(meta))
+    Router::new()
+        .route("/meta", get(meta))
+        .route("/pair", axum::routing::post(pair::pair))
 }
 
 async fn meta() -> Json<Value> {

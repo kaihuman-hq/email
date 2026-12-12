@@ -108,3 +108,18 @@ console links for steps 2-3, reads the client id / secret (hidden) and sets the 
 Fallback: if Google refuses the scope `calendar.events.owned` (consent error / `invalid_scope`), change
 `calendar/oauth.rs::SCOPE` to `https://www.googleapis.com/auth/calendar.events`, add that scope in step 2 instead, and
 redeploy; reconnect afterwards (a stored account with another scope is refused).
+
+## Mobile
+
+Pairing a phone (WP-S2; code `db/devices.rs`, `web/api/{pair,device}.rs`, `/security` "Phones"):
+
+1. Open `/security`, confirm with your passkey ("Confirm with passkey"; pairing needs the step-up window like passkey
+   changes), then "Add a phone". The page shows an 8-character code (`ABCD-EFGH`, no 0 / O / 1 / I / L), its expiry
+   (10 minutes) and the link `<base_url>#pair=<code>`. The code is shown once and stored only as its SHA-256; making a
+   new code voids the old one; 5 wrong tries void it; `/api/v1/pair` takes one attempt per second (global).
+2. In the app, type the code (or open the link on the phone). The app gets a 256-bit token (Keychain); the server keeps
+   only its SHA-256 in `devices`. The token works only under `/api/v1/` (a browser cookie never does).
+3. Remove a phone: `/security` -> Phones -> Revoke (step-up needed); the row goes, the token stops at once. A phone
+   unused for 90 days is dropped. "Revoke all sessions" ends browser sessions only; phones stay paired.
+
+APNs (push): TODO (APNs work package): `.p8` key secret, Key ID, Team ID, topic, `[push] apns_*` config.

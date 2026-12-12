@@ -10,6 +10,7 @@ pub mod calendar;
 pub mod categories;
 pub mod contacts;
 pub mod delete_log;
+pub mod devices;
 pub mod drafts;
 pub mod filters;
 pub mod gmail_drafts;
@@ -111,6 +112,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (38, include_str!("../../migrations/038_rule_runs.sql")),
     (39, include_str!("../../migrations/039_arrival_hours.sql")),
     (40, include_str!("../../migrations/040_action_hours.sql")),
+    (41, include_str!("../../migrations/041_devices.sql")),
 ];
 
 #[derive(Debug, thiserror::Error)]

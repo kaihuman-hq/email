@@ -21,6 +21,13 @@ pub const PLAIN_NAME: &str = "mail_session";
 /// Cookie name on every other `base_url`.
 pub const HOST_NAME: &str = "__Host-mail_session";
 
+/// Scope of a browser session (everything but the API).
+pub const SCOPE_FULL: &str = "full";
+/// Scope of a break-glass enrol session (`auth::enrol_allowed` paths only).
+pub const SCOPE_ENROL: &str = "enrol";
+/// Scope of a paired phone (Bearer token, `db::devices`): `/api/v1/` only.
+pub const SCOPE_API: &str = "api";
+
 /// The live session of a request (request extension set by `auth::require_auth`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Current {
