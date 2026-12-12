@@ -16,6 +16,7 @@ export const FLICK_SPEED = 0.5;
 export const PARK_X = -96;
 
 export function axisLock(dx: number, dy: number, lock = LOCK_PX): Axis {
+  'worklet';
   const ax = Math.abs(dx);
   const ay = Math.abs(dy);
   if (Math.max(ax, ay) < lock) return null;
@@ -26,6 +27,7 @@ export interface Release { dx: number; dy?: number; vx: number; width: number; a
 
 /** What a released gesture does. `vx` = release speed in pt/ms (signed). A flick against the drag cancels. */
 export function decide({ dx, dy = 0, vx, width, axis }: Release): Outcome {
+  'worklet';
   if (axis === 'y' || (axis === undefined && axisLock(dx, dy) === 'y')) return 'scroll';
   const ax = Math.abs(dx);
   if (dx !== 0 && vx !== 0 && Math.sign(vx) !== Math.sign(dx) && Math.abs(vx) > FLICK_SPEED) return 'cancel';

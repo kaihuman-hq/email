@@ -1,0 +1,56 @@
+// Buttons under a deck card (R2 3.7): Block · Feed · Records · Let in. Each does what a gesture
+// does (Feed / Records = let in with that target), so every swipe has a button.
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { usePalette } from '../actions/palette';
+import { font } from '../theme/tokens';
+
+export type Decision = 'block' | 'feed' | 'records' | 'allow';
+
+const BUTTONS: { d: Decision; label: string }[] = [
+  { d: 'block', label: 'Block' }, { d: 'feed', label: 'Feed' },
+  { d: 'records', label: 'Records' }, { d: 'allow', label: 'Let in' },
+];
+
+export function DeckActions({ onDecide, disabled }: { onDecide: (d: Decision) => void; disabled?: boolean }) {
+  const pal = usePalette();
+  return (
+    <View style={s.row}>
+      {BUTTONS.map(({ d, label }) => {
+        const primary = d === 'allow';
+        const color = primary ? pal.onAcc : d === 'block' ? pal.bad : pal.fg;
+        return (
+          <Pressable
+            key={d}
+            disabled={disabled}
+            onPress={() => onDecide(d)}
+            accessibilityRole="button"
+            accessibilityLabel={d === 'feed' ? 'Let in to Feed' : d === 'records' ? 'Let in to Records' : label}
+            style={({ pressed }) => [
+              s.btn,
+              primary ? { backgroundColor: pal.acc, flex: 1.4 } : { borderColor: pal.line2, borderWidth: 1 },
+              { opacity: disabled ? 0.4 : pressed ? 0.7 : 1 },
+            ]}
+          >
+            <Text style={[s.text, { color }]}>{label}</Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
+/** runOps label and screen op for a decision. */
+export function decisionOp(d: Decision, addr: string) {
+  switch (d) {
+    case 'block': return { label: 'Blocked', op: { op: 'screen' as const, addr, decision: 'block' as const } };
+    case 'feed': return { label: 'To Feed', op: { op: 'screen' as const, addr, decision: 'allow' as const, target: 'feed' as const } };
+    case 'records': return { label: 'To Records', op: { op: 'screen' as const, addr, decision: 'allow' as const, target: 'paper-trail' as const } };
+    default: return { label: 'Let in', op: { op: 'screen' as const, addr, decision: 'allow' as const, target: 'needs-answer' as const } };
+  }
+}
+
+const s = StyleSheet.create({
+  row: { flexDirection: 'row', gap: 8 },
+  btn: { flex: 1, minHeight: 52, borderRadius: 14, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6 },
+  text: { fontFamily: font.sansSemi, fontSize: 15 },
+});
