@@ -12,3 +12,8 @@ test('normalizeBase', () => {
   assert.throws(() => normalizeBase('http://mail.example.com'));
   assert.throws(() => normalizeBase('   '));
 });
+
+test('plain http is allowed to the origin that served the app', () => {
+  assert.equal(normalizeBase('http://mail.lan:8099', 'http://mail.lan:8099'), 'http://mail.lan:8099');
+  assert.throws(() => normalizeBase('http://other.lan', 'http://mail.lan:8099'), /https/);
+});

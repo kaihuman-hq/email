@@ -1,6 +1,211 @@
-import { Text, View } from 'react-native';
+// Today: the serif date, one calm count line, the Clear ring, then cards in a fixed order
+// (Screener, Agenda, Needs you, To do, Due today, No answer yet, Problems), absent when empty.
+import { useCallback, useState } from 'react';
+import { Pressable, RefreshControl, View } from 'react-native';
+import Animated from 'react-native-reanimated';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { router } from 'expo-router';
+import type { AgendaEvent, Home, Item, Section, SectionKey, View as MailView } from '../src/api/types';
+import { useHome } from '../src/data/queries';
+import { useSession } from '../src/data/session';
+import { agendaTime, countLine, headline } from '../src/time-core';
+import { enter, gutter, listLayout, rowExit, useTheme } from '../src/theme';
+import { Card } from '../src/ui/Card';
+import { Dock, useDockHider, useDockSpace } from '../src/ui/Dock';
+import { Empty } from '../src/ui/Empty';
+import { Hairline } from '../src/ui/Hairline';
+import { Icon } from '../src/ui/Icon';
+import { Ring } from '../src/ui/Ring';
+import { ROW_TEXT_INSET, Row } from '../src/ui/Row';
+import { StackRow } from '../src/ui/StackRow';
+import { T } from '../src/ui/T';
+import { Tile } from '../src/ui/Tile';
+import { done, later } from '../src/ui/acts';
+import { nowS, tzo } from '../src/ui/clock';
+import { setQueue } from '../src/ui/queue';
+import { SwipeRow } from '../src/gestures/SwipeRow';
 
-// Stub (WP-M1 step 0).
-export default function TodayScreen() {
-  return <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}><Text>Today</Text></View>;
+const ORDER: SectionKey[] = ['needs-you', 'todo', 'due', 'stale', 'problems'];
+const SECTION_VIEW: Partial<Record<SectionKey, MailView>> = {
+  'needs-you': 'needs-answer', todo: 'todos', due: 'snoozed', stale: 'waiting',
+};
+const CARD_PAD = 18;
+
+function openItem(item: Item, view: MailView | undefined, all: Item[]) {
+  if (item.t === 'stack') {
+    router.push({ pathname: '/stack', params: { key: item.key, view: view ?? item.newest.container, title: item.title } });
+    return;
+  }
+  setQueue(all.filter((i) => i.t === 'thread').map((i) => (i as { id: string }).id));
+  router.push(`/thread/${item.id}`);
+}
+
+function Header({ home }: { home: Home }) {
+  const { c, t, fontScale } = useTheme();
+  const now = nowS();
+  const h = headline(now, tzo());
+  const syncing = !home.sync.backfill_done;
+  const share = home.handled_today + home.open > 0 ? home.handled_today / (home.handled_today + home.open) : 1;
+  const ring = 68 * Math.min(Math.max(fontScale, 1), 1.3);
+  return (
+    <View style={{ paddingHorizontal: gutter + 2, paddingTop: 28, paddingBottom: 26, flexDirection: 'row', alignItems: 'flex-end', gap: 16 }}>
+      <View style={{ flex: 1, gap: 6 }}>
+        <T v="eyebrow" c="mut">{h.month}</T>
+        <Pressable onLongPress={() => router.push('/settings')} delayLongPress={450}
+          accessibilityRole="header" accessibilityHint="Long press for settings">
+          <T v="display">{`${h.weekday} ${h.day}`}</T>
+        </Pressable>
+        {syncing ? (
+          <T v="row2" c="mut" style={{ marginTop: 2 }}>{`Getting your mail · ${home.sync.stored.toLocaleString('en-US')} so far`}</T>
+        ) : home.open > 0 ? (
+          <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8, marginTop: 2, flexWrap: 'wrap' }}>
+            <T v="numeral" accessibilityLabel={countLine(home.open, home.needs_you)}>{home.open}</T>
+            <T v="row2" c="fg2" importantForAccessibility="no" accessibilityElementsHidden>
+              {countLine(home.open, home.needs_you).replace(/^\d+\s/, '')}
+            </T>
+          </View>
+        ) : (
+          <T v="row2" c="mut" style={{ marginTop: 2 }}>{countLine(0, 0)}</T>
+        )}
+      </View>
+      {!syncing && home.open > 0 ? (
+        <Pressable onPress={() => router.push('/clear')} accessibilityRole="button"
+          accessibilityLabel={`Clear, ${Math.round(share * 100)} percent of today handled`}
+          style={({ pressed }) => ({ opacity: pressed ? 0.7 : 1, transform: [{ scale: pressed ? 0.97 : 1 }], marginBottom: 2 })}>
+          <Ring size={ring} stroke={1.5} progress={share} color={c.acc} track={c.line2}>
+            <T v="meta" weight="semi" c="accText" style={{ fontSize: t.meta.fontSize }}>Clear</T>
+          </Ring>
+        </Pressable>
+      ) : null}
+    </View>
+  );
+}
+
+function ScreenerCard({ home }: { home: Home }) {
+  const { c } = useTheme();
+  const n = home.screener.senders;
+  return (
+    <Pressable onPress={() => router.push('/screener')} accessibilityRole="button"
+      accessibilityLabel={`${n} new ${n === 1 ? 'sender' : 'senders'}, open the Screener`}>
+      {({ pressed }) => (
+        <Card style={{ opacity: pressed ? 0.8 : 1 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', padding: CARD_PAD, gap: 16 }}>
+            <View style={{ flexDirection: 'row' }}>
+              {home.screener.tiles.slice(0, 5).map((tile, i) => (
+                <View key={i} style={{ marginLeft: i ? -10 : 0, borderRadius: 40, borderWidth: 2, borderColor: c.card }}>
+                  <Tile tile={tile} size={34} />
+                </View>
+              ))}
+            </View>
+            <View style={{ flex: 1, gap: 2 }}>
+              <T v="headline">{`${n} new ${n === 1 ? 'sender' : 'senders'}`}</T>
+              <T v="meta" c="mut">Let them in, or keep them out</T>
+            </View>
+            <View style={{ transform: [{ rotate: '-90deg' }] }}><Icon name="chevron" color={c.mut} size={14} /></View>
+          </View>
+        </Card>
+      )}
+    </Pressable>
+  );
+}
+
+function AgendaCard({ events }: { events: AgendaEvent[] }) {
+  const { c } = useTheme();
+  const now = nowS();
+  const off = tzo();
+  const next = [...events].sort((a, b) => Number(b.all_day) - Number(a.all_day) || a.start - b.start).slice(0, 3);
+  return (
+    <Card title="Agenda">
+      <View style={{ flexDirection: 'row', paddingHorizontal: CARD_PAD - 4, paddingTop: 6, paddingBottom: CARD_PAD }}>
+        {next.map((ev, i) => (
+          <View key={i} style={{ flex: 1, paddingHorizontal: 4, borderLeftWidth: i ? 1 : 0, borderLeftColor: c.line, paddingLeft: i ? 12 : 4, gap: 3 }}>
+            <T v="small" weight="semi" c={ev.all_day ? 'mut' : 'accText'} numberOfLines={1}>{agendaTime(ev, now, off)}</T>
+            <T v="row2" numberOfLines={3}>{ev.title}</T>
+            {ev.where ? <T v="small" c="mut" numberOfLines={1}>{ev.where}</T> : null}
+          </View>
+        ))}
+      </View>
+    </Card>
+  );
+}
+
+function SectionCard({ s }: { s: Section }) {
+  const { reduceMotion } = useTheme();
+  const view = SECTION_VIEW[s.key];
+  const more = s.total > s.items.length && view;
+  return (
+    <Card title={s.title} aside={String(s.total)} footer={more ? `All ${s.total}` : undefined}
+      onFooter={view ? () => router.push({ pathname: '/list', params: { view } }) : undefined}>
+      <View style={{ paddingBottom: more ? 0 : 6 }}>
+        {s.items.slice(0, 4).map((item, i) => (
+          <Animated.View key={item.t === 'stack' ? item.key : item.id} exiting={rowExit(reduceMotion)} layout={listLayout(reduceMotion)}>
+            {i ? <Hairline inset={ROW_TEXT_INSET - gutter + CARD_PAD} /> : null}
+            <SwipeRow item={item} onDone={() => done(item)} onLater={() => later(item)}>
+              {item.t === 'stack'
+                ? <StackRow stack={item} pad={CARD_PAD} onPress={() => openItem(item, view, s.items)} />
+                : <Row thread={item} pad={CARD_PAD} note={s.notes?.[item.id]} onPress={() => openItem(item, view, s.items)} />}
+            </SwipeRow>
+          </Animated.View>
+        ))}
+      </View>
+    </Card>
+  );
+}
+
+function Calm({ home }: { home: Home }) {
+  const now = nowS();
+  const lines: string[] = [];
+  if (home.zero.streak > 0) lines.push(`Day ${home.zero.streak} at zero`);
+  if (home.next_wake) lines.push(`Snoozed mail returns ${agendaTime({ start: home.next_wake, all_day: false }, now, tzo())}`);
+  return <Empty title="Nothing needs you." lines={lines} />;
+}
+
+export default function Today() {
+  const { c, reduceMotion } = useTheme();
+  const insets = useSafeAreaInsets();
+  const { mode } = useSession();
+  const q = useHome();
+  const { hidden, onScroll } = useDockHider();
+  const space = useDockSpace();
+  const [pulling, setPulling] = useState(false);
+  const refresh = useCallback(async () => {
+    setPulling(true);
+    try { await q.refetch(); } finally { setPulling(false); }
+  }, [q]);
+
+  const home = q.data;
+  const sections = home
+    ? ORDER.map((k) => home.sections.find((s) => s.key === k)).filter((s): s is Section => !!s && s.items.length > 0)
+    : [];
+  const blocks: { key: string; node: React.ReactNode }[] = [];
+  if (home) {
+    if (home.screener.senders > 0) blocks.push({ key: 'screener', node: <ScreenerCard home={home} /> });
+    if (home.agenda.length > 0) blocks.push({ key: 'agenda', node: <AgendaCard events={home.agenda} /> });
+    for (const s of sections) blocks.push({ key: s.key, node: <SectionCard s={s} /> });
+  }
+  const calm = home && home.sync.backfill_done && blocks.length === 0;
+
+  return (
+    <View style={{ flex: 1, backgroundColor: c.bg }}>
+      <Animated.ScrollView
+        onScroll={onScroll}
+        scrollEventThrottle={16}
+        contentContainerStyle={{ paddingTop: insets.top, paddingBottom: space }}
+        refreshControl={<RefreshControl refreshing={pulling} onRefresh={refresh} tintColor={c.mut} />}>
+        {home ? <Header home={home} /> : <View style={{ height: 180 }} />}
+        {q.isError && !home ? (
+          <Empty title="Mail is out of reach." lines={['Check the connection, then pull to try again.']} action="Try again" onAction={refresh} />
+        ) : null}
+        {calm ? <Calm home={home} /> : null}
+        <View style={{ paddingHorizontal: 12, gap: 14 }}>
+          {blocks.map((b, i) => (
+            <Animated.View key={b.key} entering={enter(reduceMotion, i)} exiting={rowExit(reduceMotion)} layout={listLayout(reduceMotion)}>
+              {b.node}
+            </Animated.View>
+          ))}
+        </View>
+      </Animated.ScrollView>
+      <Dock active="today" hidden={hidden} demo={mode?.kind === 'demo'} />
+    </View>
+  );
 }

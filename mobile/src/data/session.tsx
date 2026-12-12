@@ -118,7 +118,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, [persist]);
 
   const checkServer = useCallback(async (base: string): Promise<Meta> => {
-    const b = normalizeBase(base);
+    const b = normalizeBase(base, defaults.base);
     const m = await httpApi({ base: b }).meta();
     if (m.api !== 1) throw new Error('This server speaks another API version');
     setMeta(m);
@@ -126,7 +126,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const connectServer = useCallback(async (base: string, code: string) => {
-    const b = normalizeBase(base);
+    const b = normalizeBase(base, defaults.base);
     const out = await httpApi({ base: b }).pair(code.trim(), `kmail ${Platform.OS}`);
     const m: Mode = { kind: 'server', base: b, token: out.token };
     await persist(m);
