@@ -9,7 +9,8 @@
     "web": "expo start --web",
     "export:web": "expo export --platform web",
     "typecheck": "tsc --noEmit",
-    "test": "node --test src/*-core.test.ts src/*/*-core.test.ts"
+    "test": "node --test src/*-core.test.ts src/*/*-core.test.ts",
+    "testflight": "../scripts/testflight.sh"
   },
   "dependencies": {
     "@expo-google-fonts/inter": "0.4.3",
