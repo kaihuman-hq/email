@@ -1,7 +1,8 @@
 // Row swipe (R2 3.4): right = Done, left = Later. The row follows the finger (with resistance past
 // the commit point), the paper under it turns accent (check) or warm (clock) as it goes, one
 // `selection` tick per side, `impact` on commit. Right: slide out, close the gap (180 ms), onDone.
-// Left: park at PARK_X, onLater; `parked` false springs it back. Reduce Motion: fades, no slide.
+// Left: park at PARK_X, onLater; `parked` false springs it back. Stacks have no Later: a left
+// commit springs back. Reduce Motion: fades, no slide (a parked row dims to half instead).
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type React from 'react';
 import { Platform, StyleSheet, View, type AccessibilityActionEvent, type LayoutChangeEvent } from 'react-native';
@@ -14,7 +15,7 @@ import { usePalette } from '../actions/palette';
 import { LOCK_PX, PARK_X, armed, decide, progress, resist, tickDue } from './swipe-core.ts';
 import { ROW_LEAVE_MS, fade, leave, settle, useReducedMotion } from './motion';
 import { Check, Clock } from './Glyphs';
-import { useLaterHosted, useLaterState } from '../sheets/later-store';
+import { laterStateOf, useLaterHosted, useLaterState } from '../sheets/later-store';
 
 export interface SwipeRowProps {
   item: Item;
@@ -53,8 +54,10 @@ export function SwipeRow({ item, onDone, onLater, children, doneLabel = 'Done', 
   useEffect(() => () => clearTimeout(backTimer.current), []);
 
   const springBack = useCallback(() => {
-    x.value = reduce ? withTiming(0, fade) : withSpring(0, settle);
-  }, [reduce, x]);
+    clearTimeout(backTimer.current);
+    if (reduce) { x.value = withTiming(0, fade); op.value = withTiming(1, fade); }
+    else x.value = withSpring(0, settle);
+  }, [op, reduce, x]);
 
   useEffect(() => { if (parked === false) springBack(); }, [parked, springBack]);
 
@@ -88,15 +91,18 @@ export function SwipeRow({ item, onDone, onLater, children, doneLabel = 'Done', 
   }, [collapse, gap, leaving, onDone, op, reduce, width, x]);
 
   const commitLeft = useCallback(() => {
+    if (item.t === 'stack') { springBack(); return; } // stacks have no Later
     haptics.commit();
-    x.value = reduce ? withTiming(PARK_X, fade) : withSpring(PARK_X, settle);
+    if (reduce) { x.value = withTiming(0, fade); op.value = withTiming(0.5, fade); } // parked cue, no slide
+    else x.value = withSpring(PARK_X, settle);
     onLater();
-    // Uncontrolled caller: rest briefly, then come back.
-    if (parked === undefined && !hosted) {
-      clearTimeout(backTimer.current);
-      backTimer.current = setTimeout(springBack, 450);
-    }
-  }, [hosted, onLater, parked, reduce, springBack, x]);
+    clearTimeout(backTimer.current);
+    if (parked !== undefined) return;
+    // Uncontrolled caller: rest briefly, then come back. Hosted: when the shared sheet did not open
+    // for this row (the caller declined to ask), come back too.
+    if (!hosted) backTimer.current = setTimeout(springBack, 450);
+    else backTimer.current = setTimeout(() => { if (laterStateOf(itemKey) === 'idle') springBack(); }, 400);
+  }, [hosted, item.t, itemKey, onLater, op, parked, reduce, springBack, x]);
 
   // `decide` is plain JS (not a worklet), so the release is judged on the JS thread.
   const release = useCallback((dx: number, vx: number) => {
@@ -148,9 +154,11 @@ export function SwipeRow({ item, onDone, onLater, children, doneLabel = 'Done', 
       'worklet';
       scheduleOnRN(stopDrag);
       if (leaving.value) return;
-      scheduleOnRN(release, e.translationX, e.velocityX);
+      // Only a gesture that ended (finger up) commits; a cancelled one (system took the touch) springs back.
+      if (e.canceled) scheduleOnRN(springBack);
+      else scheduleOnRN(release, e.translationX, e.velocityX);
     },
-  }), [lastArmed, leaving, release, startDrag, stopDrag, tick, ticked, width, x]));
+  }), [lastArmed, leaving, release, springBack, startDrag, stopDrag, tick, ticked, width, x]));
 
   const rowStyle = useAnimatedStyle(() => ({ transform: [{ translateX: x.value }], opacity: op.value }));
   const wrapStyle = useAnimatedStyle(() => (

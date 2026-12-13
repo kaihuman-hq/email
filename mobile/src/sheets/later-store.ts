@@ -22,10 +22,14 @@ export const itemKey = (item: Item): string => (item.t === 'thread' ? `t:${item.
 export const laterHosted = () => hosts > 0;
 export function hostMounted(): () => void { hosts += 1; emit(); return () => { hosts -= 1; emit(); }; }
 
-/** Open the sheet for an item; resolves with the chosen ops or null. A second ask closes the first. */
+/**
+ * Open the sheet for an item; resolves with the chosen ops or null. A second ask closes the first.
+ * Stacks have no Later (no thread ids): resolves null at once and opens nothing.
+ */
 export function askLater(item: Item): Promise<LaterAnswer | null> {
-  if (ask) answer(null);
   const ids = item.t === 'thread' ? [item.id] : [];
+  if (!ids.length) return Promise.resolve(null);
+  if (ask) answer(null);
   return new Promise((resolve) => { ask = { key: itemKey(item), ids, resolve }; picked = null; emit(); });
 }
 
@@ -42,7 +46,9 @@ export function answer(a: LaterAnswer | null) {
 export const currentAsk = () => ask;
 export function useCurrentAsk(): Ask | null { return useSyncExternalStore(sub, () => ask, () => null); }
 
+/** Sheet state for one item key, read now. */
+export const laterStateOf = (key: string): LaterState => (ask?.key === key ? 'open' : picked === key ? 'picked' : 'idle');
 export function useLaterState(key: string): LaterState {
-  return useSyncExternalStore(sub, () => (ask?.key === key ? 'open' : picked === key ? 'picked' : 'idle'), () => 'idle');
+  return useSyncExternalStore(sub, () => laterStateOf(key), () => 'idle');
 }
 export function useLaterHosted(): boolean { return useSyncExternalStore(sub, laterHosted, () => false); }

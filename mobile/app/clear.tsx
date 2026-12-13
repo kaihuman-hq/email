@@ -39,6 +39,8 @@ export default function ClearScreen() {
   const card = useRef<DeckHandle>(null);
   const ring = useSharedValue(0);
   const endedRef = useRef(false);
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
 
   const load = useCallback(() => {
     setFailed(false);
@@ -58,6 +60,7 @@ export default function ClearScreen() {
     if (endedRef.current) return;
     endedRef.current = true;
     await pending.current;
+    if (!mounted.current) return; // closed while the last action ran: no navigation from a gone screen
     const open = lastOpen.current ?? homeOpen.current;
     if (ending(0, open, zeroShownToday(localDay(new Date()))) === 'zero') { router.replace('/zero'); return; }
     showPill({ kind: 'info', text: 'All clear', ms: INFO_MS });
@@ -73,8 +76,10 @@ export default function ClearScreen() {
   const act = (ops: Op[], label: string, hide?: string[]) => {
     if (!entry || acted.current === entry.key) return;
     acted.current = entry.key;
-    const run = runOps(ops, label, hide ? { hide } : {}).then((o) => { lastOpen.current = o.open; });
-    pending.current = run.catch(() => {});
+    // Chained: each run starts after the one before, so `lastOpen` is the count after the newest op.
+    pending.current = pending.current
+      .then(() => runOps(ops, label, hide ? { hide } : {}))
+      .then((o) => { lastOpen.current = o.open; }, () => {});
     setLater(false);
     setPos((p) => p + 1);
   };

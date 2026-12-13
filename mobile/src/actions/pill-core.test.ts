@@ -1,19 +1,32 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { replaces, remaining, outcomeOf, countLabel, idsOf, type Pill } from './pill-core.ts';
+import { replaces, remaining, outcomeOf, countLabel, idsOf, slotOf, restoreOnFailure, type Pill } from './pill-core.ts';
 import type { ActionsOut, Op } from '../api/types.ts';
 
 const pill = (kind: Pill['kind'], until = 5000): Pill => ({ id: 1, kind, text: 'x', from: 0, until });
 
-test('newest action replaces the pill', () => {
+test('newest action replaces the pill of its slot', () => {
   assert.equal(replaces(pill('undo'), pill('undo'), 100), true);
-  assert.equal(replaces(pill('sent'), pill('error'), 100), true);
+  assert.equal(replaces(pill('error'), pill('undo'), 100), true);
+  assert.equal(replaces(pill('sent'), pill('sent'), 100), true);
   assert.equal(replaces(null, pill('info'), 0), true);
 });
 
-test('a quiet info pill never pushes out an open Undo', () => {
+test('two slots: sent -> send, the rest -> action', () => {
+  assert.equal(slotOf('sent'), 'send');
+  assert.equal(slotOf('undo'), 'action');
+  assert.equal(slotOf('info'), 'action');
+  assert.equal(slotOf('error'), 'action');
+});
+
+test('sent survives an action (other slot is never replaced)', () => {
+  assert.equal(replaces(pill('sent'), pill('undo'), 100), false);
+  assert.equal(replaces(pill('sent'), pill('error'), 100), false);
+  assert.equal(replaces(pill('undo'), pill('sent'), 100), false);
+});
+
+test('info never pushes out an open action undo', () => {
   assert.equal(replaces(pill('undo'), pill('info'), 100), false);
-  assert.equal(replaces(pill('sent'), pill('info'), 100), false);
   assert.equal(replaces(pill('info'), pill('info'), 100), true);
   assert.equal(replaces(pill('undo', 50), pill('info'), 100), true); // expired
 });
@@ -53,4 +66,15 @@ test('labels and ids', () => {
   assert.equal(countLabel('Done', 1), 'Done');
   assert.equal(countLabel('Done', 5), '5 done');
   assert.deepEqual(idsOf([done('1'), { op: 'screen', addr: 'a', decision: 'allow' }, done('1'), done('3')]), ['1', '3']);
+});
+
+test('failure restores hidden rows', () => {
+  const screen: Op = { op: 'screen', addr: 'a', decision: 'allow' };
+  // every op failed: the whole hide set comes back
+  assert.deepEqual(restoreOnFailure([screen], [screen], ['7', '8']), ['7', '8']);
+  assert.deepEqual(restoreOnFailure([done('1')], [done('1')], ['9']), ['1', '9']);
+  // partial: the failed ops' ids, plus hide only when a screen op failed
+  assert.deepEqual(restoreOnFailure([done('1'), done('2')], [done('2')], ['9']), ['2']);
+  assert.deepEqual(restoreOnFailure([done('1'), screen], [screen], ['9']), ['9']);
+  assert.deepEqual(restoreOnFailure([done('1')], [], ['9']), []);
 });

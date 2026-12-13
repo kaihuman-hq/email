@@ -1,7 +1,8 @@
-// The one pill above the dock (R2 3.1): ink on paper, rises with `rise`, fades out, a new pill
-// crossfades in. Undo / Retry / sent Undo call run.ts with the pill id. Swipe down dismisses.
+// The pills above the dock (R2 3.1; two slots, plan section 1): the send pill sits above the action
+// pill, each its own view: ink on paper, rises with `rise`, fades out, a new pill crossfades in.
+// Undo / Retry / sent Undo call run.ts with the pill id. Swipe down dismisses.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { AccessibilityInfo, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { GestureDetector, usePanGesture, type PanGestureConfig } from 'react-native-gesture-handler';
 import Animated, { Easing, useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
@@ -10,16 +11,26 @@ import { font } from '../theme/tokens';
 import { fade, rise, settle, useReducedMotion } from '../gestures/motion';
 import { Ring } from '../gestures/Ring';
 import { remaining, type Pill } from './pill-core.ts';
-import { hidePill, usePill } from './pill';
+import { hidePill, usePills } from './pill';
 import { retryOps, undoOps, undoSend } from './run';
 import { usePalette } from './palette';
 
 const SWAP_MS = 90;
 
 export function PillHost() {
-  const pill = usePill();
-  const pal = usePalette();
+  const { action, send } = usePills();
   const insets = useSafeAreaInsets();
+  return (
+    <View pointerEvents="box-none" style={[s.host, { bottom: insets.bottom + 72 }]}>
+      <PillView pill={send} />
+      <PillView pill={action} />
+    </View>
+  );
+}
+
+/** One slot's pill with its own animations and dismiss. */
+function PillView({ pill }: { pill: Pill | null }) {
+  const pal = usePalette();
   const reduce = useReducedMotion();
   const [shown, setShown] = useState<Pill | null>(null);
   const shownRef = useRef<Pill | null>(null);
@@ -54,6 +65,14 @@ export function PillHost() {
   }, [pill, reduce, show, drag, inner, op, y]);
 
   useEffect(() => () => clearTimeout(timer.current), []);
+
+  // VoiceOver: a live region alone is not read on iOS, so announce each new pill.
+  const announced = useRef<number | null>(null);
+  useEffect(() => {
+    if (!pill || announced.current === pill.id) return;
+    announced.current = pill.id;
+    if (Platform.OS === 'ios') AccessibilityInfo.announceForAccessibility(pill.text);
+  }, [pill]);
 
   // The sent ring drains from now to `until`.
   useEffect(() => {
@@ -90,34 +109,32 @@ export function PillHost() {
     </Pressable>
   );
   const actions: ReactNode[] = [];
-  if (p.kind === 'undo' && p.undo?.length) actions.push(action('Undo', () => void undoOps(p.undo!, p.id)));
+  if (p.kind === 'undo' && p.undo?.length) actions.push(action('Undo', () => void undoOps(p.undo!, p.id, p.hidden)));
   if (p.kind === 'sent' && p.outbox) actions.push(action('Undo', () => void undoSend(p.outbox!, p.id)));
-  if (p.kind === 'error' && p.retry?.length) actions.push(action('Retry', () => void retryOps(p.retry!, p.id)));
-  if (p.kind === 'error' && p.undo?.length) actions.push(action('Undo', () => void undoOps(p.undo!, p.id)));
+  if (p.kind === 'error' && p.retry?.length) actions.push(action('Retry', () => void retryOps(p.retry!, p.id, p.label)));
+  if (p.kind === 'error' && p.undo?.length) actions.push(action('Undo', () => void undoOps(p.undo!, p.id, p.hidden)));
 
   return (
-    <View pointerEvents="box-none" style={[s.host, { bottom: insets.bottom + 72 }]}>
-      <GestureDetector gesture={pan}>
-        <Animated.View
-          style={[s.pill, { backgroundColor: pal.fg }, outer]}
-          accessibilityLiveRegion="polite"
-          accessibilityRole={p.kind === 'error' ? 'alert' : undefined}
-        >
-          <Animated.View style={[s.row, content]}>
-            {p.kind === 'sent' ? <Ring value={ring} size={14} stroke={1.5} color={pal.bg} track={pal.mut} /> : null}
-            {p.kind === 'error' ? <View style={[s.dot, { backgroundColor: pal.bad }]} /> : null}
-            <Text style={[s.text, { color: pal.bg }]} numberOfLines={2}>{p.text}</Text>
-            {actions.length ? <View style={[s.sep, { backgroundColor: pal.mut }]} /> : null}
-            {actions}
-          </Animated.View>
+    <GestureDetector gesture={pan}>
+      <Animated.View
+        style={[s.pill, { backgroundColor: pal.fg }, outer]}
+        accessibilityLiveRegion="polite"
+        accessibilityRole={p.kind === 'error' ? 'alert' : undefined}
+      >
+        <Animated.View style={[s.row, content]}>
+          {p.kind === 'sent' ? <Ring value={ring} size={14} stroke={1.5} color={pal.bg} track={pal.mut} /> : null}
+          {p.kind === 'error' ? <View style={[s.dot, { backgroundColor: pal.bad }]} /> : null}
+          <Text style={[s.text, { color: pal.bg }]} numberOfLines={2}>{p.text}</Text>
+          {actions.length ? <View style={[s.sep, { backgroundColor: pal.mut }]} /> : null}
+          {actions}
         </Animated.View>
-      </GestureDetector>
-    </View>
+      </Animated.View>
+    </GestureDetector>
   );
 }
 
 const s = StyleSheet.create({
-  host: { position: 'absolute', left: 16, right: 16, alignItems: 'center' },
+  host: { position: 'absolute', left: 16, right: 16, alignItems: 'center', gap: 8 },
   pill: { borderRadius: 999, minHeight: 44, paddingHorizontal: 18, justifyContent: 'center', maxWidth: 480 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   text: { fontFamily: font.sansMedium, fontSize: 15, flexShrink: 1, paddingVertical: 11 },

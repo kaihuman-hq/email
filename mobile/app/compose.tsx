@@ -14,7 +14,7 @@ import { font, space } from '../src/theme/tokens';
 import { Recipients } from '../src/compose/Recipients';
 import { Photo } from '../src/compose/Photo';
 import { rememberSent, sentForm } from '../src/compose/last-sent';
-import { draftKey, fromServer, isEmpty, replySubject, schedule, toServer, validAddr, type Form } from '../src/compose/draft-core.ts';
+import { chipsOf, draftKey, fromServer, isEmpty, replySubject, schedule, toServer, validAddr, type Form } from '../src/compose/draft-core.ts';
 
 const blank = (mode: Form['mode']): Form => ({ to: [], cc: [], bcc: [], subject: '', body: '', mode, from: '', uploads: [] });
 const DAY = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -30,7 +30,6 @@ export default function ComposeScreen() {
   const ins = useSafeAreaInsets();
 
   const [form, setForm] = useState<Form>(blank(mode));
-  const [files, setFiles] = useState<Upload[]>([]);
   const [ids, setIds] = useState<Identity[]>([]);
   const [showCc, setShowCc] = useState(false);
   const [quote, setQuote] = useState<'below' | 'none'>('below');
@@ -43,6 +42,10 @@ export default function ComposeScreen() {
   const rev = useRef<number | undefined>(undefined);
   const sched = useRef(schedule());
   const sentOk = useRef(false);
+  /** Names of uploads known on this device (done in this session or listed by the draft). */
+  const known = useRef(new Map<string, Upload>());
+  const saving = useRef<Promise<void> | null>(null);
+  const again = useRef(false);
   formRef.current = form;
 
   const edit = useCallback((patch: Partial<Form>) => {
@@ -74,6 +77,8 @@ export default function ComposeScreen() {
         try {
           const d = await api.draft.get(key);
           if (d) {
+            const listed = (d as { atts?: unknown }).atts;
+            if (Array.isArray(listed)) for (const a of listed as Upload[]) if (a?.id && a.name) known.current.set(a.id, a);
             const r = (d as { rev?: unknown }).rev;
             if (typeof r === 'number') rev.current = r;
             const cand = fromServer(d as { body?: unknown; fields?: unknown }, base);
@@ -90,13 +95,37 @@ export default function ComposeScreen() {
     return () => { live = false; };
   }, [api, key, mode, q.thread, q.restore]);
 
-  const save = useCallback(async () => {
-    sched.current.saved();
+  // One PUT of the current form. A refused PUT (409: another writer moved the rev, e.g. the draft
+  // last-sent.ts wrote back after an undone send) is "keep mine": this device is the active editor,
+  // so read the server rev and PUT once more on top of it; a second failure keeps the form local.
+  // Merge note: Api.draft.put should return {rev} (the server answers {"rev": n}); then take that
+  // instead of counting `rev + 1` here.
+  const putOnce = useCallback(async () => {
+    const body = () => toServer(formRef.current, Date.now(), rev.current ?? 0);
     try {
-      await api.draft.put(key, toServer(formRef.current, Date.now(), rev.current ?? 0));
+      await api.draft.put(key, body());
       rev.current = (rev.current ?? 0) + 1; // every accepted PUT bumps the server rev by one
-    } catch { /* 409 or offline: keep local */ }
+      return;
+    } catch { /* 409 or offline: try "keep mine" once */ }
+    try {
+      const d = await api.draft.get(key);
+      const r = (d as { rev?: unknown } | null)?.rev;
+      rev.current = typeof r === 'number' ? r : 0;
+      await api.draft.put(key, body());
+      rev.current += 1;
+    } catch { /* offline or refused again: keep local, stop */ }
   }, [api, key]);
+
+  // Saves never overlap: a save asked for while one is in flight runs once after it.
+  const save = useCallback((): Promise<void> => {
+    sched.current.saved();
+    if (saving.current) { again.current = true; return saving.current; }
+    const run = (async () => {
+      do { again.current = false; await putOnce(); } while (again.current);
+    })().finally(() => { saving.current = null; });
+    saving.current = run;
+    return run;
+  }, [putOnce]);
 
   useEffect(() => {
     const t = setInterval(() => { if (sched.current.due(Date.now())) void save(); }, 500);
@@ -120,7 +149,7 @@ export default function ComposeScreen() {
   const send = async () => {
     if (!valid || busy) return;
     setBusy(true);
-    const f: Form = { ...formRef.current, uploads: files.map((u) => u.id) };
+    const f: Form = formRef.current; // form.uploads is the one truth for attachments
     const input: SendIn = {
       from: f.from, to: f.to, cc: f.cc, bcc: f.bcc, subject: f.subject, body: f.body, thread: q.thread, mode: f.mode,
       quote, uploads: f.uploads, draft_key: key, tzo: new Date().getTimezoneOffset(),
@@ -181,7 +210,10 @@ export default function ComposeScreen() {
             <Text style={[st.quoteText, { color: p.mut, textDecorationLine: quote === 'none' ? 'line-through' : 'none' }]} numberOfLines={1}>{quoted}</Text>
           </Pressable>
         ) : null}
-        <Photo files={files} onChange={(f) => { setFiles(f); edit({ uploads: f.map((u) => u.id) }); }} />
+        <Photo files={chipsOf(form.uploads, known.current)} onChange={(f) => {
+          for (const u of f) if (!formRef.current.uploads.includes(u.id)) known.current.set(u.id, u); // a new upload
+          edit({ uploads: f.map((u) => u.id) });
+        }} />
       </ScrollView>
     </KeyboardAvoidingView>
   );

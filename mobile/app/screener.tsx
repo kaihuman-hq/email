@@ -28,6 +28,8 @@ export default function ScreenerScreen() {
   const [ended, setEnded] = useState(false);
   const top = useRef<DeckHandle>(null);
   const busy = useRef(false);
+  const endTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(endTimer.current), []);
 
   const load = useCallback(() => {
     setFailed(false);
@@ -38,7 +40,8 @@ export default function ScreenerScreen() {
   const finish = useCallback((cheer: boolean) => {
     setEnded(true);
     if (cheer) haptics.success();
-    setTimeout(() => { if (router.canGoBack()) router.back(); else router.replace('/today'); }, END_MS);
+    clearTimeout(endTimer.current);
+    endTimer.current = setTimeout(() => { if (router.canGoBack()) router.back(); else router.replace('/today'); }, END_MS);
   }, []);
 
   useEffect(() => { if (senders && senders.length === 0) finish(false); }, [senders, finish]);

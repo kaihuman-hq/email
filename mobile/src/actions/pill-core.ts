@@ -1,4 +1,5 @@
-// The one pill above the dock: rules for what shows, for how long, and what replaces what.
+// The pills above the dock: two slots (action undo 4 s, send undo 10 s ring; plan section 1).
+// Rules for what shows, for how long, and what replaces what.
 
 import type { ActionsOut, Op } from '../api/types.ts';
 
@@ -17,20 +18,30 @@ export interface Pill {
   retry?: Op[];
   /** Outbox id to cancel, for `sent`. */
   outbox?: string;
+  /** Label of the action (Retry runs it again under this label). */
+  label?: string;
+  /** Row ids hidden by the action (ops' ids + extra hides): put back on undo. */
+  hidden?: string[];
 }
+
+export type PillSlot = 'action' | 'send';
+/** The send undo has its own slot; everything else shares the action slot. */
+export const slotOf = (k: PillKind): PillSlot => (k === 'sent' ? 'send' : 'action');
 
 export const UNDO_MS = 4000;
 export const INFO_MS = 2600;
 export const ERROR_MS = 6000;
 
 /**
- * Replacement rule: a new action replaces whatever shows (one pill, newest wins). A quiet `info`
- * pill does not push out a pill that still offers Undo (undo / sent): the user may be reaching for it.
+ * Replacement rule, per slot: a new pill replaces only the pill of its own slot (an action never
+ * pushes out the send pill, nor the other way round); there the newest wins, except that a quiet
+ * `info` pill does not push out an open action Undo: the user may be reaching for it.
  */
 export function replaces(cur: Pill | null, next: Pill, now: number): boolean {
+  if (cur && slotOf(cur.kind) !== slotOf(next.kind)) return false;
   if (!cur || cur.until <= now) return true;
   if (next.kind !== 'info') return true;
-  return cur.kind !== 'undo' && cur.kind !== 'sent';
+  return cur.kind !== 'undo';
 }
 
 /** Remaining share of a pill's time, 1 -> 0 (the sent pill's ring). */
@@ -72,4 +83,17 @@ export function idsOf(ops: Op[]): string[] {
   const s = new Set<string>();
   for (const o of ops) if ('ids' in o) for (const id of o.ids) s.add(id);
   return [...s];
+}
+
+/**
+ * Row ids to put back after an `/actions` answer with failed ops (`retry`): all failed = every
+ * touched id and the whole extra hide set; partly failed = the failed ops' ids, plus the hide set
+ * when a `screen` op (whose threads it is) failed.
+ */
+export function restoreOnFailure(ops: Op[], retry: Op[], hide: string[]): string[] {
+  if (!retry.length) return [];
+  const all = retry.length === ops.length;
+  const back = all ? idsOf(ops) : idsOf(retry);
+  if (all || retry.some((o) => o.op === 'screen')) back.push(...hide);
+  return [...new Set(back)];
 }

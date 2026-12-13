@@ -5,7 +5,8 @@ import { answer, hostMounted, useCurrentAsk } from './later-store';
 import { formatFuture } from '../when-core.ts';
 
 export function LaterHost() {
-  useEffect(() => hostMounted(), []);
+  // Unmounting with a sheet open answers it (closed), so the asking row does not wait forever.
+  useEffect(() => { const off = hostMounted(); return () => { off(); answer(null); }; }, []);
   const ask = useCurrentAsk();
   const ids = ask?.ids ?? [];
   return (

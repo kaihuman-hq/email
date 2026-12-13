@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { saveAt, schedule, toServer, fromServer, isEmpty, splitAddrs, bareAddr, validAddr, replySubject, draftKey, type Form } from './draft-core.ts';
+import { chipsOf, saveAt, schedule, toServer, fromServer, isEmpty, splitAddrs, bareAddr, validAddr, replySubject, draftKey, type Form } from './draft-core.ts';
 
 const form = (p: Partial<Form> = {}): Form => ({ to: [], cc: [], bcc: [], subject: '', body: '', mode: 'new', from: 'me@x.example', uploads: [], ...p });
 
@@ -27,8 +27,19 @@ test('server shape round trip', () => {
   assert.equal(s.fields.mode, 'all');
   assert.equal(s.updated_at, 42);
   assert.equal(s.rev, 3);
+  assert.equal(s.fields.atts, 'u1'); // server reads a comma string (db/drafts.rs att_ids)
   assert.deepEqual(fromServer(s, form()), { ...f, mode: 'new' });
   assert.deepEqual(fromServer(null, f), f);
+});
+
+test('attachment ids: GET answer array wins, else the fields string', () => {
+  const f = form({ uploads: ['u1', 'u2'] });
+  assert.equal((toServer(f, 1).fields as Record<string, unknown>).atts, 'u1,u2');
+  assert.equal('atts' in (toServer(form(), 1).fields as Record<string, unknown>), false);
+  const got = { body: 'x', fields: { atts: 'u1,u2' }, atts: [{ id: 'a', name: 'n.jpg', size: 3 }, { id: 'b' }] };
+  assert.deepEqual(fromServer(got, form()).uploads, ['a', 'b']);
+  assert.deepEqual(fromServer({ body: 'x', fields: { atts: ' u1, ,u2' } }, form()).uploads, ['u1', 'u2']);
+  assert.deepEqual(fromServer({ body: 'x', fields: {} }, form({ uploads: ['k'] })).uploads, ['k']);
 });
 
 test('empty drafts are not kept', () => {
@@ -50,4 +61,13 @@ test('reply subject and keys', () => {
   assert.equal(replySubject('RE: Hello'), 'RE: Hello');
   assert.equal(draftKey('77'), '77');
   assert.equal(draftKey(), 'new');
+});
+
+test('chips follow the upload ids; unknown names read "Attachment"', () => {
+  const known = new Map([['a', { id: 'a', name: 'cat.jpg', size: 2048, type: 'image/jpeg' }]]);
+  assert.deepEqual(chipsOf(['a', 'b'], known), [
+    { id: 'a', name: 'cat.jpg', size: 2048, type: 'image/jpeg' },
+    { id: 'b', name: 'Attachment', size: 0, type: '' },
+  ]);
+  assert.deepEqual(chipsOf([], known), []);
 });
