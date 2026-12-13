@@ -287,9 +287,10 @@ async fn tools_call_shape_and_argument_errors() {
 }
 
 #[tokio::test]
-async fn phase_two_tools_answer_not_implemented() {
+async fn phase_two_tools_answer() {
     let (_s, a) = app_all();
     let (st, v) = call(&a, "search_mail", json!({"query": "x"})).await;
     assert_eq!(st, StatusCode::OK);
-    assert_eq!(result(&v).0["error"], "not_implemented");
+    let (r, err) = result(&v);
+    assert!(!err && r["items"].is_array(), "{v}");
 }

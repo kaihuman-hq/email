@@ -14,6 +14,7 @@ use super::contract::{AuditRow, Grant, Scope};
 use super::drafts;
 use super::idem::{self, Seen};
 use super::limits::{Buckets, Class, Strikes};
+use super::{ops_read, ops_write};
 use crate::config::Config;
 use crate::db::agent_data as data;
 use crate::db::{Db, DbError, DbResult, now_unix};
@@ -67,6 +68,8 @@ pub struct Outcome {
     pub is_error: bool,
     /// Set when the grant lacks the scope (HTTP 403).
     pub insufficient_scope: Option<&'static str>,
+    /// Gmail queue rows were stored: the sync worker should look at them now.
+    pub wake: bool,
 }
 
 #[derive(Debug)]
@@ -492,7 +495,18 @@ fn work(
         "delete_draft" => drafts::delete_draft(conn, grant, args!(drafts::DraftRef))?,
         "save_draft" => drafts::save_draft(conn, cfg, grant, args!(drafts::Save), now)?,
         "request_send" => drafts::request_send(conn, grant, args!(drafts::DraftRef), now)?,
-        // Phase 2: reads in `ops_read`, organize tools in `ops_write`.
+        "search_mail" => ops_read::search_mail(conn, cfg, args!(ops_read::SearchArgs), now)?,
+        "list_mail" => ops_read::list_mail(conn, cfg, args!(ops_read::ListArgs))?,
+        "list_labels" => ops_read::list_labels(conn, cfg, args!(ops_read::CursorArgs))?,
+        "list_projects" => ops_read::list_projects(conn, args!(ops_read::CursorArgs))?,
+        "get_thread" => ops_read::get_thread(conn, cfg, args!(ops_read::ThreadArgs))?,
+        "find_contacts" => ops_read::find_contacts(conn, cfg, args!(ops_read::ContactArgs))?,
+        "list_events" => ops_read::list_events(conn, cfg, args!(ops_read::EventArgs))?,
+        "set_labels" => ops_write::set_labels(conn, cfg, args!(ops_write::LabelArgs), now)?,
+        "move_thread" => ops_write::move_thread(conn, args!(ops_write::MoveArgs), now)?,
+        "set_todo" => ops_write::set_todo(conn, args!(ops_write::TodoArgs), now)?,
+        "mark_read" => ops_write::mark_read(conn, args!(ops_write::ReadArgs), now)?,
+        "set_project" => ops_write::set_project(conn, args!(ops_write::ProjectArgs), now)?,
         _ => not_ready(),
     })
 }
@@ -610,6 +624,7 @@ async fn refuse(
         value: done.value,
         is_error: true,
         insufficient_scope: scope.map(Scope::name),
+        wake: false,
     })
 }
 
@@ -650,9 +665,16 @@ pub async fn call(
             tracing::warn!(tool = spec.name, "agent call failed: {e}");
             CallError::Internal
         })?;
+    let wake = matches!(
+        spec.name,
+        "set_labels" | "move_thread" | "set_todo" | "mark_read" | "set_project"
+    ) && !done.is_error
+        && done.label == "ok"
+        && done.items > 0;
     Ok(Outcome {
         value: done.value,
         is_error: done.is_error,
         insufficient_scope: None,
+        wake,
     })
 }

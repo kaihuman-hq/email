@@ -251,7 +251,10 @@ pub fn idem_put(
 // ---- read helpers of the mail tools ---------------------------------------------------
 
 /// A thread that exists and is not in the trash (spam leaves the thread table the same way).
-pub fn live_thread(conn: &Connection, gm_thrid: i64) -> DbResult<Option<super::threads::ThreadRow>> {
+pub fn live_thread(
+    conn: &Connection,
+    gm_thrid: i64,
+) -> DbResult<Option<super::threads::ThreadRow>> {
     Ok(conn
         .query_row(
             &format!(
@@ -306,9 +309,11 @@ pub fn sender_facts(conn: &Connection, addr: &str, me: &[String]) -> DbResult<Se
         .copied()
         .unwrap_or(0);
     let bulk = conn
-        .query_row("SELECT bulk FROM sender_stats WHERE addr = ?1", [&addr], |r| {
-            r.get::<_, i64>(0)
-        })
+        .query_row(
+            "SELECT bulk FROM sender_stats WHERE addr = ?1",
+            [&addr],
+            |r| r.get::<_, i64>(0),
+        )
         .optional()?
         .unwrap_or(0)
         != 0;

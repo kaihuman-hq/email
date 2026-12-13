@@ -188,3 +188,114 @@ pub async fn save(app: &Router, idem: &str, to: &str, body: &str) -> String {
     assert!(!err, "{v}");
     r["draft"].as_str().unwrap().to_string()
 }
+
+/// A message to seed (`seed` stores it as one thread `id`).
+pub struct Mail {
+    pub id: i64,
+    pub from: &'static str,
+    pub name: &'static str,
+    pub subject: String,
+    pub body: String,
+    pub html: Option<String>,
+    pub container: Container,
+    pub labels: Vec<&'static str>,
+    pub read: bool,
+    pub at: i64,
+    pub headers: Vec<(&'static str, &'static str)>,
+}
+
+impl Mail {
+    pub fn new(id: i64) -> Mail {
+        Mail {
+            id,
+            from: "pat@friend.example",
+            name: "Pat",
+            subject: format!("Subject {id}"),
+            body: format!("Body of {id} with the word zebra"),
+            html: None,
+            container: Container::NeedsAnswer,
+            labels: vec!["\\Inbox"],
+            read: false,
+            at: 1_700_000_000 + id,
+            headers: vec![],
+        }
+    }
+}
+
+/// Store `m` as message `m.id * 100 + n` of thread `m.id` (`n` = extra messages of one thread
+/// use `seed_more`).
+pub fn seed(s: &AppState, m: Mail) {
+    seed_msg(s, &m, m.id);
+}
+
+pub fn seed_msg(s: &AppState, m: &Mail, gm_msgid: i64) {
+    s.db.with_conn(|c| {
+        let mut headers = email_server::workflow::Headers::default();
+        for (k, v) in &m.headers {
+            headers.insert(k.to_string(), v.to_string());
+        }
+        let nm = NewMessage {
+            gm_msgid,
+            gm_thrid: m.id,
+            imap_uid: gm_msgid as u32,
+            message_id_header: format!("<m{gm_msgid}@x>"),
+            from_addr: m.from.into(),
+            from_name: m.name.into(),
+            to_addrs: vec!["me@a.com".into()],
+            subject: m.subject.clone(),
+            body_text: m.body.clone(),
+            body_html_clean: m.html.clone(),
+            labels: m.labels.iter().map(|l| l.to_string()).collect(),
+            is_read: m.read,
+            received_at: m.at,
+            headers,
+            ..Default::default()
+        };
+        upsert_message(c, &nm, m.container)?;
+        Ok(())
+    })
+    .unwrap();
+}
+
+pub fn queue_rows(s: &AppState) -> i64 {
+    count(s, "SELECT COUNT(*) FROM imap_queue")
+}
+
+pub fn container_of(s: &AppState, id: i64) -> String {
+    s.db.with_conn(|c| {
+        Ok(c.query_row(
+            "SELECT container FROM threads WHERE gm_thrid = ?1",
+            [id],
+            |r| r.get(0),
+        )?)
+    })
+    .unwrap()
+}
+
+pub fn unread_of(s: &AppState, id: i64) -> i64 {
+    s.db.with_conn(|c| {
+        Ok(c.query_row(
+            "SELECT unread_count FROM threads WHERE gm_thrid = ?1",
+            [id],
+            |r| r.get(0),
+        )?)
+    })
+    .unwrap()
+}
+
+/// Ok result of a tool call (panics on error / HTTP failure).
+pub async fn ok(app: &Router, name: &str, args: Value) -> Value {
+    let (st, v) = call(app, name, args).await;
+    assert_eq!(st, StatusCode::OK, "{name}: {v}");
+    let (r, err) = result(&v);
+    assert!(!err, "{name}: {v}");
+    r.clone()
+}
+
+/// The `error` code of a refused / failed tool call.
+pub async fn fails(app: &Router, name: &str, args: Value) -> (StatusCode, String) {
+    let (st, v) = call(app, name, args).await;
+    let (r, err) = result(&v);
+    assert!(err, "{name} should fail: {v}");
+    (st, r["error"].as_str().unwrap_or("").to_string())
+}

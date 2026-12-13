@@ -20,6 +20,8 @@ use super::contract::Grant;
 use super::ops::{self, CallError};
 use crate::config::Config;
 use crate::db::Db;
+use crate::imap::ImapCommand;
+use tokio::sync::mpsc::Sender;
 
 /// Largest request body.
 pub const MAX_BODY: usize = 256 * 1024;
@@ -32,6 +34,7 @@ where
     S: Clone + Send + Sync + 'static,
     Db: FromRef<S>,
     Arc<Config>: FromRef<S>,
+    Sender<ImapCommand>: FromRef<S>,
 {
     Router::new().route("/mcp", post(handle))
 }
@@ -136,7 +139,12 @@ fn status(code: StatusCode, msg: &str) -> Response {
     reply(code, json!({"error": msg}))
 }
 
-async fn handle(State(db): State<Db>, State(cfg): State<Arc<Config>>, req: Request) -> Response {
+async fn handle(
+    State(db): State<Db>,
+    State(cfg): State<Arc<Config>>,
+    State(wake): State<Sender<ImapCommand>>,
+    req: Request,
+) -> Response {
     let (parts, body) = req.into_parts();
     let Some(grant) = parts.extensions.get::<Grant>().cloned() else {
         return status(StatusCode::UNAUTHORIZED, "unauthorized");
@@ -205,7 +213,7 @@ async fn handle(State(db): State<Db>, State(cfg): State<Arc<Config>>, req: Reque
             rpc_result(id, r)
         }
         "tools/list" => rpc_result(id, json!({"tools": ops::tool_defs(&grant)})),
-        "tools/call" => tools_call(&db, &cfg, &grant, id, &params).await,
+        "tools/call" => tools_call(&db, &cfg, &wake, &grant, id, &params).await,
         _ => rpc_error(id, -32601, "method not found"),
     }
 }
@@ -222,6 +230,7 @@ fn discover() -> Value {
 async fn tools_call(
     db: &Db,
     cfg: &Arc<Config>,
+    wake: &Sender<ImapCommand>,
     grant: &Grant,
     id: &Value,
     params: &Value,
@@ -238,6 +247,9 @@ async fn tools_call(
             r
         }
         Ok(out) => {
+            if out.wake {
+                let _ = wake.try_send(ImapCommand::Wake);
+            }
             let text = out.value.to_string();
             let result = json!({
                 "content": [{"type": "text", "text": text}],

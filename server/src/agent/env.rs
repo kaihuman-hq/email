@@ -20,3 +20,9 @@ impl FromRef<AppState> for Arc<Config> {
         s.cfg.clone()
     }
 }
+
+impl FromRef<AppState> for tokio::sync::mpsc::Sender<crate::imap::ImapCommand> {
+    fn from_ref(s: &AppState) -> Self {
+        s.imap_tx.clone()
+    }
+}

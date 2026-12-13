@@ -96,7 +96,10 @@ fn offset(cursor: &Option<String>) -> Result<usize, Done> {
             .ok()
             .filter(|n| *n <= OFFSET_MAX)
             .ok_or_else(|| err("invalid_cursor", "cursor out of range")),
-        Some(_) => Err(err("invalid_cursor", "cursor is not one this server issued")),
+        Some(_) => Err(err(
+            "invalid_cursor",
+            "cursor is not one this server issued",
+        )),
     }
 }
 
@@ -214,6 +217,10 @@ impl<'a> Ctx<'a> {
         if why.is_none() && t.container == "screener" {
             why = Some("screener");
         }
+        // The thread subject can differ from the newest message's.
+        if why.is_none() {
+            why = withhold::class("", &t.subject, "", bulk, &t.container);
+        }
         if why.is_none()
             && let Some((id, _)) = hit
             && let Some(m) = data::message(self.conn, id)?
@@ -249,7 +256,10 @@ impl<'a> Ctx<'a> {
 
 fn list_answer(items: Vec<Value>, cursor: Option<String>) -> Done {
     let n = items.len() as i64;
-    Done::ok(with_cursor(json!({"items": items, "note": NOTE}), cursor), n)
+    Done::ok(
+        with_cursor(json!({"items": items, "note": NOTE}), cursor),
+        n,
+    )
 }
 
 // ---------- search_mail / list_mail ----------
@@ -372,7 +382,10 @@ pub fn get_thread(conn: &Connection, cfg: &Config, a: ThreadArgs) -> DbResult<Do
     };
     let all = threads::thread_messages(conn, id)?;
     let total = all.len();
-    let shown: Vec<&MessageRow> = all.iter().skip(total.saturating_sub(THREAD_MESSAGES)).collect();
+    let shown: Vec<&MessageRow> = all
+        .iter()
+        .skip(total.saturating_sub(THREAD_MESSAGES))
+        .collect();
     let mut ctx = Ctx::new(conn, cfg);
     let (facts, bulk) = ctx.facts(all.last())?;
     let ids: Vec<i64> = shown.iter().map(|m| m.gm_msgid).collect();
@@ -424,9 +437,11 @@ pub fn get_thread(conn: &Connection, cfg: &Config, a: ThreadArgs) -> DbResult<Do
         out.push(v);
     }
     let shown_n = out.len();
+    // The thread subject is the newest message's subject: hidden when any shown message is.
+    let hide_subject = out.iter().any(|m| m.get("withheld").is_some());
     let value = json!({
         "thread": id.to_string(),
-        "subject": if t.container == "screener" { Value::Null } else { json!(ctx.field(&t.subject, 200)) },
+        "subject": if hide_subject { Value::Null } else { json!(ctx.field(&t.subject, 200)) },
         "container": t.container,
         "unread": t.unread_count > 0,
         "labels": ctx.labels(id)?,
@@ -464,10 +479,18 @@ pub fn find_contacts(conn: &Connection, cfg: &Config, a: ContactArgs) -> DbResul
 /// `YYYY-MM-DD` as UTC midnight.
 fn day(s: &str) -> Option<i64> {
     let ok = s.len() == 10
-        && s.bytes()
-            .enumerate()
-            .all(|(i, b)| if i == 4 || i == 7 { b == b'-' } else { b.is_ascii_digit() });
-    if ok { search_query::parse_date(s) } else { None }
+        && s.bytes().enumerate().all(|(i, b)| {
+            if i == 4 || i == 7 {
+                b == b'-'
+            } else {
+                b.is_ascii_digit()
+            }
+        });
+    if ok {
+        search_query::parse_date(s)
+    } else {
+        None
+    }
 }
 
 pub fn list_events(conn: &Connection, cfg: &Config, a: EventArgs) -> DbResult<Done> {
@@ -476,7 +499,10 @@ pub fn list_events(conn: &Connection, cfg: &Config, a: EventArgs) -> DbResult<Do
         Err(d) => return Ok(d),
     };
     let (Some(from), Some(to)) = (day(&a.from), day(&a.to)) else {
-        return Ok(err("invalid_arguments", "from and to are dates: YYYY-MM-DD"));
+        return Ok(err(
+            "invalid_arguments",
+            "from and to are dates: YYYY-MM-DD",
+        ));
     };
     if to <= from || to - from > WINDOW_MAX {
         return Ok(err(
