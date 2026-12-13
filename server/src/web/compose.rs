@@ -431,7 +431,77 @@ fn reply_body(f: &SendForm, last: Option<&MessageRow>) -> (String, String) {
     quote::assemble(&text, &html, q.as_ref())
 }
 
+/// Result of a queued send.
+pub(crate) struct Sent {
+    pub id: String,
+    pub later: bool,
+    pub send_at: i64,
+    pub now: i64,
+    /// Where the after-send move put the replied-to thread.
+    pub moved_to: Option<Container>,
+}
+
 pub async fn send(State(s): State<AppState>, Form(f): Form<SendForm>) -> AppResult<Markup> {
+    let r = send_core(&s, f).await?;
+    if r.later {
+        return Ok(super::compose_extra_templates::scheduled_toast(
+            r.send_at, r.now,
+        ));
+    }
+    Ok(templates::toast(&r.id, outbox::UNDO_DELAY_SECS))
+}
+
+/// One API array element = one address (`Doe, John <a@b>` has a comma inside the name), so
+/// each is reduced to its bare address before the list is joined for the form's splitter.
+fn join_addrs(v: &[String]) -> String {
+    v.iter()
+        .map(|a| bare_addr(a))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+impl SendForm {
+    /// Build the form from the mobile API's `SendIn`; `after` is `stay` / `done` / `waiting`.
+    pub(crate) fn from_api(i: &super::api::model::SendIn, after: &str) -> Self {
+        let mode = match i.mode.as_str() {
+            "reply" => "reply",
+            "reply_all" => "all",
+            _ => "",
+        };
+        let thread = i.thread.as_deref().and_then(|t| t.parse().ok());
+        Self {
+            from: i.from.clone(),
+            to: join_addrs(&i.to),
+            cc: join_addrs(i.cc.as_deref().unwrap_or_default()),
+            bcc: join_addrs(i.bcc.as_deref().unwrap_or_default()),
+            subject: i.subject.clone(),
+            body: i.body.clone(),
+            thread,
+            remind_days: String::new(),
+            send_at: None,
+            mode: mode.into(),
+            quote: if i.quote == "none" { "none" } else { "below" }.into(),
+            quote_body: None,
+            // `tzo` is `getTimezoneOffset()` (minutes west of UTC); the form's `tz` is east.
+            tz: Some(-i.tzo),
+            atts: i.uploads.clone().unwrap_or_default().join(","),
+            fwd_drop: String::new(),
+            resend: String::new(),
+            resend_drop: String::new(),
+            after: if thread.is_some() {
+                after.into()
+            } else {
+                String::new()
+            },
+            separate: String::new(),
+            project: String::new(),
+            create_project: String::new(),
+        }
+    }
+}
+
+pub(crate) async fn send_core(s: &AppState, f: SendForm) -> AppResult<Sent> {
+    let s = s.clone();
     let after = parse_after(&f.after)?;
     let to = split_addrs(&f.to);
     let (cc, bcc) = (split_addrs(&f.cc), split_addrs(&f.bcc));
@@ -675,12 +745,14 @@ pub async fn send(State(s): State<AppState>, Form(f): Form<SendForm>) -> AppResu
             s.db.call(move |c| thread_state::set_reminder(c, t, base + days * 86_400, now))
                 .await?;
     }
-    if later {
-        return Ok(super::compose_extra_templates::scheduled_toast(
-            send_at, now,
-        ));
-    }
-    Ok(templates::toast(&id, outbox::UNDO_DELAY_SECS))
+    let moved_to = moved.and(after);
+    Ok(Sent {
+        id,
+        later,
+        send_at,
+        now,
+        moved_to,
+    })
 }
 
 fn gone_file() -> AppError {
@@ -725,7 +797,13 @@ pub(crate) fn undo_after_send(tx: &Connection, id: &str) -> DbResult<Option<i64>
 }
 
 pub async fn cancel(State(s): State<AppState>, Path(id): Path<String>) -> AppResult<Markup> {
-    let id2 = id.clone();
+    cancel_core(&s, &id).await?;
+    Ok(templates::note("Send cancelled"))
+}
+
+/// Cancel a queued send (or a batch) inside its undo window; 409 when too late.
+pub(crate) async fn cancel_core(s: &AppState, id: &str) -> AppResult<()> {
+    let id2 = id.to_string();
     let restored =
         s.db.call(move |c| {
             let tx = c.transaction()?;
@@ -744,10 +822,10 @@ pub async fn cancel(State(s): State<AppState>, Path(id): Path<String>) -> AppRes
         return Err(AppError(StatusCode::CONFLICT, "too late to undo".into()));
     };
     if let Some(t) = restored {
-        wake(&s);
+        wake(s);
         let _ = s.ui_tx.send(UiEvent::ThreadUpdated { gm_thrid: t });
     }
-    Ok(templates::note("Send cancelled"))
+    Ok(())
 }
 
 #[cfg(test)]

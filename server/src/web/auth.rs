@@ -28,6 +28,18 @@ fn is_public(path: &str) -> bool {
     ) || Assets::get(path.trim_start_matches('/')).is_some()
 }
 
+/// The mobile API: `/api/v1` and below (not `/api/v10`). Only a Bearer device token
+/// authorises it; cookies are ignored there.
+pub fn is_api(path: &str) -> bool {
+    path.strip_prefix("/api/v1")
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
+/// API paths reachable without a device token.
+fn is_api_public(path: &str) -> bool {
+    matches!(path, "/api/v1/meta" | "/api/v1/pair")
+}
+
 /// The only paths an `enrol`-scope session reaches.
 fn enrol_allowed(path: &str) -> bool {
     matches!(
@@ -56,6 +68,9 @@ pub async fn require_auth(State(state): State<AppState>, req: Request, next: Nex
 
 async fn check(state: AppState, mut req: Request, next: Next) -> Response {
     let path = req.uri().path().to_string();
+    if is_api(&path) {
+        return check_api(state, req, next, &path).await;
+    }
     if is_public(&path) {
         return next.run(req).await;
     }
@@ -75,12 +90,73 @@ async fn check(state: AppState, mut req: Request, next: Next) -> Response {
         None => None,
     };
     match cur {
-        Some(cur) if cur.scope == "full" || enrol_allowed(&path) => {
+        Some(cur)
+            if cur.scope == session::SCOPE_FULL
+                || (cur.scope == session::SCOPE_ENROL && enrol_allowed(&path)) =>
+        {
             req.extensions_mut().insert(cur);
             next.run(req).await
         }
         _ if req.headers().contains_key("hx-request") => StatusCode::UNAUTHORIZED.into_response(),
         _ => Redirect::to("/login").into_response(),
+    }
+}
+
+/// JSON error of the mobile API: `{"error": {"code", "message"}}`.
+pub fn api_error(status: StatusCode, code: &str, message: &str) -> Response {
+    (
+        status,
+        axum::Json(serde_json::json!({"error": {"code": code, "message": message}})),
+    )
+        .into_response()
+}
+
+/// `Authorization: Bearer <64 lowercase hex>` of the request, if any.
+fn bearer(headers: &HeaderMap) -> Option<&str> {
+    let v = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
+    let (scheme, token) = v.split_once(' ')?;
+    let token = token.trim();
+    (scheme.eq_ignore_ascii_case("bearer")
+        && token.len() == 64
+        && token
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
+    .then_some(token)
+}
+
+/// `/api/v1/…`: public paths pass; else the Bearer token must name a live device, which
+/// becomes a `Current` with scope `api`. Cookies are never read here. Failure = JSON 401.
+async fn check_api(state: AppState, mut req: Request, next: Next, path: &str) -> Response {
+    if is_api_public(path) {
+        return next.run(req).await;
+    }
+    let Some(hash) = bearer(req.headers()).map(session::hash_id) else {
+        return api_error(StatusCode::UNAUTHORIZED, "unauthorized", "Sign in again.");
+    };
+    let now = db::now_unix();
+    let device = state
+        .db
+        .call(move |c| db::devices::lookup(c, &hash, now))
+        .await;
+    match device {
+        Ok(Some(d)) => {
+            req.extensions_mut().insert(Current {
+                id_hash: d.id_hash,
+                scope: session::SCOPE_API.to_owned(),
+                stepup_until: 0,
+                created: d.created,
+            });
+            next.run(req).await
+        }
+        Ok(None) => api_error(StatusCode::UNAUTHORIZED, "unauthorized", "Sign in again."),
+        Err(e) => {
+            tracing::warn!(error = %e, "device lookup failed");
+            api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "internal",
+                "Something went wrong.",
+            )
+        }
     }
 }
 
@@ -256,5 +332,41 @@ mod tests {
         assert!(!token_matches("secret-token", "secret-tokeN"));
         assert!(!token_matches("secret-token", "secret"));
         assert!(!token_matches("secret-token", ""));
+    }
+
+    #[test]
+    fn api_prefix_is_exact() {
+        for p in ["/api/v1", "/api/v1/", "/api/v1/pair", "/api/v1/threads/1"] {
+            assert!(is_api(p), "{p}");
+        }
+        for p in [
+            "/api/v10",
+            "/api/v10/x",
+            "/api/v1x",
+            "/api",
+            "/x/api/v1",
+            "//api/v1",
+        ] {
+            assert!(!is_api(p), "{p}");
+        }
+    }
+
+    #[test]
+    fn bearer_parse() {
+        let t = "a".repeat(64);
+        let mut h = HeaderMap::new();
+        h.insert(
+            header::AUTHORIZATION,
+            format!("Bearer {t}").parse().unwrap(),
+        );
+        assert_eq!(bearer(&h), Some(t.as_str()));
+        for bad in [
+            format!("Bearer {}", "A".repeat(64)),
+            format!("Basic {t}"),
+            "Bearer x".to_owned(),
+        ] {
+            h.insert(header::AUTHORIZATION, bad.parse().unwrap());
+            assert_eq!(bearer(&h), None, "{bad}");
+        }
     }
 }

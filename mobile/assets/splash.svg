@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <title>kaihuman Mail</title>
+  <!-- Splash mark: icon.svg in an iOS-style rounded tile (radius 229 = 22.4%), transparent outside. Rendered to splash.png (RGBA). -->
+  <defs><clipPath id="c"><rect width="1024" height="1024" rx="229"/></clipPath></defs>
+  <g clip-path="url(#c)">
+    <rect width="1024" height="1024" fill="#E6FF4A"/>
+    <polygon fill="#0C0D0C" points="-186,-117 512,697 1210,-117 884,-117 512,317 140,-117"/>
+  </g>
+</svg>

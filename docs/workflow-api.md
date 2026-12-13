@@ -1389,3 +1389,58 @@ rolling window, not a calendar day.
 Storage: migration 039 `arrival_hours(hour, n)` (insert trigger on `messages` for mail not in `app_kv` `stats_me`, last 28 days; seeded once; the trigger prunes rows older than 28 days; deleting mail does not lower it) + index `idx_messages_received(received_at, from_addr)`. Migration 040 `action_hours(hour, kind, n)`, kinds `archived` / `deleted` / `spam`, kept by triggers on `threads` (container to `done`, `trashed_at` set; `trash_dest = 'junk'` = spam); an undo (leaving Done, trash cleared within 15 min) takes one back from the current hour; pruned at 28 days on insert. Hours, not days: the server has no time zone, local days are cut from hours.
 
 Browser: `home.ts` chunk (loaded with `late.ts`): tooltips for `.home [data-tip]`, remembered radios (localStorage `home:home-ar`, `home:home-rep`), heat map scrolled to the newest week on narrow screens. `today-core.ts::isTodayPath` adds `tzo` to `/home` as for `/today`.
+
+## Mobile API (`/api/v1`, WP-S1 read side)
+
+Shapes: `server/src/web/api/model.rs` (plan `docs/plans/mobile-plan.md`, section 3). Errors are
+`{"error":{"code","message"}}`. Read routes: `GET /home?tzo=`, `/list/{view}?after&asof&n&stack`
+(containers by keyset, `todos` / `set-aside` / `snoozed` by position: `next` = rows already sent),
+`/screener`, `/threads/{id}` (does not mark read), `/messages/{gm_msgid}/html?images=0|1`,
+`/messages/{gm_msgid}/attachments/{n}`, `/search?q=&snap=&n=` (also `after=<snap>.<pos>`; `next` is
+`<snap>.<pos>`; a gone snapshot answers 409 `stale`), `/identities`. Aliases of the web handlers:
+`/drafts*`, `/uploads*`, `/contacts/suggest`, `/prefs.json`, `/zero/tick` (form body), `/events`.
+`/meta` has `demo: true` only for the mock router.
+
+### Actions and send (WP-S1 write side)
+
+`POST /api/v1/actions` `{ops: Op[]}` (at most 50, else 400 `too_many_ops`; at most 500 ids per op) ->
+`{results: [{ok, error?, undo?: Op[]}], counts, open, needs_you}`. Ops run in order on the web's own
+cores (`routes::apply_container`, `move_routes::move_thread_core`, `stack_routes::group_move_core` /
+`group_trash_core`, `routes::screener_decide_core`, `state_routes::snooze_core` / `unsnooze_core`,
+`thread_state::set_todo` / `set_pinned`, `trash`); each thread is one transaction that also stores
+its Gmail rows in `imap_queue`. A failing op (unknown id, bad container, 409 for `untrash` after the
+undo window) answers `ok: false` + `error` and does not stop the next; ids of that op before the
+failure stay applied and no `undo` is returned. `undo` is the inverse op list (`done` / `move` / `screen` /
+`stack_done` -> `move` back per previous container with `always: false`; `trash` / `stack_trash` ->
+`untrash`; `read` / `unread` -> the other, only when `\Seen` changed; `snooze` / `unsnooze` -> `snooze`
+with the old time or `unsnooze`; `todo` / `aside` -> same op with the old `on`). `move` saves a stack /
+sender rule for sorting targets unless `always: false`; the undo does not remove that rule (gap).
+`screen` takes every Screener thread of `addr` (no domain scope).
+
+`POST /api/v1/send` (`SendIn`) -> `SendOut {outbox_id, undo_until, moved_to?}`: the web's `POST /send`
+(`compose::send_core`; `SendForm::from_api`: `reply_all` = web `all`, `tzo` = minus the web's `tz`,
+`uploads` = `atts`). A reply moves its thread by the `after_send` pref (default `done`); `moved_to` is
+that container when the thread moved. No send-later, forward, project or separate send over the API.
+`DELETE /api/v1/outbox/{id}` -> 204 (also a batch id; restores the after-send move) or 409 `too_late`.
+
+### Mobile API: curl list (mock demo, no token)
+
+```bash
+B=http://127.0.0.1:8099/api/v1
+curl -s $B/meta                                   # {api, name, build, demo:true}
+curl -s "$B/home?tzo=0"
+curl -s "$B/list/needs-answer?n=20"               # next -> &after=<next>&asof=<asof>
+curl -s $B/screener
+curl -s $B/threads/<id>
+curl -s "$B/messages/<id>/html?images=0"
+curl -s "$B/search?q=invoice"
+curl -s $B/identities
+curl -s $B/drafts ; curl -s $B/prefs.json ; curl -s "$B/contacts/suggest?q=a"
+curl -s -X POST $B/actions -H 'content-type: application/json' \
+  -d '{"ops":[{"op":"done","ids":["<id>"]}]}'
+curl -s -X POST $B/zero/tick -d "day=$(date -u +%F)"
+curl -s -X POST "$B/uploads?name=a.txt" -H 'content-type: text/plain' -d hi
+curl -N $B/events                                 # SSE
+```
+
+`DEMO_MOBILE_DIST=<dir>` makes the demo (mock mode) also serve an Expo web export at `/m/`.

@@ -20,7 +20,7 @@ pub fn router() -> Router<AppState> {
         .route("/prefs.json", get(json))
 }
 
-async fn json(State(s): State<AppState>) -> AppResult<impl IntoResponse> {
+pub(crate) async fn json(State(s): State<AppState>) -> AppResult<impl IntoResponse> {
     let p = s.db.call(|c| prefs::load(c)).await?;
     Ok(Json(p))
 }

@@ -22,6 +22,8 @@ mod failed;
 mod home;
 #[path = "demo/invites.rs"]
 mod invites;
+#[path = "demo/mobile.rs"]
+mod mobile;
 #[path = "demo/projects.rs"]
 mod projects;
 #[path = "demo/proposals.rs"]
@@ -1108,7 +1110,10 @@ async fn main() -> anyhow::Result<()> {
             );
         }
         println!("demo (mock mode, no login) on http://{addr}");
-        email_server::web::mock::serve(state, listener, shutdown).await?;
+        let app = mobile::attach(email_server::web::mock::router(state));
+        axum::serve(listener, app)
+            .with_graceful_shutdown(shutdown)
+            .await?;
     } else {
         println!("demo on http://{addr}");
         serve(state, listener, shutdown).await?;

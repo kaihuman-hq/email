@@ -1,6 +1,8 @@
 //! Web Push without payload (VAPID, RFC 8292): the push tells the service worker "something
 //! happened", it then fetches `GET /notify/pending`. No message encryption is needed.
 
+pub mod apns;
+
 use ring::rand::SystemRandom;
 use ring::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, KeyPair};
 use tokio::sync::broadcast::error::RecvError;
@@ -295,6 +297,18 @@ async fn send_one(
 /// On every `NewMail` that deserves a notification: record a note and push to all devices.
 pub async fn run_dispatcher(state: AppState) {
     let mut rx = state.ui_tx.subscribe();
+    // APNs (paired phones): built once; a broken config is logged once and leaves it off.
+    let phones = if state.cfg.push.enabled {
+        match apns::Apns::from_config(&state.cfg.push) {
+            Ok(a) => a,
+            Err(e) => {
+                tracing::warn!(error = %e, "apns off: [push] apns config incomplete");
+                None
+            }
+        }
+    } else {
+        None
+    };
     loop {
         let thrid = match rx.recv().await {
             Ok(UiEvent::NewMail { gm_thrid }) => gm_thrid,
@@ -319,6 +333,11 @@ pub async fn run_dispatcher(state: AppState) {
         };
         let body = format!("{}\n{}", info.subject, info.snippet);
         let now = now_unix();
+        let note = apns::Note {
+            thrid,
+            from: info.from.clone(),
+            subject: info.subject.clone(),
+        };
         let from = info.from;
         let _ = state
             .db
@@ -330,6 +349,13 @@ pub async fn run_dispatcher(state: AppState) {
         let (_, errors) = push_all(&state).await;
         for e in errors {
             tracing::warn!(error = %e, "web push failed");
+        }
+        if let Some(a) = &phones {
+            for r in apns::push_devices(&state, a, &note, None).await {
+                if let Some(e) = r.error {
+                    tracing::warn!(error = %e, status = ?r.status, "apns push failed");
+                }
+            }
         }
     }
 }

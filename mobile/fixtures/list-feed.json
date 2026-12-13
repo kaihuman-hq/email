@@ -1,0 +1,231 @@
+{
+  "items": [
+    {
+      "t": "thread",
+      "id": "2001",
+      "subject": "The Weekend Reader: slow mornings",
+      "snippet": "Seven essays on starting the day without a screen, plus a recipe for rye pancakes.",
+      "at": 1797051600,
+      "unread": true,
+      "n": 1,
+      "container": "feed",
+      "from": {
+        "name": "The Weekend Reader",
+        "addr": "hello@weekendreader.example",
+        "mine": false,
+        "tile": {
+          "text": "WR",
+          "ring": "lo",
+          "hue": 25
+        }
+      },
+      "att": false,
+      "needs": false,
+      "labels": [],
+      "state": {
+        "todo": false,
+        "aside": false,
+        "muted": false
+      }
+    },
+    {
+      "t": "thread",
+      "id": "2002",
+      "subject": "Field Notes #212",
+      "snippet": "This week: a small bridge in Porto, a beekeeper in Kent, and one good pencil.",
+      "at": 1797015600,
+      "unread": true,
+      "n": 1,
+      "container": "feed",
+      "from": {
+        "name": "Field Notes",
+        "addr": "letters@fieldnotes.example",
+        "mine": false,
+        "tile": {
+          "text": "FN",
+          "ring": "lo",
+          "hue": 140
+        }
+      },
+      "att": false,
+      "needs": false,
+      "labels": [],
+      "state": {
+        "todo": false,
+        "aside": false,
+        "muted": false
+      }
+    },
+    {
+      "t": "thread",
+      "id": "2003",
+      "subject": "Your December reading list",
+      "snippet": "Four new books we think you will enjoy, picked from your last ten ratings.",
+      "at": 1796979600,
+      "unread": false,
+      "n": 1,
+      "container": "feed",
+      "from": {
+        "name": "Pagewise",
+        "addr": "news@pagewise.example",
+        "mine": false,
+        "tile": {
+          "text": "PW",
+          "ring": "lo",
+          "hue": 320
+        }
+      },
+      "att": false,
+      "needs": false,
+      "labels": [],
+      "state": {
+        "todo": false,
+        "aside": false,
+        "muted": false
+      }
+    },
+    {
+      "t": "thread",
+      "id": "2004",
+      "subject": "Garden diary: frost warnings",
+      "snippet": "Cover the lettuce tonight. Also, what to do with leftover pumpkins.",
+      "at": 1796958000,
+      "unread": false,
+      "n": 1,
+      "container": "feed",
+      "from": {
+        "name": "Green Thumb Weekly",
+        "addr": "diary@greenthumb.example",
+        "mine": false,
+        "tile": {
+          "text": "GT",
+          "ring": "lo",
+          "hue": 110
+        }
+      },
+      "att": false,
+      "needs": false,
+      "labels": [],
+      "state": {
+        "todo": false,
+        "aside": false,
+        "muted": false
+      }
+    },
+    {
+      "t": "thread",
+      "id": "2005",
+      "subject": "Trains, timetables and the new night line",
+      "snippet": "Everything that changes on 14 December, in plain words.",
+      "at": 1796893200,
+      "unread": false,
+      "n": 1,
+      "container": "feed",
+      "from": {
+        "name": "Rail Notes",
+        "addr": "editor@railnotes.example",
+        "mine": false,
+        "tile": {
+          "text": "RN",
+          "ring": "lo",
+          "hue": 200
+        }
+      },
+      "att": false,
+      "needs": false,
+      "labels": [],
+      "state": {
+        "todo": false,
+        "aside": false,
+        "muted": false
+      }
+    },
+    {
+      "t": "thread",
+      "id": "2006",
+      "subject": "Sunday recipe: white bean stew",
+      "snippet": "One pot, forty minutes, and it tastes better on the second day.",
+      "at": 1796806800,
+      "unread": false,
+      "n": 1,
+      "container": "feed",
+      "from": {
+        "name": "Kitchen Table",
+        "addr": "cook@kitchentable.example",
+        "mine": false,
+        "tile": {
+          "text": "KT",
+          "ring": "lo",
+          "hue": 15
+        }
+      },
+      "att": false,
+      "needs": false,
+      "labels": [],
+      "state": {
+        "todo": false,
+        "aside": false,
+        "muted": false
+      }
+    },
+    {
+      "t": "thread",
+      "id": "2007",
+      "subject": "Five links worth your time",
+      "snippet": "A short history of the paperclip, and why maps lie a little.",
+      "at": 1796720400,
+      "unread": false,
+      "n": 1,
+      "container": "feed",
+      "from": {
+        "name": "Short Reads",
+        "addr": "links@shortreads.example",
+        "mine": false,
+        "tile": {
+          "text": "SR",
+          "ring": "lo",
+          "hue": 260
+        }
+      },
+      "att": false,
+      "needs": false,
+      "labels": [],
+      "state": {
+        "todo": false,
+        "aside": false,
+        "muted": false
+      }
+    },
+    {
+      "t": "thread",
+      "id": "2008",
+      "subject": "Your yearly summary is ready",
+      "snippet": "See how many kilometres you walked in 2026. Spoiler: quite a few.",
+      "at": 1796634000,
+      "unread": false,
+      "n": 1,
+      "container": "feed",
+      "from": {
+        "name": "Stepwise",
+        "addr": "hello@stepwise.example",
+        "mine": false,
+        "tile": {
+          "text": "SW",
+          "ring": "lo",
+          "hue": 80
+        }
+      },
+      "att": false,
+      "needs": false,
+      "labels": [],
+      "state": {
+        "todo": false,
+        "aside": false,
+        "muted": false
+      }
+    }
+  ],
+  "next": null,
+  "asof": "90412",
+  "total": 8
+}

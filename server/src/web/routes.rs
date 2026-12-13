@@ -1016,7 +1016,7 @@ pub async fn screener_decide(
         t => parse_container(t)?,
     };
     let domain = field("scope") == "domain";
-    let mut ids: Vec<i64> = fields
+    let ids: Vec<i64> = fields
         .iter()
         .filter(|(n, _)| n == "gm_thrid")
         .map(|(_, v)| {
@@ -1024,6 +1024,22 @@ pub async fn screener_decide(
                 .map_err(|_| AppError::bad(format!("bad gm_thrid `{v}`")))
         })
         .collect::<AppResult<_>>()?;
+    let (moves, n_rules) = screener_decide_core(&s, ids, action, target, domain).await?;
+    Ok(hx_changed(templates::note(&format!(
+        "{n_rules} rule(s) saved, {} thread(s) moved",
+        moves.len()
+    ))))
+}
+
+/// Save one rule per sender of `ids` and route those threads plus every other screener thread
+/// the new rules cover. Returns the moves (thread, new container) and the rule count.
+pub(crate) async fn screener_decide_core(
+    s: &AppState,
+    mut ids: Vec<i64>,
+    action: RuleAction,
+    target: Container,
+    domain: bool,
+) -> AppResult<(Vec<(i64, Container)>, usize)> {
     ids.sort_unstable();
     ids.dedup();
     if ids.is_empty() {
@@ -1067,12 +1083,9 @@ pub async fn screener_decide(
         return Err(AppError::not_found("thread not found"));
     }
     for (id, c) in &moves {
-        apply_container(&s, *id, *c).await?;
+        apply_container(s, *id, *c).await?;
     }
-    Ok(hx_changed(templates::note(&format!(
-        "{n_rules} rule(s) saved, {} thread(s) moved",
-        moves.len()
-    ))))
+    Ok((moves, n_rules))
 }
 
 /// `GET /rules`: sender rules management view.

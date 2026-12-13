@@ -128,7 +128,7 @@ pub struct DownloadQuery {
     inline: String,
 }
 
-async fn download(
+pub(crate) async fn download(
     State(s): State<AppState>,
     Path((gm_msgid, n)): Path<(i64, usize)>,
     Query(q): Query<DownloadQuery>,

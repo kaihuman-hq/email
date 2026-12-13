@@ -1,0 +1,90 @@
+// Thread row, three calm lines on paper (grows with the font scale, never clips):
+// sender in the serif + time; subject; the muted snippet (or Today's italic note).
+// Unread = a short accent mark in the margin + a heavier serif and ink-dark subject; read = softer ink.
+import { memo } from 'react';
+import { Pressable, View } from 'react-native';
+import type { Thread } from '../api/types';
+import { font, gutter, useTheme } from '../theme';
+import { rowTime, untilLabel } from '../time-core';
+import { Avatar } from './Avatar';
+import { tzo, useNow } from './clock';
+import { Icon } from './Icon';
+import { T } from './T';
+
+export const TILE = 40;
+export const ROW_TEXT_INSET = gutter + TILE + 14;
+
+/** The unread mark: a short accent stroke in the left margin, level with the sender line. */
+export function UnreadMark({ pad, top }: { pad: number; top: number }) {
+  const { c } = useTheme();
+  return <View style={{ position: 'absolute', left: Math.max(5, pad / 2 - 1.5), top, width: 3, height: 15, borderRadius: 2, backgroundColor: c.mark }} />;
+}
+
+/** Small state tag (To do, Set aside, until …): quiet paper chip, no accent. */
+export function Tag({ text }: { text: string }) {
+  const { c } = useTheme();
+  return (
+    <View style={{ paddingHorizontal: 7, paddingVertical: 1.5, borderRadius: 6, backgroundColor: c.paper2 }}>
+      <T v="small" weight="medium" c="fg2" numberOfLines={1} style={{ fontSize: 11, lineHeight: 15 }}>{text}</T>
+    </View>
+  );
+}
+
+export const Row = memo(function Row({ thread, note, onPress, onLongPress, pad = gutter, surface }: {
+  thread: Thread; note?: string; onPress?: () => void; onLongPress?: () => void; pad?: number;
+  /** Background when not pressed (a card's colour inside a card; default: transparent). */
+  surface?: string;
+}) {
+  const { c, t, fontScale } = useTheme();
+  const now = useNow();
+  const off = tzo();
+  const u = thread.unread;
+  const sender = thread.from.mine ? 'You' : thread.from.name || thread.from.addr;
+  const lines = fontScale > 1.15 ? 2 : 1;
+  const marks: string[] = [];
+  if (thread.state.todo) marks.push('To do');
+  if (thread.state.aside) marks.push('Set aside');
+  if (thread.state.snoozed_until) marks.push(untilLabel(thread.state.snoozed_until, now, off));
+  const time = rowTime(thread.at, now, off);
+  const padY = 15;
+  return (
+    <Pressable
+      onPress={onPress}
+      onLongPress={onLongPress}
+      accessibilityRole="button"
+      accessibilityLabel={`${u ? 'Unread. ' : ''}${sender}. ${thread.subject}. ${time}`}
+      style={({ pressed }) => ({
+        flexDirection: 'row', alignItems: 'flex-start', minHeight: 84 * Math.max(1, fontScale * 0.9),
+        paddingVertical: padY, paddingHorizontal: pad, backgroundColor: pressed ? c.paper2 : (surface ?? 'transparent'),
+      })}>
+      {u ? <UnreadMark pad={pad} top={padY + 4} /> : null}
+      <View style={{ paddingTop: 2 }}>
+        <Avatar tile={thread.from.tile} addr={thread.from.addr} name={thread.from.mine ? '' : thread.from.name} size={TILE} />
+      </View>
+      <View style={{ flex: 1, marginLeft: 14, gap: 2 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <T v="sender" c={u ? 'fg' : 'fg2'} numberOfLines={1}
+            style={{ flexShrink: 1, fontFamily: u ? font.serifMedium : font.serif }}>
+            {sender}
+          </T>
+          {thread.n > 1 ? <T v="time" c="mut">{thread.n}</T> : null}
+          <View style={{ flex: 1 }} />
+          {thread.att ? <Icon name="clip" color={c.mut} size={12 * Math.min(fontScale, 1.5)} /> : null}
+          <T v="time" c={u ? 'fg2' : 'mut'}>{time}</T>
+        </View>
+        <T v="subject" c={u ? 'fg' : 'fg2'} weight={u ? 'medium' : 'regular'} numberOfLines={lines}>
+          {thread.subject || '(no subject)'}
+        </T>
+        {note ? (
+          <T v="snippet" c="mut" numberOfLines={lines}
+            style={{ fontFamily: font.serifItalic, fontSize: t.snippet.fontSize! * 1.1 }}>{note}</T>
+        ) : thread.snippet || marks.length ? (
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            {marks.map((m) => <Tag key={m} text={m} />)}
+            <T v="snippet" c="mut" numberOfLines={lines} style={{ flex: 1 }}>{thread.snippet}</T>
+          </View>
+        ) : null}
+      </View>
+    </Pressable>
+  );
+});

@@ -71,8 +71,15 @@ async fn finish(s: &AppState, h: &HeaderMap, id: i64, found: bool) -> AppResult<
     if !found {
         return Err(AppError::not_found("thread not found"));
     }
-    let _ = s.imap_tx.try_send(crate::imap::ImapCommand::Wake);
-    notify(s, &[id]);
+    wake_notify(s, id);
+    respond(s, h, id, true).await
+}
+
+/// Answer with the thread's state (the caller already woke the worker and notified the UI).
+async fn respond(s: &AppState, h: &HeaderMap, id: i64, found: bool) -> AppResult<Response> {
+    if !found {
+        return Err(AppError::not_found("thread not found"));
+    }
     let st =
         s.db.call(move |c| load(c, id))
             .await?
@@ -93,14 +100,19 @@ async fn snooze(
     Path(id): Path<i64>,
     Form(f): Form<SnoozeForm>,
 ) -> AppResult<Response> {
-    if f.until < 0 {
+    let found = snooze_core(&s, id, f.until).await?;
+    respond(&s, &h, id, found).await
+}
+
+/// Snooze until `until` (unix seconds; `0` wakes). Returns whether the thread exists.
+pub(crate) async fn snooze_core(s: &AppState, id: i64, until: i64) -> AppResult<bool> {
+    if until < 0 {
         return Err(AppError::bad("`until` must be a unix time"));
     }
     let now = now_unix();
-    if f.until != 0 && f.until <= now {
+    if until != 0 && until <= now {
         return Err(AppError::bad("`until` must be in the future"));
     }
-    let until = f.until;
     let found =
         s.db.call(move |c| {
             let tx = c.transaction()?;
@@ -115,7 +127,15 @@ async fn snooze(
         })
         .await
         .map_err(queue_failed)?;
-    finish(&s, &h, id, found).await
+    if found {
+        wake_notify(s, id);
+    }
+    Ok(found)
+}
+
+fn wake_notify(s: &AppState, id: i64) {
+    let _ = s.imap_tx.try_send(crate::imap::ImapCommand::Wake);
+    notify(s, &[id]);
 }
 
 /// `POST /threads/:id/unsnooze`: wake it now (back to where it was, not flagged).
@@ -124,6 +144,12 @@ async fn unsnooze(
     h: HeaderMap,
     Path(id): Path<i64>,
 ) -> AppResult<Response> {
+    let found = unsnooze_core(&s, id).await?;
+    respond(&s, &h, id, found).await
+}
+
+/// Wake a snoozed thread now. Returns whether the thread exists.
+pub(crate) async fn unsnooze_core(s: &AppState, id: i64) -> AppResult<bool> {
     let found =
         s.db.call(move |c| {
             let tx = c.transaction()?;
@@ -134,7 +160,10 @@ async fn unsnooze(
         })
         .await
         .map_err(queue_failed)?;
-    finish(&s, &h, id, found).await
+    if found {
+        wake_notify(s, id);
+    }
+    Ok(found)
 }
 
 #[derive(Deserialize)]

@@ -2,6 +2,7 @@
 
 pub mod ai_routes;
 pub mod ai_templates;
+pub mod api;
 pub mod attachment_templates;
 pub mod attachments;
 pub mod auth;
@@ -297,6 +298,7 @@ fn limited_routes() -> Router<AppState> {
         .merge(calendar_routes::router())
         .merge(ai_routes::routes())
         .merge(sync_routes::router())
+        .merge(api::router())
         .merge(resend_routes::router())
         .fallback(routes::static_asset)
 }

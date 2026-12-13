@@ -27,7 +27,7 @@ pub struct MoveForm {
 /// The rule a move saved. `kind` `sender`: `pattern` (undo: `/rules`); `stack`: `id`, `key`,
 /// `name` (undo: `DELETE /smart-rules/{id}` when `created`, else `POST /groups/rule`).
 #[derive(Serialize)]
-struct RuleOut {
+pub(crate) struct RuleOut {
     kind: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pattern: Option<String>,
@@ -46,11 +46,11 @@ struct RuleOut {
 }
 
 #[derive(Serialize)]
-struct Moved {
-    gm_thrid: i64,
-    container: Container,
-    previous: Container,
-    rule: Option<RuleOut>,
+pub(crate) struct Moved {
+    pub(crate) gm_thrid: i64,
+    pub(crate) container: Container,
+    pub(crate) previous: Container,
+    pub(crate) rule: Option<RuleOut>,
     /// Sender whose block rule kept the implicit rule from being saved.
     #[serde(skip_serializing_if = "Option::is_none")]
     blocked: Option<String>,
@@ -143,8 +143,47 @@ pub async fn move_thread(
     }
     let target: Container = f.container.parse().map_err(AppError::bad)?;
     let flag = f.always.trim().to_ascii_lowercase();
-    let always = matches!(flag.as_str(), "1" | "true" | "on" | "yes");
-    let implicit = !always && !matches!(flag.as_str(), "0" | "false" | "off" | "no");
+    let always = match flag.as_str() {
+        "1" | "true" | "on" | "yes" => Always::Yes,
+        "0" | "false" | "off" | "no" => Always::No,
+        _ => Always::Implicit,
+    };
+    let (moved, note) = move_thread_core(&s, id, target, always).await?;
+    let wants_json = h
+        .get(header::ACCEPT)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.contains("application/json"));
+    let mut res = if wants_json {
+        axum::Json(moved).into_response()
+    } else {
+        templates::note(&note).into_response()
+    };
+    res.headers_mut()
+        .insert("hx-trigger", HeaderValue::from_static("mail-changed"));
+    Ok(res)
+}
+
+/// Whether a move also saves a rule.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Always {
+    /// Explicit "always": 400 for a non-sorting target, 409 for a blocked sender.
+    Yes,
+    /// Sorting targets save a stack / sender rule; never fails the move.
+    Implicit,
+    /// Plain move.
+    No,
+}
+
+/// Move one thread (and maybe save a rule). Returns the JSON shape and the web's toast text.
+pub(crate) async fn move_thread_core(
+    s: &AppState,
+    id: i64,
+    target: Container,
+    always: Always,
+) -> AppResult<(Moved, String)> {
+    let implicit = always == Always::Implicit;
+    let always = always == Always::Yes;
+    let s = s.clone();
     let mut rule = None;
     let mut blocked_by = None;
     if always {
@@ -213,25 +252,14 @@ pub async fn move_thread(
         )),
         None => {}
     }
-    let wants_json = h
-        .get(header::ACCEPT)
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| v.contains("application/json"));
-    let mut res = if wants_json {
-        axum::Json(Moved {
-            gm_thrid: id,
-            container: target,
-            previous,
-            rule,
-            blocked: blocked_by,
-        })
-        .into_response()
-    } else {
-        templates::note(&note).into_response()
+    let moved = Moved {
+        gm_thrid: id,
+        container: target,
+        previous,
+        rule,
+        blocked: blocked_by,
     };
-    res.headers_mut()
-        .insert("hx-trigger", HeaderValue::from_static("mail-changed"));
-    Ok(res)
+    Ok((moved, note))
 }
 
 /// Pseudo container `todo`: keep the thread as a to-do (moves it to Done with the `To do`
