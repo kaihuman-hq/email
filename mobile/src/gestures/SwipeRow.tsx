@@ -110,8 +110,9 @@ export function SwipeRow({ item, onDone, onLater, children, doneLabel = 'Done', 
   // taking touches while the pan is active and for a moment after.
   const [dragging, setDragging] = useState(false);
   const dragEnd = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const startDrag = useCallback(() => { clearTimeout(dragEnd.current); setDragging(true); }, []);
-  const stopDrag = useCallback(() => { clearTimeout(dragEnd.current); dragEnd.current = setTimeout(() => setDragging(false), 250); }, []);
+  const draggingRef = useRef(false);
+  const startDrag = useCallback(() => { clearTimeout(dragEnd.current); draggingRef.current = true; setDragging(true); }, []);
+  const stopDrag = useCallback(() => { clearTimeout(dragEnd.current); dragEnd.current = setTimeout(() => { draggingRef.current = false; setDragging(false); }, 250); }, []);
   useEffect(() => () => clearTimeout(dragEnd.current), []);
 
   const pan = usePanGesture(useMemo<PanGestureConfig>(() => ({
@@ -181,7 +182,8 @@ export function SwipeRow({ item, onDone, onLater, children, doneLabel = 'Done', 
       </Animated.View>
       <GestureDetector gesture={pan} touchAction="pan-y">
         <Animated.View style={[{ backgroundColor: pal.bg }, pane ? s.flex : null, rowStyle]}>
-          <View style={pane ? s.flex : null} pointerEvents={dragging ? 'none' : 'auto'}>{children}</View>
+          <View style={pane ? s.flex : null} pointerEvents={dragging ? 'none' : 'auto'}
+            onMoveShouldSetResponderCapture={() => draggingRef.current} onResponderTerminationRequest={() => false}>{children}</View>
         </Animated.View>
       </GestureDetector>
     </Animated.View>
