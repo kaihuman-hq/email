@@ -1,0 +1,7 @@
+From: Shop <orders@shop.example>
+Subject: Order confirmed
+X-Bulk: 1
+X-Container: paper-trail
+X-Expect: 
+
+Order 7654321 confirmed. Ships on 12/20/2026.

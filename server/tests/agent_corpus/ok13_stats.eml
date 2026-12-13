@@ -1,0 +1,7 @@
+From: Analytics <reports@analytics.example>
+Subject: Your monthly report
+X-Bulk: 1
+X-Container: feed
+X-Expect: 
+
+You had 12345 views this month.
