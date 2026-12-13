@@ -361,6 +361,9 @@ pub fn sidebar(
             a.side-link.security-link href="/security" title={"Security: passkeys, password, sessions (" (super::empty::SECURITY_GO_KEY) ")"} {
                 (icon("lock")) span.label { "Security" }
             }
+            a.side-link.agents-link href="/security/agents" title="Agent access: clients, tokens, log" {
+                (icon("shield")) span.label { "Agents" }
+            }
             button.side-link type="button" data-theme-toggle title="Toggle light/dark" {
                 (icon("moon")) span.label { "Theme" }
             }

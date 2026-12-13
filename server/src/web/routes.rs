@@ -77,10 +77,31 @@ fn private_shell(mut r: Response) -> Response {
 
 /// `GET /`: the app shell. Identical whatever the mailbox holds (no state oracle).
 pub async fn index(State(s): State<AppState>, headers: HeaderMap) -> Response {
+    if resume_agent_consent(&s, &headers).await {
+        return axum::response::Redirect::to("/oauth/resume").into_response();
+    }
     private_shell(html_response(shell_html(
         &key_remap(&s, &headers).await,
         &s.cfg.kaihuman.app_url,
     )))
+}
+
+/// A signed-in owner with a pending agent authorize request (cookie set by `/oauth/authorize`)
+/// goes on to the consent page: a fixed route, no `next` parameter (agent API plan, r2 D3).
+async fn resume_agent_consent(s: &AppState, headers: &HeaderMap) -> bool {
+    let base = &s.cfg.server.base_url;
+    if !s.cfg.agent.enabled || crate::agent::oauth::req_from_headers(headers, base).is_none() {
+        return false;
+    }
+    let Some(raw) = super::session::from_headers(headers, base).map(str::to_owned) else {
+        return false;
+    };
+    s.db.call(move |c| {
+        Ok(super::session::lookup(c, &raw, crate::db::now_unix())?
+            .is_some_and(|cur| cur.scope == "full"))
+    })
+    .await
+    .unwrap_or(false)
 }
 
 /// The signed-in user's key remap (pref `keymap`) for the help dialog's calendar column. `/` is
