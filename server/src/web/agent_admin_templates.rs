@@ -441,7 +441,7 @@ pub fn view(m: &Model) -> Markup {
                         a.btn.btn-ghost.btn-icon.back href="/security" aria-label="Back to security" title="Back to security" { (icon("back")) }
                         div.pane-title {
                             h1 { "Agent access" }
-                            p.muted { "Clients, grants, personal tokens and what agents did." }
+                            p.muted { "Clients, grants, personal tokens and what agents did. " a href="/security/agents/help" { "How to use it" } "." }
                         }
                     }
                     @if let Some((is_err, text)) = m.flash {

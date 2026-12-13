@@ -33,3 +33,18 @@
 .ag-log td:first-child { white-space: nowrap; color: var(--fg2); }
 .ag-log td:nth-child(n+7) { text-align: right; font-variant-numeric: tabular-nums; }
 .ag .sec-danger { margin-top: 12px; }
+
+/* Agent access help (`/security/agents/help`, `agent_help.rs`). Own copy of the .codeblock look,
+   because the page is standalone (compose-extra.css is not loaded here). */
+.ah .codeblock { border: 1px solid var(--line2); border-radius: 8px; margin: 0 0 12px; overflow: hidden; background: var(--hover); }
+.ah .codehead { display: flex; align-items: center; justify-content: space-between; padding: 4px 6px 4px 10px; border-bottom: 1px solid var(--line); }
+.ah .codeblock pre { margin: 0; padding: 8px 10px; overflow-x: auto; font: 400 var(--fs-12_5)/1.5 var(--mono, ui-monospace, monospace); white-space: pre; }
+.ah .sec-card { font-size: var(--fs-13); line-height: 1.55; }
+.ah .sec-card > p, .ah .ah-steps, .ah .ah-list { margin: 0 0 10px; }
+.ah .ah-steps, .ah .ah-list { padding-left: 20px; display: flex; flex-direction: column; gap: 4px; }
+.ah code { font: 400 var(--fs-12) var(--mono, ui-monospace, monospace); overflow-wrap: anywhere; }
+.ah .ag-kv { grid-template-columns: max-content minmax(0, 1fr); }
+.ah-codes { border-collapse: collapse; margin: 0 0 10px; font-size: var(--fs-12_5); }
+.ah-codes th, .ah-codes td { text-align: left; padding: 3px 14px 3px 0; border-bottom: 1px solid var(--line); }
+.ah-codes td:first-child { font-family: var(--mono, ui-monospace, monospace); }
+@media (max-width: 720px) { .ah .ag-kv { grid-template-columns: 1fr; } }

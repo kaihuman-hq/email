@@ -100,3 +100,16 @@ document.addEventListener('click', (e) => {
     .catch((err) => say(btn, friendly(err)))
     .finally(() => btn.removeAttribute('aria-busy'));
 });
+
+// Copy buttons of the help page (`.codeblock [data-copy]`): own copy, so this entry stays free
+// of app code. Copies the block's <pre> text.
+document.addEventListener('click', (e) => {
+  const btn = (e.target as Element).closest<HTMLElement>('.codeblock [data-copy]');
+  const text = btn?.closest('.codeblock')?.querySelector('pre')?.textContent;
+  if (!btn || text == null) return;
+  const done = (ok: boolean) => {
+    btn.textContent = ok ? 'Copied' : 'Select + copy';
+    window.setTimeout(() => { btn.textContent = 'Copy'; }, 1500);
+  };
+  navigator.clipboard?.writeText(text).then(() => done(true), () => done(false)) ?? done(false);
+});

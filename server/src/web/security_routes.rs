@@ -411,7 +411,7 @@ fn view(m: &Model) -> Markup {
                             span { (text) }
                         }
                     }
-                    p.muted.sec-agents-link { a href="/security/agents" { "Agent access" } ": clients, tokens and the log of what agents did." }
+                    p.muted.sec-agents-link { a href="/security/agents" { "Agent access" } ": clients, tokens and the log of what agents did. " a href="/security/agents/help" { "How to use it" } "." }
                     (status(m, st))
                     (passkeys(m))
                     (password(m))

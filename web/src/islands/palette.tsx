@@ -76,6 +76,7 @@ const commands: Cmd[] = [
   { group: 'Actions', label: 'Sending addresses', run: openIdentities },
   { group: 'Actions', label: 'Settings', key: 'g p', run: () => goList('/settings') },
   { group: 'Actions', label: 'Security', key: 'g ,', run: () => location.assign('/security') },
+  { group: 'Actions', label: 'Agent access help', run: () => location.assign('/security/agents/help') },
   { group: 'Actions', label: 'Log out', run: () => void fetch('/logout', { method: 'POST' }).finally(() => location.assign('/login')) },
   { group: 'Go to', label: 'Home (mail per day, report, rules at work)', key: 'g b', run: () => goList('/home') },
   { group: 'Go to', label: 'Today (agenda, due, waiting)', key: 'g h', run: () => goList('/today') },

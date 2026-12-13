@@ -4,6 +4,7 @@ pub mod agent_admin;
 pub mod agent_admin_templates;
 pub mod agent_draft_routes;
 pub mod agent_env;
+pub mod agent_help;
 pub mod ai_routes;
 pub mod ai_templates;
 pub mod attachment_templates;
@@ -331,6 +332,7 @@ fn limited_routes() -> Router<AppState> {
         .merge(auth_routes::router())
         .merge(security_routes::router())
         .merge(agent_admin::router())
+        .merge(agent_help::router())
         .merge(settings_routes::router())
         .merge(draft_routes::router())
         .merge(agent_draft_routes::router())

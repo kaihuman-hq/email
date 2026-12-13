@@ -149,6 +149,27 @@ if (consent) {
 }
 const evil = await p.goto(`${base}/oauth/authorize?${new URLSearchParams({ ...Object.fromEntries(q), redirect_uri: 'https://evil.example/cb' })}`);
 check('unregistered redirect refused', evil.status() === 400);
+// ---- help page (v: in-app docs)
+{
+  const hp = await ctx.newPage();
+  await hp.setViewportSize({ width: 1000, height: 900 });
+  const res = await hp.goto(`${base}/security/agents/help`);
+  const html = await hp.content();
+  check('help page renders', res.status() === 200 && (await hp.locator('[data-part]').count()) === 6);
+  check('help shows MCP URL, no token', /https?:\/\/[^<\s]+\/mcp</.test(html) && !html.includes(TOKEN) && !/kmp_/.test(html));
+  check('help links to admin page', (await hp.locator('a[href="/security/agents"]').count()) > 0);
+  await hp.locator('.codeblock [data-copy]').first().click();
+  check('help copy button answers', await hp.waitForFunction(() => /Copied|Select/.test(document.querySelector('.codeblock [data-copy]').textContent), null, { timeout: 3000 }).then(() => true, () => false));
+  const pg = await p.goto(`${base}/security/agents`);
+  check('admin page links to help', pg.ok() && (await p.locator('a[href="/security/agents/help"]').count()) > 0);
+  if (shots) {
+    mkdirSync('docs/design/agents', { recursive: true });
+    await hp.screenshot({ path: 'docs/design/agents/help-light.png', fullPage: true });
+    await hp.emulateMedia({ colorScheme: 'dark' });
+    await hp.screenshot({ path: 'docs/design/agents/help-dark.png', fullPage: true });
+  }
+  await hp.close();
+}
 check('no page errors', errors.length === 0, errors.join('; ').slice(0, 300));
 await b.close();
 if (fail.length) { console.log(`\n${fail.length} failed`); process.exit(1); }
