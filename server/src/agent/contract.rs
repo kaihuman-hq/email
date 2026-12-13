@@ -1,4 +1,5 @@
-//! Contract shared by the agent work packages (plan 2.1; frozen: change only through the plan).
+//! Agent API contract shared by WP-A (auth), WP-B (shaping) and WP-C (MCP tools).
+//! Frozen (`docs/plans/agent-api-plan.md`, section 2.1).
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Scope {

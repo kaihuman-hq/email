@@ -6,7 +6,7 @@
 use std::collections::HashSet;
 use std::sync::{LazyLock, Mutex};
 
-use rusqlite::{Connection, params};
+use rusqlite::Connection;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
@@ -377,23 +377,8 @@ pub fn tool_defs(grant: &Grant) -> Vec<Value> {
 
 // ---------- audit ----------
 
-/// One row in `agent_audit` (plan 2.2). WP-A's `agent::audit::write` replaces this at merge.
 fn audit_write(conn: &Connection, row: &AuditRow, now: i64) -> DbResult<()> {
-    conn.execute(
-        "INSERT INTO agent_audit (at, grant_id, ip, event, args, result, items, bytes)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-        params![
-            now,
-            row.grant,
-            row.ip.map(|i| i.to_string()),
-            row.event,
-            row.args,
-            row.result,
-            row.items,
-            row.bytes
-        ],
-    )?;
-    Ok(())
+    super::audit::write(conn, row, now)
 }
 
 /// Argument summary for the log: at most 200 chars, text bodies as their length only.
@@ -596,6 +581,11 @@ async fn refuse(
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .insert(grant.id.clone());
+        // Persist for the bearer check (a restart keeps the grant suspended).
+        let id = grant.id.clone();
+        let _ = db
+            .call(move |c| crate::db::agent_auth::suspend_grant(c, &id, now))
+            .await;
     }
     let scope = match value["error"].as_str() {
         Some("insufficient_scope") => Scope::parse(value["scope"].as_str().unwrap_or_default()),

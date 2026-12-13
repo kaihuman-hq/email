@@ -2,6 +2,7 @@
 // Each test binary uses a different subset.
 #![allow(dead_code)]
 
+pub mod agent;
 pub mod authn;
 pub mod gcal;
 

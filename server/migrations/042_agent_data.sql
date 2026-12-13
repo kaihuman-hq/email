@@ -21,17 +21,4 @@ CREATE TABLE IF NOT EXISTS agent_day (
     n        INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (grant_id, day, class)
 );
--- A's 041 owns this table; IF NOT EXISTS makes the order of 041 and 042 irrelevant.
-CREATE TABLE IF NOT EXISTS agent_audit (
-    id       INTEGER PRIMARY KEY AUTOINCREMENT,
-    at       INTEGER NOT NULL,
-    grant_id TEXT NOT NULL,
-    ip       TEXT,
-    event    TEXT NOT NULL,
-    args     TEXT NOT NULL DEFAULT '',
-    result   TEXT NOT NULL DEFAULT '',
-    items    INTEGER NOT NULL DEFAULT 0,
-    bytes    INTEGER NOT NULL DEFAULT 0
-);
-CREATE INDEX IF NOT EXISTS idx_agent_audit_at ON agent_audit(at);
-CREATE INDEX IF NOT EXISTS idx_agent_audit_grant ON agent_audit(grant_id, at);
+-- agent_audit lives in 041 (WP-A).

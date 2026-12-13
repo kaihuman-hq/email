@@ -4,6 +4,7 @@
 //! `&Connection` / `&mut Connection`; async callers go through [`Db::call`],
 //! which runs them on the blocking pool.
 
+pub mod agent_auth;
 pub mod agent_data;
 pub mod attachments;
 pub mod auth;
@@ -112,7 +113,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (38, include_str!("../../migrations/038_rule_runs.sql")),
     (39, include_str!("../../migrations/039_arrival_hours.sql")),
     (40, include_str!("../../migrations/040_action_hours.sql")),
-    // 041 is WP-A's (agent auth tables); the gap is intended.
+    (41, include_str!("../../migrations/041_agent_auth.sql")),
     (42, include_str!("../../migrations/042_agent_data.sql")),
 ];
 

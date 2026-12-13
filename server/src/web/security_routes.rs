@@ -158,7 +158,7 @@ struct Model<'a> {
 }
 
 /// `YYYY-MM-DD HH:MM` (UTC) of a unix time.
-fn utc(ts: i64) -> String {
+pub(super) fn utc(ts: i64) -> String {
     let days = ts.div_euclid(86_400);
     let secs = ts.rem_euclid(86_400);
     // Civil date from days since 1970-01-01 (Hinnant's algorithm).
@@ -411,6 +411,7 @@ fn view(m: &Model) -> Markup {
                             span { (text) }
                         }
                     }
+                    p.muted.sec-agents-link { a href="/security/agents" { "Agent access" } ": clients, tokens and the log of what agents did." }
                     (status(m, st))
                     (passkeys(m))
                     (password(m))
