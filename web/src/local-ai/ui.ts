@@ -1,7 +1,10 @@
 import { currentThread, applyLabel, fetchLabels, hasLabel, reply } from '../islands/actions';
 import { promptJson, rewrite, summarize, supported, type Kind, type Len, type Tone } from './api';
 import { threadMessages, transcript } from './text';
-import { normalize, rulePrompt, ruleSchema, RULE_SYSTEM } from './rule';
+import { normalize, type RuleDraft } from './rule';
+import { ruleRequest } from './rule-req-shim';
+import { decode, sentence } from '../rule-text';
+import { busy } from '../progress';
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''): HTMLElementTagNameMap[K] => {
   const n = document.createElement(tag);
@@ -168,43 +171,96 @@ async function enhanceCompose(form: HTMLFormElement): Promise<void> {
 }
 
 // ── Smart rules: describe a rule in plain words ──────────────────────────────────────────────
-/** Adds the "Describe a rule" form above the rule editor; the result only previews in the editor. */
+const summary = (d: RuleDraft): string => sentence(d.conditions.match, d.conditions.conditions.map((c) => decode(c)), d.actions);
+
+/** "Describe a rule" box on top of the rules page. Result = proposal card; nothing is saved. */
 async function enhanceRules(page: HTMLElement): Promise<void> {
   if (page.dataset.lai) return;
   page.dataset.lai = '1';
   const host = page.querySelector<HTMLElement>('.rule-editor');
   if (!host || !(await supported('prompt'))) return;
+  const box = el('section', 'rule-ai');
+  box.setAttribute('aria-label', 'Describe a rule');
+  box.append(el('h2', 'rule-ai-title', '✦ Describe a rule'), el('p', 'muted small', 'Say it in plain words. Gemini Nano on your device proposes the rule; nothing is saved until you create it.'));
   const form = el('form', 'rule-words');
-  form.setAttribute('aria-label', 'Describe a rule in plain words');
   const input = el('input', 'input');
   input.type = 'text';
   input.name = 'words';
-  input.placeholder = 'Describe a rule in plain words, e.g. “archive newsletters from @news.com and label them News”';
-  input.setAttribute('aria-label', 'Describe a rule in plain words');
   input.autocomplete = 'off';
-  const btn = el('button', 'btn btn-ghost btn-sm', '✦ Preview rule');
+  input.placeholder = 'e.g. “archive newsletters from @news.com and label them News”';
+  input.setAttribute('aria-label', 'Describe a rule in plain words');
+  const btn = el('button', 'btn btn-primary', 'Propose rule');
   btn.type = 'submit';
-  btn.title = 'Turn your description into a rule on your device; nothing is saved until you confirm';
   form.append(input, btn);
-  const st = status(form);
-  const hint = el('span', 'muted small');
+  const hint = el('p', 'rule-ai-hint muted small');
   hint.setAttribute('role', 'status');
-  form.append(hint);
+  const card = el('div', 'rule-ai-card');
+  card.hidden = true;
+  box.append(form, hint, card);
+  let draft: RuleDraft | undefined;
+  let refining = false;
+
+  const propose = async (text: string, prev?: RuleDraft): Promise<void> => {
+    hint.textContent = 'Reading your description…';
+    const off = busy(btn);
+    try {
+      const labels = await fetchLabels();
+      const q = ruleRequest(text, labels, prev);
+      const raw = await promptJson<unknown>(q.system, q.prompt, q.schema, (p) => { hint.textContent = p === null ? 'Reading your description…' : `Downloading on-device model… ${Math.round(p * 100)}%`; });
+      const d = normalize(raw, labels);
+      if (!d) { hint.textContent = 'Could not turn that into a rule. Name the sender or subject and what to do.'; return; }
+      hint.textContent = '';
+      show(d);
+    } catch { hint.textContent = 'On-device AI could not run (model busy or still downloading). Try again.'; }
+    finally { off(); }
+  };
+
+  const show = (d: RuleDraft): void => {
+    draft = d;
+    refining = false;
+    const sum = el('p', 'rule-ai-sum', summary(d));
+    sum.dataset.name = d.name;
+    const use = el('button', 'btn btn-primary btn-sm', 'Use rule');
+    use.type = 'button';
+    use.dataset.aiUse = '1';
+    use.title = 'Fill the editor below; nothing is saved yet';
+    const refine = el('button', 'btn btn-ghost btn-sm', 'Refine');
+    refine.type = 'button';
+    refine.dataset.aiRefine = '1';
+    const discard = el('button', 'btn btn-ghost btn-sm', 'Discard');
+    discard.type = 'button';
+    discard.dataset.aiDiscard = '1';
+    const row = el('div', 'rule-ai-actions');
+    row.append(use, refine, discard);
+    const more = el('form', 'rule-words rule-ai-refine');
+    more.hidden = true;
+    const ri = el('input', 'input');
+    ri.type = 'text';
+    ri.autocomplete = 'off';
+    ri.placeholder = 'What should change? e.g. “also mark it read”';
+    ri.setAttribute('aria-label', 'Refine the proposed rule');
+    const go = el('button', 'btn btn-sm', 'Update');
+    go.type = 'submit';
+    more.append(ri, go);
+    card.replaceChildren(el('div', 'rule-ai-lead muted small', 'Proposed rule'), sum, row, more);
+    card.hidden = false;
+    use.addEventListener('click', () => {
+      host.dispatchEvent(new CustomEvent('rule-preview', { detail: d }));
+      hint.textContent = 'Filled in below: check it, edit if needed, then create the rule.';
+      card.hidden = true;
+    });
+    refine.addEventListener('click', () => { refining = !refining; more.hidden = !refining; if (refining) ri.focus(); });
+    discard.addEventListener('click', () => { draft = undefined; card.hidden = true; card.replaceChildren(); hint.textContent = ''; input.focus(); });
+    more.addEventListener('submit', (e) => { e.preventDefault(); const t = ri.value.trim(); if (t && draft) void propose(t, draft); });
+  };
+
   form.addEventListener('submit', (e) => {
     e.preventDefault();
-    hint.textContent = '';
     const text = input.value.trim();
-    if (!text) return;
-    void run(btn, st, 'Reading your description…', async (p) => {
-      const labels = await fetchLabels();
-      const raw = await promptJson<unknown>(RULE_SYSTEM, rulePrompt(text, labels), ruleSchema(labels), p);
-      const draft = normalize(raw, labels);
-      if (!draft) { hint.textContent = 'Could not turn that into a rule. Try naming the sender or subject and what to do.'; return; }
-      host.dispatchEvent(new CustomEvent('rule-preview', { detail: draft }));
-      hint.textContent = 'Preview below: check it, edit if needed, then create the rule.';
-    });
+    if (text) void propose(text);
   });
-  host.before(form);
+  const anchor = page.querySelector('nav.tabs');
+  if (anchor) anchor.after(box); else host.before(box);
 }
 
 export function enhance(root: ParentNode): void {
