@@ -8,7 +8,11 @@ interface Factory<O, S> {
 }
 interface Summ { summarize(t: string, o?: { context?: string }): Promise<string> }
 interface Rewr { rewrite(t: string, o?: { context?: string }): Promise<string> }
-interface LM { prompt(t: string, o?: { responseConstraint?: unknown; signal?: AbortSignal }): Promise<string> }
+interface LM {
+  prompt(t: string, o?: { responseConstraint?: unknown; omitResponseConstraintInput?: boolean; signal?: AbortSignal }): Promise<string>;
+  clone?(): Promise<LM>;
+  destroy?(): void;
+}
 type LMOpts = { initialPrompts?: { role: string; content: string }[]; expectedInputs?: unknown[]; expectedOutputs?: unknown[]; temperature?: number; topK?: number };
 const g = globalThis as unknown as {
   Summarizer?: Factory<Record<string, unknown>, Summ>;
@@ -60,7 +64,12 @@ export async function rewrite(text: string, tone: Tone, length: Len, onProgress?
 }
 
 /** Prompt API call with JSON-schema constrained output; returns the parsed object. */
-export async function promptJson<T>(system: string, user: string, schema: unknown, onProgress?: Progress): Promise<T> {
-  const lm = await session(`lm:${system}`, (monitor) => g.LanguageModel!.create({ initialPrompts: [{ role: 'system', content: system }], temperature: 0.4, topK: 20, ...PROMPT_IO, monitor } as LMOpts & { monitor: (m: Monitor) => void }), onProgress);
-  return JSON.parse(await lm.prompt(user, { responseConstraint: schema })) as T;
+export async function promptJson<T>(system: string, user: string, schema: unknown, onProgress?: Progress, opts?: { omitSchema?: boolean }): Promise<T> {
+  const o = { initialPrompts: [{ role: 'system', content: system }], temperature: 0.4, topK: 20, ...PROMPT_IO } as LMOpts;
+  const base = await session(`lm:${system}`, (monitor) => g.LanguageModel!.create({ ...o, monitor } as LMOpts & { monitor: (m: Monitor) => void }), onProgress);
+  // One throw-away clone per request: the cached base session never accumulates history.
+  const lm = base.clone ? await base.clone() : await g.LanguageModel!.create(o);
+  try {
+    return JSON.parse(await lm.prompt(user, { responseConstraint: schema, omitResponseConstraintInput: !!opts?.omitSchema })) as T;
+  } finally { lm.destroy?.(); }
 }
