@@ -36,3 +36,11 @@ test('ring, label, ending', () => {
   assert.equal(ending(0, 0, true), 'pill');
   assert.equal(ending(0, 4, false), 'pill');
 });
+
+test('shown ring: a start mark, then the real share', async () => {
+  const { shown, START_MARK } = await import('./queue-core.ts');
+  assert.equal(shown(0, 0), 0);
+  assert.equal(shown(0, 36), START_MARK);
+  assert.equal(shown(18, 18), 0.5);
+  assert.equal(shown(5, 0), 1);
+});

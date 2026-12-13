@@ -5,7 +5,7 @@ export const BASE = (process.argv[2] || 'http://127.0.0.1:8099/m/').replace(/\/?
 
 export async function launch(scheme = 'light', extra = {}) {
   const browser = await chromium.launch();
-  const ctx = await browser.newContext({ ...devices['iPhone 15 Pro'], colorScheme: scheme, deviceScaleFactor: 3, ...extra });
+  const ctx = await browser.newContext({ ...devices['iPhone 15 Pro'], colorScheme: scheme, deviceScaleFactor: 3, timezoneId: 'Europe/Berlin', locale: 'en-GB', ...extra });
   const page = await ctx.newPage();
   page.on('pageerror', (e) => console.log('pageerror', e.message));
   return { browser, ctx, page };

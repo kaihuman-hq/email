@@ -28,9 +28,13 @@ export interface SwipeRowProps {
   parked?: boolean;
   /** A full pane (Clear's reader): fills its parent and does not close the gap after Done. */
   pane?: boolean;
+  /** Paper colour of the row / pane (default: the page background). */
+  surface?: string;
+  /** Corner radius of the pane (Clear's sheet); the colour underneath is clipped to it. */
+  radius?: number;
 }
 
-export function SwipeRow({ item, onDone, onLater, children, doneLabel = 'Done', parked, pane = false }: SwipeRowProps) {
+export function SwipeRow({ item, onDone, onLater, children, doneLabel = 'Done', parked, pane = false, surface, radius }: SwipeRowProps) {
   const collapse = !pane;
   const pal = usePalette();
   const reduce = useReducedMotion();
@@ -190,7 +194,7 @@ export function SwipeRow({ item, onDone, onLater, children, doneLabel = 'Done', 
 
   return (
     <Animated.View
-      style={[s.wrap, pane ? s.flex : null, wrapStyle]}
+      style={[s.wrap, pane ? s.flex : null, radius ? { borderRadius: radius } : null, wrapStyle]}
       onLayout={onLayout}
       accessibilityActions={[{ name: 'done', label: doneLabel }, { name: 'later', label: 'Later' }]}
       onAccessibilityAction={onA11y}
@@ -201,7 +205,7 @@ export function SwipeRow({ item, onDone, onLater, children, doneLabel = 'Done', 
         <Animated.View style={[s.icon, clockStyle]}><Clock color={pal.warn} /></Animated.View>
       </Animated.View>
       <GestureDetector gesture={pan} touchAction="pan-y">
-        <Animated.View style={[{ backgroundColor: pal.bg }, pane ? s.flex : null, rowStyle]}>
+        <Animated.View style={[{ backgroundColor: surface ?? pal.bg }, pane ? s.flex : null, rowStyle]}>
           <View ref={hostRef} style={pane ? s.flex : null} pointerEvents={dragging ? 'none' : 'auto'}
             onMoveShouldSetResponderCapture={() => draggingRef.current} onResponderTerminationRequest={() => false}>{children}</View>
         </Animated.View>

@@ -33,4 +33,4 @@ Later -> reply -> Send -> Undo -> deck -> Clear -> Zero on a fresh demo.
 - The HTML view uses a sandboxed iframe on the web; the phone uses a WebView, which scales a wide
   newsletter to fit. A 640 px newsletter is clipped on the right in `11-thread-html.png`.
 - Push, notification taps, QR scan and the lock gate (native only).
-- Times show the demo's clock in UTC; the dates in the mock data are relative to "now".
+- Shots run in Europe/Berlin (`e2e/lib.mjs` `timezoneId`); the dates in the mock data are relative to "now".

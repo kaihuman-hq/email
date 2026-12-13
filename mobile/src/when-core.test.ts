@@ -52,9 +52,9 @@ test('typed forms', () => {
 
 test('formatting', () => {
   const now = wed(10);
-  assert.equal(formatFuture(new Date(2026, 11, 9, 14), now), 'Today 2:00 PM');
-  assert.equal(formatFuture(new Date(2026, 11, 10, 8), now), 'Tomorrow 8:00 AM');
-  assert.equal(formatFuture(new Date(2026, 11, 12, 9), now), 'Sat 9:00 AM');
-  assert.equal(formatFuture(new Date(2026, 11, 24, 8), now), 'Dec 24, 8:00 AM');
+  assert.equal(formatFuture(new Date(2026, 11, 9, 14), now), 'Today 14:00');
+  assert.equal(formatFuture(new Date(2026, 11, 10, 8), now), 'Tomorrow 08:00');
+  assert.equal(formatFuture(new Date(2026, 11, 12, 9), now), 'Sat 09:00');
+  assert.equal(formatFuture(new Date(2026, 11, 24, 8), now), '24 Dec, 08:00');
   assert.equal(localDay(new Date(2026, 0, 5, 23)), '2026-01-05');
 });

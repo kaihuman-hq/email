@@ -70,17 +70,19 @@ export function parseWhen(input: string, now: Date): Date | null {
   return out && out.getTime() > now.getTime() ? out : null;
 }
 
-const hm = (d: Date) => d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+const p2 = (n: number) => String(n).padStart(2, '0');
+const hm = (d: Date) => `${p2(d.getHours())}:${p2(d.getMinutes())}`;
+const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
-/** "Today 4:00 PM", "Tomorrow 8:00 AM", "Sat 9:00 AM" within a week, else "Dec 24, 8:00 AM". */
+/** "Today 16:00", "Tomorrow 08:00", "Sat 09:00" within a week, else "24 Dec, 08:00" (+ year if not this year). */
 export function formatFuture(d: Date, now: Date): string {
   const days = Math.round((at(d, 0, 0).getTime() - at(now, 0, 0).getTime()) / DAY);
   if (days === 0) return `Today ${hm(d)}`;
   if (days === 1) return `Tomorrow ${hm(d)}`;
-  if (days > 1 && days < 7) return `${d.toLocaleDateString('en-US', { weekday: 'short' })} ${hm(d)}`;
-  const opts: Intl.DateTimeFormatOptions = d.getFullYear() === now.getFullYear()
-    ? { month: 'short', day: 'numeric' } : { year: 'numeric', month: 'short', day: 'numeric' };
-  return `${d.toLocaleDateString('en-US', opts)}, ${hm(d)}`;
+  if (days > 1 && days < 7) return `${WD[d.getDay()]} ${hm(d)}`;
+  const year = d.getFullYear() === now.getFullYear() ? '' : ` ${d.getFullYear()}`;
+  return `${d.getDate()} ${MON[d.getMonth()]}${year}, ${hm(d)}`;
 }
 
 export const unix = (d: Date): number => Math.floor(d.getTime() / 1000);

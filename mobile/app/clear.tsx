@@ -1,7 +1,10 @@
 // Clear (R2 3.8): one queue (Screener senders as deck cards, then needs-you, then Needs answer).
-// Header: thin ring + "5 left", close. Threads: reader with swipe right Done / left Later, footer
-// Done · Later · Reply. Next entry slides in from the right. Ends on Zero (once a day) or a pill.
+// A reading desk: header ring + "5 left" + close, a progress rail across the top; each thread is a
+// sheet of paper on the desk with the next ones peeking at its right edge and an "Up next" line
+// under it. Swipe right Done / left Later, footer Done · Later · Reply. The next sheet slides in
+// from the right. Ends on Zero (once a day) or a pill.
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useColorScheme } from 'react-native';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import Animated, { useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
@@ -12,7 +15,7 @@ import { usePalette } from '../src/actions/palette';
 import { showPill } from '../src/actions/pill';
 import { INFO_MS } from '../src/actions/pill-core.ts';
 import { runOps } from '../src/actions/run';
-import { buildQueue, ending, leftLabel, share, type Entry } from '../src/clear/queue-core.ts';
+import { buildQueue, ending, leftLabel, shown, type Entry } from '../src/clear/queue-core.ts';
 import { Reader } from '../src/clear/Reader';
 import { zeroShownToday } from '../src/clear/zero-day';
 import { DeckCard, type DeckHandle } from '../src/gestures/DeckCard';
@@ -54,7 +57,8 @@ export default function ClearScreen() {
 
   const total = queue?.length ?? 0;
   const left = Math.max(0, total - pos);
-  useEffect(() => { ring.value = withTiming(share(pos, left), fade); }, [pos, left, ring]);
+  useEffect(() => { ring.value = withTiming(shown(pos, left), { duration: 420 }); }, [pos, left, ring]);
+  const rail = useAnimatedStyle(() => ({ width: `${Math.round(ring.value * 1000) / 10}%` }));
 
   const end = useCallback(async () => {
     if (endedRef.current) return;
@@ -98,11 +102,14 @@ export default function ClearScreen() {
   return (
     <View style={[s.screen, { backgroundColor: pal.bg, paddingTop: insets.top + 4 }]}>
       <View style={s.head}>
-        <View style={s.ringBox}><Ring value={ring} size={18} stroke={2} color={pal.acc} track={pal.line} /></View>
+        <View style={s.ringBox}><Ring value={ring} size={22} stroke={2.5} color={pal.acc} track={pal.line} /></View>
         <Text style={[s.left, { color: pal.fg2 }]} accessibilityLiveRegion="polite">{queue ? leftLabel(left) : ''}</Text>
         <Pressable onPress={() => router.back()} accessibilityRole="button" accessibilityLabel="Close" hitSlop={12} style={s.close}>
           <Close color={pal.fg} />
         </Pressable>
+      </View>
+      <View style={[s.track, { backgroundColor: pal.line }]} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+        <Animated.View style={[s.fill, { backgroundColor: pal.acc }, rail]} />
       </View>
 
       <View style={s.body}>
@@ -119,10 +126,13 @@ export default function ClearScreen() {
                 <DeckCard ref={card} sender={entry.sender} depth={0} active onAllow={() => decide('allow')} onBlock={() => decide('block')} />
               </View>
             ) : (
-              <SwipeRow item={entry.thread} pane parked={later} onDone={done} onLater={() => setLater(true)}>
-                <Reader thread={entry.thread} />
-              </SwipeRow>
+              <Desk behind={Math.min(2, total - pos - 1)}>
+                <SwipeRow item={entry.thread} pane surface={pal.card} radius={SHEET_R} parked={later} onDone={done} onLater={() => setLater(true)}>
+                  <Reader thread={entry.thread} />
+                </SwipeRow>
+              </Desk>
             )}
+            <UpNext entry={queue?.[pos + 1]} />
           </SlideIn>
         )}
       </View>
@@ -146,6 +156,42 @@ export default function ClearScreen() {
         onTodo={() => act([{ op: 'todo', ids, on: true, prev: thread?.container }], 'To do')}
         onAside={() => act([{ op: 'aside', ids, on: true }], 'Set aside')}
       />
+    </View>
+  );
+}
+
+const SHEET_R = 22;
+
+/** The desk: one sheet of paper, the next ones peeking at its right edge (they slide in from there). */
+function Desk({ behind, children }: { behind: number; children: ReactNode }) {
+  const pal = usePalette();
+  const dark = useColorScheme() === 'dark';
+  const edge = dark ? pal.line2 : pal.edge;
+  return (
+    <View style={s.desk}>
+      {behind >= 2 ? <View style={[s.under2, { backgroundColor: pal.card, borderColor: edge }]} /> : null}
+      {behind >= 1 ? <View style={[s.under1, { backgroundColor: pal.card, borderColor: edge }]} /> : null}
+      <View style={[s.sheet, { backgroundColor: pal.card, borderColor: edge, boxShadow: dark
+        ? '0px 24px 44px -24px rgba(0,0,0,0.9)'
+        : '0px 1px 2px rgba(22,24,29,0.05), 0px 22px 40px -26px rgba(22,24,29,0.3)' }]}>
+        {children}
+      </View>
+    </View>
+  );
+}
+
+/** One quiet line under the sheet: what comes after this one. */
+function UpNext({ entry }: { entry?: Entry }) {
+  const pal = usePalette();
+  if (!entry) return <View style={s.next} />;
+  const text = entry.kind === 'sender'
+    ? `New sender · ${entry.sender.name || entry.sender.addr}`
+    : `${entry.thread.from.mine ? 'You' : entry.thread.from.name || entry.thread.from.addr} · ${entry.thread.subject || '(no subject)'}`;
+  return (
+    <View style={s.next}>
+      <Text style={[s.nextText, { color: pal.mut }]} numberOfLines={1}>
+        <Text style={{ fontFamily: font.sansMedium, color: pal.fg2 }}>Up next  </Text>{text}
+      </Text>
     </View>
   );
 }
@@ -185,11 +231,19 @@ const s = StyleSheet.create({
   screen: { flex: 1 },
   flex: { flex: 1 },
   head: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, minHeight: 44, gap: 10 },
-  ringBox: { width: 24, alignItems: 'center' },
+  ringBox: { width: 26, alignItems: 'center' },
+  track: { height: 2, marginHorizontal: 18, marginTop: 4, borderRadius: 1, overflow: 'hidden' },
+  fill: { height: 2, borderRadius: 1 },
+  desk: { flex: 1, marginTop: 14, marginLeft: 14, marginRight: 26 },
+  sheet: { flex: 1, borderRadius: SHEET_R, borderWidth: StyleSheet.hairlineWidth * 2 },
+  under1: { position: 'absolute', top: 12, bottom: 12, left: 20, right: -7, borderRadius: SHEET_R, borderWidth: StyleSheet.hairlineWidth * 2, opacity: 0.9 },
+  under2: { position: 'absolute', top: 24, bottom: 24, left: 40, right: -13, borderRadius: SHEET_R, borderWidth: StyleSheet.hairlineWidth * 2, opacity: 0.7 },
+  next: { minHeight: 34, justifyContent: 'center', paddingHorizontal: 22 },
+  nextText: { fontFamily: font.sans, fontSize: 13 },
   left: { flex: 1, fontFamily: font.sansMedium, fontSize: 15, fontVariant: ['tabular-nums'] },
   close: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   body: { flex: 1, overflow: 'hidden' },
-  deck: { flex: 1, margin: 16 },
+  deck: { flex: 1, marginTop: 14, marginHorizontal: 18, marginBottom: 6 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 24 },
   note: { fontFamily: font.sans, fontSize: 16, textAlign: 'center' },
   foot: { paddingHorizontal: 16, paddingTop: 12, borderTopWidth: StyleSheet.hairlineWidth },

@@ -1,4 +1,5 @@
-// Thread: serif subject, sender line, marks; older messages fold to one line, the newest is open.
+// Thread: serif subject, sender line, marks; then the messages as letters (src/clear/Letters.tsx):
+// newest and unread ones open, older read ones quiet lines on a rail, a long run a "N earlier" stack.
 // Plain text is native; HTML mail shows its text first with "Show original" (newsletters open the
 // original at once). Fixed footer: Done · Later · Reply, overflow in a sheet. Marks read after 1 s.
 import { useEffect, useMemo, useState } from 'react';
@@ -6,13 +7,13 @@ import { Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native'
 import Animated from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router, useLocalSearchParams } from 'expo-router';
-import type { Msg, ThreadDoc, View as MailView } from '../../src/api/types';
+import type { ThreadDoc, View as MailView } from '../../src/api/types';
 import { useApi, useMode } from '../../src/api/client';
 import { useMarkRead, useThread } from '../../src/data/queries';
+import { Chip, Letters, Notice, trackerText } from '../../src/clear/Letters';
 import { foldDate } from '../../src/time-core';
 import { enter, gutter, useTheme } from '../../src/theme';
 import { Bar, IconButton } from '../../src/ui/Bar';
-import { BodyText } from '../../src/ui/BodyText';
 import { Button } from '../../src/ui/Button';
 import { Empty } from '../../src/ui/Empty';
 import { Hairline } from '../../src/ui/Hairline';
@@ -20,7 +21,6 @@ import { HtmlFrame } from '../../src/ui/HtmlFrame';
 import { Icon } from '../../src/ui/Icon';
 import { Sheet, SheetItem } from '../../src/ui/Sheet';
 import { T } from '../../src/ui/T';
-import { Tile } from '../../src/ui/Tile';
 import { act, done, later } from '../../src/ui/acts';
 import { nowS, tzo } from '../../src/ui/clock';
 import { allOk, canLater } from '../../src/ui/acts-core';
@@ -28,91 +28,6 @@ import { nextAfter } from '../../src/ui/queue';
 import { VIEW_TITLE } from '../../src/ui/views';
 
 const MOVE_TO = ['needs-answer', 'waiting', 'feed', 'paper-trail', 'done'] as const;
-
-const who = (m: Msg) => (m.from.mine ? 'You' : m.from.name || m.from.addr);
-
-function size(n?: number) {
-  if (!n) return '';
-  if (n < 1024) return `${n} B`;
-  if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`;
-  return `${(n / 1024 / 1024).toFixed(1)} MB`;
-}
-
-function Chip({ text, icon, tone = 'mut' }: { text: string; icon?: 'clip'; tone?: 'mut' | 'accText' | 'warn' }) {
-  const { c } = useTheme();
-  return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: 999, borderWidth: 1, borderColor: c.line,
-      paddingHorizontal: 12, paddingVertical: 6, maxWidth: '100%' }}>
-      {icon ? <Icon name={icon} color={c.mut} size={12} /> : null}
-      <T v="small" weight="medium" c={tone} numberOfLines={1} style={{ flexShrink: 1 }}>{text}</T>
-    </View>
-  );
-}
-
-function Notice({ text, action, onPress }: { text: string; action: string; onPress: () => void }) {
-  const { c } = useTheme();
-  return (
-    <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={`${text}. ${action}`}
-      style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 10, paddingHorizontal: 14,
-        borderRadius: 14, backgroundColor: c.pane, borderWidth: StyleSheet.hairlineWidth * 2, borderColor: c.line, opacity: pressed ? 0.7 : 1 })}>
-      <T v="meta" c="mut" style={{ flex: 1 }}>{text}</T>
-      <T v="meta" weight="semi" c="accText">{action}</T>
-    </Pressable>
-  );
-}
-
-function Folded({ m, onPress }: { m: Msg; onPress: () => void }) {
-  const { c } = useTheme();
-  const line = m.text.replace(/\s+/g, ' ').trim();
-  return (
-    <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={`${who(m)}, ${foldDate(m.at, nowS(), tzo())}. Show message`}
-      style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: gutter, paddingVertical: 14,
-        backgroundColor: pressed ? c.line : 'transparent' })}>
-      <Tile tile={m.from.tile} size={26} />
-      <T v="row2" numberOfLines={1} style={{ flex: 1 }} c="mut">
-        <T v="row2" weight="medium" c="fg2">{who(m)}</T>
-        {`  ${foldDate(m.at, nowS(), tzo())}  ·  ${line}`}
-      </T>
-    </Pressable>
-  );
-}
-
-function Header({ m }: { m: Msg }) {
-  const to = m.to.length ? `to ${m.to.slice(0, 2).join(', ')}${m.to.length > 2 ? ` +${m.to.length - 2}` : ''}` : '';
-  return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-      <Tile tile={m.from.tile} size={36} />
-      <View style={{ flex: 1 }}>
-        <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8 }}>
-          <T v="row1" weight="semi" numberOfLines={1} style={{ flexShrink: 1 }}>{who(m)}</T>
-          <View style={{ flex: 1 }} />
-          <T v="meta" c="mut">{foldDate(m.at, nowS(), tzo())}</T>
-        </View>
-        <T v="meta" c="mut" numberOfLines={1}>{m.from.mine ? to : `${m.from.addr}${to ? `  ·  ${to}` : ''}`}</T>
-      </View>
-    </View>
-  );
-}
-
-function OpenMessage({ m, onOriginal }: { m: Msg; onOriginal?: () => void }) {
-  return (
-    <View style={{ paddingHorizontal: gutter, paddingTop: 18, paddingBottom: 22, gap: 16 }}>
-      <Header m={m} />
-      {m.trackers.length ? (
-        <View style={{ flexDirection: 'row' }}>
-          <Chip tone="warn" text={`Tracker stopped · ${m.trackers[0]}${m.trackers.length > 1 ? ` +${m.trackers.length - 1}` : ''}`} />
-        </View>
-      ) : null}
-      {m.has_html && onOriginal ? <Notice text="This mail has a designed version." action="Show original" onPress={onOriginal} /> : null}
-      <BodyText text={m.text} />
-      {m.attachments.length ? (
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-          {m.attachments.map((a) => <Chip key={a.n} icon="clip" text={`${a.name}${a.size ? `  ${size(a.size)}` : ''}`} tone="accText" />)}
-        </View>
-      ) : null}
-    </View>
-  );
-}
 
 function Marks({ doc }: { doc: ThreadDoc }) {
   const t = doc.thread;
@@ -140,13 +55,12 @@ export default function ThreadScreen() {
   const frameOk = !api.htmlUrl('0', false).startsWith('about:')
     && !(Platform.OS === 'web' && mode?.kind === 'server' && mode.token !== 'mock');
   const [failed, setFailed] = useState(false);
-  const [opened, setOpened] = useState<Set<string>>(new Set());
   const [original, setOriginal] = useState<string | null>(null);
   const [images, setImages] = useState(false);
   const [more, setMore] = useState(false);
   const [moving, setMoving] = useState(false);
   useEffect(() => {
-    setOpened(new Set()); setImages(false);
+    setImages(false);
     setOriginal(frameOk && last && last.has_html && last.show_html ? last.id : null);
   }, [id, last?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -200,7 +114,7 @@ export default function ThreadScreen() {
               : null}
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
               {htmlMsg.trackers.length
-                ? <Chip tone="warn" text={`Tracker stopped · ${htmlMsg.trackers[0]}${htmlMsg.trackers.length > 1 ? ` +${htmlMsg.trackers.length - 1}` : ''}`} />
+                ? <Chip tone="warn" text={trackerText(htmlMsg.trackers)} />
                 : null}
               <View style={{ flex: 1 }} />
               <Pressable onPress={() => setOriginal(null)} accessibilityRole="button" hitSlop={10}>
@@ -215,17 +129,7 @@ export default function ThreadScreen() {
         <ScrollView contentContainerStyle={{ paddingBottom: 24 }}>
           {title}
           <Hairline />
-          {doc.messages.map((m) => {
-            const open = m.id === last?.id || opened.has(m.id);
-            return (
-              <View key={m.id}>
-                {open
-                  ? <OpenMessage m={m} onOriginal={frameOk ? () => setOriginal(m.id) : undefined} />
-                  : <Folded m={m} onPress={() => setOpened((s) => new Set(s).add(m.id))} />}
-                {m.id !== last?.id ? <Hairline inset={gutter} right={gutter} /> : null}
-              </View>
-            );
-          })}
+          <Letters key={id} messages={doc.messages} onOriginal={frameOk ? (mid) => setOriginal(mid) : undefined} />
         </ScrollView>
       )}
 

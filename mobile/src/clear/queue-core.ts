@@ -46,3 +46,12 @@ export function ending(left: number, open: number, zeroShownToday: boolean): 'ze
   if (left > 0) return 'continue';
   return open === 0 && !zeroShownToday ? 'zero' : 'pill';
 }
+
+/** What the header ring / rail draw: the handled share, with a small start mark so a fresh
+ *  session reads as progress (an empty circle looked like a spinner). */
+export const START_MARK = 0.04;
+export function shown(handled: number, left: number): number {
+  const all = handled + left;
+  if (all === 0) return 0;
+  return Math.max(START_MARK, handled / all);
+}

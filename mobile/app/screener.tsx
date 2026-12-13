@@ -1,4 +1,4 @@
-// Screener deck (R2 3.7): one card per sender, the next peeking behind. Swipe right = let in,
+// Screener deck (R2 3.7): one card per sender, two more stacked behind (lower, smaller). Swipe right = let in,
 // left = block; the buttons do the same (Feed / Records = let in there). Ends with a calm line,
 // a success haptic and back to Today.
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -64,7 +64,7 @@ export default function ScreenerScreen() {
   };
 
   const total = senders?.length ?? 0;
-  const visible = senders ? senders.slice(i, i + 2).reverse() : [];
+  const visible = senders ? senders.slice(i, i + 3).reverse() : [];
 
   return (
     <View style={[s.screen, { backgroundColor: pal.bg, paddingTop: insets.top + 8, paddingBottom: insets.bottom + 12 }]}>
@@ -91,7 +91,7 @@ export default function ScreenerScreen() {
           <View style={s.center}><Text style={[s.note, { color: pal.mut }]}>Loading…</Text></View>
         ) : (
           visible.map((snd) => {
-            const depth = snd === senders[i] ? 0 : 1;
+            const depth = senders.indexOf(snd) - i;
             return (
               <DeckCard
                 key={snd.addr}
@@ -119,7 +119,7 @@ const s = StyleSheet.create({
   head: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, minHeight: 44 },
   side: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   count: { flex: 1, textAlign: 'center', fontFamily: font.sansMedium, fontSize: 15, fontVariant: ['tabular-nums'] },
-  deck: { flex: 1, marginHorizontal: 16, marginTop: 8, marginBottom: 20 },
+  deck: { flex: 1, marginHorizontal: 18, marginTop: 10, marginBottom: 40 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 24 },
   end: { fontFamily: font.serif, fontSize: 30, textAlign: 'center' },
   note: { fontFamily: font.sans, fontSize: 16, textAlign: 'center' },
