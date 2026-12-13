@@ -8,6 +8,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { ThemeProvider, useTheme } from '../src/theme';
 import { SessionProvider, useSession } from '../src/data/session';
 import { DataProvider, useHome, useLive } from '../src/data/queries';
+import { Frame } from '../src/ui/Frame';
 import { PillHost } from '../src/actions/PillHost';
 import { setBadge } from '../src/native/push';
 import { useThemePref } from '../src/data/prefs';
@@ -63,7 +64,7 @@ function Themed() {
       <SessionProvider>
         <DataProvider>
           <NativeGate>
-            <Nav />
+            <Frame><Nav /></Frame>
           </NativeGate>
         </DataProvider>
       </SessionProvider>
