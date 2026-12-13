@@ -136,7 +136,7 @@ export default function ComposeScreen() {
   };
 
   return (
-    <KeyboardAvoidingView style={[st.fill, { backgroundColor: p.bg, paddingTop: ins.top > 0 ? 0 : space.s }]} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <KeyboardAvoidingView style={[st.fill, { backgroundColor: p.bg, paddingTop: Platform.OS === 'web' ? ins.top + space.s : ins.top > 0 ? 0 : space.s }]} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <View style={st.bar}>
         <Pressable accessibilityRole="button" accessibilityLabel="Cancel, keeps the draft" onPress={cancel} style={st.hit}><Text style={[st.link, { color: p.fg2 }]}>Cancel</Text></Pressable>
         <Text style={[st.title, { color: p.fg }]} accessibilityRole="header">{mode === 'reply_all' ? 'Reply all' : isReply ? 'Reply' : 'New mail'}</Text>
@@ -170,7 +170,7 @@ export default function ComposeScreen() {
             placeholderTextColor={p.mut} style={[st.subject, { color: p.fg, borderBottomColor: p.line }]} />
         ) : null}
         <TextInput value={form.body} onChangeText={(body) => edit({ body })} placeholder={isReply ? 'Reply' : 'Message'} accessibilityLabel="Message"
-          placeholderTextColor={p.mut} multiline autoFocus={isReply && ready} textAlignVertical="top" style={[st.body, { color: p.fg }]} />
+          placeholderTextColor={p.mut} multiline autoFocus={isReply && ready} textAlignVertical="top" style={[st.body, { color: p.fg }, Platform.OS === 'web' ? ({ outlineStyle: 'none' } as object) : null]} />
         {isReply && quoted ? (
           <Pressable accessibilityRole="switch" accessibilityState={{ checked: quote === 'below' }} accessibilityLabel={`${quoted}. ${quote === 'below' ? 'Included' : 'Left out'}`}
             onPress={() => setQuote(quote === 'below' ? 'none' : 'below')} style={[st.quote, { borderTopColor: p.line }]}>

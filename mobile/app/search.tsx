@@ -98,7 +98,8 @@ export default function SearchScreen() {
       </View>
       {!q.trim() ? (
         <View>
-          {recent.length ? <Text style={[st.cap, { color: p.mut }]}>Recent</Text> : null}
+          {recent.length ? <Text style={[st.cap, { color: p.mut }]}>Recent</Text>
+            : <Text style={[st.cap, { color: p.mut, textTransform: 'none', letterSpacing: 0 }]}>Search by sender, subject or words. Try from:maya or has:attachment.</Text>}
           {recent.map((r) => (
             <Pressable key={r} accessibilityRole="button" accessibilityLabel={`Search ${r}`} onPress={() => setQ(r)} style={[st.recent, { borderBottomColor: p.line }]}>
               <Text style={[st.recentText, { color: p.fg2 }]}>{r}</Text>

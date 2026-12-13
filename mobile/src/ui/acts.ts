@@ -1,5 +1,6 @@
 // Thread actions used by rows and the reader. They go through runOps (WP-M2 adds pill + haptics).
 import type { Item, Op, Thread, View } from '../api/types';
+import { openLater } from '../sheets/later-host';
 import { canLater, doneOps } from './acts-core';
 import { runOps } from '../actions/run';
 import { refreshAfterActions } from '../data/queries';
@@ -27,9 +28,11 @@ export function tomorrowMorning(now = new Date()): number {
   return Math.floor(d.getTime() / 1000);
 }
 
+/** Opens the Later sheet (presets, typed time, To do, Set aside). Stacks have no Later. */
 export async function later(item: Item) {
-  if (!canLater(item) || item.t !== 'thread') return null; // stack member ids are not known
-  return run([{ op: 'snooze', ids: [item.id], until: tomorrowMorning() }], 'Until tomorrow');
+  if (!canLater(item) || item.t !== 'thread') return null;
+  openLater(item);
+  return null;
 }
 
 export function act(ops: Op[], label: string) {

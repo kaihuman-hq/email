@@ -16,7 +16,7 @@ export const light: Palette = {
   line: '#ebe9e5', line2: '#d3d1cd', acc: '#3552bc', accSub: '#eef2fe', accText: '#2941a3', onAcc: '#ffffff',
   ok: '#137d41', bad: '#ba1d27', warn: '#8d4400', warnBg: '#ffe8b6',
   ringHi: '#3b3d44', ringMid: '#8a8c93', ringLo: '#d3d1cd', scrim: 'rgba(22,24,29,0.22)',
-  edge: '#ebe9e5', dock: 'rgba(253,252,250,0.96)',
+  edge: '#ebe9e5', dock: 'rgb(253,252,250)',
 };
 
 export const dark: Palette = {
@@ -24,7 +24,7 @@ export const dark: Palette = {
   line: '#222328', line2: '#313338', acc: '#7fa0fc', accSub: '#1c2338', accText: '#a8c2ff', onAcc: '#0a111f',
   ok: '#63ca84', bad: '#fd736d', warn: '#f2b966', warnBg: '#523709',
   ringHi: '#a9abb0', ringMid: '#63656b', ringLo: '#3a3c41', scrim: 'rgba(0,0,0,0.55)',
-  edge: '#26272d', dock: 'rgba(24,25,29,0.96)',
+  edge: '#26272d', dock: 'rgb(24,25,29)',
 };
 
 export const font = {

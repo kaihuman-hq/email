@@ -45,3 +45,35 @@ export async function drag(page, x0, y, x1, stop = false) {
   return s;
 }
 export const release = (s) => s.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+
+/** Move a held finger back to x slowly (no flick) and lift it: cancels a swipe. */
+export async function cancelTo(page, s, y, x, from = 330) {
+  for (let i = 1; i <= 10; i++) {
+    await s.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: from + ((x - from) * i) / 10, y, id: 0 }] });
+    await page.waitForTimeout(40);
+  }
+  await page.waitForTimeout(300);
+  await s.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+}
+
+/** Bring a mock demo to inbox zero through /api/v1 (screenshots of the empty Today). */
+export async function toZero(base) {
+  const api = `${new URL(base).origin}/api/v1`;
+  const call = async (path, body) => (await fetch(api + path, {
+    method: body ? 'POST' : 'GET', headers: { Authorization: 'Bearer mock', 'Content-Type': 'application/json' }, body: body && JSON.stringify(body),
+  })).json();
+  for (let pass = 0; pass < 3; pass++) {
+    const ops = [];
+    for (const view of ['needs-answer', 'waiting', 'todos', 'snoozed', 'set-aside']) {
+      const ids = [];
+      for (const i of (await call(`/list/${view}`)).items) {
+        if (i.t === 'thread') ids.push(i.id); else ops.push({ op: 'stack_done', key: i.key, from: view });
+      }
+      if (ids.length) ops.push({ op: 'done', ids });
+    }
+    for (const s of (await call('/screener')).senders) ops.push({ op: 'screen', addr: s.addr, decision: 'allow' });
+    if (ops.length) await call('/actions', { ops });
+    if ((await call('/home')).open === 0) return true;
+  }
+  return false;
+}

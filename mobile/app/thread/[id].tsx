@@ -236,8 +236,8 @@ export default function ThreadScreen() {
         paddingHorizontal: gutter - 6, paddingTop: 10, paddingBottom: insets.bottom + 10, flexDirection: 'row', gap: 8 }}>
         <Button label="Done" left={<Icon name="check" color={c.fg} size={14} />} onPress={() => overflow(() => done(t, (viewParam as MailView | undefined) ?? t.container), true)}
           style={{ flex: 1, paddingHorizontal: 10 }} accessibilityLabel={(viewParam ?? t.container) === 'done' ? 'Back to Needs answer' : 'Done'} />
-        {canLater(t) ? <Button label="Later" left={<Icon name="clock" color={c.fg} size={14} />} onPress={() => overflow(() => later(t), true)}
-          style={{ flex: 1, paddingHorizontal: 10 }} /> : null}
+        <Button label="Later" left={<Icon name="clock" color={c.fg} size={14} />} onPress={() => { setMore(false); void later({ ...t, t: 'thread' }); }}
+          style={{ flex: 1, paddingHorizontal: 10 }} />
         <Button kind="accent" label="Reply" onPress={() => reply('reply')} style={{ flex: 1.3, paddingHorizontal: 10 }} />
       </View>
 

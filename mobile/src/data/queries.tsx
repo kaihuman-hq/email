@@ -6,6 +6,7 @@ import type { ActionsOut, Home, ListPage, View } from '../api/types';
 import { useApi, useMode } from '../api/client';
 import { MAX_AGE, persisterFor, queryClient } from './cache';
 import { cacheKey } from './session';
+import { onActions } from '../actions/run';
 
 const tzo = () => new Date().getTimezoneOffset();
 
@@ -89,7 +90,16 @@ export function useLive(): void {
         resync = false;
       }, 300);
     });
-    return () => { stop(); if (timer) clearTimeout(timer); };
+    // Undo / failure restores from runOps: the rows come back through a refetch.
+    const offActions = onActions((e) => {
+      if (e.type === 'changed' && e.out) refreshAfterActions(e.out);
+      else if (e.type !== 'hide') {
+        queryClient.invalidateQueries({ queryKey: ['list'] });
+        queryClient.invalidateQueries({ queryKey: ['home'] });
+        queryClient.invalidateQueries({ queryKey: ['screener'] });
+      }
+    });
+    return () => { stop(); offActions(); if (timer) clearTimeout(timer); };
   }, [api]);
 }
 
