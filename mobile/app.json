@@ -9,6 +9,10 @@
     "ios": {
       "bundleIdentifier": "com.kaihuman.mail",
       "supportsTablet": false,
+      "icon": {
+        "light": "./assets/icon.png",
+        "dark": "./assets/icon-dark.png"
+      },
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
         "NSCameraUsageDescription": "The camera scans the pairing code shown on your mail server's Security page.",
