@@ -9,7 +9,7 @@ import { useList } from '../data/queries';
 import { SwipeRow } from '../gestures/SwipeRow';
 import { listLayout, rowExit, useTheme } from '../theme';
 import { done, later } from './acts';
-import { useDockHider, useDockSpace } from './Dock';
+import { useDockHider, useDockInset } from './Dock';
 import { Empty } from './Empty';
 import { Hairline } from './Hairline';
 import { ROW_TEXT_INSET, Row } from './Row';
@@ -26,7 +26,7 @@ export function MailList({ view, stack, header, onScroll, emptyText }: {
 }) {
   const { c, reduceMotion } = useTheme();
   const q = useList(view, stack);
-  const space = useDockSpace();
+  const space = useDockInset();
   const [pulling, setPulling] = useState(false);
   const items = useMemo(() => q.data?.pages.flatMap((p) => p.items) ?? [], [q.data]);
   const total = q.data?.pages[0]?.total;
@@ -45,15 +45,17 @@ export function MailList({ view, stack, header, onScroll, emptyText }: {
     try { await q.refetch(); } finally { setPulling(false); }
   }, [q]);
 
-  const renderItem = useCallback(({ item }: { item: Item }) => (
+  // Hairlines only between two thread rows: a stack is its own paper card.
+  const renderItem = useCallback(({ item, index }: { item: Item; index: number }) => (
     <Animated.View exiting={rowExit(reduceMotion)}>
+      {index > 0 && item.t === 'thread' && items[index - 1]?.t === 'thread' ? <Hairline inset={ROW_TEXT_INSET} /> : null}
       <SwipeRow item={item} onDone={() => done(item, view)} onLater={() => later(item)}>
         {item.t === 'stack'
           ? <StackRow stack={item} onPress={() => open(item)} />
           : <Row thread={item} onPress={() => open(item)} />}
       </SwipeRow>
     </Animated.View>
-  ), [open, reduceMotion, view]);
+  ), [items, open, reduceMotion, view]);
 
   return (
     <Animated.FlatList
@@ -61,7 +63,6 @@ export function MailList({ view, stack, header, onScroll, emptyText }: {
       keyExtractor={keyOf}
       renderItem={renderItem}
       itemLayoutAnimation={listLayout(reduceMotion)}
-      ItemSeparatorComponent={Sep}
       ListHeaderComponent={header(total)}
       ListEmptyComponent={q.isPending ? undefined : q.isError
         ? <Empty title="Mail is out of reach." lines={['Check the connection, then pull to try again.']} action="Try again" onAction={refresh} />
@@ -76,8 +77,4 @@ export function MailList({ view, stack, header, onScroll, emptyText }: {
       style={{ flex: 1, backgroundColor: c.bg }}
     />
   );
-}
-
-function Sep() {
-  return <Hairline inset={ROW_TEXT_INSET} />;
 }

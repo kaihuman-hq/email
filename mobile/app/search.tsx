@@ -6,17 +6,21 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useApi } from '../src/api/client';
 import type { Thread } from '../src/api/types';
-import { usePalette } from '../src/actions/palette';
+import { gutter, lift, useTheme } from '../src/theme';
 import { font, space } from '../src/theme/tokens';
+import { rowTime } from '../src/time-core';
+import { Avatar } from '../src/ui/Avatar';
+import { tzo, useNow } from '../src/ui/clock';
+import { UnreadMark } from '../src/ui/Row';
+import { T } from '../src/ui/T';
 import { add } from '../src/search/recent-core.ts';
 import { parseMarks } from '../src/search/mark-core.ts';
 
 const KEY = 'search:recent';
-const DAY = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-const when = (at: number) => { const d = new Date(at * 1000); return Date.now() - d.getTime() < 6 * 864e5 ? DAY[d.getDay()]! : `${d.getDate()}.${d.getMonth() + 1}.`; };
 
 export default function SearchScreen() {
-  const p = usePalette();
+  const { c: p } = useTheme();
+  const now = useNow();
   const api = useApi();
   const ins = useSafeAreaInsets();
   const [q, setQ] = useState('');
@@ -61,17 +65,22 @@ export default function SearchScreen() {
 
   const row = ({ item }: { item: Thread }) => (
     <Pressable accessibilityRole="button" accessibilityLabel={`${item.from.name || item.from.addr}, ${item.subject}`} onPress={() => router.push(`/thread/${item.id}` as never)}
-      style={[st.row, { borderBottomColor: p.line }]}>
-      <View style={st.top}>
-        <Text style={[st.from, { color: p.fg, fontFamily: item.unread ? font.sansSemi : font.sansMedium }]} numberOfLines={1}>{item.from.name || item.from.addr}</Text>
-        <Text style={[st.time, { color: p.mut }]}>{when(item.at)}</Text>
+      style={({ pressed }) => [st.row, { borderBottomColor: p.line, backgroundColor: pressed ? p.paper2 : 'transparent' }]}>
+      {item.unread ? <UnreadMark pad={gutter} top={18} /> : null}
+      <View style={{ paddingTop: 2 }}><Avatar tile={item.from.tile} addr={item.from.addr} name={item.from.name} size={36} /></View>
+      <View style={{ flex: 1, gap: 2 }}>
+        <View style={st.top}>
+          <T v="sender" c={item.unread ? 'fg' : 'fg2'} numberOfLines={1}
+            style={{ flex: 1, fontSize: 17, fontFamily: item.unread ? font.serifMedium : font.serif }}>{item.from.name || item.from.addr}</T>
+          <T v="time" c="mut">{rowTime(item.at, now, tzo())}</T>
+        </View>
+        <T v="subject" c={item.unread ? 'fg' : 'fg2'} weight={item.unread ? 'medium' : 'regular'} numberOfLines={1}>{item.subject}</T>
+        <Text style={[st.excerpt, { color: p.mut }]} numberOfLines={2}>
+          {parseMarks(item.excerpt ?? item.snippet).map((x, i) => x.mark
+            ? <Text key={i} style={{ color: p.fg, backgroundColor: p.accSub, fontFamily: font.sansSemi }}>{x.text}</Text>
+            : x.text)}
+        </Text>
       </View>
-      <Text style={[st.subject, { color: p.fg2 }]} numberOfLines={1}>{item.subject}</Text>
-      <Text style={[st.excerpt, { color: p.mut }]} numberOfLines={2}>
-        {parseMarks(item.excerpt ?? item.snippet).map((x, i) => x.mark
-          ? <Text key={i} style={{ color: p.accText, backgroundColor: p.accSub, fontFamily: font.sansSemi }}>{x.text}</Text>
-          : x.text)}
-      </Text>
     </Pressable>
   );
 
@@ -91,9 +100,9 @@ export default function SearchScreen() {
       <View style={st.bar}>
         <TextInput value={q} onChangeText={setQ} autoFocus placeholder="Search mail" accessibilityLabel="Search mail" placeholderTextColor={p.mut}
           autoCapitalize="none" autoCorrect={false} returnKeyType="search" clearButtonMode="while-editing"
-          style={[st.input, { color: p.fg, backgroundColor: p.card, borderColor: p.line2 }]} />
+          style={[st.input, { color: p.fg, backgroundColor: p.card, borderColor: p.edge }, lift(p, 1)]} />
         <Pressable accessibilityRole="button" accessibilityLabel="Close search" onPress={() => router.back()} style={st.close}>
-          <Text style={[st.closeText, { color: p.accText }]}>Close</Text>
+          <Text style={[st.closeText, { color: p.fg2 }]}>Close</Text>
         </Pressable>
       </View>
       {!q.trim() ? (
@@ -120,18 +129,15 @@ export default function SearchScreen() {
 const st = StyleSheet.create({
   fill: { flex: 1 },
   bar: { flexDirection: 'row', alignItems: 'center', gap: space.s, paddingHorizontal: space.l, paddingBottom: space.s },
-  input: { flex: 1, minHeight: 44, borderRadius: 999, borderWidth: 1, paddingHorizontal: space.l, fontFamily: font.sans, fontSize: 16 },
+  input: { flex: 1, minHeight: 48, borderRadius: 16, borderWidth: 1, paddingHorizontal: space.l, fontFamily: font.serif, fontSize: 19 },
   close: { minHeight: 44, justifyContent: 'center', paddingHorizontal: space.xs },
   closeText: { fontFamily: font.sansMedium, fontSize: 16 },
   cap: { fontFamily: font.sansMedium, fontSize: 12, letterSpacing: 0.6, textTransform: 'uppercase', paddingHorizontal: space.l, paddingVertical: space.s },
   recent: { paddingHorizontal: space.l, minHeight: 48, justifyContent: 'center', borderBottomWidth: StyleSheet.hairlineWidth },
   recentText: { fontFamily: font.sans, fontSize: 16 },
-  row: { paddingHorizontal: space.l, paddingVertical: space.m, borderBottomWidth: StyleSheet.hairlineWidth, gap: 2 },
-  top: { flexDirection: 'row', justifyContent: 'space-between', gap: space.m },
-  from: { flex: 1, fontSize: 15 },
-  time: { fontFamily: font.sans, fontSize: 13 },
-  subject: { fontFamily: font.sansMedium, fontSize: 15 },
+  row: { flexDirection: 'row', alignItems: 'flex-start', gap: 14, paddingHorizontal: gutter, paddingVertical: 14, borderBottomWidth: StyleSheet.hairlineWidth },
+  top: { flexDirection: 'row', alignItems: 'center', gap: space.m },
   excerpt: { fontFamily: font.sans, fontSize: 14, lineHeight: 20 },
   note: { fontFamily: font.sans, fontSize: 14, paddingHorizontal: space.l, paddingVertical: space.s },
-  empty: { fontFamily: font.serif, fontSize: 22, textAlign: 'center', paddingTop: space.xxl },
+  empty: { fontFamily: font.serifItalic, fontSize: 22, textAlign: 'center', paddingTop: space.xxl },
 });

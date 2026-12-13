@@ -4,7 +4,15 @@ import type { TextStyle } from 'react-native';
 import { font } from './tokens';
 
 const base = {
-  display: { fontFamily: font.serif, fontSize: 42, lineHeight: 48, letterSpacing: -0.6 },
+  display: { fontFamily: font.serif, fontSize: 46, lineHeight: 50, letterSpacing: -0.9 },
+  /** Today's one sentence under the date. */
+  lede: { fontFamily: font.serifItalic, fontSize: 20, lineHeight: 27, letterSpacing: -0.1 },
+  /** Sender / stack title in rows: the serif voice of the list. */
+  sender: { fontFamily: font.serif, fontSize: 18, lineHeight: 23, letterSpacing: -0.15 },
+  subject: { fontFamily: font.sans, fontSize: 14.5, lineHeight: 20 },
+  snippet: { fontFamily: font.sans, fontSize: 13.5, lineHeight: 19 },
+  /** Row times: small, tabular so columns of times line up. */
+  time: { fontFamily: font.sans, fontSize: 12.5, lineHeight: 16, fontVariant: ['tabular-nums'] },
   numeral: { fontFamily: font.serif, fontSize: 30, lineHeight: 34, letterSpacing: -0.4 },
   title: { fontFamily: font.serif, fontSize: 28, lineHeight: 34, letterSpacing: -0.3 },
   headline: { fontFamily: font.serif, fontSize: 21, lineHeight: 26, letterSpacing: -0.1 },

@@ -22,10 +22,10 @@ export default function StackScreen() {
         header={(total) => (
           <View>
             <Bar onBack={back} backLabel={`Back to ${VIEW_TITLE[view]}`} />
-            <View style={{ paddingHorizontal: gutter, paddingTop: 6, paddingBottom: 14, gap: 4 }}>
+            <View style={{ paddingHorizontal: gutter, paddingTop: 4, paddingBottom: 18, gap: 4 }}>
               <T v="eyebrow" c="mut">{`Stack · ${VIEW_TITLE[view]}`}</T>
-              <T v="title">{p.title || p.key}</T>
-              {typeof total === 'number' ? <T v="meta" c="mut">{`${total} ${total === 1 ? 'conversation' : 'conversations'}`}</T> : null}
+              <T v="display" style={{ fontSize: 34, lineHeight: 40, letterSpacing: -0.6 }}>{p.title || p.key}</T>
+              {typeof total === 'number' ? <T v="lede" c="mut" style={{ fontSize: 17, lineHeight: 23 }}>{`${total} ${total === 1 ? 'conversation' : 'conversations'}, newest first`}</T> : null}
             </View>
           </View>
         )} />

@@ -34,16 +34,23 @@ export default function List() {
     const unread = counts[view]?.unread ?? 0;
     const n = total ?? counts[view]?.total;
     return (
-      <View style={{ paddingTop: insets.top + 22, paddingHorizontal: gutter, paddingBottom: 14, gap: 4 }}>
+      <View style={{ paddingTop: insets.top + 26, paddingHorizontal: gutter, paddingBottom: 18, gap: 2 }}>
+        <T v="eyebrow" c="mut">Mail</T>
         <Pressable onPress={() => setShelf(true)} accessibilityRole="button" accessibilityLabel={`${VIEW_TITLE[view]}, choose another view`}
           style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 10, alignSelf: 'flex-start', opacity: pressed ? 0.6 : 1 })}>
-          <T v="title" style={{ fontSize: 34, lineHeight: 40 }}>{VIEW_TITLE[view]}</T>
-          <View style={{ marginTop: 6 }}><Icon name="chevron" color={c.mut} size={16} /></View>
+          <T v="display" style={{ fontSize: 38, lineHeight: 44, letterSpacing: -0.7 }}>{VIEW_TITLE[view]}</T>
+          <View style={{ marginTop: 8 }}><Icon name="chevron" color={c.mut} size={15} /></View>
         </Pressable>
         {typeof n === 'number' ? (
-          <T v="meta" c="mut">
-            {`${n.toLocaleString('en-US')} ${n === 1 ? 'conversation' : 'conversations'}${unread ? ` · ${unread} unread` : ''}`}
-          </T>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 4 }}>
+            <T v="meta" c="mut">{`${n.toLocaleString('en-US')} ${n === 1 ? 'conversation' : 'conversations'}`}</T>
+            {unread ? (
+              <>
+                <View style={{ width: 3, height: 12, borderRadius: 2, backgroundColor: c.mark, marginLeft: 4 }} />
+                <T v="meta" c="fg2">{`${unread} unread`}</T>
+              </>
+            ) : null}
+          </View>
         ) : null}
       </View>
     );

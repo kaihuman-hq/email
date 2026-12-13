@@ -8,10 +8,10 @@ import { router } from 'expo-router';
 import type { AgendaEvent, Home, Item, Section, SectionKey, View as MailView } from '../src/api/types';
 import { useHome } from '../src/data/queries';
 import { useSession } from '../src/data/session';
-import { agendaTime, countLine, headline } from '../src/time-core';
+import { agendaTime, countLine, greeting, headline, summaryLine } from '../src/time-core';
 import { enter, gutter, listLayout, rowExit, useTheme } from '../src/theme';
 import { Card } from '../src/ui/Card';
-import { Dock, useDockHider, useDockSpace } from '../src/ui/Dock';
+import { Dock, useDockHider, useDockInset } from '../src/ui/Dock';
 import { Empty } from '../src/ui/Empty';
 import { Hairline } from '../src/ui/Hairline';
 import { Icon } from '../src/ui/Icon';
@@ -21,7 +21,7 @@ import { StackRow } from '../src/ui/StackRow';
 import { T } from '../src/ui/T';
 import { Tile } from '../src/ui/Tile';
 import { done, later } from '../src/ui/acts';
-import { nowS, tzo } from '../src/ui/clock';
+import { tzo, useNow } from '../src/ui/clock';
 import { setQueue } from '../src/ui/queue';
 import { SwipeRow } from '../src/gestures/SwipeRow';
 
@@ -42,41 +42,39 @@ function openItem(item: Item, view: MailView | undefined, all: Item[]) {
 
 function Header({ home }: { home: Home }) {
   const { c, t, fontScale } = useTheme();
-  const now = nowS();
+  const now = useNow();
   const h = headline(now, tzo());
   const syncing = !home.sync.backfill_done;
   const share = home.handled_today + home.open > 0 ? home.handled_today / (home.handled_today + home.open) : 1;
-  const ring = 68 * Math.min(Math.max(fontScale, 1), 1.3);
+  const ring = 64 * Math.min(Math.max(fontScale, 1), 1.3);
   return (
-    <View style={{ paddingHorizontal: gutter + 2, paddingTop: 28, paddingBottom: 26, flexDirection: 'row', alignItems: 'flex-end', gap: 16 }}>
-      <View style={{ flex: 1, gap: 6 }}>
-        <T v="eyebrow" c="mut">{h.month}</T>
-        <Pressable onLongPress={() => router.push('/settings')} delayLongPress={450}
-          accessibilityRole="header" accessibilityHint="Long press for settings">
-          <T v="display">{`${h.weekday} ${h.day}`}</T>
-        </Pressable>
-        {syncing ? (
-          <T v="row2" c="mut" style={{ marginTop: 2 }}>{`Getting your mail · ${home.sync.stored.toLocaleString('en-US')} so far`}</T>
-        ) : home.open > 0 ? (
-          <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8, marginTop: 2, flexWrap: 'wrap' }}>
-            <T v="numeral" accessibilityLabel={countLine(home.open, home.needs_you)}>{home.open}</T>
-            <T v="row2" c="fg2" importantForAccessibility="no" accessibilityElementsHidden>
-              {countLine(home.open, home.needs_you).replace(/^\d+\s/, '')}
-            </T>
-          </View>
-        ) : (
-          <T v="row2" c="mut" style={{ marginTop: 2 }}>{countLine(0, 0)}</T>
-        )}
+    <View style={{ paddingHorizontal: gutter + 2, paddingTop: 30, paddingBottom: 28 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 16 }}>
+        <View style={{ flex: 1, gap: 4 }}>
+          <T v="eyebrow" c="mut">{`${h.month} · ${greeting(now, tzo())}`}</T>
+          <Pressable onLongPress={() => router.push('/settings')} delayLongPress={450}
+            accessibilityRole="header" accessibilityHint="Long press for settings">
+            <T v="display">{`${h.weekday} ${h.day}`}</T>
+          </Pressable>
+        </View>
+        {!syncing && home.open > 0 ? (
+          <Pressable onPress={() => router.push('/clear')} accessibilityRole="button"
+            accessibilityLabel={`Clear, ${Math.round(share * 100)} percent of today handled`}
+            style={({ pressed }) => ({ opacity: pressed ? 0.7 : 1, transform: [{ scale: pressed ? 0.97 : 1 }], marginBottom: 4 })}>
+            <Ring size={ring} stroke={1.5} progress={share} color={c.acc} track={c.line2}>
+              <T v="meta" weight="semi" c="fg" style={{ fontSize: t.meta.fontSize }}>Clear</T>
+            </Ring>
+          </Pressable>
+        ) : null}
       </View>
-      {!syncing && home.open > 0 ? (
-        <Pressable onPress={() => router.push('/clear')} accessibilityRole="button"
-          accessibilityLabel={`Clear, ${Math.round(share * 100)} percent of today handled`}
-          style={({ pressed }) => ({ opacity: pressed ? 0.7 : 1, transform: [{ scale: pressed ? 0.97 : 1 }], marginBottom: 2 })}>
-          <Ring size={ring} stroke={1.5} progress={share} color={c.acc} track={c.line2}>
-            <T v="meta" weight="semi" c="accText" style={{ fontSize: t.meta.fontSize }}>Clear</T>
-          </Ring>
-        </Pressable>
-      ) : null}
+      <View style={{ width: 36, height: 1.5, backgroundColor: c.fg, opacity: 0.85, marginTop: 16, marginBottom: 14 }} />
+      {syncing ? (
+        <T v="lede" c="fg2">{`Getting your mail · ${home.sync.stored.toLocaleString('en-US')} so far`}</T>
+      ) : (
+        <T v="lede" c="fg2" accessibilityLabel={`${summaryLine(home.open, home.needs_you, home.handled_today)} ${countLine(home.open, home.needs_you)}`}>
+          {summaryLine(home.open, home.needs_you, home.handled_today)}
+        </T>
+      )}
     </View>
   );
 }
@@ -92,7 +90,7 @@ function ScreenerCard({ home }: { home: Home }) {
           <View style={{ flexDirection: 'row', alignItems: 'center', padding: CARD_PAD, gap: 16 }}>
             <View style={{ flexDirection: 'row' }}>
               {home.screener.tiles.slice(0, 5).map((tile, i) => (
-                <View key={i} style={{ marginLeft: i ? -10 : 0, borderRadius: 40, borderWidth: 2, borderColor: c.card }}>
+                <View key={i} style={{ marginLeft: i ? -10 : 0, borderRadius: 40, borderWidth: 2, borderColor: c.card, zIndex: 5 - i }}>
                   <Tile tile={tile} size={34} />
                 </View>
               ))}
@@ -111,7 +109,7 @@ function ScreenerCard({ home }: { home: Home }) {
 
 function AgendaCard({ events }: { events: AgendaEvent[] }) {
   const { c } = useTheme();
-  const now = nowS();
+  const now = useNow();
   const off = tzo();
   const next = [...events].sort((a, b) => Number(b.all_day) - Number(a.all_day) || a.start - b.start).slice(0, 3);
   return (
@@ -119,7 +117,7 @@ function AgendaCard({ events }: { events: AgendaEvent[] }) {
       <View style={{ flexDirection: 'row', paddingHorizontal: CARD_PAD - 4, paddingTop: 6, paddingBottom: CARD_PAD }}>
         {next.map((ev, i) => (
           <View key={i} style={{ flex: 1, paddingHorizontal: 4, borderLeftWidth: i ? 1 : 0, borderLeftColor: c.line, paddingLeft: i ? 12 : 4, gap: 3 }}>
-            <T v="small" weight="semi" c={ev.all_day ? 'mut' : 'accText'} numberOfLines={1}>{agendaTime(ev, now, off)}</T>
+            <T v="time" weight="semi" c={ev.all_day ? 'mut' : 'fg'} numberOfLines={1}>{agendaTime(ev, now, off)}</T>
             <T v="row2" numberOfLines={3}>{ev.title}</T>
             {ev.where ? <T v="small" c="mut" numberOfLines={1}>{ev.where}</T> : null}
           </View>
@@ -130,7 +128,7 @@ function AgendaCard({ events }: { events: AgendaEvent[] }) {
 }
 
 function SectionCard({ s }: { s: Section }) {
-  const { reduceMotion } = useTheme();
+  const { c, reduceMotion } = useTheme();
   const view = SECTION_VIEW[s.key];
   const more = s.total > s.items.length && view;
   return (
@@ -142,8 +140,8 @@ function SectionCard({ s }: { s: Section }) {
             {i ? <Hairline inset={ROW_TEXT_INSET - gutter + CARD_PAD} /> : null}
             <SwipeRow item={item} onDone={() => done(item, view ?? (item.t === 'stack' ? item.newest.container : item.container))} onLater={() => later(item)}>
               {item.t === 'stack'
-                ? <StackRow stack={item} pad={CARD_PAD} onPress={() => openItem(item, view, s.items)} />
-                : <Row thread={item} pad={CARD_PAD} note={s.notes?.[item.id]} onPress={() => openItem(item, view, s.items)} />}
+                ? <StackRow stack={item} pad={CARD_PAD} flat surface={c.card} onPress={() => openItem(item, view, s.items)} />
+                : <Row thread={item} pad={CARD_PAD} surface={c.card} note={s.notes?.[item.id]} onPress={() => openItem(item, view, s.items)} />}
             </SwipeRow>
           </Animated.View>
         ))}
@@ -153,7 +151,7 @@ function SectionCard({ s }: { s: Section }) {
 }
 
 function Calm({ home }: { home: Home }) {
-  const now = nowS();
+  const now = useNow();
   const lines: string[] = [];
   if (home.zero.streak > 0) lines.push(`Day ${home.zero.streak} at zero`);
   if (home.next_wake) lines.push(`Snoozed mail returns ${agendaTime({ start: home.next_wake, all_day: false }, now, tzo())}`);
@@ -166,7 +164,7 @@ export default function Today() {
   const { mode } = useSession();
   const q = useHome();
   const { hidden, onScroll } = useDockHider();
-  const space = useDockSpace();
+  const space = useDockInset();
   const [pulling, setPulling] = useState(false);
   const refresh = useCallback(async () => {
     setPulling(true);
@@ -197,7 +195,7 @@ export default function Today() {
           <Empty title="Mail is out of reach." lines={['Check the connection, then pull to try again.']} action="Try again" onAction={refresh} />
         ) : null}
         {calm ? <Calm home={home} /> : null}
-        <View style={{ paddingHorizontal: 12, gap: 14 }}>
+        <View style={{ paddingHorizontal: 14, gap: 18 }}>
           {blocks.map((b, i) => (
             <Animated.View key={b.key} entering={enter(reduceMotion, i)} exiting={rowExit(reduceMotion)} layout={listLayout(reduceMotion)}>
               {b.node}

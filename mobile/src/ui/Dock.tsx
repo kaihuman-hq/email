@@ -9,7 +9,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
 import { BlurView } from 'expo-blur';
 import { GlassView, isGlassEffectAPIAvailable } from 'expo-glass-effect';
-import { spring, useTheme } from '../theme';
+import { lift, spring, useTheme } from '../theme';
 import { Icon } from './Icon';
 import { T } from './T';
 
@@ -29,17 +29,51 @@ export function useDockHider() {
   return { hidden, onScroll };
 }
 
-/** Space a scroll view leaves at its end so the last row clears the dock. */
-export function useDockSpace() {
+const DOCK_H = 54;
+const DOCK_GAP = 12;
+
+/** Dock height at the current font scale. */
+function dockHeight(fontScale: number) {
+  return DOCK_H * Math.min(Math.max(fontScale, 1), 1.2);
+}
+
+/** Bottom content inset for any scrolling screen under the floating dock: dock height + safe area
+ * + its gap + a margin, so the last row ends clear of the dock and the compose button. */
+export function useDockInset() {
   const insets = useSafeAreaInsets();
-  return insets.bottom + 96;
+  const { fontScale } = useTheme();
+  return Math.round(insets.bottom + DOCK_GAP + dockHeight(fontScale) + 28);
+}
+
+/** Old name of `useDockInset`. */
+export const useDockSpace = useDockInset;
+
+const STEPS = 14;
+
+/** A soft paper fade at the bottom of the screen (transparent -> paper) so rows sink under the
+ * dock instead of colliding with it. Absolute, never takes touches; put it last in the screen. */
+export function DockScrim({ hidden, height }: { hidden?: SharedValue<number>; height?: number }) {
+  const { c } = useTheme();
+  const inset = useDockInset();
+  const h = height ?? inset + 8;
+  const anim = useAnimatedStyle(() => ({ opacity: withTiming(hidden && hidden.value ? 0.35 : 1, { duration: 220 }) }));
+  return (
+    <Animated.View pointerEvents="none" style={[{ position: 'absolute', left: 0, right: 0, bottom: 0, height: h }, anim]}>
+      {Array.from({ length: STEPS }, (_, i) => {
+        // ease-in curve: light at the top, solid paper over the last third
+        const t = (i + 1) / STEPS;
+        const o = Math.min(1, Math.pow(t, 1.6) * 1.15);
+        return <View key={i} style={{ flex: 1, backgroundColor: c.bg, opacity: o }} />;
+      })}
+    </Animated.View>
+  );
 }
 
 const glass = Platform.OS === 'ios' && isGlassEffectAPIAvailable();
 
 function Surface({ style, children }: { style: ViewStyle; children: React.ReactNode }) {
   const { c, scheme } = useTheme();
-  const edge = { borderWidth: StyleSheet.hairlineWidth * 2, borderColor: scheme === 'dark' ? c.line2 : c.line2 };
+  const edge = { borderWidth: StyleSheet.hairlineWidth * 2, borderColor: scheme === 'dark' ? c.line2 : c.edge };
   if (glass) return <GlassView glassEffectStyle="regular" style={[style, { overflow: 'hidden' }]}>{children}</GlassView>;
   if (Platform.OS === 'ios') {
     return (
@@ -48,7 +82,7 @@ function Surface({ style, children }: { style: ViewStyle; children: React.ReactN
       </BlurView>
     );
   }
-  return <View style={[style, edge, { backgroundColor: c.dock }]}>{children}</View>;
+  return <View style={[style, edge, lift(c, 2), { backgroundColor: c.dock }]}>{children}</View>;
 }
 
 const TABS: { key: DockTab; label: string; href: string }[] = [
@@ -66,11 +100,13 @@ export function Dock({ active, hidden, demo }: { active: DockTab; hidden?: Share
     return { transform: [{ translateY: withSpring(h ? 140 : 0, spring) }], opacity: withTiming(h ? 0 : 1, { duration: 220 }) };
   });
   const k = Math.min(Math.max(fontScale, 1), 1.2);
-  const h = 54 * k;
+  const h = dockHeight(fontScale);
   const padX = fontScale > 1.1 ? 11 : 15;
   return (
+    <>
+    <DockScrim hidden={hidden} />
     <Animated.View pointerEvents="box-none"
-      style={[{ position: 'absolute', left: 0, right: 0, bottom: insets.bottom + 12, alignItems: 'center' }, anim]}>
+      style={[{ position: 'absolute', left: 0, right: 0, bottom: insets.bottom + DOCK_GAP, alignItems: 'center' }, anim]}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
         <Surface style={{ height: h, borderRadius: h, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 6 }}>
           {demo ? (
@@ -91,11 +127,12 @@ export function Dock({ active, hidden, demo }: { active: DockTab; hidden?: Share
           })}
         </Surface>
         <Pressable accessibilityRole="button" accessibilityLabel="New mail" onPress={() => router.push('/compose' as never)}
-          style={({ pressed }) => ({ width: h, height: h, borderRadius: h, backgroundColor: c.acc, alignItems: 'center',
-            justifyContent: 'center', opacity: pressed ? 0.8 : 1, transform: [{ scale: pressed ? 0.96 : 1 }] })}>
-          <Icon name="plus" color={c.onAcc} size={18} stroke={1.8} />
+          style={({ pressed }) => ({ width: h, height: h, borderRadius: h, backgroundColor: c.fg, alignItems: 'center',
+            justifyContent: 'center', opacity: pressed ? 0.85 : 1, transform: [{ scale: pressed ? 0.96 : 1 }], ...lift(c, 2) })}>
+          <Icon name="plus" color={c.bg} size={18} stroke={1.6} />
         </Pressable>
       </View>
     </Animated.View>
+    </>
   );
 }
