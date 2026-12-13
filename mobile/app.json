@@ -64,7 +64,7 @@
     "icon": "./assets/icon.png",
     "extra": {
       "eas": {
-        "projectId": "EAS_PROJECT_ID_PLACEHOLDER"
+        "projectId": "23530c2a-c159-47a8-b358-b7a7bcb67026"
       }
     }
   }
