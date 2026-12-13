@@ -16,14 +16,28 @@ pub const BADGE: &str = r#"<div class="mock-badge" role="note" title="Mock mode:
 
 /// The app router with no auth: `/login` redirects to `/`, pages carry the badge.
 pub fn router(state: AppState) -> Router {
-    super::routes()
+    let agents = state.cfg.agent.enabled;
+    let mut inner = super::routes();
+    if agents {
+        inner = inner.merge(crate::agent::oauth::session_routes());
+    }
+    let mut app = inner
         .layer(middleware::from_fn_with_state(
             state.clone(),
             super::empty::first_run_layer,
         ))
         .layer(middleware::from_fn_with_state(state.clone(), session))
         .layer(middleware::from_fn(badge))
-        .layer(tower_http::trace::TraceLayer::new_for_http())
+        .layer(tower_http::trace::TraceLayer::new_for_http());
+    if agents {
+        // Demo only (`DEMO_AGENT=1`): the agent subtree without the proxy secret, which is
+        // safe because mock mode refuses a non-loopback address.
+        app = app.merge(crate::agent::oauth::open_routes()).merge(
+            crate::agent::auth::agent_router(crate::agent::auth::default_mcp())
+                .layer(axum::Extension(state.clone())),
+        );
+    }
+    app
         // Same headers as production, so design reviews and Playwright runs see CSP violations.
         .layer(middleware::from_fn_with_state(
             state.clone(),

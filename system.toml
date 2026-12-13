@@ -8,6 +8,8 @@
 # - Set `provider_ref` (the provider's token id, or `hoist:<name>` for a token hoist minted) so
 #   `hoist system check --live` finds the token; without it the live item is `unknown`.
 # - SYSTEM.md is generated, never hand-edited: `hoist system explain --write`.
+# - Agent API (`[agent]`, docs/deploy.md "Agent access"): adds no secret. Tokens and client secrets are
+#   random values stored as SHA-256 hashes in the database and shown once; the proxy secret is already declared.
 # - Keyless first: crates.io trusted publishing, GitHub App tokens over PATs, and Google workload
 #   identity federation instead of service-account keys ([[trust]] entries below).
 version = 1

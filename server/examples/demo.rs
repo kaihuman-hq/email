@@ -8,6 +8,8 @@ use std::sync::Arc;
 
 #[path = "demo/agent_draft.rs"]
 mod agent_draft;
+#[path = "demo/agents.rs"]
+mod agents;
 #[path = "demo/attachments.rs"]
 mod attachments;
 #[path = "demo/bulk.rs"]
@@ -986,7 +988,20 @@ async fn main() -> anyhow::Result<()> {
         .unwrap_or_default();
     let cal_mode = calendar::Mode::from_env();
     let cal_keys = calendar::config_keys();
-    let cfg = Arc::new(Config::from_toml_str(&format!("{CFG}{cal_keys}{github}"))?);
+    if agents::on() && !mock_mode() {
+        anyhow::bail!("DEMO_AGENT=1 needs mock mode (DEMO_MOCK=1)");
+    }
+    if agents::on() && std::env::var("DEMO_MOCK_ALLOW_REMOTE").as_deref() == Ok("1") {
+        anyhow::bail!("DEMO_AGENT=1 is loopback only: drop DEMO_MOCK_ALLOW_REMOTE");
+    }
+    let agent_cfg = if agents::on() {
+        "\n[agent]\nenabled = true\n"
+    } else {
+        ""
+    };
+    let cfg = Arc::new(Config::from_toml_str(&format!(
+        "{CFG}{cal_keys}{github}{agent_cfg}"
+    ))?);
     let (ui_tx, _) = broadcast::channel(16);
     let (imap_tx, mut imap_rx) = mpsc::channel(64);
     // Fake IMAP worker: label/flag changes are logged and dropped; moves out of All Mail (delete)
@@ -1049,6 +1064,14 @@ async fn main() -> anyhow::Result<()> {
     if mock_mode() {
         security::seed(&db)?;
         agent_draft::seed(&db)?;
+        if agents::on() {
+            agents::seed(&db)?;
+            println!(
+                "agent API on: token {}, grant {}",
+                agents::TOKEN,
+                agents::GRANT
+            );
+        }
     }
     let state = AppState {
         senders: Arc::new(SenderRegistry::new(cfg.identities.clone())),

@@ -958,3 +958,10 @@ dialog.confirm-all p { margin: 0 0 14px; }
 .bar-menu form { display: contents; }
 @media (min-width: 721px) { #sidebar .sidebar-foot { display: none; } }
 @media (max-width: 720px) { .bar-compose, .bar-menu-btn, .bar-menu { display: none; } }
+
+/* Agent consent page (server/src/agent/oauth.rs): stacked scope rows, calm fieldsets. */
+.agents fieldset.agent-scopes,
+.agents fieldset.agent-life { border: 1px solid var(--line, currentColor); border-radius: 8px; margin: 12px 0; padding: 8px 12px; display: flex; flex-direction: column; gap: 8px; }
+.agents fieldset.agent-life { flex-direction: row; gap: 16px; }
+.agents .agent-scope { display: flex; gap: 8px; align-items: baseline; }
+.agents .agent-actions { display: flex; gap: 8px; margin-top: 12px; }

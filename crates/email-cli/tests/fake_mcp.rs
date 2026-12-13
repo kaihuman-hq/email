@@ -313,7 +313,7 @@ fn commands_map_to_tools() {
         (
             &["thread", "42"],
             "get_thread",
-            serde_json::json!({"thread_id": "42"}),
+            serde_json::json!({"thread": "42"}),
         ),
         (
             &["contacts", "bo"],
@@ -329,7 +329,7 @@ fn commands_map_to_tools() {
         (
             &["draft", "get", "d1"],
             "get_draft",
-            serde_json::json!({"draft_id": "d1"}),
+            serde_json::json!({"draft": "d1"}),
         ),
         (&["call", "whoami", "{}"], "whoami", serde_json::json!({})),
     ];
@@ -354,7 +354,11 @@ fn commands_map_to_tools() {
         run(
             &url,
             &f,
-            &["draft", "save", r#"{"to":["a@b.c"],"body":"hi"}"#]
+            &[
+                "draft",
+                "save",
+                r#"{"to":["a@b.c"],"subject":"s","body":"hi"}"#
+            ]
         )
         .status
         .code(),
@@ -364,6 +368,19 @@ fn commands_map_to_tools() {
     assert_eq!(b["params"]["name"], "save_draft");
     assert!(b["params"]["arguments"]["idem"].is_string());
     assert_eq!(b["params"]["arguments"]["to"][0], "a@b.c");
+    assert_eq!(
+        run(&url, &f, &["draft", "send", "d1"]).status.code(),
+        Some(0)
+    );
+    let b = body_of(seen.lock().unwrap().last().unwrap());
+    assert_eq!(b["params"]["name"], "request_send");
+    assert_eq!(b["params"]["arguments"]["draft"], "d1");
+    assert!(b["params"]["arguments"]["idem"].is_string());
+    // events needs both dates (the server requires them)
+    assert_eq!(
+        run(&url, &f, &["events", "2026-12-01"]).status.code(),
+        Some(2)
+    );
     // tools
     assert_eq!(run(&url, &f, &["tools"]).status.code(), Some(0));
     assert_eq!(

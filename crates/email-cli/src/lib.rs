@@ -18,9 +18,10 @@ commands:
   list <view>                     needs-answer, waiting, feed, records, todo, needs-you, screener
   thread <id>                     newest messages of a thread
   contacts <query>                find contacts
-  events [from] [to]              calendar events
-  draft save <json>               save a draft (to, cc, subject, body, thread_id)
+  events <from> <to>              calendar events (dates, e.g. 2026-12-01)
+  draft save <json>               save a draft (to, cc, subject, body, thread, draft)
   draft list | get <id> | rm <id>
+  draft send <id>                 ask the owner to approve sending (never sends by itself)
   tools                           raw tool list
   call <tool> <json>              raw tool call
 
@@ -154,19 +155,18 @@ fn parse(args: &[String]) -> Result<Call, String> {
         ["search", q] => tool("search_mail", json!({"query": q})),
         ["search", q, c] => tool("search_mail", json!({"query": q, "cursor": c})),
         ["list", v] => tool("list_mail", json!({"view": v})),
-        ["thread", id] => tool("get_thread", json!({"thread_id": id})),
+        ["thread", id] => tool("get_thread", json!({"thread": id})),
         ["contacts", q] => tool("find_contacts", json!({"query": q})),
-        ["events"] => tool("list_events", json!({})),
-        ["events", f] => tool("list_events", json!({"from": f})),
         ["events", f, t] => tool("list_events", json!({"from": f, "to": t})),
         ["draft", "save", j] => {
             let mut v = json_arg(j)?;
             v["idem"] = json!(idem());
             tool("save_draft", v)
         }
+        ["draft", "send", id] => tool("request_send", json!({"draft": id, "idem": idem()})),
         ["draft", "list"] => tool("list_drafts", json!({})),
-        ["draft", "get", id] => tool("get_draft", json!({"draft_id": id})),
-        ["draft", "rm", id] => tool("delete_draft", json!({"draft_id": id, "idem": idem()})),
+        ["draft", "get", id] => tool("get_draft", json!({"draft": id})),
+        ["draft", "rm", id] => tool("delete_draft", json!({"draft": id, "idem": idem()})),
         ["tools"] => Ok(Call::List),
         ["call", name, j] => tool(name, json_arg(j)?),
         _ => Err("unknown command or wrong arguments (see --help)".into()),

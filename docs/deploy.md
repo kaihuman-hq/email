@@ -98,3 +98,21 @@ DEMO_MOCK=1 DEMO_CAL=error cargo run -p email-server --example demo   # Google a
 ```
 
 `curl http://127.0.0.1:8098/debug/send-updates` shows the last `sendUpdates` a write carried.
+
+
+## Agent access
+
+Lets an agent (Claude.ai connector, or a script) read mail, write drafts and organize threads. It cannot send: `request_send` only marks a draft, you send it from the composer.
+
+1. Pages Function: deploy first; `PROXY_SECRET` must be set in Pages and in Fly (the server refuses to start with agents on and no secret).
+2. Cloudflare: a rule that skips bot challenges for `/mcp`, `/oauth/token`, `/.well-known/oauth-*` (test with `curl` from outside).
+3. Config: `[agent] enabled = true` and `anthropic_cidrs = [...]` (the published Anthropic ranges; empty = grants with network "Anthropic" are refused). Apply: `fly secrets set -a kaihuman-email EMAIL_CONFIG_TOML="$(cat config.toml)"`. No new secret.
+4. `/security/agents` (needs a passkey): create a client, copy id and secret (shown once).
+5. Claude.ai: custom connector, URL `https://mail.kaihuman.com/mcp`, enter id and secret. Press Connect on the client, then connect in Claude within 10 minutes; tick only the scopes you need.
+6. Drill: call `whoami`; Pause (calls answer 503); resume; revoke the grant (calls answer 401).
+
+CLI (`cargo build -p email-cli`, binary `email-agent`): create a personal token on `/security/agents`, write it to a file with mode 0600, then
+`EMAIL_AGENT_URL=https://mail.kaihuman.com EMAIL_AGENT_TOKEN_FILE=~/.config/email-agent/token email-agent whoami`
+(also `search`, `list`, `thread`, `contacts`, `events <from> <to>`, `draft save|list|get|rm|send`, `tools`, `call <tool> <json>`, `--json`). The token is never an argument or printed; http is refused except on loopback; exit codes 3 / 4 / 5 / 6 = 401 / 403 / 429 / 503.
+
+Local try-out: `DEMO_MOCK=1 DEMO_AGENT=1 DEMO_STEPUP=1 cargo run -p email-server --example demo` mounts the agent subtree with a fixed public test token (printed at start, loopback only); `node web/e2e/agents.mjs --shots`.

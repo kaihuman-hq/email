@@ -1389,3 +1389,19 @@ rolling window, not a calendar day.
 Storage: migration 039 `arrival_hours(hour, n)` (insert trigger on `messages` for mail not in `app_kv` `stats_me`, last 28 days; seeded once; the trigger prunes rows older than 28 days; deleting mail does not lower it) + index `idx_messages_received(received_at, from_addr)`. Migration 040 `action_hours(hour, kind, n)`, kinds `archived` / `deleted` / `spam`, kept by triggers on `threads` (container to `done`, `trashed_at` set; `trash_dest = 'junk'` = spam); an undo (leaving Done, trash cleared within 15 min) takes one back from the current hour; pruned at 28 days on insert. Hours, not days: the server has no time zone, local days are cut from hours.
 
 Browser: `home.ts` chunk (loaded with `late.ts`): tooltips for `.home [data-tip]`, remembered radios (localStorage `home:home-ar`, `home:home-rep`), heat map scrolled to the newest week on narrow screens. `today-core.ts::isTodayPath` adds `tzo` to `/home` as for `/today`.
+
+
+## Agent API
+
+Off unless `[agent] enabled = true` (then the server refuses to start without the proxy secret). Everything is under the proxy-secret check; no cookie works here and no bearer works on the web routes.
+
+- Endpoint: `POST /mcp` (JSON-RPC 2.0 over HTTP, one request per call, no batches; `initialize`, `tools/list`, `tools/call`). `Authorization: Bearer <token>` only. A token in the query = 400, any `Origin` header = 403, GET = 405. Bodies <= 256 KB, 4 calls at once, 20 s timeout.
+- OAuth (for connectors): `/.well-known/oauth-protected-resource[/mcp]`, `/.well-known/oauth-authorization-server`, `GET /oauth/authorize` (PKCE S256, `resource` = `<base_url>/mcp`), `GET /oauth/resume`, `POST /oauth/consent` (session + fresh passkey step-up), `POST /oauth/token` (code, refresh; rotation with reuse detection). A client only connects within 10 minutes of "Connect" on `/security/agents`.
+- Tokens: access 10 min, refresh rotated, grants 1-30 days; personal tokens (`kmp_...`) hold read scopes + `drafts.write` only. Only SHA-256 hashes are stored.
+- Scopes: `mail.search`, `mail.read`, `contacts.read`, `calendar.read`, `drafts.write`, `send.request`, `organize.write`. `tools/list` shows only the tools a grant may call.
+- Tools (writes need an `idem` key of 8-64 chars): `whoami`; `search_mail {query, cursor?}`, `list_mail {view, cursor?}` (needs-answer, waiting, feed, records, todo, needs-you, screener), `list_labels`, `list_projects`, `get_thread {thread}` (newest 8 messages), `find_contacts {query}` (>= 2 chars), `list_events {from, to, cursor?}`; `list_drafts`, `get_draft {draft}`, `save_draft {draft?, to[], cc[], subject, body, thread?}`, `delete_draft {draft}`, `request_send {draft}` (flags the draft; the owner sends); `set_labels`, `move_thread`, `set_todo`, `mark_read`, `set_project` (<= 20 threads each, mirrored to Gmail).
+- Results: mail text is cleaned (hidden text, control / bidi characters, URLs reduced to `[link: host]`), capped, and wrapped in `[[mail:<nonce>]]` markers (untrusted data). Security mail (codes, resets) and Screener mail come as metadata + `withheld`. Reads never mark read; trash / spam are out of reach.
+- Limits per grant (calls / window): any 60/min, search 30/min, bodies 100/h (500/day), drafts 20/h, organize 120/h, send requests 10/h (30/day, 10 waiting); 20 refused calls in 10 min suspend the grant.
+- Errors: HTTP 401 (token missing, bad, expired, revoked), 403 (network not allowed, suspended), 429, 503 (paused); tool errors are `isError` results with `{error, note}` (`insufficient_scope`, `invalid_draft`, `idem_conflict`, ...).
+- Owner side: `/security/agents` (clients, Connect, grants, personal token, Pause / Revoke all, audit log); agent drafts are `agent:<grant>:<n>` keys in the draft list, open in the composer with a banner, and Send needs each first-contact recipient ticked.
+- CLI: `email-agent` (`crates/email-cli`), see `docs/deploy.md`, "Agent access".
