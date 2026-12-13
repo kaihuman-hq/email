@@ -13,6 +13,7 @@ import { usePalette } from '../actions/palette';
 import { LOCK_PX, PARK_X, armed, decide, progress, resist, tickDue } from './swipe-core.ts';
 import { ROW_LEAVE_MS, fade, leave, settle, useReducedMotion } from './motion';
 import { Check, Clock } from './Glyphs';
+import { useLaterHosted, useLaterState } from '../sheets/later-store';
 
 export interface SwipeRowProps {
   item: Item;
@@ -56,6 +57,23 @@ export function SwipeRow({ item, onDone, onLater, children, doneLabel = 'Done', 
 
   useEffect(() => { if (parked === false) springBack(); }, [parked, springBack]);
 
+  // With a <LaterHost/> mounted and no `parked` prop, the shared sheet drives the park:
+  // closed without a choice = spring back; a choice = the row leaves to the left.
+  const hosted = useLaterHosted();
+  const sheet = useLaterState(itemKey);
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    if (parked !== undefined || !hosted) return;
+    if (sheet === 'open') { wasOpen.current = true; return; }
+    if (!wasOpen.current) return;
+    wasOpen.current = false;
+    if (sheet === 'idle') { springBack(); return; }
+    leaving.value = true;
+    const close = () => { 'worklet'; if (collapse) gap.value = withTiming(1, { duration: ROW_LEAVE_MS }); };
+    if (reduce) op.value = withTiming(0, fade, (d) => { 'worklet'; if (d) close(); });
+    else x.value = withSpring(-Math.max(width.value, 320) * 1.05, leave, (d) => { 'worklet'; if (d) close(); });
+  }, [sheet, hosted, parked, springBack, collapse, gap, leaving, op, reduce, width, x]);
+
   const commitRight = useCallback(() => {
     haptics.commit();
     leaving.value = true;
@@ -73,11 +91,11 @@ export function SwipeRow({ item, onDone, onLater, children, doneLabel = 'Done', 
     x.value = reduce ? withTiming(PARK_X, fade) : withSpring(PARK_X, settle);
     onLater();
     // Uncontrolled caller: rest briefly, then come back.
-    if (parked === undefined) {
+    if (parked === undefined && !hosted) {
       clearTimeout(backTimer.current);
       backTimer.current = setTimeout(springBack, 450);
     }
-  }, [onLater, parked, reduce, springBack, x]);
+  }, [hosted, onLater, parked, reduce, springBack, x]);
 
   // `decide` is plain JS (not a worklet), so the release is judged on the JS thread.
   const release = useCallback((dx: number, vx: number) => {
