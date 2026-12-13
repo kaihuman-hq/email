@@ -12,7 +12,7 @@ use super::DbResult;
 
 /// Max bytes of body + fields per draft.
 pub const MAX_BYTES: usize = 256 * 1024;
-/// Max rows; the oldest (`updated_at`) are dropped beyond this.
+/// Max owner rows (agent drafts have their own cap); the oldest (`updated_at`) are dropped beyond this.
 pub const MAX_ROWS: i64 = 200;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -103,8 +103,10 @@ pub fn put(
         )?;
     }
     let dropped: Vec<String> = {
-        let mut st =
-            tx.prepare("SELECT key FROM drafts ORDER BY updated_at DESC, key LIMIT -1 OFFSET ?1")?;
+        let mut st = tx.prepare(
+            "SELECT key FROM drafts WHERE origin <> 'agent'
+                 ORDER BY updated_at DESC, key LIMIT -1 OFFSET ?1",
+        )?;
         st.query_map([MAX_ROWS], |r| r.get(0))?
             .collect::<Result<_, _>>()?
     };

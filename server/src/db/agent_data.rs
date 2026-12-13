@@ -233,6 +233,12 @@ pub fn idem_get(conn: &Connection, grant: &str, key: &str, now: i64) -> DbResult
         .optional()?)
 }
 
+/// Drops idempotency rows older than [`IDEM_TTL`] (runs on every write; the table stays small).
+fn prune_idem(conn: &Connection, now: i64) -> DbResult<()> {
+    conn.execute("DELETE FROM agent_idem WHERE at <= ?1", [now - IDEM_TTL])?;
+    Ok(())
+}
+
 pub fn idem_put(
     conn: &Connection,
     grant: &str,
@@ -240,6 +246,7 @@ pub fn idem_put(
     row: &IdemRow,
     now: i64,
 ) -> DbResult<()> {
+    prune_idem(conn, now)?;
     conn.execute(
         "INSERT OR REPLACE INTO agent_idem (grant_id, key, tool, args_hash, result, at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6)",

@@ -13,7 +13,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use super::ops::Done;
-use super::ops_read::{err, thread_id};
+use super::ops_read::{err, thread_id, thread_is_security};
 use super::shape;
 use crate::config::Config;
 use crate::db::threads::{Container, ThreadRow};
@@ -79,7 +79,11 @@ pub struct ProjectArgs {
 }
 
 /// The threads of a call: 1 to 20 distinct live threads, or the refusal.
-fn pick(conn: &Connection, list: &[String]) -> DbResult<Result<Vec<ThreadRow>, Done>> {
+fn pick(
+    conn: &Connection,
+    cfg: &Config,
+    list: &[String],
+) -> DbResult<Result<Vec<ThreadRow>, Done>> {
     if list.is_empty() {
         return Ok(Err(err("invalid_arguments", "threads is empty")));
     }
@@ -105,7 +109,17 @@ fn pick(conn: &Connection, list: &[String]) -> DbResult<Result<Vec<ThreadRow>, D
     let mut rows = Vec::new();
     for id in ids {
         match data::live_thread(conn, id)? {
-            Some(t) => rows.push(t),
+            Some(t) => {
+                if thread_is_security(conn, cfg, &t)? {
+                    return Ok(Err(err(
+                        "withheld_thread",
+                        &format!(
+                            "thread {id} holds mail the owner keeps from agents; nothing was changed"
+                        ),
+                    )));
+                }
+                rows.push(t);
+            }
             None => {
                 return Ok(Err(err(
                     "not_found",
@@ -212,7 +226,7 @@ pub fn set_labels(conn: &Connection, cfg: &Config, a: LabelArgs, now: i64) -> Db
             "a label is in both add and remove",
         ));
     }
-    let rows = match pick(conn, &a.threads)? {
+    let rows = match pick(conn, cfg, &a.threads)? {
         Ok(r) => r,
         Err(d) => return Ok(d),
     };
@@ -248,14 +262,14 @@ fn target(name: &str) -> Option<Container> {
 }
 
 /// The same local steps as a move in the app, and no rule.
-pub fn move_thread(conn: &Connection, a: MoveArgs, now: i64) -> DbResult<Done> {
+pub fn move_thread(conn: &Connection, cfg: &Config, a: MoveArgs, now: i64) -> DbResult<Done> {
     let Some(target) = target(&a.container) else {
         return Ok(err(
             "container_refused",
             "containers: needs-answer, waiting, feed, records, done",
         ));
     };
-    let rows = match pick(conn, &a.threads)? {
+    let rows = match pick(conn, cfg, &a.threads)? {
         Ok(r) => r,
         Err(d) => return Ok(d),
     };
@@ -285,8 +299,8 @@ pub fn move_thread(conn: &Connection, a: MoveArgs, now: i64) -> DbResult<Done> {
 
 // ---------- set_todo / mark_read / set_project ----------
 
-pub fn set_todo(conn: &Connection, a: TodoArgs, now: i64) -> DbResult<Done> {
-    let rows = match pick(conn, &a.threads)? {
+pub fn set_todo(conn: &Connection, cfg: &Config, a: TodoArgs, now: i64) -> DbResult<Done> {
+    let rows = match pick(conn, cfg, &a.threads)? {
         Ok(r) => r,
         Err(d) => return Ok(d),
     };
@@ -306,8 +320,8 @@ pub fn set_todo(conn: &Connection, a: TodoArgs, now: i64) -> DbResult<Done> {
     Ok(answer(changed, rows.len()))
 }
 
-pub fn mark_read(conn: &Connection, a: ReadArgs, now: i64) -> DbResult<Done> {
-    let rows = match pick(conn, &a.threads)? {
+pub fn mark_read(conn: &Connection, cfg: &Config, a: ReadArgs, now: i64) -> DbResult<Done> {
+    let rows = match pick(conn, cfg, &a.threads)? {
         Ok(r) => r,
         Err(d) => return Ok(d),
     };
@@ -333,7 +347,7 @@ pub fn mark_read(conn: &Connection, a: ReadArgs, now: i64) -> DbResult<Done> {
     Ok(answer(changed, rows.len()))
 }
 
-pub fn set_project(conn: &Connection, a: ProjectArgs, now: i64) -> DbResult<Done> {
+pub fn set_project(conn: &Connection, cfg: &Config, a: ProjectArgs, now: i64) -> DbResult<Done> {
     let name = a.project.trim();
     if name.is_empty() || name.chars().count() > 100 {
         return Ok(err(
@@ -347,7 +361,7 @@ pub fn set_project(conn: &Connection, a: ProjectArgs, now: i64) -> DbResult<Done
             "only existing projects can be used; see list_projects",
         ));
     };
-    let rows = match pick(conn, &a.threads)? {
+    let rows = match pick(conn, cfg, &a.threads)? {
         Ok(r) => r,
         Err(d) => return Ok(d),
     };

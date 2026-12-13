@@ -211,7 +211,7 @@ pub fn save_draft(
         },
     };
     if let Some(t) = thread
-        && threads::thread_messages(conn, t)?.is_empty()
+        && data::live_thread(conn, t)?.is_none()
     {
         return Ok(err("not_found", "no such thread"));
     }

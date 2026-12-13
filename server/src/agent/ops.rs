@@ -488,10 +488,10 @@ fn work(
         "find_contacts" => ops_read::find_contacts(conn, cfg, args!(ops_read::ContactArgs))?,
         "list_events" => ops_read::list_events(conn, cfg, args!(ops_read::EventArgs))?,
         "set_labels" => ops_write::set_labels(conn, cfg, args!(ops_write::LabelArgs), now)?,
-        "move_thread" => ops_write::move_thread(conn, args!(ops_write::MoveArgs), now)?,
-        "set_todo" => ops_write::set_todo(conn, args!(ops_write::TodoArgs), now)?,
-        "mark_read" => ops_write::mark_read(conn, args!(ops_write::ReadArgs), now)?,
-        "set_project" => ops_write::set_project(conn, args!(ops_write::ProjectArgs), now)?,
+        "move_thread" => ops_write::move_thread(conn, cfg, args!(ops_write::MoveArgs), now)?,
+        "set_todo" => ops_write::set_todo(conn, cfg, args!(ops_write::TodoArgs), now)?,
+        "mark_read" => ops_write::mark_read(conn, cfg, args!(ops_write::ReadArgs), now)?,
+        "set_project" => ops_write::set_project(conn, cfg, args!(ops_write::ProjectArgs), now)?,
         _ => not_ready(),
     })
 }
