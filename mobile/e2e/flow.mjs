@@ -6,7 +6,7 @@
 //   DEMO_MOCK=1 DEMO_MOBILE_DIST=mobile/dist <demo binary built with
 //     cargo build --release -p email-server --example demo>
 //   node mobile/e2e/flow.mjs http://127.0.0.1:8099/m/
-import { launch, pairMock, url, drag } from './lib.mjs';
+import { launch, pairMock, url, drag, toZero, BASE } from './lib.mjs';
 
 let failed = 0;
 const check = (name, ok) => { console.log(ok ? 'ok  ' : 'FAIL', name); if (!ok) failed++; };
@@ -69,15 +69,21 @@ try {
   await page.goto(url('today'));
   await page.getByText('Clear', { exact: true }).first().click();
   check('Clear opens', await seen(page.getByText(/left$/)));
-  for (let i = 0; i < 160; i++) {
-    if (await page.getByText('Zero.', { exact: true }).count()) break;
-    const done = page.getByRole('button', { name: 'Done', exact: true }).last();
+  // Clear runs the Needs-you queue (cards, then threads); with other mail still open it ends
+  // quietly back on Today (the Zero screen needs nothing open, queue-core.ts::ending).
+  for (let i = 0; i < 160 && /\/clear/.test(page.url()); i++) {
     const letIn = page.getByRole('button', { name: 'Let in', exact: true });
+    const done = page.getByRole('button', { name: 'Done', exact: true }).last();
     const target = (await letIn.count()) ? letIn.first() : done;
     await target.click({ timeout: 4000 }).catch(() => {});
     await page.waitForTimeout(200);
   }
-  check('Clear ends on Zero', await seen(page.getByText('Zero.', { exact: true }), 8000));
+  check('Clear ends back on Today', /\/today/.test(page.url()));
+  // The rest of the open mail goes through the API; a Clear on an empty queue then ends on Zero.
+  check('API brings the demo to zero', await toZero(BASE));
+  await page.goto(url('today'));
+  await page.getByText('Clear', { exact: true }).first().click();
+  check('Clear ends on Zero', await seen(page.getByText('Zero.', { exact: true }), 10000));
 } catch (e) {
   console.log('FAIL exception:', e.message.split('\n')[0]);
   failed++;
