@@ -74,7 +74,7 @@ export default function ComposeScreen() {
           if (d) {
             const r = (d as { rev?: unknown }).rev;
             if (typeof r === 'number') rev.current = r;
-            const cand = fromServer(d, base);
+            const cand = fromServer(d as { body?: unknown; fields?: unknown }, base);
             if (!isEmpty(cand, base)) f = cand;
           }
         } catch { /* no draft */ }
