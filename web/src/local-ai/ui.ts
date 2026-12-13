@@ -2,7 +2,7 @@ import { currentThread, applyLabel, fetchLabels, hasLabel, reply } from '../isla
 import { promptJson, rewrite, summarize, supported, type Kind, type Len, type Tone } from './api';
 import { threadMessages, transcript } from './text';
 import { normalize, type RuleDraft } from './rule';
-import { ruleRequest } from './rule-req-shim';
+import { ruleRequest } from './rule';
 import { decode, sentence } from '../rule-text';
 import { busy } from '../progress';
 
@@ -206,7 +206,7 @@ async function enhanceRules(page: HTMLElement): Promise<void> {
     try {
       const labels = await fetchLabels();
       const q = ruleRequest(text, labels, prev);
-      const raw = await promptJson<unknown>(q.system, q.prompt, q.schema, (p) => { hint.textContent = p === null ? 'Reading your description…' : `Downloading on-device model… ${Math.round(p * 100)}%`; });
+      const raw = await promptJson<unknown>(q.system, q.prompt, q.schema, (p) => { hint.textContent = p === null ? 'Reading your description…' : `Downloading on-device model… ${Math.round(p * 100)}%`; }, { omitSchema: true });
       const d = normalize(raw, labels);
       if (!d) { hint.textContent = 'Could not turn that into a rule. Name the sender or subject and what to do.'; return; }
       hint.textContent = '';

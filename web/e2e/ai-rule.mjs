@@ -48,7 +48,7 @@ await p.waitForFunction(() => /Subject starts with/.test(document.querySelector(
 const s2 = await p.textContent('#pane .rule-ai-sum');
 check('refined sentence', /mark it read/.test(s2) && /Subject starts with “Weekly”/.test(s2), s2);
 const prompts = await p.evaluate(() => window.__prompts);
-check('refine sent the previous draft', prompts.length === 2 && /@news\.com/.test(prompts[1]) && /Weekly/.test(prompts[1]), String(prompts.length));
+check('refine sent the previous draft', prompts.length === 2 && /"news\.com"/.test(prompts[1]) && /Weekly/.test(prompts[1]), String(prompts.length));
 
 await p.click('[data-ai-use]');
 await p.waitForSelector('#pane .rule-editor:not([hidden]) .cond-row');
