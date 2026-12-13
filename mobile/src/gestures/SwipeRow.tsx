@@ -1,9 +1,11 @@
 // Row swipe (R2 3.4): right = Done, left = Later. The row follows the finger (with resistance past
 // the commit point), the paper under it turns accent (check) or warm (clock) as it goes, one
 // `selection` tick per side, `impact` on commit. Right: slide out, close the gap (180 ms), onDone.
-// Left: park at PARK_X, onLater; `parked` false springs it back. Reduce Motion: fades, no slide.
-import { useCallback, useEffect, useMemo, useRef, type ReactNode } from 'react';
-import { StyleSheet, View, type AccessibilityActionEvent, type LayoutChangeEvent } from 'react-native';
+// Left: park at PARK_X, onLater; `parked` false springs it back. Stacks have no Later: a left
+// commit springs back. Reduce Motion: fades, no slide (a parked row dims to half instead).
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import type React from 'react';
+import { Platform, StyleSheet, View, type AccessibilityActionEvent, type LayoutChangeEvent } from 'react-native';
 import { GestureDetector, usePanGesture, type PanGestureConfig } from 'react-native-gesture-handler';
 import Animated, { interpolateColor, useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
@@ -13,6 +15,7 @@ import { usePalette } from '../actions/palette';
 import { LOCK_PX, PARK_X, armed, decide, progress, resist, tickDue } from './swipe-core.ts';
 import { ROW_LEAVE_MS, fade, leave, settle, useReducedMotion } from './motion';
 import { Check, Clock } from './Glyphs';
+import { laterStateOf, useLaterHosted, useLaterState } from '../sheets/later-store';
 
 export interface SwipeRowProps {
   item: Item;
@@ -51,10 +54,29 @@ export function SwipeRow({ item, onDone, onLater, children, doneLabel = 'Done', 
   useEffect(() => () => clearTimeout(backTimer.current), []);
 
   const springBack = useCallback(() => {
-    x.value = reduce ? withTiming(0, fade) : withSpring(0, settle);
-  }, [reduce, x]);
+    clearTimeout(backTimer.current);
+    if (reduce) { x.value = withTiming(0, fade); op.value = withTiming(1, fade); }
+    else x.value = withSpring(0, settle);
+  }, [op, reduce, x]);
 
   useEffect(() => { if (parked === false) springBack(); }, [parked, springBack]);
+
+  // With a <LaterHost/> mounted and no `parked` prop, the shared sheet drives the park:
+  // closed without a choice = spring back; a choice = the row leaves to the left.
+  const hosted = useLaterHosted();
+  const sheet = useLaterState(itemKey);
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    if (parked !== undefined || !hosted) return;
+    if (sheet === 'open') { wasOpen.current = true; return; }
+    if (!wasOpen.current) return;
+    wasOpen.current = false;
+    if (sheet === 'idle') { springBack(); return; }
+    leaving.value = true;
+    const close = () => { 'worklet'; if (collapse) gap.value = withTiming(1, { duration: ROW_LEAVE_MS }); };
+    if (reduce) op.value = withTiming(0, fade, (d) => { 'worklet'; if (d) close(); });
+    else x.value = withSpring(-Math.max(width.value, 320) * 1.05, leave, (d) => { 'worklet'; if (d) close(); });
+  }, [sheet, hosted, parked, springBack, collapse, gap, leaving, op, reduce, width, x]);
 
   const commitRight = useCallback(() => {
     haptics.commit();
@@ -69,15 +91,18 @@ export function SwipeRow({ item, onDone, onLater, children, doneLabel = 'Done', 
   }, [collapse, gap, leaving, onDone, op, reduce, width, x]);
 
   const commitLeft = useCallback(() => {
+    if (item.t === 'stack') { springBack(); return; } // stacks have no Later
     haptics.commit();
-    x.value = reduce ? withTiming(PARK_X, fade) : withSpring(PARK_X, settle);
+    if (reduce) { x.value = withTiming(0, fade); op.value = withTiming(0.5, fade); } // parked cue, no slide
+    else x.value = withSpring(PARK_X, settle);
     onLater();
-    // Uncontrolled caller: rest briefly, then come back.
-    if (parked === undefined) {
-      clearTimeout(backTimer.current);
-      backTimer.current = setTimeout(springBack, 450);
-    }
-  }, [onLater, parked, reduce, springBack, x]);
+    clearTimeout(backTimer.current);
+    if (parked !== undefined) return;
+    // Uncontrolled caller: rest briefly, then come back. Hosted: when the shared sheet did not open
+    // for this row (the caller declined to ask), come back too.
+    if (!hosted) backTimer.current = setTimeout(springBack, 450);
+    else backTimer.current = setTimeout(() => { if (laterStateOf(itemKey) === 'idle') springBack(); }, 400);
+  }, [hosted, item.t, itemKey, onLater, op, parked, reduce, springBack, x]);
 
   // `decide` is plain JS (not a worklet), so the release is judged on the JS thread.
   const release = useCallback((dx: number, vx: number) => {
@@ -88,11 +113,30 @@ export function SwipeRow({ item, onDone, onLater, children, doneLabel = 'Done', 
   }, [commitLeft, commitRight, springBack, width]);
 
   const tick = useCallback(() => haptics.armed(), []);
+  // A drag must not end in a tap on the row (web fires the press on pointer up): children stop
+  // taking touches while the pan is active and for a moment after.
+  const [dragging, setDragging] = useState(false);
+  const dragEnd = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const draggingRef = useRef(false);
+  const startDrag = useCallback(() => { clearTimeout(dragEnd.current); draggingRef.current = true; setDragging(true); }, []);
+  const stopDrag = useCallback(() => { clearTimeout(dragEnd.current); dragEnd.current = setTimeout(() => { draggingRef.current = false; setDragging(false); }, 250); }, []);
+  useEffect(() => () => clearTimeout(dragEnd.current), []);
+  // Web: the browser's click after a mouse drag reaches the row's Pressable (react-native-web
+  // presses on `click`), so swallow clicks in the capture phase while a drag is on.
+  const hostRef = useRef<React.ComponentRef<typeof View>>(null);
+  useEffect(() => {
+    if (Platform.OS !== 'web') return;
+    const el = hostRef.current as unknown as HTMLElement | null;
+    if (!el?.addEventListener) return;
+    const stop = (e: Event) => { if (draggingRef.current) { e.stopPropagation(); e.preventDefault(); } };
+    el.addEventListener('click', stop, true);
+    return () => el.removeEventListener('click', stop, true);
+  }, []);
 
   const pan = usePanGesture(useMemo<PanGestureConfig>(() => ({
     activeOffsetX: [-LOCK_PX, LOCK_PX],
     failOffsetY: [-LOCK_PX, LOCK_PX],
-    onActivate: () => { 'worklet'; lastArmed.value = 0; ticked.value = 0; },
+    onActivate: () => { 'worklet'; lastArmed.value = 0; ticked.value = 0; scheduleOnRN(startDrag); },
     onUpdate: (e) => {
       'worklet';
       if (leaving.value) return;
@@ -108,10 +152,13 @@ export function SwipeRow({ item, onDone, onLater, children, doneLabel = 'Done', 
     },
     onDeactivate: (e) => {
       'worklet';
+      scheduleOnRN(stopDrag);
       if (leaving.value) return;
-      scheduleOnRN(release, e.translationX, e.velocityX);
+      // Only a gesture that ended (finger up) commits; a cancelled one (system took the touch) springs back.
+      if (e.canceled) scheduleOnRN(springBack);
+      else scheduleOnRN(release, e.translationX, e.velocityX);
     },
-  }), [lastArmed, leaving, release, tick, ticked, width, x]));
+  }), [lastArmed, leaving, release, springBack, startDrag, stopDrag, tick, ticked, width, x]));
 
   const rowStyle = useAnimatedStyle(() => ({ transform: [{ translateX: x.value }], opacity: op.value }));
   const wrapStyle = useAnimatedStyle(() => (
@@ -154,7 +201,10 @@ export function SwipeRow({ item, onDone, onLater, children, doneLabel = 'Done', 
         <Animated.View style={[s.icon, clockStyle]}><Clock color={pal.warn} /></Animated.View>
       </Animated.View>
       <GestureDetector gesture={pan} touchAction="pan-y">
-        <Animated.View style={[{ backgroundColor: pal.bg }, pane ? s.flex : null, rowStyle]}>{children}</Animated.View>
+        <Animated.View style={[{ backgroundColor: pal.bg }, pane ? s.flex : null, rowStyle]}>
+          <View ref={hostRef} style={pane ? s.flex : null} pointerEvents={dragging ? 'none' : 'auto'}
+            onMoveShouldSetResponderCapture={() => draggingRef.current} onResponderTerminationRequest={() => false}>{children}</View>
+        </Animated.View>
       </GestureDetector>
     </Animated.View>
   );

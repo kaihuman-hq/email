@@ -9,6 +9,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { Home } from '../src/api/types';
 import { useApi } from '../src/api/client';
 import { haptics } from '../src/actions/haptics';
+import { hideSlot } from '../src/actions/pill';
 import { usePalette } from '../src/actions/palette';
 import { markZeroShown } from '../src/clear/zero-day';
 import { Ring } from '../src/gestures/Ring';
@@ -35,6 +36,9 @@ export default function ZeroScreen() {
   const rest = useSharedValue(0);
 
   // Day tick, then the streak.
+  // Zero is its own moment: the last action's pill does not follow onto it (a send undo stays).
+  useEffect(() => { hideSlot('action'); }, []);
+
   useEffect(() => {
     const now = new Date();
     const day = localDay(now);

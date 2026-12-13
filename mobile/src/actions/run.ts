@@ -2,7 +2,7 @@
 // offers Undo (or Retry), failures put the rows back. Lists subscribe with onActions().
 import type { ActionsOut, Op, SendOut } from '../api/types';
 import { currentApi } from '../data/session';
-import { outcomeOf, idsOf, UNDO_MS, INFO_MS, ERROR_MS } from './pill-core.ts';
+import { outcomeOf, idsOf, restoreOnFailure, UNDO_MS, INFO_MS, ERROR_MS } from './pill-core.ts';
 import { showPill, hidePill } from './pill';
 import { haptics } from './haptics';
 
@@ -30,7 +30,8 @@ export interface RunOpts {
 }
 
 export async function runOps(ops: Op[], label: string, opts: RunOpts = {}): Promise<ActionsOut> {
-  const ids = [...new Set([...idsOf(ops), ...(opts.hide ?? [])])];
+  const hide = opts.hide ?? [];
+  const ids = [...new Set([...idsOf(ops), ...hide])];
   const keys = keysOf(ops);
   emit({ type: 'hide', ids, keys });
   let out: ActionsOut;
@@ -39,28 +40,32 @@ export async function runOps(ops: Op[], label: string, opts: RunOpts = {}): Prom
   } catch (e) {
     emit({ type: 'restore', ids, keys });
     haptics.warning();
-    if (!opts.quiet) showPill({ kind: 'error', text: 'Offline · not done', retry: ops, ms: ERROR_MS });
+    if (!opts.quiet) showPill({ kind: 'error', text: 'Offline · not done', retry: ops, label, ms: ERROR_MS });
     throw e;
   }
   const o = outcomeOf(label, ops, out);
+  // Rows of ops that worked stay hidden; Undo puts them back (the extra hides too).
+  let hidden = ids;
   if (o.failed) {
-    const failedIds = idsOf(o.retry ?? []);
-    emit({ type: 'restore', ids: failedIds, keys: keysOf(o.retry ?? []) });
+    const retry = o.retry ?? [];
+    const back = restoreOnFailure(ops, retry, hide);
+    emit({ type: 'restore', ids: back, keys: keysOf(retry) });
+    hidden = ids.filter((id) => !back.includes(id));
     haptics.warning();
   }
   emit({ type: 'changed', out });
   if (!opts.quiet) {
-    if (o.kind === 'undo') showPill({ kind: 'undo', text: o.text, undo: o.undo, ms: UNDO_MS });
-    else if (o.kind === 'error') showPill({ kind: 'error', text: o.text, retry: o.retry, undo: o.undo, ms: ERROR_MS });
+    if (o.kind === 'undo') showPill({ kind: 'undo', text: o.text, undo: o.undo, hidden, label, ms: UNDO_MS });
+    else if (o.kind === 'error') showPill({ kind: 'error', text: o.text, retry: o.retry, undo: o.undo, hidden, label, ms: ERROR_MS });
     else showPill({ kind: 'info', text: o.text, ms: INFO_MS });
   }
   return out;
 }
 
-/** Undo: post the inverse ops unchanged; the rows come back. */
-export async function undoOps(undo: Op[], pillId?: number): Promise<void> {
+/** Undo: post the inverse ops unchanged; the rows come back (`hidden` = every row the action hid). */
+export async function undoOps(undo: Op[], pillId?: number, hidden: string[] = []): Promise<void> {
   hidePill(pillId);
-  const ids = idsOf(undo);
+  const ids = [...new Set([...idsOf(undo), ...hidden])];
   try {
     const out = await currentApi().actions(undo);
     emit({ type: 'restore', ids, keys: keysOf(undo) });
@@ -72,10 +77,10 @@ export async function undoOps(undo: Op[], pillId?: number): Promise<void> {
   }
 }
 
-/** Retry failed ops (label kept short). */
-export function retryOps(ops: Op[], pillId?: number) {
+/** Retry failed ops under the action's own label. */
+export function retryOps(ops: Op[], pillId?: number, label = 'Done') {
   hidePill(pillId);
-  return runOps(ops, 'Done').catch(() => {});
+  return runOps(ops, label).catch(() => {});
 }
 
 // ── Send ────────────────────────────────────────────────────────────────────

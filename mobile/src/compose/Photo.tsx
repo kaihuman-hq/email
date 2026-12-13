@@ -38,7 +38,7 @@ export function Photo({ files, onChange }: Props) {
       {files.map((f) => (
         <Pressable key={f.id} accessibilityLabel={`Remove ${f.name}`} onPress={() => onChange(files.filter((x) => x.id !== f.id))}
           style={[st.chip, { backgroundColor: p.accSub }]}>
-          <Text style={[st.t, { color: p.accText }]} numberOfLines={1}>{f.name} · {kb(f.size)}  ×</Text>
+          <Text style={[st.t, { color: p.accText }]} numberOfLines={1}>{f.size > 0 ? `${f.name} · ${kb(f.size)}` : f.name}  ×</Text>
         </Pressable>
       ))}
       <Pressable accessibilityRole="button" accessibilityLabel="Add photo" onPress={pick} disabled={busy}

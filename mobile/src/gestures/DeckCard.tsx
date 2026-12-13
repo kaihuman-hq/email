@@ -174,7 +174,7 @@ const s = StyleSheet.create({
   subject: { fontFamily: font.sans, fontSize: 16, paddingVertical: 12, borderBottomWidth: StyleSheet.hairlineWidth },
   more: { fontFamily: font.sans, fontSize: 14, paddingTop: 10 },
   stamp: { position: 'absolute', top: 28, borderWidth: 2, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 4 },
-  stampL: { left: 24, transform: [{ rotate: '-8deg' }] },
+  stampL: { right: 24, transform: [{ rotate: '-8deg' }] },
   stampR: { right: 24, transform: [{ rotate: '8deg' }] },
   stampText: { fontFamily: font.sansSemi, fontSize: 20, letterSpacing: 0.5 },
 });

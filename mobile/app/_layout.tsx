@@ -9,7 +9,7 @@ import { ThemeProvider, useTheme } from '../src/theme';
 import { SessionProvider, useSession } from '../src/data/session';
 import { DataProvider, useHome, useLive } from '../src/data/queries';
 import { Frame } from '../src/ui/Frame';
-import { LaterHost } from '../src/sheets/later-host';
+import { Overlays } from '../src/actions/Overlays';
 import { PillHost } from '../src/actions/PillHost';
 import { setBadge } from '../src/native/push';
 import { useThemePref } from '../src/data/prefs';
@@ -54,7 +54,7 @@ function Nav() {
         </Stack.Protected>
       </Stack>
       {paired ? <PillHost /> : null}
-      {paired ? <LaterHost /> : null}
+      {paired ? <Overlays /> : null}
     </>
   );
 }

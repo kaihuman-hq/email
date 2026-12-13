@@ -24,13 +24,13 @@ test('evening: no later today', () => {
   assert.deepEqual(ids(wed(19, 30)), ['tomorrow', 'weekend', 'next-week']);
 });
 
-test('Saturday and Sunday: no weekend; next week is the coming Monday', () => {
+test('Saturday: no weekend; Sunday: no weekend and no next week (Monday is tomorrow)', () => {
   const sat = new Date(2026, 11, 12, 10);
   assert.deepEqual(ids(sat), ['later', 'tomorrow', 'next-week']);
   assert.deepEqual(atOf(sat, 'next-week'), new Date(2026, 11, 14, 8));
   const sun = new Date(2026, 11, 13, 20);
-  assert.deepEqual(ids(sun), ['tomorrow', 'next-week']);
-  assert.deepEqual(atOf(sun, 'next-week'), new Date(2026, 11, 14, 8));
+  assert.deepEqual(ids(sun), ['tomorrow']);
+  assert.deepEqual(atOf(sun, 'tomorrow'), new Date(2026, 11, 14, 8));
 });
 
 test('Monday: next week is in seven days', () => {

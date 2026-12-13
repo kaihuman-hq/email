@@ -16,7 +16,8 @@ export interface Preset { id: PresetId; label: string; at: Date }
 
 /**
  * Later today = 3 h ahead rounded up to the next full hour, offered until 18:00 (later it would be
- * night). Tomorrow 8:00. Weekend = Saturday 9:00, not offered on Saturday or Sunday. Next week = Monday 8:00.
+ * night). Tomorrow 8:00. Weekend = Saturday 9:00, not offered on Saturday or Sunday. Next week = Monday 8:00, not on Sunday
+ * (that is Tomorrow).
  */
 export function presets(now: Date): Preset[] {
   const out: Preset[] = [];
@@ -28,7 +29,8 @@ export function presets(now: Date): Preset[] {
   out.push({ id: 'tomorrow', label: 'Tomorrow', at: at(now, 1) });
   const dow = now.getDay();
   if (dow >= 1 && dow <= 5) out.push({ id: 'weekend', label: 'Weekend', at: at(now, 6 - dow, 9) });
-  out.push({ id: 'next-week', label: 'Next week', at: at(now, ((8 - dow) % 7) || 7) });
+  // Sunday: Monday 8:00 is tomorrow already, so no separate Next week.
+  if (dow !== 0) out.push({ id: 'next-week', label: 'Next week', at: at(now, ((8 - dow) % 7) || 7) });
   return out;
 }
 
