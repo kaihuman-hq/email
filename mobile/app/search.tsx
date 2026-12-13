@@ -109,7 +109,7 @@ export default function SearchScreen() {
         <FlatList
           data={rows} keyExtractor={(t) => t.id} renderItem={row} ListHeaderComponent={head} keyboardShouldPersistTaps="handled"
           onEndReached={more} onEndReachedThreshold={0.6} contentContainerStyle={{ paddingBottom: ins.bottom + space.xl }}
-          ListEmptyComponent={done ? <Text style={[st.empty, { color: p.mut }]}>No mail matches.</Text> : null}
+          ListEmptyComponent={done ? <Text style={[st.empty, { color: p.mut }]}>No mail matches.</Text> : undefined}
         />
       )}
     </View>
