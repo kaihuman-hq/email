@@ -86,7 +86,7 @@ pub fn put(
         "INSERT INTO drafts (key, body, fields, updated_at, rev, saved_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6)
          ON CONFLICT(key) DO UPDATE SET body = ?2, fields = ?3, updated_at = ?4, rev = ?5,
-           saved_at = ?6",
+           saved_at = ?6, origin = '', send_requested_at = NULL",
         params![d.key, d.body, d.fields, d.updated_at, rev, now],
     )?;
     // Uploads: the listed pending ones are held by this draft, the others it held are let go
@@ -122,16 +122,17 @@ pub struct Listed {
     pub subject: String,
     pub to: String,
     pub updated_at: i64,
-    /// `local` (written here), `gmail` (imported from a draft written in Gmail).
+    /// `local` (written here), `gmail` (imported from a draft written in Gmail), `agent`
+    /// (written by an agent grant, not yet edited by the owner).
     pub origin: String,
 }
 
 /// Non-empty drafts of new messages (keys `new` and `new:*`), newest first.
 pub fn list_new(conn: &Connection) -> DbResult<Vec<Listed>> {
     let mut st = conn.prepare(
-        "SELECT d.key, d.body, d.fields, d.updated_at, g.origin FROM drafts d
+        "SELECT d.key, d.body, d.fields, d.updated_at, g.origin, d.origin = 'agent' FROM drafts d
          LEFT JOIN gmail_drafts g ON g.key = d.key
-         WHERE d.key = 'new' OR d.key LIKE 'new:%'
+         WHERE d.key = 'new' OR d.key LIKE 'new:%' OR d.origin = 'agent'
          ORDER BY d.updated_at DESC, d.key",
     )?;
     let rows = st.query_map([], |r| {
@@ -141,11 +142,12 @@ pub fn list_new(conn: &Connection) -> DbResult<Vec<Listed>> {
             r.get::<_, String>(2)?,
             r.get::<_, i64>(3)?,
             r.get::<_, Option<String>>(4)?,
+            r.get::<_, bool>(5)?,
         ))
     })?;
     let mut out = Vec::new();
     for row in rows {
-        let (key, body, fields, updated_at, origin) = row?;
+        let (key, body, fields, updated_at, origin, agent) = row?;
         if super::gmail_drafts::is_empty(&body, &fields) {
             continue;
         }
@@ -156,7 +158,9 @@ pub fn list_new(conn: &Connection) -> DbResult<Vec<Listed>> {
             subject: text("subject"),
             to: text("to"),
             updated_at,
-            origin: if origin.as_deref() == Some("gmail") {
+            origin: if agent {
+                "agent".into()
+            } else if origin.as_deref() == Some("gmail") {
                 "gmail".into()
             } else {
                 "local".into()
