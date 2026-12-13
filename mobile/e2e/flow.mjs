@@ -28,8 +28,8 @@ try {
   await drag(page, 40, b.y + 10, 360);
   check('swipe right takes the row away', await gone(page.getByText('Deploy to staging failed')));
   const undo = page.getByText('Undo', { exact: true });
-  check('Done pill has Undo', await seen(undo));
-  await undo.first().click();
+  check('Done pill has Undo', await seen(undo.last()));
+  await undo.last().click();
   check('Undo puts the row back', await seen(page.getByText('Deploy to staging failed')));
 
   // 3 thread -> Later sheet
@@ -37,10 +37,11 @@ try {
   await page.waitForURL(/thread\//);
   check('thread opens', await seen(page.getByText('2 messages')));
   await page.getByText('Later', { exact: true }).first().click();
-  check('Later sheet opens', await seen(page.getByText('Pick...')));
+  await page.waitForTimeout(900);
+  check('Later sheet opens', (await page.getByText('Later today').count()) > 0);
   await page.getByText('Tomorrow', { exact: true }).first().click();
   check('Later shows a pill', await seen(page.getByText(/^Until /)));
-  await page.getByText('Undo', { exact: true }).first().click();
+  await page.getByText('Undo', { exact: true }).last().click();
 
   // 4 reply -> send -> undo
   await page.getByText('Reply', { exact: true }).last().click();
@@ -49,7 +50,7 @@ try {
   await body.fill('Thanks, comments on Thursday.');
   await page.getByLabel('Send').click();
   check('Send shows "Sent" with Undo', await seen(page.getByText('Sent', { exact: true })));
-  await page.getByText('Undo', { exact: true }).first().click();
+  await page.getByText('Undo', { exact: true }).last().click();
   check('Undo send brings the draft back', await seen(page.getByRole('textbox', { name: 'Message' })));
   await page.getByLabel(/Cancel/).click();
 
@@ -74,7 +75,7 @@ try {
     const letIn = page.getByRole('button', { name: 'Let in', exact: true });
     const target = (await letIn.count()) ? letIn.first() : done;
     await target.click({ timeout: 4000 }).catch(() => {});
-    await page.waitForTimeout(350);
+    await page.waitForTimeout(200);
   }
   check('Clear ends on Zero', await seen(page.getByText('Zero.', { exact: true }), 8000));
 } catch (e) {

@@ -111,7 +111,7 @@ async function main(scheme) {
     await settle(page, 900);
     await snap(page, '13-sent-undo');
     const un = page.getByText('Undo', { exact: true });
-    if (await un.count()) await un.first().click().catch(() => {});
+    if (await un.count()) await un.last().click().catch(() => {});
 
     // 16 search
     await page.goto(url('search')); await settle(page, 800);
