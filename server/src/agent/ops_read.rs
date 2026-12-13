@@ -333,7 +333,9 @@ pub fn search_mail(conn: &Connection, cfg: &Config, a: SearchArgs, now: i64) -> 
             if data::live_thread(conn, h.thread.gm_thrid)?.is_none() || ctx.hidden_hit(&h.thread)? {
                 continue;
             }
-            let bulk = ctx.facts(threads::latest_message(conn, h.thread.gm_thrid)?.as_ref())?.1;
+            let bulk = ctx
+                .facts(threads::latest_message(conn, h.thread.gm_thrid)?.as_ref())?
+                .1;
             let hit_hidden = match data::message(conn, h.gm_msgid)? {
                 Some(m) => withheld_for(&m, &h.thread.container, ctx.bulk_of(&m)?).is_some(),
                 None => false,

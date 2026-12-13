@@ -497,3 +497,44 @@ fn agent_files_import_no_send_path() {
         "agent_data must not touch the outbox"
     );
 }
+
+#[tokio::test]
+async fn agent_drafts_do_not_count_against_or_evict_owner_drafts() {
+    let s = state();
+    for i in 0..150 {
+        owner_put(&s, &format!("{}", 1000 + i), "owner");
+    }
+    s.db.with_conn(|c| {
+        for g in 0..4 {
+            let gid = format!("{:016x}", 0x9000 + g);
+            for n in 0..agent_data::MAX_DRAFTS {
+                agent_data::insert(c, &gid, "agent body", "{}", 5 + n)?;
+            }
+        }
+        Ok(())
+    })
+    .unwrap();
+    owner_put(&s, "new", "one more");
+    let owner = count(&s, "SELECT COUNT(*) FROM drafts WHERE origin <> 'agent'");
+    let agent = count(&s, "SELECT COUNT(*) FROM drafts WHERE origin = 'agent'");
+    assert_eq!((owner, agent), (151, 200));
+    assert_eq!(count(&s, "SELECT COUNT(*) FROM gmail_drafts_trash"), 0);
+}
+
+#[tokio::test]
+async fn save_draft_reply_to_a_trashed_thread_is_not_found() {
+    let s = state();
+    thread(&s, 77, &["me@a.com"]);
+    s.db.with_conn(|c| Ok(c.execute("UPDATE threads SET trashed_at = 5 WHERE gm_thrid = 77", [])?))
+        .unwrap();
+    let a = app(&s, Some(grant(&ALL)));
+    let (_, v) = call(
+        &a,
+        "save_draft",
+        json!({"to": ["x@y.zz"], "subject": "s", "body": "b", "thread": "77", "idem": "idem-trash1"}),
+    )
+    .await;
+    let (r, err) = result(&v);
+    assert!(err && r["error"] == "not_found", "{v}");
+    assert_eq!(draft_rows(&s), 0);
+}

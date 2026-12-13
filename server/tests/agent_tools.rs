@@ -124,11 +124,11 @@ async fn withheld_mail_shows_metadata_only() {
     let a = app(&s, Some(grant(&[Scope::MailSearch, Scope::MailRead])));
     let r = ok(&a, "search_mail", json!({"query": "verifyzebra"})).await;
     let items = r["items"].as_array().unwrap();
-    assert_eq!(items.len(), 3);
+    // Withheld hits are not listed at all (a hit would be an oracle on the withheld text).
+    assert_eq!(items.len(), 1, "{r}");
     for it in items {
         match it["thread"].as_str().unwrap() {
-            "1" => assert_eq!(it["withheld"], "security"),
-            "2" => assert_eq!(it["withheld"], "screener"),
+            "1" | "2" => panic!("withheld hit listed: {it}"),
             _ => assert!(it["withheld"].is_null() && it["excerpt"].is_string()),
         }
         if !it["withheld"].is_null() {
@@ -876,4 +876,167 @@ fn tool_files_import_no_send_path() {
             assert!(!hit, "{f} mentions {bad}");
         }
     }
+}
+
+// ---------- review fixes ----------
+
+#[tokio::test]
+async fn search_is_no_oracle_on_withheld_mail() {
+    let s = state();
+    let mut sec = Mail::new(1);
+    sec.from = "no-reply@accounts.google.com";
+    sec.name = "Google";
+    sec.subject = "Your code".into();
+    sec.body = "Use 482913 to sign in".into();
+    seed(&s, sec);
+    let mut body_only = Mail::new(2);
+    body_only.from = "support@shop.example";
+    body_only.subject = "Hello there".into();
+    body_only.body = "Your one time code is 774411 today".into();
+    seed(&s, body_only);
+    let a = app(&s, Some(grant(&[Scope::MailSearch, Scope::MailRead])));
+    for q in [
+        "from:accounts.google.com 4",
+        "from:accounts.google.com 48",
+        "from:accounts.google.com 482",
+        "from:accounts.google.com 4829",
+        "774411",
+        "774",
+    ] {
+        let r = ok(&a, "search_mail", json!({"query": q})).await;
+        assert_eq!(r["items"].as_array().unwrap().len(), 0, "{q}: {r}");
+        assert!(r["cursor"].is_null(), "{q}: {r}");
+    }
+}
+
+#[tokio::test]
+async fn withheld_hits_do_not_move_the_cursor() {
+    let s = state();
+    for id in 1..=30 {
+        let mut m = Mail::new(id);
+        m.body = "pagezebra".into();
+        if id % 2 == 0 {
+            m.subject = "Reset your password".into();
+        }
+        seed(&s, m);
+    }
+    let a = app(&s, Some(grant(&[Scope::MailSearch])));
+    let r = ok(&a, "search_mail", json!({"query": "pagezebra"})).await;
+    // 15 plain threads: one page, no cursor.
+    assert_eq!(r["items"].as_array().unwrap().len(), 15, "{r}");
+    assert!(r["cursor"].is_null(), "{r}");
+}
+
+#[tokio::test]
+async fn get_thread_hides_attachment_names_and_judges_bulk_per_message() {
+    let s = state();
+    let mut old = Mail::new(20);
+    old.from = "deals@shop.example";
+    old.name = "Deals";
+    old.subject = "Offer".into();
+    old.body = "Your 482913 is waiting".into();
+    old.headers = vec![("list-unsubscribe", "<mailto:u@shop.example>")];
+    old.at = 1_600_000_000;
+    seed_msg(&s, &old, 2001);
+    let mut new = Mail::new(20);
+    new.subject = "Re: Offer".into();
+    new.at = 1_700_000_000;
+    seed_msg(&s, &new, 2002);
+    let mut sec = Mail::new(21);
+    sec.subject = "Reset your password".into();
+    seed(&s, sec);
+    s.db.with_conn(|c| {
+        for id in [2001, 21] {
+            c.execute(
+                "INSERT INTO message_attachments (gm_msgid, filename, idx, content_type, size)
+                 VALUES (?1, 'code-482913.pdf', 0, 'application/pdf', 99)",
+                [id],
+            )?;
+        }
+        Ok(())
+    })
+    .unwrap();
+    let a = app(&s, Some(grant(&[Scope::MailRead])));
+    let t = ok(&a, "get_thread", json!({"thread": "20"})).await;
+    let first = &t["messages"][0];
+    assert_eq!(first["withheld"], "security", "{t}");
+    assert!(t["subject"].is_null(), "{t}");
+    assert!(!texts(&t).contains("482913"), "{t}");
+    assert_eq!(first["attachments"][0]["size"], 99);
+    assert!(first["attachments"][0].get("name").is_none());
+    let t = ok(&a, "get_thread", json!({"thread": "21"})).await;
+    assert!(t["subject"].is_null());
+    assert!(!texts(&t).contains("code-482913"), "{t}");
+}
+
+#[tokio::test]
+async fn organize_writes_refuse_threads_with_withheld_mail() {
+    let s = state();
+    let mut plain = Mail::new(1);
+    plain.labels = vec!["\\Inbox", "Work", "Projects/x"];
+    seed(&s, plain);
+    let mut sec = Mail::new(2);
+    sec.subject = "Your verification code".into();
+    seed(&s, sec);
+    let a = app(&s, Some(grant(&org())));
+    for (i, (tool, args)) in [
+        ("mark_read", json!({"threads": ["1", "2"], "read": true})),
+        (
+            "move_thread",
+            json!({"threads": ["1", "2"], "container": "feed"}),
+        ),
+        ("set_todo", json!({"threads": ["1", "2"], "todo": true})),
+        (
+            "set_labels",
+            json!({"threads": ["1", "2"], "add": ["Work"]}),
+        ),
+        (
+            "set_project",
+            json!({"threads": ["1", "2"], "project": "x"}),
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut args = args;
+        args["idem"] = json!(format!("idem-sec{i:04}"));
+        let (_, v) = call(&a, tool, args).await;
+        let (r, err) = result(&v);
+        assert!(err, "{tool}: {v}");
+        assert_eq!(r["error"], "withheld_thread", "{tool}: {v}");
+    }
+    let (_, v) = call(
+        &a,
+        "mark_read",
+        json!({"threads": ["2"], "read": true, "idem": "idem-sec9999"}),
+    )
+    .await;
+    let (r, err) = result(&v);
+    assert!(err && r["error"] == "withheld_thread", "{v}");
+    assert_eq!(unread_of(&s, 1), 1);
+    assert_eq!(unread_of(&s, 2), 1);
+    assert_eq!(container_of(&s, 1), "needs-answer");
+    assert_eq!(queue_rows(&s), 0);
+}
+
+#[tokio::test]
+async fn idempotency_rows_older_than_a_day_are_pruned_on_write() {
+    let s = state();
+    seed(&s, Mail::new(1));
+    let a = app(&s, Some(grant(&org())));
+    ok(
+        &a,
+        "mark_read",
+        json!({"threads": ["1"], "read": true, "idem": "idem-old001"}),
+    )
+    .await;
+    s.db.with_conn(|c| Ok(c.execute("UPDATE agent_idem SET at = 1", [])?))
+        .unwrap();
+    ok(
+        &a,
+        "mark_read",
+        json!({"threads": ["1"], "read": false, "idem": "idem-new001"}),
+    )
+    .await;
+    assert_eq!(count(&s, "SELECT COUNT(*) FROM agent_idem"), 1);
 }
