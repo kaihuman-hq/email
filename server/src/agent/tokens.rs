@@ -211,7 +211,8 @@ pub fn refresh(
     let Some(g) = store::get_grant(c, &tok.grant_id)? else {
         return Ok(Err(Refused::InvalidGrant));
     };
-    if g.client_id.as_deref() != Some(client_id) || !g.live(now) {
+    // A suspended grant gets no new tokens (refused before rotation: the token is kept).
+    if g.client_id.as_deref() != Some(client_id) || !g.live(now) || g.suspended_at.is_some() {
         return Ok(Err(Refused::InvalidGrant));
     }
     if let Some(want) = scope {

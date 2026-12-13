@@ -126,8 +126,9 @@ const REF_WORDS: [&str; 29] = [
     "mobil",
 ];
 
-static NUM: LazyLock<regex::Regex> =
-    LazyLock::new(|| regex::Regex::new(r"\d{3}[ -]\d{3}|\d+").expect("num regex"));
+static NUM: LazyLock<regex::Regex> = LazyLock::new(|| {
+    regex::Regex::new(r"\d{3,4}[ -]\d{3,4}|\d{2}(?: \d{2}){2,3}|\d+").expect("num regex")
+});
 
 /// `Some("security")`, `Some("screener")` or `None`. `sender` is `Name <addr>` or an address.
 pub fn class(
@@ -186,7 +187,7 @@ fn head(body: &str) -> String {
         .to_lowercase()
 }
 
-/// A standalone 4-8 digit (or `123 456`) token: after a code word within 40 chars, or 6+ digits
+/// A standalone 4-8 digit token, plain or grouped (`123 456`, `1234-5678`, `12 34 56`; no dashed pairs: dates): after a code word within 40 chars, or 6+ digits
 /// with no reference word within 30 chars before it (`need_word`: only the first case).
 fn has_code(text: &str, need_word: bool) -> bool {
     NUM.find_iter(text).any(|m| {

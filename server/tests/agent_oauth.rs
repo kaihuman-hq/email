@@ -177,6 +177,18 @@ async fn signed_out_owner_resumes_after_login_through_the_index() {
             .contains("Continue only if you started this in Claude yourself, now.")
     );
     assert!(page.body.contains("claude.ai"), "redirect host shown");
+    // The consent form's answer is a 302 to the redirect URI; browsers check `form-action`
+    // on that redirect, so the page allows exactly the registered redirect origin.
+    let csp = page
+        .headers
+        .get(header::CONTENT_SECURITY_POLICY)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    assert!(
+        csp.contains("form-action 'self' https://claude.ai;"),
+        "consent CSP: {csp}"
+    );
+    assert!(csp.contains("frame-ancestors 'none'"), "{csp}");
     // Deny comes first (default button).
     assert!(page.body.find("value=\"deny\"").unwrap() < page.body.find("value=\"allow\"").unwrap());
     // Another session cannot pick the request up.
@@ -658,4 +670,28 @@ async fn lost_answer_within_30_s_gets_s2() {
     assert_eq!((a.status, b.status), (StatusCode::OK, StatusCode::OK));
     let c = token(&app, &st, &refresh_body(&f, &rt)).await;
     assert_eq!(c.json()["error"], "invalid_grant");
+}
+
+/// A refresh obeys the grant's network class and suspension like a bearer call: a stolen
+/// refresh token cannot rotate from elsewhere (which would also trip reuse detection for the
+/// owner), and a suspended grant gets no new tokens. Neither refusal burns the token.
+#[tokio::test]
+async fn refresh_checks_network_class_and_suspension() {
+    let st = state();
+    let app = app(&st);
+    let (f, _, rt) = connect(&app, &st).await;
+    let set = |sql: &str| {
+        st.db.with_conn(|c| Ok(c.execute(sql, [])?)).unwrap();
+    };
+    set("UPDATE oauth_clients SET net = 'anthropic'");
+    set("UPDATE agent_grants SET net = 'anthropic'");
+    let t = token(&app, &st, &refresh_body(&f, &rt)).await;
+    assert!(t.status.is_client_error(), "no Anthropic IP: {}", t.body);
+    set("UPDATE oauth_clients SET net = 'any'");
+    set("UPDATE agent_grants SET net = 'any', suspended_at = 1");
+    let t = token(&app, &st, &refresh_body(&f, &rt)).await;
+    assert_eq!(t.json()["error"], "invalid_grant", "suspended: {}", t.body);
+    set("UPDATE agent_grants SET suspended_at = NULL");
+    let t = token(&app, &st, &refresh_body(&f, &rt)).await;
+    assert_eq!(t.status, StatusCode::OK, "token kept: {}", t.body);
 }

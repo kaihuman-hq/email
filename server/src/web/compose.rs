@@ -439,6 +439,16 @@ async fn forwarded_files(
 }
 
 /// The user's text plus the quote / forward block chosen in the form.
+/// An agent draft's composer shows no quote box, so it quotes nothing unless the form names a
+/// quote: the owner sends what they saw (the latest message may be mail kept from the agent).
+fn quote_choice(f: &SendForm) -> Quote {
+    if !f.agent_draft.is_empty() && f.quote.is_empty() {
+        Quote::None
+    } else {
+        Quote::parse(&f.quote)
+    }
+}
+
 fn reply_body(f: &SendForm, last: Option<&MessageRow>) -> (String, String) {
     let (text, html) = render_markdown(&f.body);
     let Some(m) = last else { return (text, html) };
@@ -460,7 +470,7 @@ fn reply_body(f: &SendForm, last: Option<&MessageRow>) -> (String, String) {
     };
     let q = quote::build(
         Mode::parse(&f.mode),
-        Quote::parse(&f.quote),
+        quote_choice(f),
         &o,
         edited,
         f.tz.unwrap_or(0),

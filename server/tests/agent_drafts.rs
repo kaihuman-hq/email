@@ -538,3 +538,39 @@ async fn save_draft_reply_to_a_trashed_thread_is_not_found() {
     assert!(err && r["error"] == "not_found", "{v}");
     assert_eq!(draft_rows(&s), 0);
 }
+
+/// A reply draft must not target mail the agent may not see: the owner's send would quote it.
+#[tokio::test]
+async fn save_draft_refuses_withheld_and_screener_threads() {
+    let s = state();
+    thread(&s, 78, &["me@a.com"]);
+    thread(&s, 79, &["me@a.com"]);
+    s.db.with_conn(|c| {
+        c.execute(
+            "UPDATE messages SET subject = 'Your sign-in code', body_text = 'code 482913', \
+             from_addr = 'noreply@accounts.example' WHERE gm_thrid = 78",
+            [],
+        )?;
+        c.execute(
+            "UPDATE threads SET subject = 'Your sign-in code' WHERE gm_thrid = 78",
+            [],
+        )?;
+        Ok(c.execute(
+            "UPDATE threads SET container = 'screener' WHERE gm_thrid = 79",
+            [],
+        )?)
+    })
+    .unwrap();
+    let a = app(&s, Some(grant(&ALL)));
+    for (t, want) in [("78", "withheld_thread"), ("79", "screener_thread")] {
+        let (_, v) = call(
+            &a,
+            "save_draft",
+            json!({"to": ["x@y.zz"], "subject": "s", "body": "b", "thread": t, "idem": format!("idem-wh{t}0")}),
+        )
+        .await;
+        let (r, err) = result(&v);
+        assert!(err && r["error"] == want, "{t}: {v}");
+    }
+    assert_eq!(draft_rows(&s), 0);
+}

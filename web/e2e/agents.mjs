@@ -133,6 +133,20 @@ await shot('consent-dark');
 await p.emulateMedia({ colorScheme: 'light' });
 const bodyText = await p.textContent('body');
 check('consent shows text', bodyText.trim().length > 0);
+// Deny hands back to the redirect URI: Chrome checks the page's CSP `form-action` on that
+// redirect, so the consent page must allow exactly the registered origin.
+if (consent) {
+  let back = '';
+  // Redirect hops are not routable: watch requests; fulfil whatever reaches the route.
+  p.on('request', (r) => { if (/^https:\/\/claude\.ai\/api\/mcp\/auth_callback/.test(r.url())) back = r.url(); });
+  await p.route('https://claude.ai/**', (r) => r.fulfill({ status: 200, body: 'ok' }));
+  const cspErr = [];
+  p.on('console', (m) => { if (/form-action/.test(m.text())) cspErr.push(m.text()); });
+  await p.locator('button[value=deny]').click();
+  await p.waitForURL(/claude\.ai/, { timeout: 5000 }).catch(() => {});
+  check('Deny returns to the redirect URI (CSP form-action)', /error=access_denied/.test(back) && /iss=/.test(back) && cspErr.length === 0, back || cspErr.join('; ').slice(0, 200));
+  await p.unroute('https://claude.ai/**');
+}
 const evil = await p.goto(`${base}/oauth/authorize?${new URLSearchParams({ ...Object.fromEntries(q), redirect_uri: 'https://evil.example/cb' })}`);
 check('unregistered redirect refused', evil.status() === 400);
 check('no page errors', errors.length === 0, errors.join('; ').slice(0, 300));

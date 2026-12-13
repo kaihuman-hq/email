@@ -1405,3 +1405,23 @@ Off unless `[agent] enabled = true` (then the server refuses to start without th
 - Errors: HTTP 401 (token missing, bad, expired, revoked), 403 (network not allowed, suspended), 429, 503 (paused); tool errors are `isError` results with `{error, note}` (`insufficient_scope`, `invalid_draft`, `idem_conflict`, ...).
 - Owner side: `/security/agents` (clients, Connect, grants, personal token, Pause / Revoke all, audit log); agent drafts are `agent:<grant>:<n>` keys in the draft list, open in the composer with a banner, and Send needs each first-contact recipient ticked.
 - CLI: `email-agent` (`crates/email-cli`), see `docs/deploy.md`, "Agent access".
+- `save_draft` with `thread` refuses a security thread (`withheld_thread`) or a Screener thread (`screener_thread`); an agent draft's send quotes nothing unless the owner's form names a quote.
+
+### Known limits (Agent API)
+
+From `docs/plans/agent-api-r2.md` section 5 and the final review (`docs/plans/agent-api-review.md`):
+
+1. Bearer tokens have no sender constraint: a stolen access token works for 10 minutes inside its scopes and network class.
+2. Cloudflare and Anthropic see tokens in clear (same trust as the session cookie; Anthropic holds the refresh token by design).
+3. An injected agent can lie in chat and leak what it read through another tool of the same client; the server limits volume (500 bodies a day) and withholds the worst classes.
+4. Owner approval fatigue on held sends: mitigated by first-contact ticks, limits and no bulk approve.
+5. Security and hidden-text detection are heuristics: colour-on-colour text and new phrasing pass (injection corpus in `server/tests/agent_corpus`).
+6. From addresses are unverified until a DMARC verdict is stored at ingest.
+7. Compromised known senders and subscribed newsletters still deliver injections.
+8. The OAuth server is our own code (small surface, tests per RFC 9700 item).
+9. Organize actions can hide mail for a while (reversible and logged).
+10. The password-login gate guards the consent page.
+11. Rate buckets live in memory (a restart resets them); list cursors are offsets; search scans at most 600 hits per page; text past the cap ends in `[truncated]`.
+12. `/oauth/token` shares 4 slots with the metadata routes and reads the body inside a slot: slow senders can delay refreshes (availability only).
+13. Anyone who knows a client id can spend the 10-minute pairing window with one `GET /oauth/authorize` (the owner presses Connect again; no access gained).
+

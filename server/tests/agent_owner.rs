@@ -307,3 +307,55 @@ async fn request_send_rings_the_bell() {
     .await;
     assert_eq!(n(&s), 1);
 }
+
+/// An agent reply draft sends what the owner saw: no quote of the thread's latest message
+/// (it may be mail withheld from the agent) unless the owner's form asks for one.
+#[tokio::test]
+async fn agent_reply_draft_sends_no_hidden_quote() {
+    let s = state();
+    seed_sent(&s);
+    s.db.with_conn(|c| {
+        let m = NewMessage {
+            gm_msgid: 901,
+            gm_thrid: 901,
+            imap_uid: 901,
+            message_id_header: "<m901@x>".into(),
+            from_addr: "noreply@accounts.example".into(),
+            to_addrs: vec!["me@a.com".into()],
+            subject: "Your sign-in code".into(),
+            body_text: "Your code is 482913".into(),
+            labels: vec!["\\Inbox".into()],
+            received_at: 1_700_000_100,
+            ..Default::default()
+        };
+        upsert_message(c, &m, Container::NeedsAnswer)?;
+        Ok(())
+    })
+    .unwrap();
+    let key =
+        s.db.with_conn(|c| {
+            let g = grant(&[Scope::DraftsWrite]);
+            let f = json!({"to": "known@x.example", "cc": "", "bcc": "", "subject": "Re: call",
+                "mode": "reply", "from": "me@a.com", "thread": "901"})
+            .to_string();
+            agent_data::insert(c, &g.id, "Notes, thanks", &f, 100)
+        })
+        .unwrap();
+    let app = common::router(s.clone());
+    let (st, page) = web(&app, get(&format!("/compose?draft={key}")), true).await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(!page.contains("482913"), "composer shows no hidden text");
+    let b = format!("{}&thread=901", send_body(&key, "known@x.example", ""));
+    let (st, b) = web(&app, form("/send", b), true).await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    let leaked =
+        s.db.with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT COUNT(*) FROM outbox WHERE payload_json LIKE '%482913%'",
+                [],
+                |r| r.get::<_, i64>(0),
+            )?)
+        })
+        .unwrap_or(-1);
+    assert_eq!(leaked, 0, "quote of the latest message went out");
+}

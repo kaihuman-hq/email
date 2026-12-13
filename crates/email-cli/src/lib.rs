@@ -52,6 +52,7 @@ pub fn escape(s: &str) -> String {
             || (0x200b..=0x200f).contains(&u)
             || (0x202a..=0x202e).contains(&u)
             || (0x2066..=0x2069).contains(&u)
+            || u == 0x061c
             || u == 0xfeff
             || (0xe0000..=0xe007f).contains(&u);
         if bad {
@@ -342,4 +343,20 @@ async fn send(url: reqwest::Url, token: &str, body: &Value) -> Result<Value, u8>
         err("the answer is not JSON");
         EXIT_FAIL
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::escape;
+
+    #[test]
+    fn escape_drops_every_bidi_control() {
+        for c in [
+            '\u{061c}', '\u{200e}', '\u{202e}', '\u{2067}', '\u{1b}', '\u{9b}',
+        ] {
+            let out = escape(&format!("a{c}b"));
+            assert!(!out.contains(c), "{:x} kept", c as u32);
+        }
+        assert_eq!(escape("plain\ntext"), "plain\ntext");
+    }
 }

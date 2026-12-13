@@ -525,7 +525,7 @@ pub async fn resume(
         .copied()
         .filter(|s| base_set.contains(s))
         .collect();
-    consent_view(&ConsentModel {
+    let page = consent_view(&ConsentModel {
         req_raw: &raw,
         client_name: &client.name,
         redirect_host: &redirect_host(&req.redirect_uri),
@@ -534,8 +534,40 @@ pub async fn resume(
         ticked: &ticked,
         fresh: stepup_fresh(&cur, now),
         has_passkey,
-    })
-    .into_response()
+    });
+    with_form_target(page.into_response(), &req.redirect_uri)
+}
+
+/// The consent answer is a 303 to the registered redirect URI. Browsers check the page's
+/// `form-action` on that redirect, so this page allows `'self'` plus exactly that origin
+/// (owner-registered, exact match; no wildcard). Other directives stay the global CSP.
+fn with_form_target(mut res: Response, redirect_uri: &str) -> Response {
+    let Some(origin) = origin_of(redirect_uri) else {
+        return res;
+    };
+    let csp = crate::web::headers::CSP.replace(
+        "form-action 'self'",
+        &format!("form-action 'self' {origin}"),
+    );
+    if let Ok(v) = axum::http::HeaderValue::from_str(&csp) {
+        res.headers_mut().insert(header::CONTENT_SECURITY_POLICY, v);
+    }
+    res
+}
+
+/// `scheme://host[:port]` of an absolute http(s) URI; `None` for anything a CSP source
+/// could misread (spaces, quotes, semicolons, commas, userinfo).
+fn origin_of(uri: &str) -> Option<String> {
+    let (scheme, rest) = uri.split_once("://")?;
+    if scheme != "https" && scheme != "http" {
+        return None;
+    }
+    let host = rest.split(['/', '?', '#']).next()?;
+    let bad = |c: char| c.is_whitespace() || matches!(c, ';' | ',' | '\'' | '"' | '@');
+    if host.is_empty() || host.chars().any(bad) {
+        return None;
+    }
+    Some(format!("{scheme}://{host}"))
 }
 
 /// `POST /oauth/consent` (session, `guard`): allow (passkey step-up <= 120 s) or deny.
@@ -800,6 +832,7 @@ pub async fn token(State(s): State<AppState>, headers: HeaderMap, body: Bytes) -
         }
     };
     let ip = super::auth::client_ip(&headers);
+    let cidrs = s.cfg.agent.anthropic_cidrs.clone();
     let now = db::now_unix();
     let now_ms = now_ms();
     let out =
@@ -817,6 +850,10 @@ pub async fn token(State(s): State<AppState>, headers: HeaderMap, body: Bytes) -
             }
             if super::pause::is_paused(c)? {
                 return Ok(Err(TokenFail::Paused));
+            }
+            // Same network rule as a bearer call (the client's class; grants copy it).
+            if !super::net::allowed(&client.net, ip, &cidrs) {
+                return Ok(Err(TokenFail::Client));
             }
             let tx = c.transaction()?;
             store::sweep(&tx, now)?;

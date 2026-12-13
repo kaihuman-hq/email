@@ -210,10 +210,24 @@ pub fn save_draft(
             _ => return Ok(err("invalid_thread", "thread is a numeric id")),
         },
     };
-    if let Some(t) = thread
-        && data::live_thread(conn, t)?.is_none()
-    {
-        return Ok(err("not_found", "no such thread"));
+    if let Some(t) = thread {
+        // The owner's send quotes the thread's latest message: a reply may only target mail
+        // the agent may see (no security mail, nothing waiting in the Screener).
+        let Some(row) = data::live_thread(conn, t)? else {
+            return Ok(err("not_found", "no such thread"));
+        };
+        if super::ops_read::thread_is_security(conn, cfg, &row)? {
+            return Ok(err(
+                "withheld_thread",
+                "this thread holds mail the owner keeps from agents",
+            ));
+        }
+        if row.container == "screener" {
+            return Ok(err(
+                "screener_thread",
+                "threads in the Screener wait for the owner's decision",
+            ));
+        }
     }
     let existing = match a.draft.as_deref() {
         None => None,
