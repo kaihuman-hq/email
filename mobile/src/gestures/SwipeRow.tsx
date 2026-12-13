@@ -3,7 +3,8 @@
 // `selection` tick per side, `impact` on commit. Right: slide out, close the gap (180 ms), onDone.
 // Left: park at PARK_X, onLater; `parked` false springs it back. Reduce Motion: fades, no slide.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { StyleSheet, View, type AccessibilityActionEvent, type LayoutChangeEvent } from 'react-native';
+import type React from 'react';
+import { Platform, StyleSheet, View, type AccessibilityActionEvent, type LayoutChangeEvent } from 'react-native';
 import { GestureDetector, usePanGesture, type PanGestureConfig } from 'react-native-gesture-handler';
 import Animated, { interpolateColor, useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
@@ -114,6 +115,17 @@ export function SwipeRow({ item, onDone, onLater, children, doneLabel = 'Done', 
   const startDrag = useCallback(() => { clearTimeout(dragEnd.current); draggingRef.current = true; setDragging(true); }, []);
   const stopDrag = useCallback(() => { clearTimeout(dragEnd.current); dragEnd.current = setTimeout(() => { draggingRef.current = false; setDragging(false); }, 250); }, []);
   useEffect(() => () => clearTimeout(dragEnd.current), []);
+  // Web: the browser's click after a mouse drag reaches the row's Pressable (react-native-web
+  // presses on `click`), so swallow clicks in the capture phase while a drag is on.
+  const hostRef = useRef<React.ComponentRef<typeof View>>(null);
+  useEffect(() => {
+    if (Platform.OS !== 'web') return;
+    const el = hostRef.current as unknown as HTMLElement | null;
+    if (!el?.addEventListener) return;
+    const stop = (e: Event) => { if (draggingRef.current) { e.stopPropagation(); e.preventDefault(); } };
+    el.addEventListener('click', stop, true);
+    return () => el.removeEventListener('click', stop, true);
+  }, []);
 
   const pan = usePanGesture(useMemo<PanGestureConfig>(() => ({
     activeOffsetX: [-LOCK_PX, LOCK_PX],
@@ -182,7 +194,7 @@ export function SwipeRow({ item, onDone, onLater, children, doneLabel = 'Done', 
       </Animated.View>
       <GestureDetector gesture={pan} touchAction="pan-y">
         <Animated.View style={[{ backgroundColor: pal.bg }, pane ? s.flex : null, rowStyle]}>
-          <View style={pane ? s.flex : null} pointerEvents={dragging ? 'none' : 'auto'}
+          <View ref={hostRef} style={pane ? s.flex : null} pointerEvents={dragging ? 'none' : 'auto'}
             onMoveShouldSetResponderCapture={() => draggingRef.current} onResponderTerminationRequest={() => false}>{children}</View>
         </Animated.View>
       </GestureDetector>
