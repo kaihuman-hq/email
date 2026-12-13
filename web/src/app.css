@@ -930,6 +930,17 @@ body.login { display: grid; place-items: center; padding: 16px; background: var(
 .rule-words { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 12px; }
 .rule-words .input { flex: 1 1 280px; }
 .rule-words[hidden] { display: none; }
+.rule-ai { margin: 0 0 16px; padding: 14px 16px; border: 1px solid var(--line2); border-radius: var(--r); background: var(--card); }
+.rule-ai-title { margin: 0 0 2px; font-size: var(--fs-15, 1.05em); }
+.rule-ai p { margin: 0 0 8px; }
+.rule-ai .rule-words { margin: 0; }
+.rule-ai-hint:empty { display: none; }
+.rule-ai-hint { margin: 8px 0 0; }
+.rule-ai-card { margin-top: 10px; padding: 10px 12px; border: 1px solid var(--line2); border-left: 3px solid var(--accent, currentColor); border-radius: var(--r); }
+.rule-ai-card[hidden] { display: none; }
+.rule-ai-sum { font-size: var(--fs-13_5); line-height: 1.5; margin: 2px 0 8px; }
+.rule-ai-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.rule-ai-refine { margin-top: 8px; }
 
 /* Confirm dialog for "Done all" / "Delete all". */
 dialog.confirm-all { border: 1px solid var(--line2); border-radius: var(--r); background: var(--card); color: var(--fg); padding: 18px 20px; max-width: min(420px, calc(100vw - 32px)); box-shadow: var(--shadow-lg); }
