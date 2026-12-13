@@ -59,6 +59,7 @@ const GO_KEYS: Record<string, string> = Object.fromEntries(Object.entries(GOTO).
 const commands: Cmd[] = [
   { group: 'Actions', label: 'Compose new message', id: 'compose', run: compose },
   { group: 'Actions', label: 'Drafts…', run: () => window.dispatchEvent(new CustomEvent('open-palette', { detail: { mode: 'drafts' } })) },
+  { group: 'Actions', label: 'Agent drafts…', run: () => window.dispatchEvent(new CustomEvent('open-palette', { detail: { mode: 'agent-drafts' } })) },
   { group: 'Actions', label: 'Search mail', key: '/', run: () => document.getElementById('q')?.focus() },
   { group: 'Search', label: 'Sort results: newest first', run: () => searchSort('Newest') },
   { group: 'Search', label: 'Sort results: oldest first', run: () => searchSort('Oldest') },
@@ -268,12 +269,12 @@ function Palette() {
       setAll([]);
       setHint('Go to label…');
       void fetchLabels().then((names) => setAll(names.map((name) => ({ group: 'Labels', label: name, run: () => goList(`/view/label?label=${encodeURIComponent(name)}`) }))));
-    } else if (m === 'drafts') {
+    } else if (m === 'drafts' || m === 'agent-drafts') {
       setAll([]);
-      setHint('Open a draft…');
+      setHint(m === 'drafts' ? 'Open a draft…' : 'Open an agent draft…');
       void fetch('/drafts', { headers: { accept: 'application/json' } })
         .then((r) => (r.status === 200 ? r.json() : []))
-        .then((rows) => setAll(newDrafts(rows).map((d) => ({ group: 'Drafts', ...rowLabel(d), run: () => void htmx.ajax('get', draftUrl(d.key), '#pane') }))))
+        .then((rows) => setAll(newDrafts(rows).filter((d) => m === 'drafts' || d.origin === 'agent').map((d) => ({ group: d.origin === 'agent' ? 'Agent drafts' : 'Drafts', ...rowLabel(d), run: () => void htmx.ajax('get', draftUrl(d.key), '#pane') }))))
         .catch(() => setAll([]));
     } else if (m === 'snooze' || m === 'remind') {
       if (!stateCount()) return;

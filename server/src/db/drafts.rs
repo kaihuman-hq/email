@@ -127,14 +127,18 @@ pub struct Listed {
     /// `local` (written here), `gmail` (imported from a draft written in Gmail), `agent`
     /// (written by an agent grant, not yet edited by the owner).
     pub origin: String,
+    /// Name of the agent grant for `origin = "agent"`, else empty.
+    pub client: String,
 }
 
 /// Non-empty drafts of new messages (keys `new` and `new:*`), newest first.
 pub fn list_new(conn: &Connection) -> DbResult<Vec<Listed>> {
     let mut st = conn.prepare(
-        "SELECT d.key, d.body, d.fields, d.updated_at, g.origin, d.origin = 'agent' FROM drafts d
+        "SELECT d.key, d.body, d.fields, d.updated_at, g.origin, d.origin = 'agent',
+                COALESCE(a.name, 'an agent') FROM drafts d
          LEFT JOIN gmail_drafts g ON g.key = d.key
-         WHERE d.key = 'new' OR d.key LIKE 'new:%' OR d.origin = 'agent'
+         LEFT JOIN agent_grants a ON a.id = d.grant_id
+         WHERE d.key = 'new' OR d.key LIKE 'new:%' OR d.key LIKE 'agent:%' OR d.origin = 'agent'
          ORDER BY d.updated_at DESC, d.key",
     )?;
     let rows = st.query_map([], |r| {
@@ -145,11 +149,12 @@ pub fn list_new(conn: &Connection) -> DbResult<Vec<Listed>> {
             r.get::<_, i64>(3)?,
             r.get::<_, Option<String>>(4)?,
             r.get::<_, bool>(5)?,
+            r.get::<_, String>(6)?,
         ))
     })?;
     let mut out = Vec::new();
     for row in rows {
-        let (key, body, fields, updated_at, origin, agent) = row?;
+        let (key, body, fields, updated_at, origin, agent, client) = row?;
         if super::gmail_drafts::is_empty(&body, &fields) {
             continue;
         }
@@ -167,6 +172,7 @@ pub fn list_new(conn: &Connection) -> DbResult<Vec<Listed>> {
             } else {
                 "local".into()
             },
+            client: if agent { client } else { String::new() },
         });
     }
     Ok(out)

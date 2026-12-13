@@ -6,6 +6,7 @@
 
 pub mod agent_auth;
 pub mod agent_data;
+pub mod agent_owner;
 pub mod attachments;
 pub mod auth;
 pub mod calendar;

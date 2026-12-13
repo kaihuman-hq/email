@@ -6,6 +6,8 @@
 
 use std::sync::Arc;
 
+#[path = "demo/agent_draft.rs"]
+mod agent_draft;
 #[path = "demo/attachments.rs"]
 mod attachments;
 #[path = "demo/bulk.rs"]
@@ -1046,6 +1048,7 @@ async fn main() -> anyhow::Result<()> {
     empty::seed(&db)?; // last: wipes the threads
     if mock_mode() {
         security::seed(&db)?;
+        agent_draft::seed(&db)?;
     }
     let state = AppState {
         senders: Arc::new(SenderRegistry::new(cfg.identities.clone())),

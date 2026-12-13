@@ -7,6 +7,8 @@ const d = (p: Partial<Draft>): Draft => ({ to: '', cc: '', bcc: '', subject: '',
 test('one draft per new message and per thread', () => {
   assert.equal(draftKey(''), 'draft:new');
   assert.equal(draftKey('42'), 'draft:42');
+  assert.equal(draftKey('42', '', 'agent:ab12:3'), 'draft:agent:ab12:3');
+  assert.equal(draftKey('', '', 'agent:ab12:x'), 'draft:new');
   // "Edit and resend" has its own slot: a saved new mail or reply draft never fills it.
   assert.equal(draftKey('', 'ob1'), 'draft:resend:ob1');
   assert.equal(draftKey('42', 'ob1'), 'draft:resend:ob1');

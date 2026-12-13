@@ -857,7 +857,7 @@ async fn a_failing_audit_insert_rolls_an_organize_write_back() {
 #[test]
 fn tool_files_import_no_send_path() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/agent");
-    for f in ["ops_read.rs", "ops_write.rs", "ops.rs", "mcp.rs", "env.rs"] {
+    for f in ["ops_read.rs", "ops_write.rs", "ops.rs", "mcp.rs"] {
         let text = std::fs::read_to_string(dir.join(f)).unwrap();
         for bad in [
             "outbox",
@@ -867,13 +867,7 @@ fn tool_files_import_no_send_path() {
             "smart_rules",
             "sender_rules",
         ] {
-            let hit = if f == "env.rs" && bad == "web::" {
-                // `env.rs` names the state type it adapts; it is not a tool file.
-                continue;
-            } else {
-                text.contains(bad)
-            };
-            assert!(!hit, "{f} mentions {bad}");
+            assert!(!text.contains(bad), "{f} mentions {bad}");
         }
     }
 }

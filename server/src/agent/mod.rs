@@ -5,7 +5,6 @@ pub mod auth;
 pub mod clients;
 pub mod contract;
 pub mod drafts;
-pub mod env;
 pub mod idem;
 pub mod limits;
 pub mod mcp;

@@ -267,6 +267,15 @@ pub fn request_send(conn: &Connection, grant: &Grant, a: DraftRef, now: i64) -> 
     }
     data::flag_send(conn, &grant.id, &d.key, now)?;
     data::bump_today(conn, &grant.id, "send", now)?;
+    // The bell shows it (`/notify/pending`); the push ring needs the web state and is not rung
+    // from here.
+    crate::db::push::add_note(
+        conn,
+        now,
+        None,
+        "Agent draft waits for you",
+        &format!("{} asks you to send a draft.", grant.client_name),
+    )?;
     Ok(Done::ok(held, 1))
 }
 
