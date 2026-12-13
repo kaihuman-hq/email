@@ -16,13 +16,19 @@ export function buildTarget(requestUrl: string, backendUrl: string): string | nu
   return target.toString();
 }
 
-/** Copy of the client headers without forwarding headers; adds X-Proxy-Auth when a secret is set. */
+/**
+ * Copy of the client headers without forwarding headers; adds X-Proxy-Auth when a secret is set.
+ * `x-client-ip` is never taken from the client: it is set from Cloudflare's `cf-connecting-ip`
+ * (the backend reads it only behind the proxy-secret check, for agent audit and network class).
+ */
 export function cleanHeaders(src: Headers, secret?: string): Headers {
   const h = new Headers(src);
   for (const k of [...h.keys()]) {
     const l = k.toLowerCase();
-    if (l.startsWith('x-forwarded-') || l === 'forwarded' || l === 'x-proxy-auth') h.delete(k);
+    if (l.startsWith('x-forwarded-') || l === 'forwarded' || l === 'x-proxy-auth' || l === 'x-client-ip') h.delete(k);
   }
+  const ip = src.get('cf-connecting-ip')?.trim();
+  if (ip) h.set('x-client-ip', ip);
   const s = secret?.trim();
   if (s) h.set('x-proxy-auth', s);
   return h;

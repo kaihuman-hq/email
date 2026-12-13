@@ -34,3 +34,10 @@ test('forwarded headers are stripped, secret added', () => {
   assert.equal(h.get('cookie'), 'c=1');
   assert.equal(cleanHeaders(new Headers({ 'x-proxy-auth': 'forged' })).get('x-proxy-auth'), null);
 });
+
+test('x-client-ip: inbound value dropped, set from cf-connecting-ip', () => {
+  const forged = cleanHeaders(new Headers({ 'x-client-ip': '6.6.6.6', 'X-Client-IP': '6.6.6.7' }), 's3');
+  assert.equal(forged.get('x-client-ip'), null);
+  const h = cleanHeaders(new Headers({ 'x-client-ip': '6.6.6.6', 'cf-connecting-ip': '160.79.104.10' }), 's3');
+  assert.equal(h.get('x-client-ip'), '160.79.104.10');
+});
