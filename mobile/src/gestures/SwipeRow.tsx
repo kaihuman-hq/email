@@ -2,7 +2,7 @@
 // the commit point), the paper under it turns accent (check) or warm (clock) as it goes, one
 // `selection` tick per side, `impact` on commit. Right: slide out, close the gap (180 ms), onDone.
 // Left: park at PARK_X, onLater; `parked` false springs it back. Reduce Motion: fades, no slide.
-import { useCallback, useEffect, useMemo, useRef, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { StyleSheet, View, type AccessibilityActionEvent, type LayoutChangeEvent } from 'react-native';
 import { GestureDetector, usePanGesture, type PanGestureConfig } from 'react-native-gesture-handler';
 import Animated, { interpolateColor, useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
@@ -106,11 +106,18 @@ export function SwipeRow({ item, onDone, onLater, children, doneLabel = 'Done', 
   }, [commitLeft, commitRight, springBack, width]);
 
   const tick = useCallback(() => haptics.armed(), []);
+  // A drag must not end in a tap on the row (web fires the press on pointer up): children stop
+  // taking touches while the pan is active and for a moment after.
+  const [dragging, setDragging] = useState(false);
+  const dragEnd = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const startDrag = useCallback(() => { clearTimeout(dragEnd.current); setDragging(true); }, []);
+  const stopDrag = useCallback(() => { clearTimeout(dragEnd.current); dragEnd.current = setTimeout(() => setDragging(false), 250); }, []);
+  useEffect(() => () => clearTimeout(dragEnd.current), []);
 
   const pan = usePanGesture(useMemo<PanGestureConfig>(() => ({
     activeOffsetX: [-LOCK_PX, LOCK_PX],
     failOffsetY: [-LOCK_PX, LOCK_PX],
-    onActivate: () => { 'worklet'; lastArmed.value = 0; ticked.value = 0; },
+    onActivate: () => { 'worklet'; lastArmed.value = 0; ticked.value = 0; scheduleOnRN(startDrag); },
     onUpdate: (e) => {
       'worklet';
       if (leaving.value) return;
@@ -126,10 +133,11 @@ export function SwipeRow({ item, onDone, onLater, children, doneLabel = 'Done', 
     },
     onDeactivate: (e) => {
       'worklet';
+      scheduleOnRN(stopDrag);
       if (leaving.value) return;
       scheduleOnRN(release, e.translationX, e.velocityX);
     },
-  }), [lastArmed, leaving, release, tick, ticked, width, x]));
+  }), [lastArmed, leaving, release, startDrag, stopDrag, tick, ticked, width, x]));
 
   const rowStyle = useAnimatedStyle(() => ({ transform: [{ translateX: x.value }], opacity: op.value }));
   const wrapStyle = useAnimatedStyle(() => (
@@ -172,7 +180,9 @@ export function SwipeRow({ item, onDone, onLater, children, doneLabel = 'Done', 
         <Animated.View style={[s.icon, clockStyle]}><Clock color={pal.warn} /></Animated.View>
       </Animated.View>
       <GestureDetector gesture={pan} touchAction="pan-y">
-        <Animated.View style={[{ backgroundColor: pal.bg }, pane ? s.flex : null, rowStyle]}>{children}</Animated.View>
+        <Animated.View style={[{ backgroundColor: pal.bg }, pane ? s.flex : null, rowStyle]}>
+          <View style={pane ? s.flex : null} pointerEvents={dragging ? 'none' : 'auto'}>{children}</View>
+        </Animated.View>
       </GestureDetector>
     </Animated.View>
   );

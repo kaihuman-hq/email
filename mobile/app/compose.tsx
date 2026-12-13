@@ -1,5 +1,6 @@
 // Compose (reply or new). Drafts autosave to /drafts/{key}; Cancel keeps them.
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type React from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -23,6 +24,7 @@ export default function ComposeScreen() {
   const mode: Form['mode'] = q.mode === 'reply_all' ? 'reply_all' : q.mode === 'reply' || q.thread ? 'reply' : 'new';
   const key = draftKey(q.thread);
   const isReply = mode !== 'new';
+  const bodyRef = useRef<React.ComponentRef<typeof TextInput>>(null);
   const p = usePalette();
   const api = useApi();
   const ins = useSafeAreaInsets();
@@ -106,7 +108,9 @@ export default function ComposeScreen() {
     };
   }, [api, key, save]);
 
-  const valid = form.to.length > 0 && form.to.every(validAddr) && form.cc.every(validAddr) && (form.body.trim() !== '' || form.subject.trim() !== '');
+  // Focus the body of a reply once the prefill landed (autoFocus only works on mount).
+  useEffect(() => { if (ready && isReply) { const t = setTimeout(() => bodyRef.current?.focus(), 60); return () => clearTimeout(t); } }, [ready, isReply]);
+  const valid = form.to.length > 0 && form.to.every(validAddr) && form.cc.every(validAddr) && (form.body.trim() !== '' || form.uploads.length > 0 || (!isReply && form.subject.trim() !== ''));
 
   const cancel = () => {
     if (sched.current.dirty() && !isEmpty(formRef.current, opened.current)) showPill({ kind: 'info', text: 'Draft saved' });
@@ -169,8 +173,8 @@ export default function ComposeScreen() {
           <TextInput value={form.subject} onChangeText={(subject) => edit({ subject })} placeholder="Subject" accessibilityLabel="Subject"
             placeholderTextColor={p.mut} style={[st.subject, { color: p.fg, borderBottomColor: p.line }]} />
         ) : null}
-        <TextInput value={form.body} onChangeText={(body) => edit({ body })} placeholder={isReply ? 'Reply' : 'Message'} accessibilityLabel="Message"
-          placeholderTextColor={p.mut} multiline autoFocus={isReply && ready} textAlignVertical="top" style={[st.body, { color: p.fg }]} />
+        <TextInput ref={bodyRef} value={form.body} onChangeText={(body) => edit({ body })} placeholder={isReply ? 'Reply' : 'Message'} accessibilityLabel="Message"
+          placeholderTextColor={p.mut} multiline textAlignVertical="top" style={[st.body, { color: p.fg }]} />
         {isReply && quoted ? (
           <Pressable accessibilityRole="switch" accessibilityState={{ checked: quote === 'below' }} accessibilityLabel={`${quoted}. ${quote === 'below' ? 'Included' : 'Left out'}`}
             onPress={() => setQuote(quote === 'below' ? 'none' : 'below')} style={[st.quote, { borderTopColor: p.line }]}>
