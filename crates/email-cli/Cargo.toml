@@ -1,0 +1,19 @@
+[package]
+name = "email-cli"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+description = "email-agent: command line MCP client for the Agent API"
+
+[[bin]]
+name = "email-agent"
+path = "src/main.rs"
+
+[dependencies]
+reqwest = { version = "=0.13.5", default-features = false, features = ["json", "rustls"] }
+serde_json = "=1.0.157"
+tokio = { version = "=1.54.1", features = ["rt", "macros"] }
+
+[lints]
+workspace = true
