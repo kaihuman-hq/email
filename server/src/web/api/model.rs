@@ -35,6 +35,12 @@ pub struct State {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub snoozed_until: Option<i64>,
     pub muted: bool,
+    /// Follow-up reminder (v2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remind_at: Option<i64>,
+    /// `YYYY-MM-DD` of the earliest `Delete/<date>` label (v2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delete_on: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -61,6 +67,9 @@ pub struct Thread {
     pub stack: Option<StackRef>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub excerpt: Option<String>,
+    /// Project names (v2); omitted when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub projects: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -208,6 +217,12 @@ pub struct ThreadDoc {
     pub thread: Thread,
     pub messages: Vec<Msg>,
     pub reply: ReplyHint,
+    /// The thread offers an unsubscribe method (v2).
+    #[serde(default)]
+    pub unsub: bool,
+    /// Calendar invite of the thread (v2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub invite: Option<Invite>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -278,6 +293,49 @@ pub enum Op {
         key: String,
         from: String,
     },
+    Mute {
+        ids: Vec<Id>,
+        on: bool,
+    },
+    Needs {
+        ids: Vec<Id>,
+        on: bool,
+    },
+    /// Reminder at `at` (unix seconds); `0` clears it.
+    Remind {
+        ids: Vec<Id>,
+        at: i64,
+    },
+    Label {
+        ids: Vec<Id>,
+        add: Vec<String>,
+        remove: Vec<String>,
+    },
+    Project {
+        ids: Vec<Id>,
+        add: Vec<String>,
+        remove: Vec<String>,
+    },
+    /// `days` 0 cancels; `restore` (`YYYY-MM-DD`, undo only) puts that date back.
+    DeleteAfter {
+        ids: Vec<Id>,
+        days: i64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        restore: Option<String>,
+    },
+    Spam {
+        ids: Vec<Id>,
+    },
+    NotSpam {
+        ids: Vec<Id>,
+    },
+    StackMove {
+        key: String,
+        from: String,
+        to: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        always: Option<bool>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -314,7 +372,7 @@ pub struct SendIn {
     pub body: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread: Option<Id>,
-    /// `new` / `reply` / `reply_all`.
+    /// `new` / `reply` / `reply_all` / `forward` (forward re-attaches the original's files).
     pub mode: String,
     /// `below` / `none`.
     pub quote: String,
@@ -323,6 +381,18 @@ pub struct SendIn {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub draft_key: Option<String>,
     pub tzo: i64,
+    /// Unix seconds: send later (a scheduled outbox row); absent = now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub send_at: Option<i64>,
+    /// `stay` / `done` / `waiting` for the replied-to thread; absent = the `after_send` pref.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<String>,
+    /// Existing project the sent mail's conversation joins.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+    /// Failed outbox row this mail replaces ("Edit and resend"); undo puts it back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resend_of: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -331,6 +401,36 @@ pub struct SendOut {
     pub undo_until: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub moved_to: Option<String>,
+    /// Scheduled sends only: when the mail goes out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub send_at: Option<i64>,
+}
+
+/// `GET /api/v1/config`: what the app needs to offer the triage actions.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Config {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kaihuman_url: Option<String>,
+    pub calendar: bool,
+    /// `important` / `all`.
+    pub notify_scope: String,
+    pub categories: Vec<ConfigCategory>,
+    pub delete_after_days: Vec<u32>,
+    pub labels: Vec<ConfigLabel>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ConfigCategory {
+    pub id: String,
+    pub label: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ConfigLabel {
+    pub name: String,
+    pub hue: u32,
+    pub n: i64,
+    pub unread: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -370,6 +470,57 @@ pub struct SearchOut {
 pub struct Moved {
     pub from: crate::db::Container,
     pub to: crate::db::Container,
+}
+
+/// Calendar invite of a thread (`ThreadDoc.invite`, v2). `start` / `end` are unix seconds.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Invite {
+    pub title: String,
+    pub start: i64,
+    pub end: i64,
+    pub all_day: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub r#where: Option<String>,
+    /// `yes` / `maybe` / `no`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer: Option<String>,
+    pub cancelled: bool,
+    pub can_answer: bool,
+}
+
+/// One row of `GET /agenda` (v2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgendaEntry {
+    pub id: String,
+    pub start: i64,
+    pub end: i64,
+    pub all_day: bool,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub r#where: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer: Option<String>,
+}
+
+/// `GET /agenda?tzo=&days=` (v2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Agenda {
+    pub connected: bool,
+    pub items: Vec<AgendaEntry>,
+}
+
+/// `POST /threads/{id}/rsvp` body: `answer` = `yes` / `maybe` / `no`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RsvpIn {
+    pub answer: String,
+}
+
+/// `POST /threads/{id}/rsvp` answer; `via` = `calendar` / `mail`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RsvpOut {
+    pub answer: String,
+    pub via: String,
+    pub moved: Option<Moved>,
 }
 
 #[cfg(test)]
@@ -460,7 +611,8 @@ mod tests {
                 "text":"t","has_html":true,"show_html":false,"blocked_images":true,
                 "trackers":["t.example"],
                 "attachments":[{"n":0,"name":"a.pdf","type":"application/pdf","size":10}]}],
-            "reply":{"from":"me@x.example","to":["a@b.example"],"cc":[],"subject":"Re: Hi"}}));
+            "reply":{"from":"me@x.example","to":["a@b.example"],"cc":[],"subject":"Re: Hi"},
+            "unsub":false}));
         rt::<Att>(json!({"n":1,"name":"b","type":"text/plain"}));
     }
 
@@ -519,5 +671,127 @@ mod tests {
         );
         rt::<SendOut>(json!({"outbox_id":"5","undo_until":1700000010,"moved_to":"done"}));
         rt::<ErrorBody>(json!({"error":{"code":"too_late","message":"sent"}}));
+    }
+}
+
+#[cfg(test)]
+mod tests_ops2 {
+    use super::*;
+    use serde_json::{Value, json};
+
+    fn rt(v: Value) {
+        let t: Op = serde_json::from_value(v.clone()).expect("parse");
+        assert_eq!(serde_json::to_value(&t).expect("ser"), v);
+    }
+
+    #[test]
+    fn op2_round_trips() {
+        for v in [
+            json!({"op":"mute","ids":["1"],"on":true}),
+            json!({"op":"needs","ids":["1","2"],"on":false}),
+            json!({"op":"remind","ids":["1"],"at":1700000000}),
+            json!({"op":"remind","ids":["1"],"at":0}),
+            json!({"op":"label","ids":["1"],"add":["Receipts"],"remove":[]}),
+            json!({"op":"project","ids":["1"],"add":[],"remove":["Acme"]}),
+            json!({"op":"delete_after","ids":["1"],"days":30}),
+            json!({"op":"delete_after","ids":["1"],"days":0,"restore":"2027-01-13"}),
+            json!({"op":"spam","ids":["1"]}),
+            json!({"op":"not_spam","ids":["1"]}),
+            json!({"op":"stack_move","key":"github:a/b","from":"feed","to":"paper-trail"}),
+            json!({"op":"stack_move","key":"k","from":"feed","to":"done","always":false}),
+        ] {
+            rt(v);
+        }
+        assert!(serde_json::from_value::<Op>(json!({"op":"label","ids":["1"],"add":[]})).is_err());
+    }
+}
+
+#[cfg(test)]
+mod tests_views2 {
+    use super::*;
+    use serde::de::DeserializeOwned;
+    use serde_json::{Value, json};
+
+    fn rt<T: DeserializeOwned + Serialize>(v: Value) -> T {
+        let t: T = serde_json::from_value(v.clone()).expect("parse");
+        assert_eq!(serde_json::to_value(&t).expect("ser"), v);
+        t
+    }
+
+    #[test]
+    fn state_and_thread_v2_fields() {
+        let s = rt::<State>(json!({"todo":false,"aside":false,"muted":false,
+            "remind_at":1700000000,"delete_on":"2026-12-24"}));
+        assert_eq!(s.delete_on.as_deref(), Some("2026-12-24"));
+        let t = rt::<Thread>(
+            json!({"id":"1","subject":"s","snippet":"","at":1,"unread":false,
+            "n":1,"container":"done","from":{"name":"A","addr":"a@b.example","mine":false},
+            "att":false,"needs":false,"labels":[],
+            "state":{"todo":false,"aside":false,"muted":false},"projects":["Acme"]}),
+        );
+        assert_eq!(t.projects, ["Acme"]);
+    }
+
+    #[test]
+    fn invite_and_doc() {
+        rt::<Invite>(json!({"title":"Planning","start":1,"end":2,"all_day":false,
+            "where":"Room 1","answer":"yes","cancelled":false,"can_answer":true}));
+        rt::<Invite>(json!({"title":"Off","start":1,"end":2,"all_day":true,
+            "cancelled":true,"can_answer":false}));
+    }
+
+    #[test]
+    fn agenda_and_rsvp() {
+        rt::<Agenda>(
+            json!({"connected":true,"items":[{"id":"a1","start":1,"end":2,
+            "all_day":false,"title":"Standup","where":"Cafe","answer":"maybe"},
+            {"id":"b","start":0,"end":86400,"all_day":true,"title":"Trip"}]}),
+        );
+        rt::<Agenda>(json!({"connected":false,"items":[]}));
+        rt::<RsvpIn>(json!({"answer":"no"}));
+        rt::<RsvpOut>(json!({"answer":"yes","via":"calendar",
+            "moved":{"from":"needs-answer","to":"done"}}));
+        rt::<RsvpOut>(json!({"answer":"maybe","via":"mail","moved":null}));
+    }
+}
+
+#[cfg(test)]
+mod tests_send2 {
+    use super::*;
+    use serde::de::DeserializeOwned;
+    use serde_json::{Value, json};
+
+    fn rt<T: DeserializeOwned + Serialize>(v: Value) -> T {
+        let t: T = serde_json::from_value(v.clone()).expect("parse");
+        assert_eq!(serde_json::to_value(&t).expect("ser"), v);
+        t
+    }
+
+    #[test]
+    fn send_fields() {
+        let i = rt::<SendIn>(
+            json!({"from":"me@x.example","to":["a@b.example"],"subject":"s",
+            "body":"b","thread":"7","mode":"forward","quote":"below","tzo":0,
+            "send_at":1700003600,"after":"done","project":"Acme","resend_of":"9"}),
+        );
+        assert_eq!(i.send_at, Some(1_700_003_600));
+        assert_eq!(i.after.as_deref(), Some("done"));
+        let o =
+            rt::<SendOut>(json!({"outbox_id":"5","undo_until":1700003600,"send_at":1700003600}));
+        assert_eq!(o.send_at, Some(1_700_003_600));
+    }
+
+    #[test]
+    fn config() {
+        rt::<Config>(
+            json!({"kaihuman_url":"https://app.kaihuman.com","calendar":true,
+            "notify_scope":"all","categories":[{"id":"finance","label":"Finance"}],
+            "delete_after_days":[14,30,182,365],
+            "labels":[{"name":"Work","hue":12,"n":3,"unread":1}]}),
+        );
+        rt::<Config>(
+            json!({"calendar":false,"notify_scope":"important","categories":[],
+            "delete_after_days":[],"labels":[]}),
+        );
     }
 }

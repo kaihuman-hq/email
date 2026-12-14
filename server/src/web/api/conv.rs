@@ -118,7 +118,25 @@ pub fn state_of(c: &rusqlite::Connection, id: i64) -> DbResult<State> {
         aside: st.pinned,
         snoozed_until: st.snoozed_until,
         muted: st.muted,
+        remind_at: st.remind_at,
+        delete_on: delete_on(c, id)?,
     })
+}
+
+/// `YYYY-MM-DD` of the earliest valid `Delete/<date>` label of a thread.
+pub fn delete_on(c: &rusqlite::Connection, id: i64) -> DbResult<Option<String>> {
+    use crate::workflow::delete_after as da;
+    let mut st = c.prepare_cached(
+        "SELECT label FROM thread_labels WHERE gm_thrid = ?1 AND label LIKE 'Delete/%'",
+    )?;
+    let labels = st
+        .query_map([id], |r| r.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(labels
+        .iter()
+        .filter_map(|l| Some((da::parse(l)?, da::date_of(l)?)))
+        .min()
+        .map(|(_, d)| d))
 }
 
 /// One list row as a [`Thread`]. `excerpt` is already HTML (`<mark>` inside).
@@ -146,6 +164,7 @@ pub fn thread(
             title: g.title.clone(),
         }),
         excerpt,
+        projects: m.projects.clone(),
     })
 }
 

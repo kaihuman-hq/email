@@ -95,7 +95,7 @@ pub fn split_known(thrids: &[i64], mut known: impl FnMut(i64) -> bool) -> (Vec<i
 }
 
 /// The Gmail answer: thread ids, or a reason it failed.
-async fn ask(s: &AppState, query: &str) -> Result<Vec<i64>, String> {
+pub(crate) async fn ask(s: &AppState, query: &str) -> Result<Vec<i64>, String> {
     let (ack, rx) = oneshot::channel();
     s.imap_tx
         .try_send(ImapCommand::SearchRaw {

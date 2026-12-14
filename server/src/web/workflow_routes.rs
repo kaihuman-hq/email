@@ -489,6 +489,13 @@ pub async fn spam_refresh(State(s): State<AppState>, h: HeaderMap) -> AppResult<
 }
 
 async fn spam_act(s: &AppState, h: &HeaderMap, id: i64, action: SpamAction) -> AppResult<Response> {
+    spam_core(s, id, action).await?;
+    let list = s.db.call(|c| wf::list_spam(c)).await?;
+    Ok(changed(h, &list, |l| tpl::spam(l)))
+}
+
+/// Act on one message of the spam snapshot in Gmail (waits for the IMAP worker).
+pub(crate) async fn spam_core(s: &AppState, id: i64, action: SpamAction) -> AppResult<()> {
     if s.db.call(move |c| wf::get_spam(c, id)).await?.is_none() {
         return Err(AppError::not_found("spam message not found"));
     }
@@ -497,9 +504,7 @@ async fn spam_act(s: &AppState, h: &HeaderMap, id: i64, action: SpamAction) -> A
         action,
         ack,
     })
-    .await?;
-    let list = s.db.call(|c| wf::list_spam(c)).await?;
-    Ok(changed(h, &list, |l| tpl::spam(l)))
+    .await
 }
 
 /// `POST /spam/:gm_msgid/not-spam`: move to INBOX (ingested by the next sync).

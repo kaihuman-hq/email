@@ -135,6 +135,17 @@ pub(crate) async fn group_move_core(
     to: Container,
     from: Option<Container>,
 ) -> AppResult<StackMoved> {
+    group_move_with(s, key, to, from, true).await
+}
+
+/// [`group_move_core`]; `rule = false` moves without saving the stack rule.
+pub(crate) async fn group_move_with(
+    s: &AppState,
+    key: String,
+    to: Container,
+    from: Option<Container>,
+    rule: bool,
+) -> AppResult<StackMoved> {
     let key0 = key.clone();
     let (title, before) =
         s.db.call(move |c| {
@@ -165,7 +176,7 @@ pub(crate) async fn group_move_core(
         },
     )
     .await?;
-    let rule = if always_allowed(to) {
+    let rule = if rule && always_allowed(to) {
         Some(save_rule(s, &key0, to).await?)
     } else {
         None

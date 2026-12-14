@@ -283,66 +283,105 @@ async fn thread_rsvp_inner(
     answer: &str,
 ) -> Result<serde_json::Value, Response> {
     use crate::calendar::recur::Scope;
-    let remove = answer.trim().eq_ignore_ascii_case("remove");
-    let answer_ps = if remove {
-        None
-    } else {
-        Some(
-            PartStat::parse(answer)
-                .ok_or_else(|| AppError::bad("unknown answer").into_response())?,
-        )
-    };
-    let found =
-        s.db.call(move |c| {
-            let Some((_, msgid, text, _)) =
-                ics::newest_for_threads(c, &[thrid])?.into_iter().next()
-            else {
-                return Ok(None);
-            };
-            let uid = ics::parse(&text).map(|i| i.uid).unwrap_or_default();
-            let connected = crate::db::calendar::account_get(c)?.is_some();
-            let ev = crate::db::calendar::ids_by_uid(c, std::slice::from_ref(&uid))?.remove(&uid);
-            Ok(Some((msgid, connected, ev)))
-        })
-        .await
-        .map_err(|e| AppError::from(e).into_response())?;
-    let Some((msgid, connected, ev)) = found else {
-        return Err(AppError::not_found("no invite in this thread").into_response());
-    };
-    let path = pick_rsvp_path(connected, ev);
-    let Some(answer) = answer_ps else {
-        let RsvpPath::Calendar(id) = path else {
-            return Err(AppError::bad("event is not in your calendar").into_response());
-        };
-        store::delete(s, &id, None, Scope::This, false)
+    if !answer.trim().eq_ignore_ascii_case("remove") {
+        let a = PartStat::parse(answer)
+            .ok_or_else(|| AppError::bad("unknown answer").into_response())?;
+        let o = thread_rsvp_core(s, thrid, a)
             .await
             .map_err(IntoResponse::into_response)?;
-        return Ok(
-            serde_json::json!({"ok": true, "via": "calendar", "answer": "remove", "label": "Removed", "moved": null}),
-        );
+        let mut v = serde_json::json!({"ok": true, "via": o.via.as_str(), "answer": a.as_str(),
+            "label": answer_label(a), "moved": o.moved});
+        if let Some(id) = o.outbox_id {
+            v["outbox_id"] = id.into();
+        }
+        return Ok(v);
+    }
+    let (_, connected, ev) = newest_invite(s, thrid)
+        .await
+        .map_err(IntoResponse::into_response)?;
+    let RsvpPath::Calendar(id) = pick_rsvp_path(connected, ev) else {
+        return Err(AppError::bad("event is not in your calendar").into_response());
     };
-    let label = answer_label(answer);
-    if let RsvpPath::Calendar(id) = path {
+    store::delete(s, &id, None, Scope::This, false)
+        .await
+        .map_err(IntoResponse::into_response)?;
+    Ok(
+        serde_json::json!({"ok": true, "via": "calendar", "answer": "remove", "label": "Removed", "moved": null}),
+    )
+}
+
+/// (gm_msgid, calendar connected, cached event id) of the invite in the thread's newest message.
+async fn newest_invite(s: &AppState, thrid: i64) -> AppResult<(i64, bool, Option<String>)> {
+    s.db.call(move |c| {
+        let Some((_, msgid, text, _)) = ics::newest_for_threads(c, &[thrid])?.into_iter().next()
+        else {
+            return Ok(None);
+        };
+        let uid = ics::parse(&text).map(|i| i.uid).unwrap_or_default();
+        let connected = crate::db::calendar::account_get(c)?.is_some();
+        let ev = crate::db::calendar::ids_by_uid(c, std::slice::from_ref(&uid))?.remove(&uid);
+        Ok(Some((msgid, connected, ev)))
+    })
+    .await?
+    .ok_or_else(|| AppError::not_found("no invite in this thread"))
+}
+
+/// How an answer went out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RsvpVia {
+    Calendar,
+    Outbox,
+}
+
+impl RsvpVia {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Calendar => "calendar",
+            Self::Outbox => "outbox",
+        }
+    }
+}
+
+/// Result of [`thread_rsvp_core`].
+#[derive(Debug, Clone)]
+pub(crate) struct RsvpSent {
+    pub via: RsvpVia,
+    pub outbox_id: Option<String>,
+    pub moved: Option<crate::web::api::model::Moved>,
+}
+
+/// Answer the invite in the thread's newest message (web rows and `/api/v1`): Google Calendar
+/// when the event is cached for a connected account (falls back to mail on failure), else a
+/// reply mail through the outbox; then the thread moves to Done (`workflow::rsvp_done`).
+pub(crate) async fn thread_rsvp_core(
+    s: &AppState,
+    thrid: i64,
+    answer: PartStat,
+) -> AppResult<RsvpSent> {
+    use crate::calendar::recur::Scope;
+    let (msgid, connected, ev) = newest_invite(s, thrid).await?;
+    if let RsvpPath::Calendar(id) = pick_rsvp_path(connected, ev) {
         match store::rsvp(s, &id, answer.as_str(), Scope::This).await {
             Ok(_) => {
                 s.db.call(move |c| ics::set_rsvp_local(c, msgid, answer))
-                    .await
-                    .map_err(|e| AppError::from(e).into_response())?;
+                    .await?;
                 let moved = rsvp_done::moved(rsvp_done::after_answer(s, thrid).await);
-                return Ok(
-                    serde_json::json!({"ok": true, "via": "calendar", "answer": answer.as_str(), "label": label, "moved": moved}),
-                );
+                return Ok(RsvpSent {
+                    via: RsvpVia::Calendar,
+                    outbox_id: None,
+                    moved,
+                });
             }
             Err(e) => tracing::warn!("calendar rsvp failed, answering by mail instead: {e:?}"),
         }
     }
-    let q = queue_rsvp(s, msgid, answer)
-        .await
-        .map_err(IntoResponse::into_response)?;
+    let q = queue_rsvp(s, msgid, answer).await?;
     let moved = rsvp_done::moved(rsvp_done::after_answer(s, thrid).await);
-    Ok(
-        serde_json::json!({"ok": true, "via": "outbox", "answer": answer.as_str(), "label": label, "outbox_id": q.id, "moved": moved}),
-    )
+    Ok(RsvpSent {
+        via: RsvpVia::Outbox,
+        outbox_id: Some(q.id),
+        moved,
+    })
 }
 
 #[derive(Deserialize)]
@@ -353,7 +392,7 @@ struct AgendaQuery {
 }
 
 /// Offset in minutes, clamped to the real range; missing or garbage means UTC.
-fn clamp_tzo(raw: Option<&str>) -> i64 {
+pub(crate) fn clamp_tzo(raw: Option<&str>) -> i64 {
     raw.and_then(|v| v.trim().parse::<i64>().ok())
         .unwrap_or(0)
         .clamp(-840, 840)
@@ -403,6 +442,12 @@ fn cache_agenda(events: &[Event], tzo: i64, today: &str) -> Vec<AgendaEvent> {
     out
 }
 
+/// Local midnight today .. `days` later, for a browser offset `tzo` (minutes).
+pub(crate) fn agenda_window(now: i64, tzo: i64, days: u32) -> (i64, i64) {
+    let local_midnight = (now - tzo * 60).div_euclid(86_400) * 86_400 + tzo * 60;
+    (local_midnight, local_midnight + i64::from(days) * 86_400)
+}
+
 /// `GET /agenda[?tzo=<minutes>]`: next-days strip; empty when the calendar is not configured.
 /// A connected account is read through the event cache; else the feed / legacy token read.
 async fn agenda(State(s): State<AppState>, Query(q): Query<AgendaQuery>) -> Markup {
@@ -413,8 +458,7 @@ async fn agenda(State(s): State<AppState>, Query(q): Query<AgendaQuery>) -> Mark
     let days = cfg.days.clamp(1, 31);
     let (src, _) = store::load_source(&s).await;
     if cfg.enabled && matches!(src, crate::calendar::Source::Connected { .. }) {
-        let local_midnight = (now - tzo * 60).div_euclid(86_400) * 86_400 + tzo * 60;
-        let to = local_midnight + i64::from(days) * 86_400;
+        let (local_midnight, to) = agenda_window(now, tzo, days);
         return match store::events(&s, local_midnight, to, false).await {
             Ok(l) => t::agenda(&cache_agenda(&l.events, tzo, &today), days, &today),
             Err(e) => {
