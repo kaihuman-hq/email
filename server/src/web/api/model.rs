@@ -590,7 +590,7 @@ mod tests {
         item["t"] = json!("thread");
         assert!(matches!(rt::<Item>(item.clone()), Item::Thread(_)));
         let stack = json!({"t":"stack","key":"github","title":"GitHub","kind":"github","n":5,
-                           "unread":2,"at":1700000000,"newest":thread()});
+                           "unread":2,"at":1700000000,"newest":item});
         assert!(matches!(rt::<Item>(stack), Item::Stack(_)));
     }
 
@@ -617,7 +617,7 @@ mod tests {
         item["t"] = json!("thread");
         rt::<ListPage>(json!({"items":[item],"next":"1.2","asof":"77","total":1}));
         rt::<ListPage>(json!({"items":[],"next":null,"asof":"0","total":0}));
-        rt::<SearchOut>(json!({"items":[thread()],"next":null,"did_you_mean":"mail","notice":"n"}));
+        rt::<SearchOut>(json!({"items":[item],"next":null,"did_you_mean":"mail","notice":"n"}));
     }
 
     #[test]
@@ -627,7 +627,9 @@ mod tests {
             "n":2,"subjects":["s"],"category":"finance","warn":"x",
             "tile":{"text":"A","ring":"lo"},"thread_ids":["1","2"]}]}),
         );
-        rt::<ThreadDoc>(json!({"thread":thread(),
+        let mut item = thread();
+        item["t"] = json!("thread");
+        rt::<ThreadDoc>(json!({"thread":item,
             "messages":[{"id":"9","from":who(),"to":["a@b.example"],"cc":[],"at":5,"read":false,
                 "text":"t","has_html":true,"show_html":false,"blocked_images":true,
                 "trackers":["t.example"],

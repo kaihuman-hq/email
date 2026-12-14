@@ -212,17 +212,16 @@ async fn queue_rsvp(s: &AppState, msgid: i64, answer: PartStat) -> AppResult<Que
 }
 
 /// A cancel of the RSVP mail (undo send) moves the thread back like the Undo of the move.
-async fn remember_move(
-    s: &AppState,
-    outbox_id: &str,
-    thrid: i64,
-    from: Option<Container>,
-) -> AppResult<()> {
-    let Some(prev) = from else { return Ok(()) };
+/// Best effort: the answer is already queued, so a failed record is logged, not an error.
+async fn remember_move(s: &AppState, outbox_id: &str, thrid: i64, from: Option<Container>) {
+    let Some(prev) = from else { return };
     let id = outbox_id.to_string();
-    s.db.call(move |c| compose::record_after_send(c, &id, thrid, prev, Container::Done))
-        .await?;
-    Ok(())
+    if let Err(e) =
+        s.db.call(move |c| compose::record_after_send(c, &id, thrid, prev, Container::Done))
+            .await
+    {
+        tracing::warn!(thrid, "rsvp: undo record failed: {e:?}");
+    }
 }
 
 /// `POST /invites/:gm_msgid/rsvp` (`answer` = accepted|tentative|declined):
@@ -235,7 +234,7 @@ async fn rsvp(
     let answer = PartStat::parse(&f.answer).ok_or_else(|| AppError::bad("unknown answer"))?;
     let q = queue_rsvp(&s, msgid, answer).await?;
     let moved = rsvp_done::after_answer(&s, q.thrid).await;
-    remember_move(&s, &q.id, q.thrid, moved).await?;
+    remember_move(&s, &q.id, q.thrid, moved).await;
     let card = t::rsvp_sent(
         msgid,
         &q.inv,
@@ -392,7 +391,7 @@ pub(crate) async fn thread_rsvp_core(
     }
     let q = queue_rsvp(s, msgid, answer).await?;
     let from = rsvp_done::after_answer(s, thrid).await;
-    remember_move(s, &q.id, thrid, from).await?;
+    remember_move(s, &q.id, thrid, from).await;
     let moved = rsvp_done::moved(from);
     Ok(RsvpSent {
         via: RsvpVia::Outbox,

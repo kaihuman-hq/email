@@ -156,7 +156,7 @@ mod rules_tests {
             next: None,
         };
         let v = serde_json::to_value(&s).unwrap();
-        assert!(v.get("next").is_none());
+        assert!(v["next"].is_null(), "last page: next = null");
         assert_eq!(serde_json::from_value::<SenderRules>(v).unwrap(), s);
         let st = RuleState {
             enabled: None,

@@ -159,7 +159,8 @@ function ProblemsCard({ s }: { s: Section }) {
   const q = useSyncProblems();
   const [busy, setBusy] = useState<string | null>(null);
   const items = q.data?.items ?? [];
-  const sends = Math.max(0, s.total - items.length);
+  // Split the count only once the list is in (else every problem reads as a failed send).
+  const sends = q.isPending ? 0 : Math.max(0, s.total - items.length);
   const act = async (id: string, f: () => Promise<void>, text: string) => {
     setBusy(id);
     try { await f(); haptics.success(); showPill({ kind: 'info', text }); } catch {

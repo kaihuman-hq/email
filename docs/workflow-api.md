@@ -1502,6 +1502,44 @@ curl -s -X POST $B/threads/390/rsvp -H 'content-type: application/json' -d '{"an
 curl -s $B/config ; curl -s "$B/agenda?tzo=-60&days=14"
 ```
 
+### Mobile API v2: manage (WP-S4, WP-Q2)
+
+Shapes: `docs/plans/mobile2-plan.md`, section 3; Rust shapes `server/src/web/api/manage/model.rs`. Code:
+`server/src/web/api/manage/{activity,projects,rules,senders,outbox,prefs,signatures,sync,unsubscribe}.rs`.
+
+- `GET /activity?tzo=&range=24h|7d|4w`: heat map, report, arrivals, rules at work (Home view data).
+- `GET|POST /projects` (`{"name"}`), `POST /projects/rename` (`{"from","to"}`, case-insensitive conflict = 409),
+  `GET /projects/contacts?p=`.
+- `GET /rules` -> `{"smart":[Rule],"sender_total"}`; `POST /rules`, `PUT|DELETE /rules/{id}`, `POST /rules/{id}/state`
+  (`{"enabled"?, "position"?}`, `position` is 1-based), `POST /rules/preview` (`{"conditions"}` -> `{n,threads}`),
+  `GET /rules/from-thread/{id}`, `POST /rules/{id}/apply`.
+- `GET /sender-rules?q=&after=` -> `{"items","next"}` (`next` is `null` on the last page).
+- `GET|PUT /senders/category` (`?addr=` -> `{"category"|null,"source"}`; PUT `{"addr","category"|null,"domain"?}`).
+- `GET /outbox` -> `{"scheduled","failed","unfiled"}` (ids are opaque strings); `POST /outbox/{id}/send-now|discard|refile`,
+  `GET /outbox/{id}/resend` (prefill; send it with `resend_of`). A cancel of an RSVP mail (web `DELETE /outbox/{id}`, tested; the API route shares `compose::cancel_core`) moves
+  the thread back like the Undo of the move (`after_send:<id>`, `compose::record_after_send`).
+- `PUT /prefs` (partial prefs object), `GET /signatures`, `PUT /signatures/{addr}`.
+- `GET /sync/problems` -> `{"items":[{id,thread?,subject?,kind,add,remove,tries,error?,at}]}`; `POST /sync/problems/{id}/retry`,
+  `DELETE /sync/problems/{id}`. `POST /threads/{id}/unsubscribe`.
+- Bare threads (stack `newest`, search `items`, thread doc `thread`) carry `"t":"thread"` like list items.
+  `GET /config` also sends `dev_label?` (hidden from the label picker with the app labels).
+
+```bash
+curl -s "$B/activity?tzo=-60&range=7d" | jq '.report.week'
+curl -s $B/projects ; curl -s "$B/projects/contacts?p=Acme%20relaunch"
+curl -s -X POST $B/projects -H 'content-type: application/json' -d '{"name":"Garden"}'
+curl -s $B/rules | jq '.smart[0]'
+RID=$(curl -s $B/rules | jq -r '.smart[0].id')
+curl -s -X POST $B/rules/$RID/state -H 'content-type: application/json' -d '{"enabled":false}'
+curl -s -X POST $B/rules/$RID/state -H 'content-type: application/json' -d '{"position":2}'
+curl -s "$B/sender-rules?q=example" ; curl -s "$B/senders/category?addr=alerts@builds.example.org"
+curl -s $B/outbox | jq '.failed'
+OID=$(curl -s $B/outbox | jq -r '.failed[0].id') ; curl -s $B/outbox/$OID/resend
+curl -s -X PUT $B/prefs -H 'content-type: application/json' -d '{"after_send":"stay"}'
+curl -s $B/signatures ; curl -s $B/sync/problems
+PID=$(curl -s $B/sync/problems | jq -r '.items[0].id') ; curl -s -X POST $B/sync/problems/$PID/retry
+```
+
 ## Delete rules and Delete in…
 
 Gmail labels are the truth; no table or column. Smart-rule actions (`POST /smart-rules`):
