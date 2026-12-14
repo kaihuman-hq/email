@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chipsOf, saveAt, schedule, toServer, fromServer, isEmpty, splitAddrs, bareAddr, validAddr, replySubject, draftKey, type Form } from './draft-core.ts';
+import { chipsOf, saveAt, schedule, toServer, fromServer, isEmpty, splitAddrs, bareAddr, validAddr, replySubject, forwardSubject, draftKey, type Form } from './draft-core.ts';
 
 const form = (p: Partial<Form> = {}): Form => ({ to: [], cc: [], bcc: [], subject: '', body: '', mode: 'new', from: 'me@x.example', uploads: [], ...p });
 
@@ -70,4 +70,24 @@ test('chips follow the upload ids; unknown names read "Attachment"', () => {
     { id: 'b', name: 'Attachment', size: 0, type: '' },
   ]);
   assert.deepEqual(chipsOf([], known), []);
+});
+
+test('forward: own draft key and one Fwd: prefix', () => {
+  assert.equal(draftKey('77', true), '77:fwd');
+  assert.equal(draftKey(undefined, true), 'new');
+  assert.equal(forwardSubject('Hello'), 'Fwd: Hello');
+  assert.equal(forwardSubject('Fwd: Hello'), 'Fwd: Hello');
+  assert.equal((toServer(form({ mode: 'forward' }), 1).fields as Record<string, unknown>).mode, 'forward');
+});
+
+test('the chosen project travels with the draft', () => {
+  const f = { to: ['a@b.example'], cc: [], bcc: [], subject: 's', body: 'b', mode: 'new' as const, from: 'me@x.example', uploads: [], project: 'Acme' };
+  const s = toServer(f, 5);
+  assert.equal((s.fields as Record<string, unknown>).project, 'Acme');
+  const base = { to: [], cc: [], bcc: [], subject: '', body: '', mode: 'new' as const, from: '', uploads: [] };
+  assert.equal(fromServer(s, base).project, 'Acme');
+  assert.equal(fromServer({ body: 'x', fields: { to: 'a@b.example' } }, base).project, undefined);
+  const none = toServer({ ...f, project: '' }, 5);
+  assert.equal('project' in (none.fields as object), false);
+  assert.equal(isEmpty({ ...base, project: 'Acme' }, base), false);
 });

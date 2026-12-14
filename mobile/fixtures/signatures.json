@@ -1,0 +1,16 @@
+{
+  "items": [
+    {
+      "addr": "me@kaihuman.example",
+      "markdown": "Kai Hartmann\nkaihuman",
+      "new_mail": true,
+      "replies": false
+    },
+    {
+      "addr": "hello@kaihuman.example",
+      "markdown": "Kai at **kaihuman**",
+      "new_mail": true,
+      "replies": true
+    }
+  ]
+}

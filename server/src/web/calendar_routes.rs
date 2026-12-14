@@ -198,7 +198,26 @@ async fn rsvp(
     let sc = scope(&v, &[Scope::This, Scope::All])?;
     let answer = v["answer"].as_str().unwrap_or("");
     let ev = store::rsvp(&s, &id, answer, sc).await?;
-    Ok(Json(json!(ev)))
+    // The event's invite mail is handled too: its thread moves to Done (`moved`, or null).
+    let uid = ev.ical_uid.clone();
+    let thrid =
+        s.db.call(move |c| crate::workflow::rsvp_done::thread_of_uid(c, &uid))
+            .await
+            .ok()
+            .flatten();
+    let mut moved = Value::Null;
+    if let Some(thrid) = thrid
+        && let Some(m) = crate::workflow::rsvp_done::moved(
+            crate::workflow::rsvp_done::after_answer(&s, thrid).await,
+        )
+    {
+        moved = json!({"from": m.from, "to": m.to, "thrid": thrid.to_string()});
+    }
+    let mut out = json!(ev);
+    if let Some(o) = out.as_object_mut() {
+        o.insert("moved".into(), moved);
+    }
+    Ok(Json(out))
 }
 
 // ---- connect / disconnect ----

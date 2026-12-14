@@ -48,7 +48,7 @@ pub struct Problems {
     pub problems: Vec<Problem>,
 }
 
-async fn load(s: &AppState) -> AppResult<Problems> {
+pub(crate) async fn load(s: &AppState) -> AppResult<Problems> {
     Ok(s.db
         .call(|c| {
             let rows = imap_queue::parked(c)?;
@@ -97,20 +97,8 @@ pub struct ActForm {
     pub action: String,
 }
 
-async fn act(
-    State(s): State<AppState>,
-    h: HeaderMap,
-    Form(f): Form<ActForm>,
-) -> AppResult<Response> {
-    let ids: Option<i64> = match f.id.trim() {
-        "all" => None,
-        n => Some(n.parse().map_err(|_| AppError::bad("bad id"))?),
-    };
-    let retry = match f.action.as_str() {
-        "retry" => true,
-        "drop" => false,
-        a => return Err(AppError::bad(format!("bad action `{a}`"))),
-    };
+/// Retry or drop one parked change (`Some(id)`, 404 when unknown) or all of them (`None`).
+pub(crate) async fn act_core(s: &AppState, ids: Option<i64>, retry: bool) -> AppResult<()> {
     let hit =
         s.db.call(move |c| {
             let targets: Vec<i64> = match ids {
@@ -136,6 +124,24 @@ async fn act(
         // A full channel is fine: the worker reads the table on its next pass.
         let _ = s.imap_tx.try_send(ImapCommand::Wake);
     }
+    Ok(())
+}
+
+async fn act(
+    State(s): State<AppState>,
+    h: HeaderMap,
+    Form(f): Form<ActForm>,
+) -> AppResult<Response> {
+    let ids: Option<i64> = match f.id.trim() {
+        "all" => None,
+        n => Some(n.parse().map_err(|_| AppError::bad("bad id"))?),
+    };
+    let retry = match f.action.as_str() {
+        "retry" => true,
+        "drop" => false,
+        a => return Err(AppError::bad(format!("bad action `{a}`"))),
+    };
+    act_core(&s, ids, retry).await?;
     let p = load(&s).await?;
     if super::workflow_routes::wants_json(&h) {
         let mut r = axum::response::IntoResponse::into_response(Json(&p));

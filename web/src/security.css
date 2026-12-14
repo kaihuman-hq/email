@@ -76,6 +76,17 @@ form.sec-add { align-items: center; margin: 14px 0 0; }
 .sec-pair .sec-ico { color: var(--acc-text); background: var(--card); }
 .sec-code { align-self: flex-start; margin: 4px 0; padding: 6px 12px; border-radius: var(--r); background: var(--card); border: 1px solid var(--line2); color: var(--fg); font: 650 var(--fs-20) var(--mono); letter-spacing: .12em; user-select: all; }
 .sec-url { font: 400 var(--fs-12_5) var(--mono); color: var(--fg2); overflow-wrap: anywhere; user-select: all; }
+/* Mobile v2 WP-0: QR of the kmail://pair link (dark modules on a light tile in both themes, so
+   camera apps read it), countdown, link + copy; `.expired` (auth.ts) dims the QR and points at
+   "New code". */
+.sec-qr { flex: none; width: 200px; height: 200px; padding: 0; border-radius: var(--r); background: #fff; color: #000; border: 1px solid var(--line2); transition: opacity .2s; }
+.sec-pair-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.sec-expires [data-expires] { font-variant-numeric: tabular-nums; font-weight: 600; color: var(--fg); }
+.sec-card.expired .sec-pair { border-color: var(--line2); background: var(--hover); box-shadow: none; }
+.sec-card.expired .sec-qr, .sec-card.expired .sec-code { opacity: .25; filter: grayscale(1); }
+.sec-card.expired .sec-pair-acts { display: none; }
+.sec-card.expired [data-expires] { color: var(--danger); }
+.sec-card.expired .sec-add .btn-primary { box-shadow: 0 0 0 3px var(--acc-sub); outline: 2px solid var(--acc); outline-offset: 1px; }
 
 @media (max-width: 720px) {
   .sec-facts { grid-template-columns: 1fr; }
@@ -84,6 +95,7 @@ form.sec-add { align-items: center; margin: 14px 0 0; }
   .sec-add .sec-field, .sec-fields { width: 100%; grid-template-columns: 1fr; }
   .sec-form > .btn { margin-top: 0; }
   .sec-row { flex-wrap: wrap; }
+  .sec-pair { flex-wrap: wrap; }
   .sec-pop { width: min(300px, 80vw); }
   .sec .btn { min-height: 44px; }
 }

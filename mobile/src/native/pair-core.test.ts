@@ -33,3 +33,45 @@ test('cleartext only for real private IPs / localhost', () => {
   assert.equal(normaliseBaseUrl('http://172.20.0.5:80'), 'http://172.20.0.5');
   assert.equal(normaliseBaseUrl('10.evil.com'), 'https://10.evil.com');
 });
+
+import { connectHref, connectPlan, parseConnect, parseLink, parsePair } from './pair-core.ts';
+
+const LINK = 'kmail://pair?s=https%3A%2F%2Fmail.example.com&c=ABCD1234';
+
+test('new link kmail://pair?s=&c=', () => {
+  assert.deepEqual(parseLink(LINK), { baseUrl: 'https://mail.example.com', code: 'ABCD1234' });
+  assert.deepEqual(parseLink('kmail:///pair?c=ABCD1234&s=https%3A%2F%2Fmail.example.com%2Fapp%2F'), { baseUrl: 'https://mail.example.com/app', code: 'ABCD1234' });
+  assert.equal(parseLink('https://mail.example.com#ABCD1234'), null);
+  assert.equal(parseLink('kmail://thread?s=x&c=ABCD1234'), null);
+});
+test('lower-case code in a link is upper-cased', () => {
+  assert.deepEqual(parseLink('kmail://pair?s=https%3A%2F%2Fmail.example.com&c=abcd-1234'), { baseUrl: 'https://mail.example.com', code: 'ABCD1234' });
+});
+test('link: http on a public host and userinfo are refused', () => {
+  assert.equal(parseLink('kmail://pair?s=http%3A%2F%2Fmail.example.com&c=ABCD1234'), null);
+  assert.equal(parseLink('kmail://pair?s=https%3A%2F%2Fu%3Ap%40mail.example.com&c=ABCD1234'), null);
+  assert.equal(parseLink('kmail://pair?s=https%3A%2F%2Fmail.example.com&c=short'), null);
+  assert.deepEqual(parseLink('kmail://pair?s=http%3A%2F%2F192.168.1.5%3A8099&c=ABCD1234'), { baseUrl: 'http://192.168.1.5:8099', code: 'ABCD1234' });
+});
+test('parsePair: link, else legacy base#code', () => {
+  assert.deepEqual(parsePair(LINK), { baseUrl: 'https://mail.example.com', code: 'ABCD1234' });
+  assert.deepEqual(parsePair('https://mail.example.com#abcd1234'), { baseUrl: 'https://mail.example.com', code: 'ABCD1234' });
+  assert.equal(parsePair('hello'), null);
+});
+test('parseConnect: route params (already decoded)', () => {
+  assert.deepEqual(parseConnect('https://mail.example.com', 'abcd1234'), { baseUrl: 'https://mail.example.com', code: 'ABCD1234' });
+  assert.equal(parseConnect(undefined, 'ABCD1234'), null);
+  assert.equal(parseConnect('https://mail.example.com', undefined), null);
+  assert.equal(parseConnect(['https://a.example', 'https://b.example'], 'ABCD1234'), null);
+});
+test('connectHref round-trips through parseConnect', () => {
+  const href = connectHref({ baseUrl: 'https://mail.example.com/app', code: 'ABCD1234' });
+  assert.equal(href, '/connect?s=https%3A%2F%2Fmail.example.com%2Fapp&c=ABCD1234');
+});
+test('connectPlan: fresh / same_server / other_server / demo', () => {
+  const input = { baseUrl: 'https://mail.example.com', code: 'ABCD1234' };
+  assert.equal(connectPlan(input, null), 'fresh');
+  assert.equal(connectPlan(input, { kind: 'server', base: 'https://Mail.Example.com/' }), 'same_server');
+  assert.equal(connectPlan(input, { kind: 'server', base: 'https://other.example' }), 'other_server');
+  assert.equal(connectPlan(input, { kind: 'demo' }), 'demo');
+});

@@ -27,9 +27,35 @@ pub fn preview_html(md: &str) -> String {
     crate::sender::render_markdown(&format!("-- \n{md}")).1
 }
 
-async fn respond(s: &AppState, h: &HeaderMap, changed: bool) -> AppResult<Response> {
+/// All signatures, one per sending address (shared with `/api/v1`).
+pub(crate) async fn list_core(s: &AppState) -> AppResult<Vec<Signature>> {
     let ids = s.cfg.identities.clone();
-    let list = s.db.call(move |c| signatures::list(c, &ids)).await?;
+    Ok(s.db.call(move |c| signatures::list(c, &ids)).await?)
+}
+
+/// Save the signature of a configured address (shared with `/api/v1`). Returns the address as
+/// configured.
+pub(crate) async fn save_core(
+    s: &AppState,
+    address: &str,
+    body: &str,
+    on_new: bool,
+    on_reply: bool,
+) -> AppResult<String> {
+    let ident = s
+        .cfg
+        .identity(address)
+        .ok_or_else(|| AppError::bad("unknown sending address"))?;
+    signatures::valid_body(body).map_err(AppError::bad)?;
+    let (addr, body) = (ident.email.clone(), body.replace("\r\n", "\n"));
+    let a2 = addr.clone();
+    s.db.call(move |c| signatures::upsert(c, &a2, body.trim_end(), on_new, on_reply, now_unix()))
+        .await?;
+    Ok(addr)
+}
+
+async fn respond(s: &AppState, h: &HeaderMap, changed: bool) -> AppResult<Response> {
+    let list = list_core(s).await?;
     let mut r = if wants_json(h) {
         axum::Json(&list).into_response()
     } else {
@@ -62,15 +88,14 @@ async fn save(
     h: HeaderMap,
     Form(f): Form<SigForm>,
 ) -> AppResult<Response> {
-    let ident = s
-        .cfg
-        .identity(&f.address)
-        .ok_or_else(|| AppError::bad("unknown sending address"))?;
-    signatures::valid_body(&f.body).map_err(AppError::bad)?;
-    let (addr, body) = (ident.email.clone(), f.body.replace("\r\n", "\n"));
-    let (n, r) = (f.on_new.is_some(), f.on_reply.is_some());
-    s.db.call(move |c| signatures::upsert(c, &addr, body.trim_end(), n, r, now_unix()))
-        .await?;
+    save_core(
+        &s,
+        &f.address,
+        &f.body,
+        f.on_new.is_some(),
+        f.on_reply.is_some(),
+    )
+    .await?;
     respond(&s, &h, true).await
 }
 

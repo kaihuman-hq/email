@@ -3,21 +3,46 @@
 import { useState } from 'react';
 import { Pressable, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useLocalSearchParams } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect } from 'react';
 import { useHome } from '../src/data/queries';
 import { useLastView } from '../src/data/prefs';
 import { useSession } from '../src/data/session';
 import { gutter, useTheme } from '../src/theme';
 import { Dock, useDockHider } from '../src/ui/Dock';
+import { IconButton } from '../src/ui/Bar';
 import { Hairline } from '../src/ui/Hairline';
 import { Icon } from '../src/ui/Icon';
 import { MailList } from '../src/ui/MailList';
 import { Sheet, SheetItem } from '../src/ui/Sheet';
 import { T } from '../src/ui/T';
 import { SHELF, VIEW_TITLE, isView } from '../src/ui/views';
+import { Bar } from '../src/ui/Bar';
+import { ViewList } from '../src/lists/ViewList';
+import { goBack } from '../src/nav/back';
+
+const EXTRA = ['spam', 'trash', 'label', 'project'] as const;
+type Extra = (typeof EXTRA)[number];
+
+/** Spam / Trash / label / project: flat list with a title bar and back, no dock, no last-view pref. */
+function ExtraList({ view, l, p }: { view: Extra; l?: string; p?: string }) {
+  const { c } = useTheme();
+  const title = view === 'spam' ? 'Spam' : view === 'trash' ? 'Trash' : view === 'label' ? (l ?? 'Label') : (p ?? 'Project');
+  return (
+    <View style={{ flex: 1, backgroundColor: c.bg }}>
+      <Bar onBack={() => goBack('/today')} title={<T v="ui" weight="semi" numberOfLines={1} accessibilityRole="header">{title}</T>} />
+      <ViewList key={`${view}:${l ?? p ?? ''}`} view={view} l={l} p={p} />
+    </View>
+  );
+}
 
 export default function List() {
+  const q = useLocalSearchParams<{ view?: string; l?: string; p?: string }>();
+  if ((EXTRA as readonly string[]).includes(q.view ?? '')) return <ExtraList view={q.view as Extra} l={q.l} p={q.p} />;
+  return <MailListScreen />;
+}
+
+function MailListScreen() {
   const { c } = useTheme();
   const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{ view?: string }>();
@@ -35,6 +60,9 @@ export default function List() {
     const n = total ?? counts[view]?.total;
     return (
       <View style={{ paddingTop: insets.top + 26, paddingHorizontal: gutter, paddingBottom: 18, gap: 2 }}>
+        <View style={{ position: 'absolute', top: insets.top + 4, right: gutter - 10, zIndex: 2 }}>
+          <IconButton icon="gear" label="Settings" color={c.mut} onPress={() => router.push('/settings')} />
+        </View>
         <T v="eyebrow" c="mut">Mail</T>
         <Pressable onPress={() => setShelf(true)} accessibilityRole="button" accessibilityLabel={`${VIEW_TITLE[view]}, choose another view`}
           style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 10, alignSelf: 'flex-start', opacity: pressed ? 0.6 : 1 })}>

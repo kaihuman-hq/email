@@ -1,7 +1,8 @@
 //! `/security` "Phones" card (mobile WP-S2): paired devices with Revoke, and "Add a phone"
 //! (an 8-character pairing code, 10 minutes, single use; `db::devices`). Both changes need
 //! the step-up window, like passkey changes. The code is rendered once, in the answer to the
-//! POST that made it: it is stored only hashed and never put in a URL.
+//! POST that made it (as text, as a QR code of the `kmail://pair?s=..&c=..` link, and as that
+//! link; `no-store`): it is stored only hashed and never put in a URL the server serves.
 
 use axum::extract::{Extension, Path, State};
 use axum::http::header;
@@ -91,16 +92,43 @@ fn push_line(d: &devices::DeviceRow) -> String {
     out
 }
 
+/// Percent-encodes everything but RFC 3986 unreserved characters.
+fn urlencode(s: &str) -> String {
+    let mut o = String::new();
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            o.push(b as char);
+        } else {
+            o.push_str(&format!("%{b:02X}"));
+        }
+    }
+    o
+}
+
+/// `kmail://pair?s=<urlencoded base>&c=<CODE>`: the QR text and the "Open on this phone" link.
+fn pair_link(base_url: &str, code: &str) -> String {
+    format!(
+        "kmail://pair?s={}&c={code}",
+        urlencode(base_url.trim_end_matches('/'))
+    )
+}
+
 fn shown(s: &Shown, base_url: &str) -> Markup {
-    let url = format!("{}#{}", base_url.trim_end_matches('/'), s.code);
+    let link = pair_link(base_url, &s.code);
     html! {
         div.sec-pair role="status" {
-            span.sec-ico { (icon("device")) }
+            (super::qr::svg(&link))
             div.sec-main {
-                span.muted { "Type this code in the app, or open the link on the phone:" }
+                span.muted { "Point the phone's camera at the code, or type this code in the app:" }
                 code.sec-code data-pair-code=(s.code) { (grouped(&s.code)) }
-                span.muted { "Valid until " (utc(s.expires)) " UTC, once. Making a new code voids this one." }
-                code.sec-url { (url) }
+                span.muted.sec-expires {
+                    span data-expires=(s.expires) { "Valid until " (utc(s.expires)) " UTC" }
+                    ", once. Making a new code voids this one."
+                }
+                div.sec-pair-acts {
+                    a.btn.btn-sm href=(link) { (icon("device")) "Open on this phone" }
+                    button.btn.btn-sm type="button" data-copy=(link) { "Copy link" }
+                }
             }
         }
     }
@@ -186,7 +214,31 @@ mod tests {
             expires: 600,
         };
         let h = shown(&s, "https://mail.test/").into_string();
-        assert!(h.contains("https://mail.test#ABCDEFGH"), "{h}");
         assert!(h.contains(r#"data-pair-code="ABCDEFGH">ABCD-EFGH<"#), "{h}");
+    }
+
+    #[test]
+    fn card_has_qr_link_copy_and_expiry() {
+        let s = Shown {
+            code: "ABCDEFGH".into(),
+            expires: 600,
+        };
+        let h = shown(&s, "https://mail.test/").into_string();
+        let link = "kmail://pair?s=https%3A%2F%2Fmail.test&amp;c=ABCDEFGH";
+        assert!(h.contains(r#"<svg class="sec-qr""#), "{h}");
+        assert!(h.contains(&format!(r#"href="{link}""#)), "{h}");
+        assert!(h.contains(&format!(r#"data-copy="{link}""#)), "{h}");
+        assert!(
+            h.contains("Open on this phone") && h.contains("Copy link"),
+            "{h}"
+        );
+        assert!(
+            h.contains(r#"data-expires="600">Valid until 1970-01-01 00:10 UTC"#),
+            "{h}"
+        );
+        assert_eq!(
+            pair_link("https://mail.test/", "ABCDEFGH"),
+            "kmail://pair?s=https%3A%2F%2Fmail.test&c=ABCDEFGH"
+        );
     }
 }

@@ -1469,6 +1469,77 @@ curl -N $B/events                                 # SSE
 
 `DEMO_MOBILE_DIST=<dir>` makes the demo (mock mode) also serve an Expo web export at `/m/`.
 
+### Mobile API v2: triage (WP-S3)
+
+Shapes: `docs/plans/mobile2-plan.md`, section 3 (`api` stays 1, all additive). Code: `server/src/web/api/actions/ops2.rs`,
+`api/{list,thread,send,device,search}.rs`, `api/triage/{config,rsvp,agenda}.rs`.
+
+- New ops on `POST /actions`: `mute`, `needs` (`on`), `remind` (`at`, 0 clears, past = `bad_time`), `label` / `project`
+  (`add`, `remove`), `delete_after` (`days` 0..3650, 0 cancels, `restore` = undo date), `spam`, `not_spam`, `stack_move`
+  (`key`, `from`, `to`, `always?`; `to == from` = `same_container`). Every result carries `undo` (post it back unchanged).
+  `label` refuses app labels, `Projects*`, `Delete/*`, `Size/*` and system labels (`bad_label`); a nested project is `conflict`.
+  `spam` reports the thread (hidden, moved to Gmail Spam by the sweeper after the undo window; a thread in Trash = `deleted`);
+  `not_spam` accepts a stored thread id or a Gmail spam-snapshot id (message or thread); snapshot-only mail gets no undo.
+- `GET /list/{spam|trash|needs-you|label?l=|project?p=}`: flat `ListPage`, keyset `after=<at>.<id>`. Spam items use `gm_thrid`.
+- `GET /threads/{id}`: `unsub`, `invite?` (`can_answer` only for the newest message), `thread.state.remind_at?`,
+  `thread.state.delete_on?`, `thread.projects?` (also on list / search / home items).
+- `POST /threads/{id}/rsvp` `{"answer":"yes|maybe|no"}` -> `{"answer","via":"calendar|mail","moved":{from,to}|null}`.
+- `GET /agenda?tzo=&days=1..31` -> `{"connected","items":[{id,start,end,all_day,title,where?,answer?}]}` (cancelled / declined left out).
+- `POST /send` adds `mode:"forward"` (needs `thread`, re-attaches files, never moves), `send_at` (scheduled; `SendOut.send_at`),
+  `after` (`stay|done|waiting`, wins over the pref; outbox cancel undoes it), `project` (existing only), `resend_of` (409 when taken).
+- `PUT /device` `scope: important|all` writes the app-wide `notify_scope`. `GET /search?gmail=1`: one page of the stored threads
+  Gmail names (`notice` counts the rest), 503 `gmail_unavailable` on failure.
+- `GET /config`: `kaihuman_url?`, `calendar`, `notify_scope`, `categories`, `delete_after_days` `[14,30,182,365]`, user `labels` with hue.
+
+```bash
+ID=$(curl -s $B/list/feed | jq -r '.items[0].id // .items[0].newest.id')
+curl -s -X POST $B/actions -H 'content-type: application/json' \
+  -d '{"ops":[{"op":"label","ids":["'$ID'"],"add":["Receipts"],"remove":[]}]}' | jq '.results[0].undo'
+curl -s "$B/list/label?l=Receipts" ; curl -s $B/list/spam ; curl -s $B/list/trash
+curl -s $B/list/needs-you ; curl -s "$B/list/project?p=Acme"
+curl -s $B/threads/390 | jq '.invite,.unsub'
+curl -s -X POST $B/threads/390/rsvp -H 'content-type: application/json' -d '{"answer":"yes"}'
+curl -s $B/config ; curl -s "$B/agenda?tzo=-60&days=14"
+```
+
+### Mobile API v2: manage (WP-S4, WP-Q2)
+
+Shapes: `docs/plans/mobile2-plan.md`, section 3; Rust shapes `server/src/web/api/manage/model.rs`. Code:
+`server/src/web/api/manage/{activity,projects,rules,senders,outbox,prefs,signatures,sync,unsubscribe}.rs`.
+
+- `GET /activity?tzo=&range=24h|7d|4w`: heat map, report, arrivals, rules at work (Home view data).
+- `GET|POST /projects` (`{"name"}`), `POST /projects/rename` (`{"from","to"}`, case-insensitive conflict = 409),
+  `GET /projects/contacts?p=`.
+- `GET /rules` -> `{"smart":[Rule],"sender_total"}`; `POST /rules`, `PUT|DELETE /rules/{id}`, `POST /rules/{id}/state`
+  (`{"enabled"?, "position"?}`, `position` is 1-based), `POST /rules/preview` (`{"conditions"}` -> `{n,threads}`),
+  `GET /rules/from-thread/{id}`, `POST /rules/{id}/apply`.
+- `GET /sender-rules?q=&after=` -> `{"items","next"}` (`next` is `null` on the last page).
+- `GET|PUT /senders/category` (`?addr=` -> `{"category"|null,"source"}`; PUT `{"addr","category"|null,"domain"?}`).
+- `GET /outbox` -> `{"scheduled","failed","unfiled"}` (ids are opaque strings); `POST /outbox/{id}/send-now|discard|refile`,
+  `GET /outbox/{id}/resend` (prefill; send it with `resend_of`). A cancel of an RSVP mail (web `DELETE /outbox/{id}`, tested; the API route shares `compose::cancel_core`) moves
+  the thread back like the Undo of the move (`after_send:<id>`, `compose::record_after_send`).
+- `PUT /prefs` (partial prefs object), `GET /signatures`, `PUT /signatures/{addr}`.
+- `GET /sync/problems` -> `{"items":[{id,thread?,subject?,kind,add,remove,tries,error?,at}]}`; `POST /sync/problems/{id}/retry`,
+  `DELETE /sync/problems/{id}`. `POST /threads/{id}/unsubscribe`.
+- Bare threads (stack `newest`, search `items`, thread doc `thread`) carry `"t":"thread"` like list items.
+  `GET /config` also sends `dev_label?` (hidden from the label picker with the app labels).
+
+```bash
+curl -s "$B/activity?tzo=-60&range=7d" | jq '.report.week'
+curl -s $B/projects ; curl -s "$B/projects/contacts?p=Acme%20relaunch"
+curl -s -X POST $B/projects -H 'content-type: application/json' -d '{"name":"Garden"}'
+curl -s $B/rules | jq '.smart[0]'
+RID=$(curl -s $B/rules | jq -r '.smart[0].id')
+curl -s -X POST $B/rules/$RID/state -H 'content-type: application/json' -d '{"enabled":false}'
+curl -s -X POST $B/rules/$RID/state -H 'content-type: application/json' -d '{"position":2}'
+curl -s "$B/sender-rules?q=example" ; curl -s "$B/senders/category?addr=alerts@builds.example.org"
+curl -s $B/outbox | jq '.failed'
+OID=$(curl -s $B/outbox | jq -r '.failed[0].id') ; curl -s $B/outbox/$OID/resend
+curl -s -X PUT $B/prefs -H 'content-type: application/json' -d '{"after_send":"stay"}'
+curl -s $B/signatures ; curl -s $B/sync/problems
+PID=$(curl -s $B/sync/problems | jq -r '.items[0].id') ; curl -s -X POST $B/sync/problems/$PID/retry
+```
+
 ## Delete rules and Delete in…
 
 Gmail labels are the truth; no table or column. Smart-rule actions (`POST /smart-rules`):

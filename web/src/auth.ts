@@ -5,7 +5,9 @@
 //                         [data-auth-password] (or go to /login?step=password)
 //   [data-auth=stepup]    renew the step-up window, then reload
 // Errors go to the nearest [data-auth-msg].
-import { assertionJson, attestationJson, creationOptions, requestOptions } from './auth-core';
+// /security pairing card: [data-expires=<unix>] counts down mm:ss (the server text "Valid
+// until … UTC" stays without JS); at 0 the card gets `.expired`. [data-copy] copies its value.
+import { assertionJson, attestationJson, creationOptions, mmss, remaining, requestOptions } from './auth-core';
 
 type Json = Record<string, unknown>;
 type Cred = Parameters<typeof assertionJson>[0];
@@ -99,4 +101,28 @@ document.addEventListener('click', (e) => {
   run(btn)
     .catch((err) => say(btn, friendly(err)))
     .finally(() => btn.removeAttribute('aria-busy'));
+});
+
+function tick() {
+  const now = Date.now() / 1000;
+  let live = false;
+  for (const el of document.querySelectorAll<HTMLElement>('[data-expires]')) {
+    const left = remaining(Number(el.dataset.expires), now);
+    el.textContent = left > 0 ? `Valid for ${mmss(left)}` : 'Expired';
+    el.closest('.sec-card')?.classList.toggle('expired', left === 0);
+    if (left > 0) live = true;
+  }
+  if (live) setTimeout(tick, 1000 - (Date.now() % 1000));
+}
+tick();
+
+document.addEventListener('click', (e) => {
+  const btn = (e.target as Element).closest<HTMLElement>('[data-copy]');
+  if (!btn) return;
+  e.preventDefault();
+  const label = btn.textContent;
+  navigator.clipboard?.writeText(btn.dataset.copy ?? '').then(
+    () => { btn.textContent = 'Copied'; setTimeout(() => { btn.textContent = label; }, 1500); },
+    () => { btn.textContent = 'Copy failed'; setTimeout(() => { btn.textContent = label; }, 1500); },
+  );
 });

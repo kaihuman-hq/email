@@ -74,3 +74,16 @@ export function assertionJson(c: Cred): Json {
     },
   };
 }
+
+/** Whole seconds until `expires` (unix seconds) at `now` (unix seconds, may be fractional); >= 0. */
+export function remaining(expires: number, now: number): number {
+  const left = Math.floor(expires - now);
+  return Number.isFinite(left) && left > 0 ? left : 0;
+}
+
+/** `mm:ss` of a second count (negative = 0). */
+export function mmss(secs: number): string {
+  const s = Math.max(0, Math.floor(secs));
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${pad(Math.floor(s / 60))}:${pad(s % 60)}`;
+}

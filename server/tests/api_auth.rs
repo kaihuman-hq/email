@@ -525,8 +525,10 @@ async fn security_pairing_needs_step_up_and_shows_the_code_once() {
         "grouped code shown"
     );
     assert!(
-        r.body.contains(&format!("https://mail.test#{code}")),
-        "pairing URL"
+        r.body.contains(&format!(
+            "kmail://pair?s=https%3A%2F%2Fmail.test&amp;c={code}"
+        )),
+        "pairing link"
     );
     assert!(r.body.contains(r#"data-section="phones""#));
     // The code works once on the API.
@@ -585,4 +587,53 @@ async fn security_revoke_needs_step_up_and_removes_the_row() {
     assert_eq!(r.status, StatusCode::UNAUTHORIZED);
     let r = security_post(&app, &st, &uri, true).await;
     assert_eq!(r.location.as_deref(), Some("/security?err=device-gone"));
+}
+
+#[tokio::test]
+async fn code_from_the_card_link_pairs_once() {
+    let st = state();
+    let app = app(&st);
+    let r = security_post(&app, &st, "/security/devices/pair", true).await;
+    assert_eq!(r.status, StatusCode::OK);
+    let at = r.body.find(r#"href="kmail://pair?"#).expect(&r.body) + 6;
+    let link = &r.body[at..at + r.body[at..].find('"').unwrap()];
+    let link = link.replace("&amp;", "&");
+    let query = link.strip_prefix("kmail://pair?").unwrap();
+    let mut server = None;
+    let mut code = None;
+    for kv in query.split('&') {
+        match kv.split_once('=') {
+            Some(("s", v)) => server = Some(v.to_owned()),
+            Some(("c", v)) => code = Some(v.to_owned()),
+            _ => panic!("unexpected part {kv}"),
+        }
+    }
+    assert_eq!(server.as_deref(), Some("https%3A%2F%2Fmail.test"));
+    let code = code.expect("c=");
+    assert!(
+        r.body
+            .contains(&format!(r#"data-copy="{}""#, link.replace('&', "&amp;")))
+    );
+    assert!(r.body.contains("data-expires=\""));
+    assert_eq!(pair(&app, &st, &code).await.status, StatusCode::OK);
+    let again = pair(&app, &st, &code).await;
+    assert_eq!(again.status, StatusCode::BAD_REQUEST);
+    assert_eq!(again.error_code(), "bad_code");
+    assert_eq!(device_rows(&st), 1);
+}
+
+#[tokio::test]
+async fn api_guard_covers_existing_api_paths() {
+    let st = state();
+    let app = app(&st);
+    common::api_guard(
+        &app,
+        &st,
+        &[
+            ("GET", "/api/v1/home"),
+            ("POST", "/api/v1/actions"),
+            ("PUT", "/api/v1/device"),
+        ],
+    )
+    .await;
 }

@@ -1,6 +1,7 @@
 //! `POST /api/v1/actions`: a batch of ops, applied in order. Every op runs on the web's own
 //! core functions (one transaction per thread, Gmail mirror rows in `imap_queue`); an op that
-//! fails does not stop the next. `undo` is the inverse op list.
+//! fails does not stop the next. `undo` is the inverse op list. The v2 ops (mute, needs,
+//! remind, label, project, delete_after, spam, not_spam, stack_move) live in `ops2`.
 
 use axum::Json;
 use axum::extract::State;
@@ -17,6 +18,8 @@ use crate::web::{
     AppState, UiEvent, routes, stack_routes::group_move_core, stack_routes::group_trash_core,
     state_routes,
 };
+
+mod ops2;
 
 const MAX_OPS: usize = 50;
 const MAX_IDS: usize = 500;
@@ -299,6 +302,7 @@ async fn run(s: &AppState, op: &Op, undo: &mut Vec<Op>) -> AppResult<()> {
             }
             Ok(())
         }
+        _ => ops2::run(s, op, undo).await,
     }
 }
 

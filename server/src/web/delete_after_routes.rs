@@ -42,9 +42,11 @@ pub struct BulkForm {
 }
 
 #[derive(Clone)]
-enum Mode {
+pub(crate) enum Mode {
     Schedule(u32),
     Cancel(Option<Container>),
+    /// Put back `Delete/<YYYY-MM-DD>` (+ `To be deleted`), container unchanged (API undo).
+    Restore(String),
 }
 
 fn flag(v: &str) -> bool {
@@ -80,6 +82,21 @@ fn run(
             delete_after: Some(*d),
             ..Default::default()
         },
+        Mode::Restore(label) => {
+            let have = wf::thread_labels(conn, id)?;
+            Effects {
+                add_labels: [da::TO_BE_DELETED, label.as_str()]
+                    .into_iter()
+                    .filter(|l| !have.iter().any(|h| h == l))
+                    .map(str::to_string)
+                    .collect(),
+                remove_labels: have
+                    .into_iter()
+                    .filter(|l| l.starts_with(da::PREFIX) && l != label)
+                    .collect(),
+                ..Default::default()
+            }
+        }
         Mode::Cancel(restore) => Effects {
             remove_labels: wf::thread_labels(conn, id)?
                 .into_iter()
@@ -95,7 +112,9 @@ fn run(
     Ok(Some(t.container))
 }
 
-async fn apply(s: &AppState, ids: Vec<i64>, m: Mode) -> AppResult<Vec<(i64, String)>> {
+/// Schedule, cancel or restore for `ids`, mirrored to Gmail; `(id, previous container)` of
+/// the threads that exist.
+pub(crate) async fn apply(s: &AppState, ids: Vec<i64>, m: Mode) -> AppResult<Vec<(i64, String)>> {
     let done =
         s.db.call(move |c| {
             let tx = c.transaction()?;
@@ -123,7 +142,7 @@ fn date_of(m: &Mode) -> Option<(String, String)> {
             let label = da::label_for(now_unix(), *d);
             Some((label.trim_start_matches(da::PREFIX).to_string(), label))
         }
-        Mode::Cancel(_) => None,
+        Mode::Cancel(_) | Mode::Restore(_) => None,
     }
 }
 

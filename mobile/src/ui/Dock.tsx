@@ -1,6 +1,8 @@
-// The one floating dock: Today · Mail · Search in a pill, and a separate round compose button.
+// The one floating dock: Today · Mail · Search · More (`⋯`, the More sheet) in a pill, and a separate
+// round compose button. The Demo chip opens Settings. Remembers the last root tab for goBack().
 // iOS 26: GlassView when the API is there, else a blurred paper pill; web: plain paper pill.
 // Hides while scrolling down (useDockHider), comes back on scroll up.
+import { useEffect, useState } from 'react';
 import { Platform, Pressable, StyleSheet, View, type ViewStyle } from 'react-native';
 import Animated, {
   useAnimatedScrollHandler, useAnimatedStyle, useSharedValue, withSpring, withTiming, type SharedValue,
@@ -9,6 +11,9 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
 import { BlurView } from 'expo-blur';
 import { GlassView, isGlassEffectAPIAvailable } from 'expo-glass-effect';
+import { tabOf } from '../nav/back-core.ts';
+import { setLastTab } from '../nav/last-tab';
+import { MoreSheet } from '../sheets/More';
 import { lift, spring, useTheme } from '../theme';
 import { Icon } from './Icon';
 import { T } from './T';
@@ -102,6 +107,8 @@ export function Dock({ active, hidden, demo }: { active: DockTab; hidden?: Share
   const k = Math.min(Math.max(fontScale, 1), 1.2);
   const h = dockHeight(fontScale);
   const padX = fontScale > 1.1 ? 11 : 15;
+  const [more, setMore] = useState(false);
+  useEffect(() => { setLastTab(tabOf(active)); }, [active]);
   return (
     <>
     <DockScrim hidden={hidden} />
@@ -110,9 +117,12 @@ export function Dock({ active, hidden, demo }: { active: DockTab; hidden?: Share
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
         <Surface style={{ height: h, borderRadius: h, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 6 }}>
           {demo ? (
-            <View style={{ marginLeft: 8, marginRight: 2, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 99, backgroundColor: c.accSub }}>
+            <Pressable accessibilityRole="button" accessibilityLabel="Demo, open settings" hitSlop={8}
+              onPress={() => router.push('/settings' as never)}
+              style={({ pressed }) => ({ marginLeft: 8, marginRight: 2, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 99,
+                backgroundColor: c.accSub, opacity: pressed ? 0.6 : 1 })}>
               <T v="eyebrow" c="accText" allowFontScaling={false} style={{ fontSize: 9.5, lineHeight: 12, letterSpacing: 1.2 }}>Demo</T>
-            </View>
+            </Pressable>
           ) : null}
           {TABS.map((tab) => {
             const on = tab.key === active;
@@ -125,6 +135,10 @@ export function Dock({ active, hidden, demo }: { active: DockTab; hidden?: Share
               </Pressable>
             );
           })}
+          <Pressable accessibilityRole="button" accessibilityLabel="More" onPress={() => setMore(true)}
+            style={({ pressed }) => ({ width: Math.max(44, h - 10), height: h, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.6 : 1 })}>
+            <Icon name="more" color={c.mut} size={18 * k} />
+          </Pressable>
         </Surface>
         <Pressable accessibilityRole="button" accessibilityLabel="New mail" onPress={() => router.push('/compose' as never)}
           style={({ pressed }) => ({ width: h, height: h, borderRadius: h, backgroundColor: c.fg, alignItems: 'center',
@@ -133,6 +147,7 @@ export function Dock({ active, hidden, demo }: { active: DockTab; hidden?: Share
         </Pressable>
       </View>
     </Animated.View>
+    <MoreSheet visible={more} onClose={() => setMore(false)} />
     </>
   );
 }

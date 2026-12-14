@@ -1,7 +1,7 @@
 // Shared helpers for flow.mjs / shots.mjs (Playwright, iPhone 15 Pro, web export of the app).
 import { chromium, devices } from 'playwright';
 
-export const BASE = (process.argv[2] || 'http://127.0.0.1:8099/m/').replace(/\/?$/, '/');
+export const BASE = (process.argv.slice(2).find((a) => !a.startsWith('--')) || 'http://127.0.0.1:8099/m/').replace(/\/?$/, '/');
 
 export async function launch(scheme = 'light', extra = {}) {
   const browser = await chromium.launch();

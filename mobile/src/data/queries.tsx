@@ -2,7 +2,10 @@
 import { useEffect, useMemo, type ReactNode } from 'react';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { PersistQueryClientProvider } from '@tanstack/react-query-persist-client';
-import type { ActionsOut, Home, ListPage, View } from '../api/types';
+import '../api/fixture-manage-data';
+import type { ActionsOut, ActivityRange, Home, ListPage, SenderRule, View, View2 } from '../api/types';
+import { badge } from '../outbox/outbox-core';
+import { setFailedSends } from '../nav/more-core';
 import { useApi, useMode } from '../api/client';
 import { MAX_AGE, persisterFor, queryClient } from './cache';
 import { cacheKey } from './session';
@@ -109,4 +112,79 @@ export function refreshAfterActions(out: ActionsOut): void {
   queryClient.invalidateQueries({ queryKey: ['list'] });
   queryClient.invalidateQueries({ queryKey: ['home'] });
   queryClient.invalidateQueries({ queryKey: ['screener'] });
+}
+
+/** Invalidate the query caches under these first keys, e.g. `invalidate('outbox', 'list')`. */
+export function invalidate(...keys: string[]): void {
+  for (const k of keys) queryClient.invalidateQueries({ queryKey: [k] });
+}
+
+export function useActivity(range: ActivityRange) {
+  const api = useApi();
+  return useQuery({ queryKey: ['activity', range], queryFn: () => api.activity(tzo(), range) });
+}
+
+export function useProjects() {
+  const api = useApi();
+  return useQuery({ queryKey: ['projects'], queryFn: () => api.projects.list() });
+}
+
+export function useProjectContacts(p: string) {
+  const api = useApi();
+  return useQuery({ queryKey: ['project-contacts', p], queryFn: () => api.projects.contacts(p) });
+}
+
+export function useRules() {
+  const api = useApi();
+  return useQuery({ queryKey: ['rules'], queryFn: () => api.rules.list() });
+}
+
+export function useSenderRules(q = '') {
+  const api = useApi();
+  return useInfiniteQuery({
+    queryKey: ['sender-rules', q],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam }): Promise<{ items: SenderRule[]; next: string | null }> => api.senderRules(q || undefined, pageParam),
+    getNextPageParam: (p: { next: string | null }) => p.next ?? undefined,
+  });
+}
+
+export function useOutbox() {
+  const api = useApi();
+  const q = useQuery({ queryKey: ['outbox'], queryFn: () => api.outbox.get() });
+  useEffect(() => { if (q.data) setFailedSends(badge(q.data)); }, [q.data]);
+  return q;
+}
+
+export function useSignatures() {
+  const api = useApi();
+  return useQuery({ queryKey: ['signatures'], queryFn: () => api.signatures.list() });
+}
+
+export function usePrefs() {
+  const api = useApi();
+  return useQuery({ queryKey: ['prefs'], queryFn: () => api.prefsGet() });
+}
+
+/** Any v2 view: label (`l`) and project (`p`) views take their name. */
+export function useList2(view: View2, q: { l?: string; p?: string } = {}) {
+  const api = useApi();
+  return useInfiniteQuery({
+    queryKey: ['list', view, q.l ?? q.p ?? null],
+    initialPageParam: undefined as { after: string; asof: string } | undefined,
+    queryFn: ({ pageParam }): Promise<ListPage> => api.list(view, { after: pageParam?.after, asof: pageParam?.asof, l: q.l, p: q.p }),
+    getNextPageParam: (p: ListPage) => (p.next ? { after: p.next, asof: p.asof } : undefined),
+  });
+}
+
+/** `GET /agenda?tzo=&days=` (ApiTriage). */
+export function useAgenda(days = 14) {
+  const api = useApi();
+  return useQuery({ queryKey: ['agenda', days], queryFn: () => api.agenda(tzo(), days) });
+}
+
+/** `GET /sync/problems`: parked Gmail changes (Today's Problems card). */
+export function useSyncProblems(enabled = true) {
+  const api = useApi();
+  return useQuery({ queryKey: ['sync-problems'], queryFn: () => api.syncProblem.list(), enabled });
 }

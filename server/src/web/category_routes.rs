@@ -104,22 +104,7 @@ pub async fn set(
     if patterns.is_empty() {
         return Err(AppError::bad("no sender selected"));
     }
-    let cat = field("category").to_ascii_lowercase();
-    if cat == "clear" {
-        s.db.call(move |c| categories::clear(c, &patterns)).await?;
-    } else {
-        let cat: Category = cat.parse().map_err(AppError::bad)?;
-        if let Some(p) = patterns
-            .iter()
-            .find(|p| p.starts_with('@') && is_free_mail(&p[1..]))
-        {
-            return Err(AppError::bad(format!(
-                "`{p}` is a free-mail domain: set single addresses"
-            )));
-        }
-        s.db.call(move |c| categories::set(c, &patterns, cat))
-            .await?;
-    }
+    set_core(&s, patterns, field("category")).await?;
     let mut q = ViewQuery {
         cat: field("cat").into(),
         q: field("q").into(),
@@ -130,4 +115,25 @@ pub async fn set(
     r.headers_mut()
         .insert("hx-trigger", HeaderValue::from_static("mail-changed"));
     Ok(r)
+}
+
+/// Store (`category` = id) or clear (`clear`) the manual category of normalized patterns.
+pub(crate) async fn set_core(s: &AppState, patterns: Vec<String>, category: &str) -> AppResult<()> {
+    let cat = category.trim().to_ascii_lowercase();
+    if cat == "clear" {
+        s.db.call(move |c| categories::clear(c, &patterns)).await?;
+        return Ok(());
+    }
+    let cat: Category = cat.parse().map_err(AppError::bad)?;
+    if let Some(p) = patterns
+        .iter()
+        .find(|p| p.starts_with('@') && is_free_mail(&p[1..]))
+    {
+        return Err(AppError::bad(format!(
+            "`{p}` is a free-mail domain: set single addresses"
+        )));
+    }
+    s.db.call(move |c| categories::set(c, &patterns, cat))
+        .await?;
+    Ok(())
 }

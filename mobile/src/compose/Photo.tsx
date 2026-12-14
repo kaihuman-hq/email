@@ -10,9 +10,13 @@ import { font, space } from '../theme/tokens';
 
 const kb = (n: number) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 
-interface Props { files: Upload[]; onChange: (f: Upload[]) => void }
+interface Props {
+  files: Upload[]; onChange: (f: Upload[]) => void;
+  /** Upload in flight: `'start'`, then `true` (in the form) or `false` (failed); Send waits for it. */
+  onUpload?: (phase: 'start' | boolean) => void;
+}
 
-export function Photo({ files, onChange }: Props) {
+export function Photo({ files, onChange, onUpload }: Props) {
   const p = usePalette();
   const api = useApi();
   const [busy, setBusy] = useState(false);
@@ -20,15 +24,19 @@ export function Photo({ files, onChange }: Props) {
   const pick = async () => {
     if (busy) return;
     setBusy(true);
+    let started = false;
     try {
       const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.8 });
       if (r.canceled || !r.assets[0]) return;
       const a = r.assets[0];
+      onUpload?.('start'); started = true;
       const blob = await (await fetch(a.uri)).blob();
       const name = a.fileName ?? `photo-${Date.now()}.jpg`;
       const up = await api.upload(name, a.mimeType ?? (blob.type || 'image/jpeg'), blob);
       onChange([...files, up]);
+      started = false; onUpload?.(true);
     } catch (e) {
+      if (started) onUpload?.(false);
       showPill({ kind: 'error', text: `Photo not added · ${e instanceof Error ? e.message : 'failed'}` });
     } finally { setBusy(false); }
   };

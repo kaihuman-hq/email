@@ -9,6 +9,7 @@ import { httpApi } from '../api/http';
 import type { Api, Meta } from '../api/types';
 import { clearCache } from './cache';
 import { normalizeBase } from './base-core';
+import { parseStored, startMode, stripStart } from './session-core.ts';
 
 // Module-level handle on the active Api, for code outside React (runOps, background refresh).
 let active: Api | null = null;
@@ -52,8 +53,11 @@ export interface Session {
   defaultBase: string | undefined;
   connectDemo(): Promise<void>;
   checkServer(base: string): Promise<Meta>;
-  connectServer(base: string, code: string): Promise<void>;
+  /** Pair with `code`; `replace`: only after the new server accepted it, leave the current session. */
+  connectServer(base: string, code: string, opts?: { replace?: boolean }): Promise<void>;
   disconnect(): Promise<void>;
+  /** Same as `disconnect()` (its one DELETE /device also drops the push token). No navigation (see `leaveSession`). */
+  leave(): Promise<void>;
 }
 
 const SessionContext = createContext<Session | null>(null);
@@ -64,12 +68,28 @@ export function useSession(): Session {
   return s;
 }
 
-function webDefaults(): { demo: boolean; server: string | undefined; base: string | undefined } {
-  if (Platform.OS !== 'web' || typeof window === 'undefined') return { demo: false, server: undefined, base: undefined };
-  const q = new URLSearchParams(window.location.search);
+/** Web: the page's query (read once) and, under /m/, the origin that served the app. */
+function webDefaults(): { search: string; base: string | undefined } {
+  if (Platform.OS !== 'web' || typeof window === 'undefined') return { search: '', base: undefined };
   const under = window.location.pathname.startsWith('/m/') || window.location.pathname === '/m';
-  const base = under ? window.location.origin : undefined;
-  return { demo: q.get('demo') === '1', server: q.has('server') ? q.get('server') || base || window.location.origin : undefined, base };
+  return { search: window.location.search, base: under ? window.location.origin : undefined };
+}
+
+/** Drop `?demo=1` / `?server=` from the address bar, so a reload does not start them again. */
+function stripStartParams() {
+  if (Platform.OS !== 'web' || typeof window === 'undefined' || !window.history?.replaceState) return;
+  const l = window.location;
+  window.history.replaceState(window.history.state, '', l.pathname + stripStart(l.search) + l.hash);
+}
+
+/**
+ * The one leave path (Settings "Leave the demo" / "Disconnect this phone"): push off, session off,
+ * every modal dismissed, then Pair. No timer: an open sheet closes because its route is gone.
+ */
+export async function leaveSession(session: Pick<Session, 'leave'>): Promise<void> {
+  await session.leave();
+  try { router.dismissAll(); } catch { /* nothing to dismiss */ }
+  router.replace('/pair');
 }
 
 export function SessionProvider({ children }: { children: ReactNode }) {
@@ -98,6 +118,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     setMode(null);
   }, []);
 
+  // One DELETE /device (in disconnect) drops the device and its push token on the server.
+  const leave = disconnect;
+
   const unauthorized = useRef(false);
   const onUnauthorized = useCallback(() => {
     if (unauthorized.current) return;
@@ -125,28 +148,31 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     return m;
   }, []);
 
-  const connectServer = useCallback(async (base: string, code: string) => {
+  const connectServer = useCallback(async (base: string, code: string, opts: { replace?: boolean } = {}) => {
     const b = normalizeBase(base, defaults.base);
     const out = await httpApi({ base: b }).pair(code.trim(), `kmail ${Platform.OS}`);
+    if (opts.replace) await leave();
     const m: Mode = { kind: 'server', base: b, token: out.token };
     await persist(m);
     setMode(m);
-  }, [persist]);
+  }, [persist, leave]);
 
   useEffect(() => {
     let live = true;
     (async () => {
       try {
-        if (defaults.demo) { await connectDemo(); return; }
-        if (defaults.server) {
-          const found = await checkServer(defaults.server);
-          if (found.demo) { await connectServer(defaults.server, 'mock'); return; }
+        const stored = parseStored(await AsyncStorage.getItem(MODE_KEY));
+        const { start, strip } = startMode(stored, defaults.search, defaults.base);
+        if (strip) stripStartParams();
+        if (!live) return;
+        if (start.kind === 'demo') { await connectDemo(); return; }
+        if (start.kind === 'server') {
+          const found = await checkServer(start.base);
+          if (found.demo) await connectServer(start.base, 'mock');
+          return;
         }
-        const raw = await AsyncStorage.getItem(MODE_KEY);
-        if (!raw || !live) return;
-        const stored = JSON.parse(raw) as { kind: string; base?: string };
-        if (stored.kind === 'demo') setMode({ kind: 'demo' });
-        else if (stored.kind === 'server' && stored.base) {
+        if (stored?.kind === 'demo') setMode({ kind: 'demo' });
+        else if (stored?.kind === 'server') {
           const token = await secret.get();
           if (token) setMode({ kind: 'server', base: stored.base, token });
         }
@@ -158,8 +184,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, [defaults, connectDemo, checkServer, connectServer]);
 
   const session = useMemo<Session>(() => ({
-    ready, mode, meta, defaultBase: defaults.base, connectDemo, checkServer, connectServer, disconnect,
-  }), [ready, mode, meta, defaults, connectDemo, checkServer, connectServer, disconnect]);
+    ready, mode, meta, defaultBase: defaults.base, connectDemo, checkServer, connectServer, disconnect, leave,
+  }), [ready, mode, meta, defaults, connectDemo, checkServer, connectServer, disconnect, leave]);
 
   const value = useMemo(() => ({ api, mode }), [api, mode]);
   return (

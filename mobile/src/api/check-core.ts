@@ -1,6 +1,9 @@
 // Runtime checkers for the /api/v1 shapes (see types.ts). Each returns a list of problems
 // with JSON paths; an empty list means the value is fine.
 
+import { triageChecker } from './check-triage-core.ts';
+import { manageChecker } from './check-manage-core.ts';
+
 type Rec = Record<string, unknown>;
 type P = string[];
 
@@ -306,4 +309,17 @@ export function checkIdentities(v: unknown): string[] {
     optStr(e, 'signature', path, p);
   });
   return p;
+}
+
+/** Checker for a fixture file: triage / manage checkers first (WP-M3 / WP-M4), then the v1 ones. */
+export function checkerFor(file: string): (v: unknown) => string[] {
+  const own = triageChecker(file) ?? manageChecker(file);
+  if (own) return own;
+  if (file === 'home.json') return checkHome;
+  if (file.startsWith('list-')) return checkListPage;
+  if (file === 'screener.json') return checkScreener;
+  if (file.startsWith('thread-')) return checkThreadDoc;
+  if (file === 'search.json') return checkSearch;
+  if (file === 'identities.json') return checkIdentities;
+  throw new Error(`no checker for fixture ${file}`);
 }

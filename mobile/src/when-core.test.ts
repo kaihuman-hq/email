@@ -58,3 +58,27 @@ test('formatting', () => {
   assert.equal(formatFuture(new Date(2026, 11, 24, 8), now), '24 Dec, 08:00');
   assert.equal(localDay(new Date(2026, 0, 5, 23)), '2026-01-05');
 });
+
+import { remindPresets, deleteDate, deletePresets, formatDay } from './when-core.ts';
+
+test('remind presets: tomorrow, 3 days, a week, all 8:00', () => {
+  const r = remindPresets(wed(22));
+  assert.deepEqual(r.map((p) => p.label), ['Tomorrow', 'In 3 days', 'In a week']);
+  assert.deepEqual(r.map((p) => p.at), [new Date(2026, 11, 10, 8), new Date(2026, 11, 12, 8), new Date(2026, 11, 16, 8)]);
+});
+
+test('delete presets: UTC dates, bad counts dropped', () => {
+  const now = new Date(Date.UTC(2026, 11, 9, 12));
+  assert.equal(deleteDate(now, 30), '2027-01-08');
+  const p = deletePresets(now, [7, 0, 30, 5000]);
+  assert.deepEqual(p.map((x) => [x.label, x.date]), [['In 7 days', '2026-12-16'], ['In 30 days', '2027-01-08']]);
+  assert.deepEqual(deletePresets(now).map((x) => x.days), [7, 30, 90]);
+});
+
+test('formatDay: short and long', () => {
+  const now = wed(10);
+  assert.equal(formatDay('2026-12-24', now), 'Thu 24 Dec');
+  assert.equal(formatDay('2027-01-08', now), 'Fri 8 Jan 2027');
+  assert.equal(formatDay('2026-12-24', now, true), 'Thursday 24 December 2026');
+  assert.equal(formatDay('junk', now), 'junk');
+});

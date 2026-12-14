@@ -1,6 +1,7 @@
 // A stack: the same list, filtered to one stack's threads.
 import { View } from 'react-native';
-import { router, useLocalSearchParams } from 'expo-router';
+import { useLocalSearchParams } from 'expo-router';
+import { goBack } from '../src/nav/back';
 import { useSession } from '../src/data/session';
 import { gutter, useTheme } from '../src/theme';
 import { Bar } from '../src/ui/Bar';
@@ -15,7 +16,7 @@ export default function StackScreen() {
   const view = isView(p.view) ? p.view : 'needs-answer';
   const { mode } = useSession();
   const { hidden, onScroll } = useDockHider();
-  const back = () => (router.canGoBack() ? router.back() : router.replace('/list'));
+  const back = () => goBack('/list');
   return (
     <View style={{ flex: 1, backgroundColor: c.bg }}>
       <MailList view={view} stack={p.key} onScroll={onScroll} emptyText="This stack is empty."
