@@ -105,7 +105,8 @@ pub struct SenderRuleItem {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SenderRules {
     pub items: Vec<SenderRuleItem>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// `null` on the last page (plan section 3: `next: string | null`).
+    #[serde(default)]
     pub next: Option<String>,
 }
 

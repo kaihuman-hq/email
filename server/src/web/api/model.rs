@@ -80,7 +80,23 @@ pub struct Stack {
     pub n: i64,
     pub unread: i64,
     pub at: i64,
+    #[serde(serialize_with = "tagged")]
     pub newest: Thread,
+}
+
+/// A thread outside an [`Item`] still says `t: "thread"` (stack `newest`, search, thread doc).
+#[derive(Serialize)]
+#[serde(tag = "t", rename_all = "lowercase")]
+enum TaggedRef<'a> {
+    Thread(&'a Thread),
+}
+
+fn tagged<S: serde::Serializer>(t: &Thread, s: S) -> Result<S::Ok, S::Error> {
+    TaggedRef::Thread(t).serialize(s)
+}
+
+fn tagged_vec<S: serde::Serializer>(v: &[Thread], s: S) -> Result<S::Ok, S::Error> {
+    s.collect_seq(v.iter().map(TaggedRef::Thread))
 }
 
 /// A list entry, tagged `t`: `thread` or `stack`.
@@ -214,6 +230,7 @@ pub struct ReplyHint {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ThreadDoc {
+    #[serde(serialize_with = "tagged")]
     pub thread: Thread,
     pub messages: Vec<Msg>,
     pub reply: ReplyHint,
@@ -459,6 +476,7 @@ pub struct IdentityList {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SearchOut {
+    #[serde(serialize_with = "tagged_vec")]
     pub items: Vec<Thread>,
     pub next: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -796,5 +814,42 @@ mod tests_send2 {
             json!({"calendar":false,"notify_scope":"important","categories":[],
             "delete_after_days":[],"labels":[]}),
         );
+    }
+}
+
+#[cfg(test)]
+mod tagged_tests {
+    use super::*;
+
+    const T: &str = r#"{"t":"thread","id":"316","subject":"s","snippet":"x","at":1,"unread":true,"n":1,"container":"needs-answer","from":{"name":"D","addr":"a@x.example","mine":false},"att":false,"needs":false,"labels":[],"state":{"todo":false,"aside":false,"muted":false}}"#;
+
+    /// A bare thread (stack `newest`, search items, thread doc) carries `t: "thread"` like a
+    /// list item, so the app's `item.t === 'thread'` checks hold everywhere.
+    #[test]
+    fn bare_threads_are_tagged() {
+        let t: Thread = serde_json::from_str(T).unwrap();
+        let st = Stack {
+            key: "k".into(),
+            title: "k".into(),
+            kind: "dev".into(),
+            n: 2,
+            unread: 0,
+            at: 1,
+            newest: t.clone(),
+        };
+        let v = serde_json::to_value(&st).unwrap();
+        assert_eq!(v["newest"]["t"], "thread");
+        let s = SearchOut {
+            items: vec![t.clone()],
+            next: None,
+            did_you_mean: None,
+            notice: None,
+        };
+        assert_eq!(serde_json::to_value(&s).unwrap()["items"][0]["t"], "thread");
+        // Item keeps exactly one `t`, and a tagged thread reads back.
+        let item = serde_json::to_string(&Item::Thread(t.clone())).unwrap();
+        assert_eq!(item.matches("\"t\"").count(), 1);
+        let back: Thread = serde_json::from_value(v["newest"].clone()).unwrap();
+        assert_eq!(back, t);
     }
 }

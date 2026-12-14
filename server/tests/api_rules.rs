@@ -305,7 +305,7 @@ async fn sender_rules_page_and_filter() {
     )
     .await;
     assert_eq!(p2["items"].as_array().unwrap().len(), 6);
-    assert!(p2.get("next").is_none());
+    assert!(p2["next"].is_null(), "last page: next = null");
     let (_, p3) = call(&app, "GET", "/api/v1/sender-rules?q=x.com", Value::Null).await;
     assert_eq!(p3["items"].as_array().unwrap().len(), 1);
     let (_, l) = call(&app, "GET", "/api/v1/rules", Value::Null).await;

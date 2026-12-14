@@ -17,6 +17,8 @@ const str = t('string', (v) => typeof v === 'string');
 const int = t('integer', isInt);
 const bool = t('boolean', (v) => typeof v === 'boolean');
 const id = t('decimal string id', isId);
+/** Outbox rows (UUIDs) and calendar events (Google ids) are opaque strings. */
+const key = t('non-empty string', (v) => typeof v === 'string' && v.length > 0);
 const opt = (c: Check): Check => (v, path, p) => { if (v !== undefined) c(v, path, p); };
 const oneOf = (set: string[]): Check => t(set.join('|'), (v) => typeof v === 'string' && set.includes(v));
 const arrOf = (c: Check): Check => (v, path, p) => {
@@ -62,11 +64,11 @@ const rule = shape({ id, name: str, enabled: bool, position: int,
   conditions: shape({ match: oneOf(['all', 'any']), conditions: arrOf(cond) }), actions: arrOf(act) });
 const senderRule = shape({ addr: str, decision: oneOf(['allow', 'block']), target: opt(str), n: int });
 const outbox = shape({
-  scheduled: arrOf(shape({ id, to: arrOf(str), subject: str, send_at: int })),
-  failed: arrOf(shape({ id, to: arrOf(str), subject: str, error: str, at: int })),
-  unfiled: arrOf(shape({ id, subject: str, error: opt(str) })),
+  scheduled: arrOf(shape({ id: key, to: arrOf(str), subject: str, send_at: int })),
+  failed: arrOf(shape({ id: key, to: arrOf(str), subject: str, error: str, at: int })),
+  unfiled: arrOf(shape({ id: key, subject: str, error: opt(str) })),
 });
-const agenda = shape({ connected: bool, items: arrOf(shape({ id, start: int, end: int, all_day: bool, title: str, where: opt(str), answer: opt(str) })) });
+const agenda = shape({ connected: bool, items: arrOf(shape({ id: key, start: int, end: int, all_day: bool, title: str, where: opt(str), answer: opt(str) })) });
 const signature = shape({ addr: str, markdown: str, new_mail: bool, replies: bool });
 
 const CHECKS: Record<string, Check> = {
