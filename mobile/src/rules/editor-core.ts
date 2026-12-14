@@ -1,5 +1,5 @@
 // Rule editor form state: Rule <-> form <-> RuleInput, with validation.
-import type { Rule, RuleAction, RuleInput } from '../api/types-manage.ts';
+import type { Rule, RuleAction, RuleInput } from '../api/types-triage.ts';
 import { decode, encode, valueless, type UiCond } from './rule-text-core.ts';
 
 export interface EditorForm {

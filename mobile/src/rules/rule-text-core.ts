@@ -1,6 +1,7 @@
 // Plain-language side of the rule editor (port of web/src/rule-text.ts): op names, the "From domain"
 // shortcut and the one-sentence summary. Pure.
-import type { RuleAction, RuleCond, RuleField } from '../api/types-manage.ts';
+import type { RuleCond, RuleField } from '../api/types-manage.ts';
+import type { RuleAction } from '../api/types-triage.ts';
 
 export type UiField = RuleField | 'from_domain';
 export type UiCond = Omit<RuleCond, 'field'> & { field: UiField };

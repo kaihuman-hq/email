@@ -2,6 +2,7 @@
 // WP-M4 owns this file: shapes of activity, projects, rules, outbox, prefs, signatures, senders,
 // sync problems, and the `ApiManage` methods; types.ts merges it into `Api`.
 import type { Container, Prefs, SendIn, Upload } from './types';
+import type { Rule, RuleAction, RuleInput } from './types-triage';
 
 // ---- Activity (GET /activity?tzo=&range=) ----
 export type ActivityRange = '24h' | '7d' | '4w';
@@ -30,14 +31,6 @@ export type RuleField = 'from' | 'to' | 'subject' | 'list_id' | 'header' | 'grou
 export type RuleOp = 'contains' | 'equals' | 'regex' | 'starts_with' | 'ends_with' | 'not_contains' | 'is_empty' | 'not_empty';
 export interface RuleCond { field: RuleField; op: RuleOp; value: string; header?: string; negate?: boolean }
 export interface RuleConds { match: 'all' | 'any'; conditions: RuleCond[] }
-export type RuleAction =
-  | { type: 'add_label' | 'remove_label'; label: string }
-  | { type: 'archive' | 'mark_read' | 'move_to_dev' | 'delete' }
-  | { type: 'move'; container: Container }
-  | { type: 'set_needs_action'; value: boolean }
-  | { type: 'delete_after'; days: number };
-export interface Rule { id: string; name: string; enabled: boolean; position: number; conditions: RuleConds; actions: RuleAction[] }
-export interface RuleInput { name: string; enabled: boolean; conditions: RuleConds; actions: RuleAction[] }
 export interface RulePreview { n: number; threads: string[] }
 export interface SenderRule { addr: string; decision: 'allow' | 'block'; target?: string; n: number }
 

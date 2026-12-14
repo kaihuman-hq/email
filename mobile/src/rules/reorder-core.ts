@@ -1,5 +1,5 @@
 // Rule order: move one rule up / down; accessibility actions for the reorder control.
-import type { Rule } from '../api/types-manage.ts';
+import type { Rule } from '../api/types-triage.ts';
 
 export const sortRules = (rules: readonly Rule[]): Rule[] => [...rules].sort((a, b) => a.position - b.position);
 
