@@ -1,0 +1,51 @@
+{
+  "items": [
+    {
+      "addr": "news@digest.example",
+      "decision": "allow",
+      "n": 41,
+      "target": "feed"
+    },
+    {
+      "addr": "ana@acme.example",
+      "decision": "allow",
+      "n": 20,
+      "target": "needs-answer"
+    },
+    {
+      "addr": "ben@acme.example",
+      "decision": "allow",
+      "n": 9,
+      "target": "needs-answer"
+    },
+    {
+      "addr": "receipts@shop.example",
+      "decision": "allow",
+      "n": 12,
+      "target": "paper-trail"
+    },
+    {
+      "addr": "promo@deals.example",
+      "decision": "block",
+      "n": 33
+    },
+    {
+      "addr": "alerts@spamfarm.example",
+      "decision": "block",
+      "n": 5
+    },
+    {
+      "addr": "notifications@github.com",
+      "decision": "allow",
+      "n": 118,
+      "target": "feed"
+    },
+    {
+      "addr": "dee@bluebird.example",
+      "decision": "allow",
+      "n": 7,
+      "target": "needs-answer"
+    }
+  ],
+  "next": null
+}

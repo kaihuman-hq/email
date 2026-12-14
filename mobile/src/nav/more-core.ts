@@ -11,14 +11,14 @@ export interface MoreRow {
 }
 
 export const MORE_ROWS: readonly MoreRow[] = [
-  { key: 'activity', label: 'Activity', icon: 'activity', route: '/activity', ready: false },
-  { key: 'projects', label: 'Projects', icon: 'projects', route: '/projects', ready: false },
-  { key: 'labels', label: 'Labels', icon: 'labels', route: '/labels', ready: false },
-  { key: 'rules', label: 'Rules', icon: 'rules', route: '/rules', ready: false },
-  { key: 'outbox', label: 'Outbox & drafts', icon: 'outbox', route: '/outbox', ready: false },
-  { key: 'calendar', label: 'Calendar', icon: 'calendar', route: '/calendar', ready: false },
-  { key: 'spam', label: 'Spam', icon: 'spam', route: '/list?view=spam', ready: false },
-  { key: 'trash', label: 'Trash', icon: 'trash', route: '/list?view=trash', ready: false },
+  { key: 'activity', label: 'Activity', icon: 'activity', route: '/activity', ready: true },
+  { key: 'projects', label: 'Projects', icon: 'projects', route: '/projects', ready: true },
+  { key: 'labels', label: 'Labels', icon: 'labels', route: '/labels', ready: true },
+  { key: 'rules', label: 'Rules', icon: 'rules', route: '/rules', ready: true },
+  { key: 'outbox', label: 'Outbox & drafts', icon: 'outbox', route: '/outbox', ready: true },
+  { key: 'calendar', label: 'Calendar', icon: 'calendar', route: '/calendar', ready: true },
+  { key: 'spam', label: 'Spam', icon: 'spam', route: '/list?view=spam', ready: true },
+  { key: 'trash', label: 'Trash', icon: 'trash', route: '/list?view=trash', ready: true },
   { key: 'settings', label: 'Settings', icon: 'settings', route: '/settings', ready: true },
 ];
 
@@ -28,7 +28,13 @@ export function rowLabel(row: MoreRow): string {
   return row.badge ? `${row.label}, ${row.badge} failed` : row.label;
 }
 
-/** Rows to show; `counts` = the last home counts (WP-M4 derives badges from its data here). */
-export function moreRows(_counts?: Record<string, { total: number; unread: number }>): readonly MoreRow[] {
-  return MORE_ROWS;
+let failed = 0;
+/** Failed sends, kept by useOutbox; the More sheet reads it as the default badge. */
+export function setFailedSends(n: number): void { failed = Math.max(0, n); }
+export function failedSends(): number { return failed; }
+
+/** Rows to show; Outbox & drafts carries the failed-send badge. `counts` = the last home counts (unused so far). */
+export function moreRows(_counts?: Record<string, { total: number; unread: number }>, failedCount: number = failedSends()): readonly MoreRow[] {
+  if (failedCount <= 0) return MORE_ROWS;
+  return MORE_ROWS.map((r) => (r.key === 'outbox' ? { ...r, badge: failedCount } : r));
 }

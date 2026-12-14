@@ -17,8 +17,32 @@ import { MailList } from '../src/ui/MailList';
 import { Sheet, SheetItem } from '../src/ui/Sheet';
 import { T } from '../src/ui/T';
 import { SHELF, VIEW_TITLE, isView } from '../src/ui/views';
+import { Bar } from '../src/ui/Bar';
+import { ViewList } from '../src/lists/ViewList';
+import { goBack } from '../src/nav/back';
+
+const EXTRA = ['spam', 'trash', 'label', 'project'] as const;
+type Extra = (typeof EXTRA)[number];
+
+/** Spam / Trash / label / project: flat list with a title bar and back, no dock, no last-view pref. */
+function ExtraList({ view, l, p }: { view: Extra; l?: string; p?: string }) {
+  const { c } = useTheme();
+  const title = view === 'spam' ? 'Spam' : view === 'trash' ? 'Trash' : view === 'label' ? (l ?? 'Label') : (p ?? 'Project');
+  return (
+    <View style={{ flex: 1, backgroundColor: c.bg }}>
+      <Bar onBack={() => goBack('/today')} title={<T v="ui" weight="semi" numberOfLines={1} accessibilityRole="header">{title}</T>} />
+      <ViewList key={`${view}:${l ?? p ?? ''}`} view={view} l={l} p={p} />
+    </View>
+  );
+}
 
 export default function List() {
+  const q = useLocalSearchParams<{ view?: string; l?: string; p?: string }>();
+  if ((EXTRA as readonly string[]).includes(q.view ?? '')) return <ExtraList view={q.view as Extra} l={q.l} p={q.p} />;
+  return <MailListScreen />;
+}
+
+function MailListScreen() {
   const { c } = useTheme();
   const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{ view?: string }>();

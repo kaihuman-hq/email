@@ -1,0 +1,64 @@
+{
+  "Acme": [
+    {
+      "addr": "ana@acme.example",
+      "name": "Ana Costa",
+      "sent": 12,
+      "recv": 20,
+      "last_at": 1765692800,
+      "mine": false
+    },
+    {
+      "addr": "ben@acme.example",
+      "name": "Ben Okafor",
+      "sent": 4,
+      "recv": 9,
+      "last_at": 1765592000,
+      "mine": false
+    },
+    {
+      "addr": "me@kaihuman.example",
+      "name": "Kai Hartmann",
+      "sent": 25,
+      "recv": 0,
+      "last_at": 1765692800,
+      "mine": true
+    }
+  ],
+  "Home move": [
+    {
+      "addr": "movers@vanline.example",
+      "name": "Van Line",
+      "sent": 3,
+      "recv": 5,
+      "last_at": 1765412000,
+      "mine": false
+    },
+    {
+      "addr": "me@kaihuman.example",
+      "name": "Kai Hartmann",
+      "sent": 6,
+      "recv": 0,
+      "last_at": 1765412000,
+      "mine": true
+    }
+  ],
+  "Clients/Bluebird": [
+    {
+      "addr": "dee@bluebird.example",
+      "name": "Dee Marsh",
+      "sent": 5,
+      "recv": 7,
+      "last_at": 1765613600,
+      "mine": false
+    },
+    {
+      "addr": "sam@bluebird.example",
+      "name": "Sam Ito",
+      "sent": 1,
+      "recv": 3,
+      "last_at": 1765484000,
+      "mine": false
+    }
+  ]
+}

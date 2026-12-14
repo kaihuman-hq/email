@@ -7,7 +7,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { ThemeProvider, useTheme } from '../src/theme';
 import { SessionProvider, useSession } from '../src/data/session';
-import { DataProvider, useHome, useLive } from '../src/data/queries';
+import { DataProvider, useHome, useLive, useOutbox } from '../src/data/queries';
 import { Frame } from '../src/ui/Frame';
 import { Overlays } from '../src/actions/Overlays';
 import { setBadge } from '../src/native/push';
@@ -15,6 +15,7 @@ import { useThemePref } from '../src/data/prefs';
 
 function Live() {
   useLive();
+  useOutbox();
   const home = useHome();
   const open = home.data?.open;
   useEffect(() => { if (open !== undefined) void setBadge(open).catch(() => {}); }, [open]);
@@ -47,14 +48,14 @@ function Nav() {
           <Stack.Screen name="stack" />
           <Stack.Screen name="thread/[id]" />
           <Stack.Screen name="search" options={{ animation: 'fade' }} />
-          <Stack.Screen name="settings" options={{ presentation: 'transparentModal', animation: 'none', contentStyle: { backgroundColor: 'transparent' } }} />
+          <Stack.Screen name="settings" />
           <Stack.Screen name="compose" options={{ presentation: 'modal' }} />
           <Stack.Screen name="screener" />
           <Stack.Screen name="clear" />
           <Stack.Screen name="zero" options={{ animation: 'fade' }} />
           <Stack.Screen name="onboarding/notify" options={{ animation: 'fade' }} />
           <Stack.Screen name="onboarding/lock" options={{ animation: 'fade' }} />
-          {/* WP-M4 adds its screens here. */}
+          {['activity', 'projects', 'project', 'labels', 'rules', 'outbox', 'calendar', 'signature'].map((n) => <Stack.Screen key={n} name={n} />)}
         </Stack.Protected>
       </Stack>
       {/* The undo pill and the sheet hosts mount once, in Overlays (src/actions/Overlays.tsx). */}
