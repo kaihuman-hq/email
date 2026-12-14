@@ -515,3 +515,10 @@ async fn stack_move_moves_saves_rule_and_undo_moves_back() {
     )
     .await;
 }
+
+#[tokio::test]
+async fn spam_on_a_deleted_thread_is_refused() {
+    let c = ctx();
+    let (_, _) = ok(&c, json!({"op":"trash","ids":["3"]})).await;
+    refused(&c, json!({"op":"spam","ids":["3"]}), "deleted").await;
+}

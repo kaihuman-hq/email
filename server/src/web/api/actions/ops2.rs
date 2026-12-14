@@ -198,8 +198,22 @@ pub(super) async fn run(s: &AppState, op: &Op, undo: &mut Vec<Op>) -> AppResult<
                     return Err(AppError::not_found("thread not found"));
                 };
                 if was {
-                    // Already deleted or reported: nothing to change, nothing to undo.
-                    continue;
+                    // Already reported: nothing to change, nothing to undo. A thread in Trash
+                    // (deleted, not reported) is refused, so the app shows no false success.
+                    let junk: bool =
+                        s.db.call(move |c| {
+                            Ok(c.query_row(
+                                "SELECT trash_dest = 'junk' FROM threads WHERE gm_thrid = ?1",
+                                [id],
+                                |r| r.get::<_, Option<bool>>(0),
+                            )?
+                            .unwrap_or(false))
+                        })
+                        .await?;
+                    if junk {
+                        continue;
+                    }
+                    return Err(conflict("deleted"));
                 }
                 if !s
                     .db
@@ -546,15 +560,17 @@ async fn not_spam(s: &AppState, id: i64, undo: &mut Vec<Op>) -> AppResult<()> {
         })
         .await?;
     if reported == Some(true) {
-        return match untrash_clearing(s, id).await? {
+        match untrash_clearing(s, id).await? {
             Untrash::Restored => {
                 let _ = s.ui_tx.send(UiEvent::ThreadUpdated { gm_thrid: id });
                 group(undo, Op::Spam { ids: one(id) });
-                Ok(())
+                return Ok(());
             }
-            Untrash::Committed => Err(conflict("too_late")),
-            Untrash::NotFound => Err(AppError::not_found("thread not found")),
-        };
+            // The junk move already ran: the mail is in Gmail's spam snapshot, so the
+            // snapshot path below moves it back.
+            Untrash::Committed => {}
+            Untrash::NotFound => return Err(AppError::not_found("thread not found")),
+        }
     }
     let rows: Vec<(i64, i64)> =
         s.db.call(move |c| {
@@ -574,7 +590,11 @@ async fn not_spam(s: &AppState, id: i64, undo: &mut Vec<Op>) -> AppResult<()> {
     }
     for (msg, thr) in rows {
         spam_core(s, msg, SpamAction::NotSpam).await?;
-        group(undo, Op::Spam { ids: one(thr) });
+        // `spam` works on stored threads only: mail known only from Gmail's snapshot gets
+        // no undo (it can be reported again once sync has stored it).
+        if reported == Some(false) {
+            group(undo, Op::Spam { ids: one(thr) });
+        }
     }
     Ok(())
 }

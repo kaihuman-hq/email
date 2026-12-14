@@ -1469,6 +1469,39 @@ curl -N $B/events                                 # SSE
 
 `DEMO_MOBILE_DIST=<dir>` makes the demo (mock mode) also serve an Expo web export at `/m/`.
 
+### Mobile API v2: triage (WP-S3)
+
+Shapes: `docs/plans/mobile2-plan.md`, section 3 (`api` stays 1, all additive). Code: `server/src/web/api/actions/ops2.rs`,
+`api/{list,thread,send,device,search}.rs`, `api/triage/{config,rsvp,agenda}.rs`.
+
+- New ops on `POST /actions`: `mute`, `needs` (`on`), `remind` (`at`, 0 clears, past = `bad_time`), `label` / `project`
+  (`add`, `remove`), `delete_after` (`days` 0..3650, 0 cancels, `restore` = undo date), `spam`, `not_spam`, `stack_move`
+  (`key`, `from`, `to`, `always?`; `to == from` = `same_container`). Every result carries `undo` (post it back unchanged).
+  `label` refuses app labels, `Projects*`, `Delete/*`, `Size/*` and system labels (`bad_label`); a nested project is `conflict`.
+  `spam` reports the thread (hidden, moved to Gmail Spam by the sweeper after the undo window; a thread in Trash = `deleted`);
+  `not_spam` accepts a stored thread id or a Gmail spam-snapshot id (message or thread); snapshot-only mail gets no undo.
+- `GET /list/{spam|trash|needs-you|label?l=|project?p=}`: flat `ListPage`, keyset `after=<at>.<id>`. Spam items use `gm_thrid`.
+- `GET /threads/{id}`: `unsub`, `invite?` (`can_answer` only for the newest message), `thread.state.remind_at?`,
+  `thread.state.delete_on?`, `thread.projects?` (also on list / search / home items).
+- `POST /threads/{id}/rsvp` `{"answer":"yes|maybe|no"}` -> `{"answer","via":"calendar|mail","moved":{from,to}|null}`.
+- `GET /agenda?tzo=&days=1..31` -> `{"connected","items":[{id,start,end,all_day,title,where?,answer?}]}` (cancelled / declined left out).
+- `POST /send` adds `mode:"forward"` (needs `thread`, re-attaches files, never moves), `send_at` (scheduled; `SendOut.send_at`),
+  `after` (`stay|done|waiting`, wins over the pref; outbox cancel undoes it), `project` (existing only), `resend_of` (409 when taken).
+- `PUT /device` `scope: important|all` writes the app-wide `notify_scope`. `GET /search?gmail=1`: one page of the stored threads
+  Gmail names (`notice` counts the rest), 503 `gmail_unavailable` on failure.
+- `GET /config`: `kaihuman_url?`, `calendar`, `notify_scope`, `categories`, `delete_after_days` `[14,30,182,365]`, user `labels` with hue.
+
+```bash
+ID=$(curl -s $B/list/feed | jq -r '.items[0].id // .items[0].newest.id')
+curl -s -X POST $B/actions -H 'content-type: application/json' \
+  -d '{"ops":[{"op":"label","ids":["'$ID'"],"add":["Receipts"],"remove":[]}]}' | jq '.results[0].undo'
+curl -s "$B/list/label?l=Receipts" ; curl -s $B/list/spam ; curl -s $B/list/trash
+curl -s $B/list/needs-you ; curl -s "$B/list/project?p=Acme"
+curl -s $B/threads/390 | jq '.invite,.unsub'
+curl -s -X POST $B/threads/390/rsvp -H 'content-type: application/json' -d '{"answer":"yes"}'
+curl -s $B/config ; curl -s "$B/agenda?tzo=-60&days=14"
+```
+
 ## Delete rules and Delete in…
 
 Gmail labels are the truth; no table or column. Smart-rule actions (`POST /smart-rules`):
