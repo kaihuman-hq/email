@@ -27,7 +27,7 @@ import { ROW_TEXT_INSET, Row } from '../src/ui/Row';
 import { StackRow } from '../src/ui/StackRow';
 import { T } from '../src/ui/T';
 import { Tile } from '../src/ui/Tile';
-import { done, later } from '../src/ui/acts';
+import { done, later, trash } from '../src/ui/acts';
 import { tzo, useNow } from '../src/ui/clock';
 import { setQueue } from '../src/ui/queue';
 import { SwipeRow } from '../src/gestures/SwipeRow';
@@ -142,7 +142,7 @@ function SectionCard({ s }: { s: Section }) {
         {s.items.slice(0, 4).map((item, i) => (
           <Animated.View key={item.t === 'stack' ? item.key : item.id} exiting={rowExit(reduceMotion)} layout={listLayout(reduceMotion)}>
             {i ? <Hairline inset={ROW_TEXT_INSET - gutter + CARD_PAD} /> : null}
-            <SwipeRow item={item} onDone={() => done(item, view ?? (item.t === 'stack' ? item.newest.container : item.container))} onLater={() => later(item)}>
+            <SwipeRow item={item} onDone={() => done(item, view ?? (item.t === 'stack' ? item.newest.container : item.container))} onLater={() => later(item)} onDelete={() => trash(item)}>
               {item.t === 'stack'
                 ? <StackRow stack={item} pad={CARD_PAD} flat surface={c.card} onPress={() => openItem(item, view, s.items)} />
                 : <Row thread={item} pad={CARD_PAD} surface={c.card} note={s.notes?.[item.id]} onPress={() => openItem(item, view, s.items)} />}

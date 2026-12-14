@@ -2,12 +2,14 @@
 // resistance, haptic crossing and park positions. Units: points and ms.
 
 export type Axis = 'x' | 'y' | null;
-export type Outcome = 'right' | 'left' | 'cancel' | 'scroll';
+export type Outcome = 'right' | 'left' | 'delete' | 'cancel' | 'scroll';
 
 /** Movement before the gesture picks an axis (also the gesture handler's activeOffsetX / failOffsetY). */
 export const LOCK_PX = 10;
 /** Share of the width that commits on release. */
 export const COMMIT = 0.35;
+/** Share of the width that deletes on release (left, rows that offer Delete). */
+export const DELETE_AT = 0.7;
 /** A flick: at least this far ... */
 export const FLICK_MIN_PX = 30;
 /** ... and at least this fast (pt/ms; gesture handlers report pt/s, divide by 1000). */
@@ -23,14 +25,15 @@ export function axisLock(dx: number, dy: number, lock = LOCK_PX): Axis {
   return ax > ay ? 'x' : 'y';
 }
 
-export interface Release { dx: number; dy?: number; vx: number; width: number; axis?: Axis }
+export interface Release { dx: number; dy?: number; vx: number; width: number; axis?: Axis; deep?: boolean }
 
 /** What a released gesture does. `vx` = release speed in pt/ms (signed). A flick against the drag cancels. */
-export function decide({ dx, dy = 0, vx, width, axis }: Release): Outcome {
+export function decide({ dx, dy = 0, vx, width, axis, deep }: Release): Outcome {
   'worklet';
   if (axis === 'y' || (axis === undefined && axisLock(dx, dy) === 'y')) return 'scroll';
   const ax = Math.abs(dx);
   if (dx !== 0 && vx !== 0 && Math.sign(vx) !== Math.sign(dx) && Math.abs(vx) > FLICK_SPEED) return 'cancel';
+  if (deep && dx < 0 && width > 0 && ax >= DELETE_AT * width) return 'delete';
   const far = width > 0 && ax >= COMMIT * width;
   const flick = ax >= FLICK_MIN_PX && Math.abs(vx) > FLICK_SPEED && Math.sign(vx) === Math.sign(dx);
   if (!far && !flick) return 'cancel';
@@ -41,6 +44,14 @@ export function decide({ dx, dy = 0, vx, width, axis }: Release): Outcome {
 export function progress(dx: number, width: number): number {
   'worklet';
   return width > 0 ? Math.min(1, Math.abs(dx) / (COMMIT * width)) : 0;
+}
+
+/** 0..1 from the commit point to the delete point on the left (drives the red tint). */
+export function deepProgress(dx: number, width: number): number {
+  'worklet';
+  if (width <= 0 || dx >= 0) return 0;
+  const a = COMMIT * width;
+  return Math.max(0, Math.min(1, (-dx - a) / ((DELETE_AT - COMMIT) * width)));
 }
 
 /** Past the commit point the row keeps following, but with a soft resistance (never stops dead). */
@@ -55,14 +66,15 @@ export function resist(dx: number, width: number): number {
 }
 
 /** Which side is armed now: 1 right, -1 left, 0 none. Haptic `selection` fires when this changes to non-zero. */
-export function armed(dx: number, width: number): -1 | 0 | 1 {
+export function armed(dx: number, width: number, deep = false): -2 | -1 | 0 | 1 {
   'worklet';
+  if (deep && width > 0 && dx <= -DELETE_AT * width) return -2;
   if (width <= 0 || Math.abs(dx) < COMMIT * width) return 0;
   return dx > 0 ? 1 : -1;
 }
 
 /** True when a haptic tick is due: the armed side changed to a side not yet ticked this gesture. */
-export function tickDue(prev: -1 | 0 | 1, next: -1 | 0 | 1): boolean {
+export function tickDue(prev: -2 | -1 | 0 | 1, next: -2 | -1 | 0 | 1): boolean {
   'worklet';
   return next !== 0 && next !== prev;
 }

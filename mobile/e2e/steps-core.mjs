@@ -56,7 +56,8 @@ export async function core({ page, check, seen, gone, D, demo }) {
   check('thread opens', await seen(page.getByText(D.messages)));
   await page.getByText('Later', { exact: true }).first().click();
   await page.waitForTimeout(900);
-  check('Later sheet opens', (await page.getByText('Later today').count()) > 0);
+  // "Later today" is not offered late in the day: Tomorrow is always there.
+  check('Later sheet opens', (await page.getByText('Tomorrow', { exact: true }).count()) > 0);
   await page.getByText('Tomorrow', { exact: true }).first().click();
   check('Later shows a pill', await seen(page.getByText(/^Until /)));
   await page.getByText('Undo', { exact: true }).last().click();

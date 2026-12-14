@@ -54,7 +54,7 @@ export const Row = memo(function Row({ thread, note, onPress, onLongPress, pad =
   return (
     <Pressable
       onPress={selecting ? onSelect : onPress}
-      onLongPress={onLongPress}
+      onLongPress={onLongPress ?? onSelect}
       accessibilityRole="button"
       accessibilityState={selecting || selected ? { selected: !!selected } : undefined}
       accessibilityLabel={`${u ? 'Unread. ' : ''}${sender}. ${thread.subject}. ${time}`}
