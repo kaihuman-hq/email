@@ -16,6 +16,7 @@ pub mod category_templates;
 pub mod compose;
 pub mod compose_extra;
 pub mod compose_extra_templates;
+pub mod delete_after_routes;
 pub mod dev_routes;
 pub mod draft_routes;
 pub mod empty;
@@ -284,6 +285,7 @@ fn limited_routes() -> Router<AppState> {
         .merge(trash_routes::router())
         .merge(stack_routes::router())
         .merge(bulk_routes::router())
+        .merge(delete_after_routes::router())
         .merge(view_bulk_routes::router())
         .merge(empty::router())
         .merge(overview::router())

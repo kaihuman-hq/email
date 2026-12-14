@@ -154,7 +154,7 @@ async fn run(s: &AppState, op: &Op, undo: &mut Vec<Op>) -> AppResult<()> {
         }
         Op::Untrash { ids } => {
             for id in parse_ids(ids)? {
-                match s.db.call(move |c| trash::untrash(c, id)).await? {
+                match crate::web::workflow_routes::untrash_clearing(s, id).await? {
                     Untrash::Restored => {
                         let _ = s.ui_tx.send(UiEvent::ThreadUpdated { gm_thrid: id });
                         add_id(undo, id, |ids| Op::Trash { ids });

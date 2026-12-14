@@ -60,7 +60,7 @@ pub async fn untrash_thread(
     h: HeaderMap,
     Path(id): Path<i64>,
 ) -> AppResult<Response> {
-    match s.db.call(move |c| trash::untrash(c, id)).await? {
+    match super::workflow_routes::untrash_clearing(&s, id).await? {
         Untrash::Restored => {
             let _ = s.ui_tx.send(UiEvent::ThreadUpdated { gm_thrid: id });
             Ok(answer(&h, id, false, "Delete undone"))

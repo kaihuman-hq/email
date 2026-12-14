@@ -5,10 +5,11 @@
 export const FIELDS = ['from', 'to', 'subject', 'list_id', 'header', 'group_key', 'has_label'] as const;
 export const OPS = ['contains', 'equals', 'regex', 'starts_with', 'ends_with', 'not_contains', 'is_empty', 'not_empty'] as const;
 export const CONTAINERS = ['screener', 'needs-answer', 'waiting', 'feed', 'paper-trail', 'done'] as const;
-export const ACTION_TYPES = ['add_label', 'remove_label', 'archive', 'move', 'mark_read', 'set_needs_action', 'move_to_dev'] as const;
+export const ACTION_TYPES = ['add_label', 'remove_label', 'archive', 'move', 'mark_read', 'set_needs_action', 'move_to_dev', 'delete', 'delete_after'] as const;
+const MAX_DAYS = 3650;
 
 export interface RuleCond { field: string; op: string; value: string; header?: string; negate?: boolean }
-export interface RuleAct { type: string; label?: string; container?: string; value?: boolean }
+export interface RuleAct { type: string; label?: string; container?: string; value?: boolean; days?: number }
 export interface RuleDraft {
   name: string;
   enabled: boolean;
@@ -20,7 +21,7 @@ const SYSTEM = [
   'Rule JSON: {"n":name,"m":"all"|"any","c":[[field,op,value]],"a":[actions]}.',
   ' field: from to subject list stack label domain header:Name.',
   ' op: contains equals regex starts_with ends_with not_contains is_empty not_empty; "!" negates.',
-  ' a: label:X unlabel:X archive read move:done|feed|waiting|needs-answer|paper-trail|screener needs !needs dev.',
+  ' a: label:X unlabel:X archive read move:done|feed|waiting|needs-answer|paper-trail|screener needs !needs dev delete delete:DAYS.',
   ' Use only what the text asks; values: short literal text.',
   ' Ex: archive @a.com -> {"n":"a.com","m":"all","c":[["domain","equals","a.com"]],"a":["archive"]}',
 ].join('');
@@ -60,6 +61,8 @@ function encodeAct(a: RuleAct): string {
     case 'mark_read': return 'read';
     case 'move': return `move:${a.container ?? ''}`;
     case 'set_needs_action': return a.value === false ? '!needs' : 'needs';
+    case 'delete': return 'delete';
+    case 'delete_after': return `delete:${a.days ?? 0}`;
     default: return 'dev';
   }
 }
@@ -155,6 +158,11 @@ function label(raw: unknown, labels: string[]): string {
   return close ?? l;
 }
 
+function days(v: unknown): number | null {
+  const n = typeof v === 'number' ? v : /^\d{1,4}$/.test(String(v).trim()) ? Number(v) : NaN;
+  return Number.isInteger(n) && n >= 1 && n <= MAX_DAYS ? n : null;
+}
+
 function act(raw: unknown, labels: string[]): RuleAct | null {
   if (typeof raw === 'string') {
     const s = raw.trim();
@@ -172,6 +180,11 @@ function act(raw: unknown, labels: string[]): RuleAct | null {
       case 'needs': return { type: 'set_needs_action', value: true };
       case '!needs': return { type: 'set_needs_action', value: false };
       case 'dev': return { type: 'move_to_dev' };
+      case 'delete': {
+        if (!arg) return { type: 'delete' };
+        const d = days(arg);
+        return d ? { type: 'delete_after', days: d } : null;
+      }
       default: return null;
     }
   }
@@ -187,6 +200,10 @@ function act(raw: unknown, labels: string[]): RuleAct | null {
       return isIn(CONTAINERS, o.container) ? { type: 'move', container: o.container } : null;
     case 'set_needs_action':
       return { type: 'set_needs_action', value: o.value !== false };
+    case 'delete_after': {
+      const d = days(o.days);
+      return d ? { type: 'delete_after', days: d } : null;
+    }
     default:
       return { type: o.type };
   }

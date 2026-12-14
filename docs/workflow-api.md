@@ -1444,3 +1444,26 @@ curl -N $B/events                                 # SSE
 ```
 
 `DEMO_MOBILE_DIST=<dir>` makes the demo (mock mode) also serve an Expo web export at `/m/`.
+
+## Delete rules and Delete in…
+
+Gmail labels are the truth; no table or column. Smart-rule actions (`POST /smart-rules`):
+`{"type":"delete"}` trashes the thread (same path as the Delete key: hidden at once, committed to
+Gmail Trash by the sweeper after the undo window, logged in `delete_log`; it wins over every
+other effect) and `{"type":"delete_after","days":30}` (1..=3650, else 400) archives the thread
+(Done) and adds `To be deleted` + `Delete/YYYY-MM-DD` (UTC date now + days); an older `Delete/*`
+label of the thread is removed. Both apply on live mail and in `POST /smart-rules/{id}/apply`.
+
+Routes (form body, JSON answer, Gmail ops queued like other routes, 503 when the queue insert fails):
+
+- `POST /threads/{id}/delete-after` `days=N` -> `{"prev":"<container before>","date":"YYYY-MM-DD","label":"Delete/YYYY-MM-DD"}`.
+  `cancel=1` [`restore=<container>`] removes `To be deleted` and every `Delete/*`, and moves back
+  when `restore` is given -> `{"prev":..}`. 400 for bad days / container, 404 unknown thread.
+- `POST /threads/delete-after` `ids=1,2,3` + `days=N` or `cancel=1` [`restore`] ->
+  `{"threads":n,"changed":[..],"prev":{"<id>":"<container>"},"date":"YYYY-MM-DD"}`.
+
+Daily job (`workflow::timers::delete_due`, at start and once per UTC day): every live thread with
+a `Delete/<date>` label whose date is today or earlier is trashed and scheduled for commit; labels
+that do not parse as a valid `YYYY-MM-DD` are ignored. `To be deleted` and `Delete/*` are hidden
+from the sidebar Labels and from row label chips; a row shows `span.chip.chip-delete` ("Deletes 14 Mar",
+title "Deletes on <date>") and `data-delete-on` on `div.thread-row` and `article.thread`.

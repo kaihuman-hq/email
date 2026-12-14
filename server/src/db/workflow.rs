@@ -584,6 +584,10 @@ fn edit_message_labels(
 pub struct Applied {
     pub ops: Vec<GmailOp>,
     pub container_changed: bool,
+    /// The thread was marked trashed (the sweeper commits it after the undo window).
+    pub trashed: bool,
+    /// Container after the effects (`None` = unchanged).
+    pub container: Option<Container>,
 }
 
 /// Apply rule / bulk effects to a thread locally and return the Gmail ops that
@@ -593,6 +597,16 @@ pub fn apply_effects(conn: &Connection, gm_thrid: i64, e: &Effects) -> DbResult<
         return Ok(None);
     };
     let mut out = Applied::default();
+    if e.delete {
+        let was: Option<i64> = conn.query_row(
+            "SELECT trashed_at FROM threads WHERE gm_thrid = ?1",
+            [gm_thrid],
+            |r| r.get(0),
+        )?;
+        out.trashed = was.is_none() && super::trash::trash(conn, gm_thrid)?;
+        out.container_changed = out.trashed;
+        return Ok(Some(out));
+    }
     let clean = |v: &[String]| -> Vec<String> {
         let mut v: Vec<String> = v
             .iter()
@@ -602,7 +616,25 @@ pub fn apply_effects(conn: &Connection, gm_thrid: i64, e: &Effects) -> DbResult<
         v.dedup();
         v
     };
-    let (mut add, remove) = (clean(&e.add_labels), clean(&e.remove_labels));
+    let (mut add, mut remove) = (clean(&e.add_labels), clean(&e.remove_labels));
+    let mut target = e.container;
+    if let Some(days) = e.delete_after {
+        use crate::workflow::delete_after as da;
+        let new = da::label_for(now_unix(), days);
+        let have = thread_labels(conn, gm_thrid)?;
+        for l in have
+            .iter()
+            .filter(|l| l.starts_with(da::PREFIX) && **l != new)
+        {
+            remove.push(l.clone());
+        }
+        for l in [da::TO_BE_DELETED, new.as_str()] {
+            if !have.iter().any(|h| h == l) && !add.iter().any(|a| a == l) {
+                add.push(l.to_string());
+            }
+        }
+        target = Some(Container::Done);
+    }
     if e.dev {
         set_dev_manual(conn, gm_thrid)?;
         if let Some(l) = e.dev_label.as_deref().map(str::trim)
@@ -623,7 +655,7 @@ pub fn apply_effects(conn: &Connection, gm_thrid: i64, e: &Effects) -> DbResult<
             remove,
         });
     }
-    if let Some(target) = e.container {
+    if let Some(target) = target {
         let prev: Container = t.container.parse().unwrap_or(Container::Screener);
         if prev != target {
             threads::set_container(conn, gm_thrid, target)?;
@@ -636,6 +668,7 @@ pub fn apply_effects(conn: &Connection, gm_thrid: i64, e: &Effects) -> DbResult<
             });
             out.container_changed = true;
         }
+        out.container = Some(target);
     }
     if e.mark_read {
         let read = threads::mark_thread_read(conn, gm_thrid)?;

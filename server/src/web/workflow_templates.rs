@@ -260,6 +260,8 @@ fn action_chip(a: &Action) -> Markup {
             Action::SetNeedsAction { value: true } => span.chip.chip-needs { "Flag needs you" },
             Action::SetNeedsAction { value: false } => span.chip { "Clear flag" },
             Action::MoveToDev => span.chip { "Move to Dev" },
+            Action::Delete => span.chip { "Delete" },
+            Action::DeleteAfter { days } => span.chip { "Delete after " (days) " days" },
         }
     }
 }

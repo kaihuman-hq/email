@@ -4,6 +4,7 @@ import htmx from 'htmx.org';
 import { fetchLabels, openThread } from './actions';
 import { toast } from '../toast';
 import { conditionsFor, initialChosen, labelMissing, nameFor, toggle, type Act, type Cond, type FromMail } from '../rule-mail-core';
+import { MAX_DAYS, MIN_DAYS, PRESETS } from '../delete-after-core';
 import { ADVANCED_OPS, DOMAIN_OPS, FIELDS, PLAIN_OPS, decode, encode, sentence, valueless } from '../rule-text';
 
 interface Rule { id?: number; name: string; enabled: boolean; conditions: { match?: string; conditions: Cond[] }; actions: Act[] }
@@ -11,6 +12,7 @@ interface Rule { id?: number; name: string; enabled: boolean; conditions: { matc
 const ACTIONS: [string, string][] = [
   ['add_label', 'Add label'], ['remove_label', 'Remove label'], ['archive', 'Archive (Done)'],
   ['move', 'Move to'], ['mark_read', 'Mark read'], ['move_to_dev', 'Move to Dev'], ['flag', 'Flag: needs you'], ['unflag', 'Clear flag'],
+  ['delete', 'Delete'], ['delete_after', 'Delete after'],
 ];
 const CONTAINERS: [string, string][] = [
   ['needs-answer', 'Needs answer'], ['waiting', 'Waiting'], ['feed', 'Feed'], ['paper-trail', 'Records'], ['done', 'Done'], ['screener', 'Screener'],
@@ -80,14 +82,26 @@ function actRow(a: Act): HTMLElement {
   const type = select('type', ACTIONS, kind, 'Action');
   const label = h('input', { class: 'input', name: 'label', type: 'text', placeholder: 'Choose or type a label', list: 'rule-labels', 'aria-label': 'Label', value: a.label ?? '' });
   const cont = select('container', CONTAINERS, a.container ?? 'feed', 'Container');
+  const preset = a.days && PRESETS.some((p) => p.days === a.days) ? String(a.days) : a.days ? 'custom' : '30';
+  const after = select('days', [...PRESETS.map((p): [string, string] => [String(p.days), p.label]), ['custom', 'Custom…']], preset, 'Delete after');
+  const custom = h('input', { class: 'input', name: 'custom', type: 'number', min: String(MIN_DAYS), max: String(MAX_DAYS), placeholder: 'days', 'aria-label': 'Days', value: preset === 'custom' ? String(a.days) : '' });
   const sync = () => {
     label.hidden = !/label/.test(type.value);
     cont.hidden = type.value !== 'move';
+    after.hidden = type.value !== 'delete_after';
+    custom.hidden = after.hidden || after.value !== 'custom';
   };
   type.addEventListener('change', sync);
+  after.addEventListener('change', sync);
   sync();
-  row.append(type, label, cont, removeBtn());
+  row.append(type, label, cont, after, custom, removeBtn());
   return row;
+}
+
+/** Days of a "Delete after" row: the preset, or the custom number (NaN when empty / out of range). */
+function daysOf(row: Element): number {
+  const v = val(row, 'days') === 'custom' ? Number(val(row, 'custom')) : Number(val(row, 'days'));
+  return Number.isInteger(v) && v >= MIN_DAYS && v <= MAX_DAYS ? v : NaN;
 }
 
 const val = (row: Element, name: string) => (row.querySelector<HTMLInputElement | HTMLSelectElement>(`[name=${name}]`)?.value ?? '').trim();
@@ -109,6 +123,7 @@ function read(form: HTMLFormElement): Rule {
     if (t === 'flag' || t === 'unflag') return { type: 'set_needs_action', value: t === 'flag' };
     if (t === 'move') return { type: t, container: val(r, 'container') };
     if (/label/.test(t)) return { type: t, label: val(r, 'label') };
+    if (t === 'delete_after') return { type: t, days: daysOf(r) };
     return { type: t };
   }).filter((a) => !/label/.test(a.type) || a.label);
   return {
@@ -215,6 +230,7 @@ export function ruleEditor(host: HTMLElement): void {
       if ([...form.querySelectorAll('.cond-row')].some((row) => !val(row, 'value') && !valueless(val(row, 'op')))) return fail('Fill in or remove the empty condition.');
       if (!r.conditions.conditions.length) return fail('Add at least one condition with a value.');
       if (labelMissing(rawActs(form))) return fail('Choose or type a label.');
+      if (r.actions.some((a) => a.type === 'delete_after' && !a.days)) return fail(`Delete after: enter ${MIN_DAYS} to ${MAX_DAYS} days.`);
       if (!r.actions.length) return fail('Add at least one action.');
       const applyNow = form.querySelector<HTMLInputElement>('[name=apply-now]')?.checked === true;
       void fetch(rule.id ? `/smart-rules/${rule.id}` : '/smart-rules', {

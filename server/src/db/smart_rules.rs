@@ -453,7 +453,7 @@ pub fn apply_to_existing(
         }
         let eff = eff.with_dev_label(&cfg.dev.label);
         if let Some(applied) = super::workflow::apply_effects(&tx, id, &eff)?
-            && (!applied.ops.is_empty() || eff.needs_action.is_some() || eff.dev)
+            && (!applied.ops.is_empty() || applied.trashed || eff.needs_action.is_some() || eff.dev)
         {
             report.changed.push(id);
             report.ops.extend(applied.ops);

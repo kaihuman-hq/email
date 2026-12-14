@@ -2434,7 +2434,7 @@ fn ingest_parsed(
                 && let Some(applied) = wf::apply_effects(conn, gm_thrid, &effects)?
             {
                 tracing::debug!(gm_thrid, ?hits, "smart rules applied");
-                if let Some(c) = effects.container {
+                if let Some(c) = applied.container.or(effects.container) {
                     container = c;
                 }
                 container_changed |= applied.container_changed;
