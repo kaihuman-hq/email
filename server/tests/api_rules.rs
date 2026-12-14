@@ -341,6 +341,9 @@ async fn category_set_clear_and_domain() {
     assert_eq!(code, StatusCode::BAD_REQUEST);
     let (code, _) = put(json!({"addr": "", "category": "finance"})).await;
     assert_eq!(code, StatusCode::BAD_REQUEST);
+    // `clear` is the web form's keyword, not a category id.
+    let (code, _) = put(json!({"addr": "a@shop.example", "category": "clear"})).await;
+    assert_eq!(code, StatusCode::BAD_REQUEST);
 }
 
 #[tokio::test]

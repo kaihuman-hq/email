@@ -50,8 +50,9 @@ async fn sender_rules(
             for r in list {
                 let n: i64 = match r.pattern.strip_prefix('@') {
                     Some(d) => c.query_row(
-                        "SELECT COALESCE(sum(n), 0) FROM sender_stats WHERE addr LIKE ?1",
-                        [format!("%@{d}")],
+                        "SELECT COALESCE(sum(n), 0) FROM sender_stats \
+                         WHERE substr(addr, -length(?1)) = ?1",
+                        [format!("@{d}")],
                         |x| x.get(0),
                     )?,
                     None => c
@@ -89,6 +90,9 @@ async fn set_category(
         (true, _) => return Err(ApiError::bad("bad_request", "invalid address")),
         _ => addr.clone(),
     };
+    if b.category.as_deref() == Some("clear") {
+        return Err(ApiError::bad("bad_request", "unknown category"));
+    }
     let cat = b.category.as_deref().unwrap_or("clear").to_string();
     set_core(&s, vec![pattern], &cat).await?;
     // Resolve the address itself (domain fallback included).

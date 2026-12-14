@@ -35,8 +35,8 @@ async fn update(
     {
         return Err(ApiError::bad("bad_pref", "invalid value for undo_seconds"));
     }
-    save_core(&s, body)
-        .await
-        .map(Json)
-        .map_err(|e| ApiError::bad("bad_pref", e.1))
+    save_core(&s, body).await.map(Json).map_err(|e| match e.0 {
+        axum::http::StatusCode::BAD_REQUEST => ApiError::bad("bad_pref", e.1),
+        _ => e.into(),
+    })
 }
