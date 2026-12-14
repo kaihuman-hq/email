@@ -1,6 +1,10 @@
-// Mail list: the title is a button ("Needs answer ▾") that opens the shelf with counts; the choice is
-// remembered. Rows, stack rows (-> /stack), keyset paging, empty state.
+// Mail list: large title + a strip of view pills (ViewStrip; the strip pins under the status bar once
+// the title scrolls away). The title still opens the shelf with counts. The choice is remembered.
+// Rows, stack rows (-> /stack), keyset paging, empty state.
 import { useState } from 'react';
+import Animated, { FadeIn, FadeOut, useAnimatedReaction } from 'react-native-reanimated';
+import { scheduleOnRN } from 'react-native-worklets';
+import type { View as MailViewName } from '../src/api/types';
 import { Pressable, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router, useLocalSearchParams } from 'expo-router';
@@ -12,9 +16,10 @@ import { gutter, useTheme } from '../src/theme';
 import { Dock, useDockHider } from '../src/ui/Dock';
 import { IconButton } from '../src/ui/Bar';
 import { Hairline } from '../src/ui/Hairline';
-import { Icon } from '../src/ui/Icon';
 import { MailList } from '../src/ui/MailList';
 import { Sheet, SheetItem } from '../src/ui/Sheet';
+import { UnreadDot } from '../src/ui/Row';
+import { ViewStrip } from '../src/ui/ViewStrip';
 import { T } from '../src/ui/T';
 import { SHELF, VIEW_TITLE, isView } from '../src/ui/views';
 import { Bar } from '../src/ui/Bar';
@@ -52,34 +57,53 @@ function MailListScreen() {
   const view = isView(params.view) ? params.view : last;
   const home = useHome().data;
   const [shelf, setShelf] = useState(false);
-  const { hidden, onScroll } = useDockHider();
+  const { hidden, onScroll, y } = useDockHider();
   const counts = home?.counts ?? {};
+  // Header-relative top of the strip; past it (under the status bar) the sticky copy shows.
+  const [stripAt, setStripAt] = useState(0);
+  const [stuck, setStuck] = useState(false);
+  useAnimatedReaction(() => stripAt > 0 && y.value > stripAt - insets.top, (now, prev) => {
+    if (now !== prev) scheduleOnRN(setStuck, now);
+  }, [stripAt, insets.top]);
+  const select = (v: MailViewName, route?: string) => {
+    if (route) { router.push(route as never); return; }
+    if (v === view) return;
+    // The new list starts at the top: drop the sticky copy and the old scroll offset.
+    y.value = 0; setStuck(false);
+    setLast(v);
+    if (params.view) router.setParams({ view: v });
+  };
 
   const header = (total: number | undefined) => {
     const unread = counts[view]?.unread ?? 0;
     const n = total ?? counts[view]?.total;
     return (
-      <View style={{ paddingTop: insets.top + 26, paddingHorizontal: gutter, paddingBottom: 18, gap: 2 }}>
+      <View style={{ paddingTop: insets.top + 26, paddingBottom: 14 }}>
         <View style={{ position: 'absolute', top: insets.top + 4, right: gutter - 10, zIndex: 2 }}>
           <IconButton icon="gear" label="Settings" color={c.mut} onPress={() => router.push('/settings')} />
         </View>
+      <View style={{ paddingHorizontal: gutter, paddingBottom: 14, gap: 2 }}>
         <T v="eyebrow" c="mut">Mail</T>
         <Pressable onPress={() => setShelf(true)} accessibilityRole="button" accessibilityLabel={`${VIEW_TITLE[view]}, choose another view`}
-          style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 10, alignSelf: 'flex-start', opacity: pressed ? 0.6 : 1 })}>
+          style={({ pressed }) => ({ alignSelf: 'flex-start', opacity: pressed ? 0.6 : 1 })}>
           <T v="display" style={{ fontSize: 38, lineHeight: 44, letterSpacing: -0.7 }}>{VIEW_TITLE[view]}</T>
-          <View style={{ marginTop: 8 }}><Icon name="chevron" color={c.mut} size={15} /></View>
         </Pressable>
         {typeof n === 'number' ? (
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 4 }}>
             <T v="meta" c="mut">{`${n.toLocaleString('en-US')} ${n === 1 ? 'conversation' : 'conversations'}`}</T>
             {unread ? (
               <>
-                <View style={{ width: 3, height: 12, borderRadius: 2, backgroundColor: c.mark, marginLeft: 4 }} />
+                <View style={{ marginLeft: 4 }}><UnreadDot /></View>
                 <T v="meta" c="fg2">{`${unread} unread`}</T>
               </>
             ) : null}
           </View>
         ) : null}
+      </View>
+      <View onLayout={(e) => setStripAt(e.nativeEvent.layout.y)}
+        accessibilityElementsHidden={stuck} importantForAccessibility={stuck ? 'no-hide-descendants' : 'auto'}>
+        <ViewStrip counts={counts} active={view} onSelect={select} />
+      </View>
       </View>
     );
   };
@@ -87,6 +111,13 @@ function MailListScreen() {
   return (
     <View style={{ flex: 1, backgroundColor: c.bg }}>
       <MailList key={view} view={view} header={header} onScroll={onScroll} />
+      {stuck ? (
+        <Animated.View entering={FadeIn.duration(120)} exiting={FadeOut.duration(120)}
+          style={{ position: 'absolute', left: 0, right: 0, top: 0, paddingTop: insets.top + 6, paddingBottom: 8,
+            backgroundColor: c.bg, borderBottomWidth: 1, borderBottomColor: c.line }}>
+          <ViewStrip counts={counts} active={view} onSelect={select} />
+        </Animated.View>
+      ) : null}
       <Dock active="mail" hidden={hidden} demo={mode?.kind === 'demo'} />
       <Sheet visible={shelf} onClose={() => setShelf(false)}>
         {SHELF.map((group, gi) => (
@@ -97,7 +128,7 @@ function MailListScreen() {
               return (
                 <SheetItem key={v} label={VIEW_TITLE[v]} selected={v === view}
                   value={ct ? (ct.unread ? `${ct.unread} new · ${ct.total.toLocaleString('en-US')}` : ct.total.toLocaleString('en-US')) : undefined}
-                  onPress={() => { setLast(v); setShelf(false); }} />
+                  onPress={() => { setShelf(false); select(v); }} />
               );
             })}
           </View>

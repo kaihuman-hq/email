@@ -12,7 +12,7 @@ import { font, space } from '../src/theme/tokens';
 import { rowTime } from '../src/time-core';
 import { Avatar } from '../src/ui/Avatar';
 import { tzo, useNow } from '../src/ui/clock';
-import { UnreadMark } from '../src/ui/Row';
+import { UnreadDot } from '../src/ui/Row';
 import { T } from '../src/ui/T';
 import { add } from '../src/search/recent-core.ts';
 import { parseMarks } from '../src/search/mark-core.ts';
@@ -83,10 +83,10 @@ export default function SearchScreen() {
   const row = ({ item }: { item: Thread }) => (
     <Pressable accessibilityRole="button" accessibilityLabel={`${item.from.name || item.from.addr}, ${item.subject}`} onPress={() => router.push(`/thread/${item.id}` as never)}
       style={({ pressed }) => [st.row, { borderBottomColor: p.line, backgroundColor: pressed ? p.paper2 : 'transparent' }]}>
-      {item.unread ? <UnreadMark pad={gutter} top={18} /> : null}
       <View style={{ paddingTop: 2 }}><Avatar tile={item.from.tile} addr={item.from.addr} name={item.from.name} size={36} /></View>
       <View style={{ flex: 1, gap: 2 }}>
         <View style={st.top}>
+          {item.unread ? <UnreadDot /> : null}
           <T v="sender" c={item.unread ? 'fg' : 'fg2'} numberOfLines={1}
             style={{ flex: 1, fontSize: 17, fontFamily: item.unread ? font.serifMedium : font.serif }}>{item.from.name || item.from.addr}</T>
           <T v="time" c="mut">{rowTime(item.at, now, tzo())}</T>

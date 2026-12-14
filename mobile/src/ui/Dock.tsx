@@ -23,15 +23,19 @@ export type DockTab = 'today' | 'mail' | 'search';
 export function useDockHider() {
   const hidden = useSharedValue(0);
   const last = useSharedValue(0);
+  /** Scroll offset, for screens that pin part of their header (Mail's view strip). */
+  const y = useSharedValue(0);
   const onScroll = useAnimatedScrollHandler((e) => {
-    const y = e.contentOffset.y;
-    const dy = y - last.value;
-    if (y < 32) hidden.value = 0;
+    const off = e.contentOffset.y;
+    y.value = off;
+    const y0 = off;
+    const dy = y0 - last.value;
+    if (y0 < 32) hidden.value = 0;
     else if (dy > 6) hidden.value = 1;
     else if (dy < -6) hidden.value = 0;
-    last.value = y;
+    last.value = y0;
   });
-  return { hidden, onScroll };
+  return { hidden, onScroll, y };
 }
 
 const DOCK_H = 54;

@@ -41,6 +41,14 @@ export async function core({ page, check, seen, gone, D, demo }) {
   const row = page.getByText(D.swipe).first();
   check('list shows rows', await seen(row));
   check('gear on List', await seen(page.getByRole('button', { name: 'Settings', exact: true })));
+  // view strip (pills under the title): tap switches, the active pill is selected
+  const pill = (v) => page.getByTestId(`view-pill-${v}`).first();
+  check('view strip on Mail', await seen(pill('waiting')));
+  await pill('waiting').click();
+  check('pill switches to Waiting', await seen(page.getByLabel(/^Waiting, choose another view/)));
+  check('active pill is selected', (await pill('waiting').getAttribute('aria-selected')) === 'true');
+  await pill('needs-answer').click();
+  check('pill switches back', await seen(page.getByLabel(/^Needs answer, choose another view/)));
   const b = await row.boundingBox();
   await drag(page, 40, b.y + 10, 360);
   check('swipe right takes the row away', await gone(page.getByText(D.swipe)));
