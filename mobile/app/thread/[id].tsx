@@ -7,6 +7,7 @@ import { Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native'
 import Animated from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router, useLocalSearchParams } from 'expo-router';
+import { goBack } from '../../src/nav/back';
 import type { ThreadDoc, View as MailView } from '../../src/api/types';
 import { useApi, useMode } from '../../src/api/client';
 import { useMarkRead, useThread } from '../../src/data/queries';
@@ -67,7 +68,7 @@ export default function ThreadScreen() {
   const htmlMsg = useMemo(() => doc?.messages.find((m) => m.id === original), [doc, original]);
   const headers = mode?.kind === 'server' ? { Authorization: `Bearer ${mode.token}` } : undefined;
 
-  const back = () => (router.canGoBack() ? router.back() : router.replace('/list'));
+  const back = () => goBack('/list');
   const advance = () => {
     const next = nextAfter(id);
     if (next) router.replace(`/thread/${next}`);

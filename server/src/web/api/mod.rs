@@ -13,11 +13,13 @@ pub mod conv;
 pub mod home;
 pub mod identities;
 pub mod list;
+pub mod manage;
 pub mod model;
 pub mod screener;
 pub mod search;
 pub mod send;
 pub mod thread;
+pub mod triage;
 
 use serde_json::{Value, json};
 
@@ -61,6 +63,9 @@ fn private_routes() -> Router<AppState> {
             "/device",
             axum::routing::put(device::put).delete(device::delete),
         )
+        // Mobile v2 (`docs/plans/mobile2-plan.md`): WP-S3 owns `triage/**`, WP-S4 `manage/**`.
+        .merge(triage::routes())
+        .merge(manage::routes())
 }
 
 /// Routes without a session.

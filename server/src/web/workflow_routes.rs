@@ -557,7 +557,7 @@ impl RuleForm {
     }
 }
 
-fn rule_err(e: RuleError) -> AppError {
+pub(crate) fn rule_err(e: RuleError) -> AppError {
     match e {
         RuleError::Invalid(m) => AppError(StatusCode::UNPROCESSABLE_ENTITY, m),
         RuleError::Db(e) => e.into(),
@@ -721,7 +721,7 @@ pub struct ApplyResult {
     pub sample: Vec<wf::ThreadInfo>,
 }
 
-async fn run_rule(
+pub(crate) async fn run_rule(
     s: &AppState,
     rule: smart::CompiledRule,
     dry_run: bool,

@@ -1,8 +1,10 @@
 // Pure in-memory back end over fixture data: reads, and ops applied for real with exact undo.
 import type {
   Api, ActionsOut, Container, Counts, Home, ListPage, ThreadDoc, Sender, SearchOut, Identity, View, Op,
-  OpResult, Thread, Stack, Item, Section,
+  OpResult, OpV1, Thread, Stack, Item, Section,
 } from './types.ts';
+import { applyTriage, listTriage, triage } from './fixture-triage-core.ts';
+import { manage } from './fixture-manage-core.ts';
 
 export interface FixtureData {
   home: Home;
@@ -13,7 +15,26 @@ export interface FixtureData {
   identities: { identities: Identity[] };
 }
 
-type Reason = 'trash' | 'snooze' | 'blocked' | 'screener';
+export type Reason = 'trash' | 'snooze' | 'blocked' | 'screener' | 'spam';
+
+/** What fixture-triage-core.ts / fixture-manage-core.ts get: the data and the store's own moves. */
+export interface FixtureCtx {
+  data: FixtureData;
+  now: () => number;
+  /** A thread of the registry (shared with lists and sections: change it in place). */
+  thread(id: string): Thread | undefined;
+  threads(): Thread[];
+  doc(id: string): ThreadDoc | undefined;
+  moveTo(id: string, to: Container): void;
+  hide(id: string, reason: Reason): void;
+  unhide(id: string): void;
+  hiddenReason(id: string): Reason | undefined;
+  /** Change the counts of a view (`home.counts`). */
+  count(view: string, dTotal: number, dUnread: number): void;
+}
+
+const V1_OPS = new Set<string>(['done', 'trash', 'untrash', 'read', 'unread', 'unsnooze', 'move', 'snooze', 'todo', 'aside',
+  'screen', 'stack_done', 'stack_trash']);
 interface Place { view: Container; index: number }
 interface SecMem { key: Section['key']; index: number; secIndex: number; container: Container }
 
@@ -227,12 +248,20 @@ export function createStore(data: FixtureData, opts: { now?: () => number } = {}
         has_html: false, show_html: false, blocked_images: false, trackers: [], attachments: [],
       }],
       reply: { from: me?.addr ?? '', to: [t.from.addr], cc: [], subject: /^re:/i.test(t.subject) ? t.subject : `Re: ${t.subject}` },
+      unsub: false,
     };
   };
 
+  const ctx: FixtureCtx = {
+    data, now, thread: (id) => reg.get(id), threads: () => [...reg.values()], doc: (id) => doc(id),
+    moveTo: (id, to) => moveTo(id, to), hide: (id, r) => hide(id, r), unhide: (id) => unhide(id),
+    hiddenReason: (id) => hidden.get(id), count: (v, t, u) => count(v, t, u),
+  };
+
   function apply(op0: Op): OpResult {
-    const op: Op = op0;
     const fail = (error: string): OpResult => ({ ok: false, error });
+    if (!V1_OPS.has(op0.op)) return applyTriage(ctx, op0) ?? fail('unknown_op');
+    const op = op0 as OpV1;
     if (op.op === 'screen') {
       const idx = data.screener.senders.findIndex((s) => s.addr === op.addr);
       if (idx < 0) return fail('unknown sender');
@@ -272,7 +301,7 @@ export function createStore(data: FixtureData, opts: { now?: () => number } = {}
       for (const id of ids) hide(id, 'trash');
       return { ok: true, undo: [{ op: 'untrash', ids: rev }] };
     }
-    const op1 = op0 as Exclude<Op, { op: 'screen' | 'stack_done' | 'stack_trash' }>;
+    const op1 = op as Exclude<OpV1, { op: 'screen' | 'stack_done' | 'stack_trash' }>;
     const bad = op1.ids.find((id) => !reg.has(id));
     if (bad !== undefined) return fail(`not found: ${bad}`);
     const ts = op1.ids.map((id) => reg.get(id)!);
@@ -349,6 +378,8 @@ export function createStore(data: FixtureData, opts: { now?: () => number } = {}
   const visible = (t: Thread) => !hidden.has(t.id) || hidden.get(t.id) === 'snooze';
 
   const api: Api = {
+    ...triage(ctx),
+    ...manage(ctx),
     meta: async () => ({ api: 1, name: 'Demo', build: 'fixture', demo: true }),
     pair: async () => ({ token: 'demo', device_id: 'demo' }),
     home: async () => clone(home),
@@ -356,6 +387,9 @@ export function createStore(data: FixtureData, opts: { now?: () => number } = {}
       if (q.stack) {
         const ms = members.get(q.stack) ?? [];
         return clone<ListPage>({ items: ms, next: null, asof: '0', total: ms.length });
+      }
+      if (view !== 'todos' && view !== 'set-aside' && view !== 'snoozed' && !isContainer(view)) {
+        return listTriage(ctx, view, q) ?? empty();
       }
       if (q.after) return { items: [], next: null, asof: q.asof ?? '0', total: home.counts[view]?.total ?? 0 };
       if (isContainer(view)) {

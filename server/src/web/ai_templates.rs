@@ -228,6 +228,26 @@ pub fn rsvp_sent(
     }
 }
 
+/// The `rsvp_sent` card as a response; when the answer moved the thread (`(thrid, from)`) it
+/// carries `HX-Trigger: {"rsvp-moved":{"thrid":..,"from":..,"answer":..}}` (toast with Undo,
+/// reader advances).
+pub fn rsvp_sent_response(
+    card: Markup,
+    answer: &str,
+    moved: Option<(i64, crate::db::Container)>,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    let mut r = card.into_response();
+    if let Some((thrid, from)) = moved
+        && let Ok(v) = axum::http::HeaderValue::from_str(&crate::workflow::rsvp_done::hx_trigger(
+            thrid, from, answer,
+        ))
+    {
+        r.headers_mut().insert("hx-trigger", v);
+    }
+    r
+}
+
 /// `GET /agenda`: read-only strip for the next days, grouped by day.
 pub fn agenda(events: &[AgendaEvent], days: u32, today: &str) -> Markup {
     let mut groups: Vec<(&str, Vec<&AgendaEvent>)> = Vec::new();

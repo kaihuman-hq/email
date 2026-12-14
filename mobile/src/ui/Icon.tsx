@@ -1,7 +1,7 @@
 // Small glyphs drawn with plain views (no icon font, no svg): hairline strokes only.
 import { View, type ViewStyle } from 'react-native';
 
-export type IconName = 'clip' | 'check' | 'clock' | 'plus' | 'chevron' | 'more' | 'back' | 'reply' | 'close';
+export type IconName = 'clip' | 'check' | 'clock' | 'plus' | 'chevron' | 'more' | 'back' | 'reply' | 'close' | 'gear';
 
 export function Icon({ name, color, size = 14, stroke = 1.5 }: { name: IconName; color: string; size?: number; stroke?: number }) {
   const box: ViewStyle = { width: size, height: size, alignItems: 'center', justifyContent: 'center' };
@@ -58,6 +58,24 @@ export function Icon({ name, color, size = 14, stroke = 1.5 }: { name: IconName;
           ))}
         </View>
       );
+    case 'gear': {
+      // ring + eight teeth
+      const r = size * 0.4;
+      const tooth = size * 0.17;
+      return (
+        <View style={box}>
+          {Array.from({ length: 8 }, (_, i) => {
+            const a = (i * Math.PI) / 4;
+            return (
+              <View key={i} style={{ position: 'absolute', width: tooth, height: tooth, borderRadius: stroke * 0.6, backgroundColor: color,
+                left: size / 2 + Math.cos(a) * r - tooth / 2, top: size / 2 + Math.sin(a) * r - tooth / 2 }} />
+            );
+          })}
+          <View style={{ width: size * 0.66, height: size * 0.66, borderRadius: size, borderWidth: stroke * 1.3, borderColor: color }} />
+          <View style={{ position: 'absolute', width: size * 0.22, height: size * 0.22, borderRadius: size, borderWidth: stroke, borderColor: color }} />
+        </View>
+      );
+    }
     case 'reply':
       return (
         <View style={box}>

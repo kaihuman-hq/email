@@ -2,20 +2,20 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import {
-  checkHome, checkListPage, checkScreener, checkThreadDoc, checkSearch, checkIdentities,
+  checkHome, checkListPage, checkScreener, checkThreadDoc, checkSearch, checkIdentities, checkerFor,
 } from './check-core.ts';
 
 const dir = new URL('../../fixtures/', import.meta.url);
 
-function checkerFor(name: string): (v: unknown) => string[] {
-  if (name === 'home.json') return checkHome;
-  if (name.startsWith('list-')) return checkListPage;
-  if (name === 'screener.json') return checkScreener;
-  if (name.startsWith('thread-')) return checkThreadDoc;
-  if (name === 'search.json') return checkSearch;
-  if (name === 'identities.json') return checkIdentities;
-  throw new Error(`no checker for fixture ${name}`);
-}
+test('checkerFor: built-in checkers by file name, unknown file throws', () => {
+  assert.equal(checkerFor('home.json'), checkHome);
+  assert.equal(checkerFor('list-feed.json'), checkListPage);
+  assert.equal(checkerFor('screener.json'), checkScreener);
+  assert.equal(checkerFor('thread-1.json'), checkThreadDoc);
+  assert.equal(checkerFor('search.json'), checkSearch);
+  assert.equal(checkerFor('identities.json'), checkIdentities);
+  assert.throws(() => checkerFor('nothing-known.json'), /no checker/);
+});
 
 const files = readdirSync(dir).filter((f) => f.endsWith('.json'));
 

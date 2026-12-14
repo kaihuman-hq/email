@@ -17,6 +17,7 @@ use crate::calendar::{AgendaEvent, store};
 use crate::db::{Container, now_unix, outbox, threads};
 use crate::ics::{self, PartStat};
 use crate::triage::ai::{self, AiError, KIND_EXTRACT, KIND_TRIAGE, TriageSuggestion};
+use crate::workflow::rsvp_done;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -154,6 +155,7 @@ struct RsvpForm {
 /// A reply queued in the outbox for one invite message.
 struct Queued {
     id: String,
+    thrid: i64,
     inv: ics::Invite,
     sender: String,
 }
@@ -201,7 +203,12 @@ async fn queue_rsvp(s: &AppState, msgid: i64, answer: PartStat) -> AppResult<Que
         })
         .await?;
     let sender = parent.map(|m| m.from_addr.clone()).unwrap_or_default();
-    Ok(Queued { id, inv, sender })
+    Ok(Queued {
+        id,
+        thrid,
+        inv,
+        sender,
+    })
 }
 
 /// `POST /invites/:gm_msgid/rsvp` (`answer` = accepted|tentative|declined):
@@ -210,16 +217,22 @@ async fn rsvp(
     State(s): State<AppState>,
     Path(msgid): Path<i64>,
     Form(f): Form<RsvpForm>,
-) -> AppResult<Markup> {
+) -> AppResult<Response> {
     let answer = PartStat::parse(&f.answer).ok_or_else(|| AppError::bad("unknown answer"))?;
     let q = queue_rsvp(&s, msgid, answer).await?;
-    Ok(t::rsvp_sent(
+    let moved = rsvp_done::after_answer(&s, q.thrid).await;
+    let card = t::rsvp_sent(
         msgid,
         &q.inv,
         answer.as_str(),
         &q.sender,
         &q.id,
         outbox::UNDO_DELAY_SECS,
+    );
+    Ok(t::rsvp_sent_response(
+        card,
+        answer.as_str(),
+        moved.map(|from| (q.thrid, from)),
     ))
 }
 
@@ -250,7 +263,8 @@ fn answer_label(a: PartStat) -> &'static str {
 
 /// `POST /threads/:thrid/rsvp` (`answer` = accepted|tentative|declined|remove): answer the
 /// invite in the thread's newest message from a list row. JSON `{ok, via, answer, label,
-/// outbox_id?}`; `remove` (a cancelled event) needs the event in the connected calendar.
+/// outbox_id?, moved}` (`moved` = `{from, to: "done"}` or null: an answer moves the thread to
+/// Done, `workflow::rsvp_done`); `remove` (a cancelled event) needs the event in the connected calendar.
 async fn thread_rsvp(
     State(s): State<AppState>,
     Path(thrid): Path<i64>,
@@ -304,7 +318,7 @@ async fn thread_rsvp_inner(
             .await
             .map_err(IntoResponse::into_response)?;
         return Ok(
-            serde_json::json!({"ok": true, "via": "calendar", "answer": "remove", "label": "Removed"}),
+            serde_json::json!({"ok": true, "via": "calendar", "answer": "remove", "label": "Removed", "moved": null}),
         );
     };
     let label = answer_label(answer);
@@ -314,8 +328,9 @@ async fn thread_rsvp_inner(
                 s.db.call(move |c| ics::set_rsvp_local(c, msgid, answer))
                     .await
                     .map_err(|e| AppError::from(e).into_response())?;
+                let moved = rsvp_done::moved(rsvp_done::after_answer(s, thrid).await);
                 return Ok(
-                    serde_json::json!({"ok": true, "via": "calendar", "answer": answer.as_str(), "label": label}),
+                    serde_json::json!({"ok": true, "via": "calendar", "answer": answer.as_str(), "label": label, "moved": moved}),
                 );
             }
             Err(e) => tracing::warn!("calendar rsvp failed, answering by mail instead: {e:?}"),
@@ -324,8 +339,9 @@ async fn thread_rsvp_inner(
     let q = queue_rsvp(s, msgid, answer)
         .await
         .map_err(IntoResponse::into_response)?;
+    let moved = rsvp_done::moved(rsvp_done::after_answer(s, thrid).await);
     Ok(
-        serde_json::json!({"ok": true, "via": "outbox", "answer": answer.as_str(), "label": label, "outbox_id": q.id}),
+        serde_json::json!({"ok": true, "via": "outbox", "answer": answer.as_str(), "label": label, "outbox_id": q.id, "moved": moved}),
     )
 }
 

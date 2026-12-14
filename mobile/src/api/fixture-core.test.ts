@@ -156,3 +156,21 @@ test('thread() synthesizes a doc for rows without one; search filters', async ()
   const sent = await api.send({ from: 'a', to: ['b'], subject: 's', body: 'x', mode: 'new', quote: 'none', tzo: 0 });
   assert.equal(sent.undo_until, 1797060010);
 });
+
+test('an op the fixture does not know answers unknown_op, the rest of the batch still runs', async () => {
+  const api = mk();
+  const out = await api.actions([
+    { op: 'mute', ids: ['1003'], on: true },
+    { op: 'frobnicate', ids: ['1003'] } as unknown as Op,
+    { op: 'read', ids: ['1003'] },
+  ]);
+  assert.deepEqual(out.results[0], { ok: false, error: 'unknown_op' });
+  assert.deepEqual(out.results[1], { ok: false, error: 'unknown_op' });
+  assert.equal(out.results[2].ok, true);
+});
+
+test('views the fixture has no data for answer an empty page', async () => {
+  const api = mk();
+  const page = await api.list('spam');
+  assert.deepEqual(page.items, []);
+});

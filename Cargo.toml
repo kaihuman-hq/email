@@ -24,3 +24,6 @@ debug = false
 
 [profile.release]
 lto = "thin"
+
+[workspace.dependencies]
+qrcodegen = "=1.8.0"

@@ -7,6 +7,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useColorScheme } from 'react-native';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
+import { goBack } from '../src/nav/back';
 import Animated, { useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { Op, Thread } from '../src/api/types';
@@ -68,7 +69,7 @@ export default function ClearScreen() {
     const open = lastOpen.current ?? homeOpen.current;
     if (ending(0, open, zeroShownToday(localDay(new Date()))) === 'zero') { router.replace('/zero'); return; }
     showPill({ kind: 'info', text: 'All clear', ms: INFO_MS });
-    if (router.canGoBack()) router.back(); else router.replace('/today');
+    goBack();
   }, []);
 
   useEffect(() => { if (queue && pos >= queue.length) void end(); }, [queue, pos, end]);
@@ -104,7 +105,7 @@ export default function ClearScreen() {
       <View style={s.head}>
         <View style={s.ringBox}><Ring value={ring} size={22} stroke={2.5} color={pal.acc} track={pal.line} /></View>
         <Text style={[s.left, { color: pal.fg2 }]} accessibilityLiveRegion="polite">{queue ? leftLabel(left) : ''}</Text>
-        <Pressable onPress={() => router.back()} accessibilityRole="button" accessibilityLabel="Close" hitSlop={12} style={s.close}>
+        <Pressable onPress={() => goBack()} accessibilityRole="button" accessibilityLabel="Close" hitSlop={12} style={s.close}>
           <Close color={pal.fg} />
         </Pressable>
       </View>

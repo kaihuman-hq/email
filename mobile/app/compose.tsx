@@ -2,7 +2,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type React from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import { router, useLocalSearchParams } from 'expo-router';
+import { useLocalSearchParams } from 'expo-router';
+import { goBack } from '../src/nav/back';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useApi } from '../src/api/client';
 import type { Identity, SendIn, Upload } from '../src/api/types';
@@ -143,7 +144,7 @@ export default function ComposeScreen() {
 
   const cancel = () => {
     if (sched.current.dirty() && !isEmpty(formRef.current, opened.current)) showPill({ kind: 'info', text: 'Draft saved' });
-    router.back();
+    goBack();
   };
 
   const send = async () => {
@@ -160,7 +161,7 @@ export default function ComposeScreen() {
       rememberSent(out.outbox_id, { form: f, thread: q.thread, quote });
       api.draft.del(key).catch(() => {});
       sentPill(out);
-      router.back();
+      goBack();
     } catch (e) {
       haptics.warning();
       showPill({ kind: 'error', text: `Not sent · ${e instanceof Error ? e.message : 'try again'}` });

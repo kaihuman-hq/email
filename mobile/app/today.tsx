@@ -15,6 +15,7 @@ import { Dock, useDockHider, useDockInset } from '../src/ui/Dock';
 import { Empty } from '../src/ui/Empty';
 import { Hairline } from '../src/ui/Hairline';
 import { Icon } from '../src/ui/Icon';
+import { IconButton } from '../src/ui/Bar';
 import { Ring } from '../src/ui/Ring';
 import { ROW_TEXT_INSET, Row } from '../src/ui/Row';
 import { StackRow } from '../src/ui/StackRow';
@@ -52,10 +53,7 @@ function Header({ home }: { home: Home }) {
       <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 16 }}>
         <View style={{ flex: 1, gap: 4 }}>
           <T v="eyebrow" c="mut">{`${h.month} · ${greeting(now, tzo())}`}</T>
-          <Pressable onLongPress={() => router.push('/settings')} delayLongPress={450}
-            accessibilityRole="header" accessibilityHint="Long press for settings">
-            <T v="display">{`${h.weekday} ${h.day}`}</T>
-          </Pressable>
+          <T v="display" accessibilityRole="header">{`${h.weekday} ${h.day}`}</T>
         </View>
         {!syncing && home.open > 0 ? (
           <Pressable onPress={() => router.push('/clear')} accessibilityRole="button"
@@ -190,6 +188,10 @@ export default function Today() {
         scrollEventThrottle={16}
         contentContainerStyle={{ paddingTop: insets.top, paddingBottom: space }}
         refreshControl={<RefreshControl refreshing={pulling} onRefresh={refresh} tintColor={c.mut} />}>
+        {/* Settings, also while home loads or fails (scrolls with the header). */}
+        <View style={{ position: 'absolute', top: insets.top + 4, right: gutter - 10, zIndex: 2 }}>
+          <IconButton icon="gear" label="Settings" color={c.mut} onPress={() => router.push('/settings')} />
+        </View>
         {home ? <Header home={home} /> : <View style={{ height: 180 }} />}
         {q.isError && !home ? (
           <Empty title="Mail is out of reach." lines={['Check the connection, then pull to try again.']} action="Try again" onAction={refresh} />

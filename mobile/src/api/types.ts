@@ -1,5 +1,11 @@
 // /api/v1 shapes. Copy of docs/plans/mobile-plan.md section 3 and server/src/web/api/model.rs:
-// a change here needs the same change in both.
+// a change here needs the same change in both. v2 additions live in types-triage.ts (WP-M3) and
+// types-manage.ts (WP-M4); this file merges them (`Api = ApiCore & ApiTriage & ApiManage`).
+import type { ApiTriage, DevicePut2, Op2, SendIn2, State2, Thread2, ThreadDoc2, View2 } from './types-triage';
+import type { ApiManage } from './types-manage';
+
+export type * from './types-triage';
+export type * from './types-manage';
 
 export type Id = string;
 export type View =
@@ -9,8 +15,8 @@ export type Container = 'screener' | 'needs-answer' | 'waiting' | 'feed' | 'pape
 
 export interface Who { name: string; addr: string; mine: boolean; tile?: Tile }
 export interface Tile { text: string; hue?: number; svc?: string; ring: 'hi' | 'mid' | 'lo' | 'me' }
-export interface State { todo: boolean; aside: boolean; snoozed_until?: number; muted: boolean }
-export interface Thread {
+export interface State extends State2 { todo: boolean; aside: boolean; snoozed_until?: number; muted: boolean }
+export interface Thread extends Thread2 {
   t: 'thread'; id: Id; subject: string; snippet: string; at: number; unread: boolean;
   n: number; container: Container; from: Who; att: boolean; needs: boolean;
   labels: string[]; state: State; stack?: { key: string; title: string };
@@ -49,13 +55,14 @@ export interface Msg {
   text: string; has_html: boolean; show_html: boolean; blocked_images: boolean;
   trackers: string[]; attachments: Att[];
 }
-export interface ThreadDoc {
+export interface ThreadDoc extends ThreadDoc2 {
   thread: Thread; messages: Msg[]; // oldest first
   reply: { from: string; to: string[]; cc: string[]; subject: string };
 }
 export interface Identity { addr: string; name: string; via: string; default: boolean; signature?: string }
 
-export type Op =
+export type Op = OpV1 | Op2;
+export type OpV1 =
   | { op: 'done' | 'trash' | 'untrash' | 'read' | 'unread' | 'unsnooze'; ids: Id[] }
   | { op: 'move'; ids: Id[]; to: Container; always?: boolean }
   | { op: 'snooze'; ids: Id[]; until: number }
@@ -65,16 +72,16 @@ export type Op =
 export interface OpResult { ok: boolean; error?: string; undo?: Op[] }
 export interface ActionsOut { results: OpResult[]; counts: Counts; open: number; needs_you: number }
 
-export interface SendIn {
+export interface SendIn extends Omit<SendIn2, 'mode'> {
   from: string; to: string[]; cc?: string[]; bcc?: string[]; subject: string;
-  body: string; thread?: Id; mode: 'new' | 'reply' | 'reply_all';
+  body: string; thread?: Id; mode: 'new' | 'reply' | 'reply_all' | 'forward';
   quote: 'below' | 'none'; uploads?: string[]; draft_key?: string; tzo: number;
 }
-export interface SendOut { outbox_id: string; undo_until: number; moved_to?: Container }
+export interface SendOut { outbox_id: string; undo_until: number; moved_to?: Container; send_at?: number }
 
 export interface Meta { api: number; name: string; build: string; demo: boolean }
 export interface PairOut { token: string; device_id: string }
-export interface DevicePut { apns_token?: string; apns_env?: 'sandbox' | 'production'; hide_content?: boolean }
+export interface DevicePut extends DevicePut2 { apns_token?: string; apns_env?: 'sandbox' | 'production'; hide_content?: boolean }
 export interface SearchOut { items: Thread[]; next: string | null; did_you_mean?: string; notice?: string }
 export interface Draft { key: string; [field: string]: unknown }
 export interface Suggestion { name: string; addr: string }
@@ -85,11 +92,15 @@ export type LiveEvent = { type: string; data?: string };
 export interface ApiError { error: { code: string; message: string } }
 
 /** Both back ends (http, fixture) implement this; screens never call fetch. */
-export interface Api {
+export type Api = ApiCore & ApiTriage & ApiManage;
+
+/** The v1 methods (http.ts / fixture-core.ts); triage / manage methods come from their own files. */
+export interface ApiCore {
   meta(): Promise<Meta>;
   pair(code: string, device: string): Promise<PairOut>;
   home(tzo: number): Promise<Home>;
-  list(view: View, q?: { after?: string; asof?: string; n?: number; stack?: string }): Promise<ListPage>;
+  /** `l` = label (view `label`), `p` = project (view `project`). */
+  list(view: View2, q?: { after?: string; asof?: string; n?: number; stack?: string; l?: string; p?: string }): Promise<ListPage>;
   screener(): Promise<{ senders: Sender[] }>;
   thread(id: Id): Promise<ThreadDoc>;
   htmlUrl(msg: Id, images: boolean): string;

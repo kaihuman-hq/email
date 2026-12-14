@@ -3,13 +3,14 @@
 import { useState } from 'react';
 import { Pressable, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useLocalSearchParams } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect } from 'react';
 import { useHome } from '../src/data/queries';
 import { useLastView } from '../src/data/prefs';
 import { useSession } from '../src/data/session';
 import { gutter, useTheme } from '../src/theme';
 import { Dock, useDockHider } from '../src/ui/Dock';
+import { IconButton } from '../src/ui/Bar';
 import { Hairline } from '../src/ui/Hairline';
 import { Icon } from '../src/ui/Icon';
 import { MailList } from '../src/ui/MailList';
@@ -35,6 +36,9 @@ export default function List() {
     const n = total ?? counts[view]?.total;
     return (
       <View style={{ paddingTop: insets.top + 26, paddingHorizontal: gutter, paddingBottom: 18, gap: 2 }}>
+        <View style={{ position: 'absolute', top: insets.top + 4, right: gutter - 10, zIndex: 2 }}>
+          <IconButton icon="gear" label="Settings" color={c.mut} onPress={() => router.push('/settings')} />
+        </View>
         <T v="eyebrow" c="mut">Mail</T>
         <Pressable onPress={() => setShelf(true)} accessibilityRole="button" accessibilityLabel={`${VIEW_TITLE[view]}, choose another view`}
           style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 10, alignSelf: 'flex-start', opacity: pressed ? 0.6 : 1 })}>

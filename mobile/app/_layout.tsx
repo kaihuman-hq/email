@@ -10,7 +10,6 @@ import { SessionProvider, useSession } from '../src/data/session';
 import { DataProvider, useHome, useLive } from '../src/data/queries';
 import { Frame } from '../src/ui/Frame';
 import { Overlays } from '../src/actions/Overlays';
-import { PillHost } from '../src/actions/PillHost';
 import { setBadge } from '../src/native/push';
 import { useThemePref } from '../src/data/prefs';
 
@@ -37,6 +36,8 @@ function Nav() {
         animation: reduceMotion ? 'fade' : 'default',
       }}>
         <Stack.Screen name="index" />
+        {/* Pairing link (kmail://pair?s=&c=, see +native-intent.tsx): opens paired or not. */}
+        <Stack.Screen name="connect" options={{ animation: 'fade' }} />
         <Stack.Protected guard={!paired}>
           <Stack.Screen name="pair" options={{ animation: 'fade' }} />
         </Stack.Protected>
@@ -51,9 +52,12 @@ function Nav() {
           <Stack.Screen name="screener" />
           <Stack.Screen name="clear" />
           <Stack.Screen name="zero" options={{ animation: 'fade' }} />
+          <Stack.Screen name="onboarding/notify" options={{ animation: 'fade' }} />
+          <Stack.Screen name="onboarding/lock" options={{ animation: 'fade' }} />
+          {/* WP-M4 adds its screens here. */}
         </Stack.Protected>
       </Stack>
-      {paired ? <PillHost /> : null}
+      {/* The undo pill and the sheet hosts mount once, in Overlays (src/actions/Overlays.tsx). */}
       {paired ? <Overlays /> : null}
     </>
   );

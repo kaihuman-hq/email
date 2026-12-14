@@ -1,17 +1,19 @@
-// QR scanner for pairing (expo-camera). Native only; on web the manual form is used.
+// QR scanner for pairing (expo-camera). Native only; on web the manual form is used. A scanned link
+// (or legacy `<base>#<code>`) goes to /connect, which checks /meta and asks before pairing.
 import { useRef } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
-import { parseQr, type PairInput } from './pair-core';
+import { router } from 'expo-router';
+import { connectHref, parsePair } from './pair-core';
 
 export const canScan = Platform.OS !== 'web';
 
-type Props = { onScan: (p: PairInput) => void; onCancel: () => void };
+type Props = { onCancel: () => void };
 
 export function PairScan(props: Props) {
   return canScan ? <Scanner {...props} /> : null;
 }
 
-function Scanner({ onScan, onCancel }: Props) {
+function Scanner({ onCancel }: Props) {
   const C = require('expo-camera') as typeof import('expo-camera');
   const [perm, ask] = C.useCameraPermissions();
   const done = useRef(false);
@@ -33,8 +35,8 @@ function Scanner({ onScan, onCancel }: Props) {
         barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
         onBarcodeScanned={(e) => {
           if (done.current) return;
-          const p = parseQr(e.data);
-          if (p) { done.current = true; onScan(p); }
+          const p = parsePair(e.data);
+          if (p) { done.current = true; router.replace(connectHref(p) as never); }
         }}
       />
       <Pressable accessibilityRole="button" onPress={onCancel} style={[s.btn, s.float]}><Text style={s.btnText}>Cancel</Text></Pressable>

@@ -364,6 +364,14 @@ pub struct SearchOut {
     pub notice: Option<String>,
 }
 
+/// Where an action moved the thread (RSVP -> Done). `null` in the answer when nothing moved;
+/// the undo is a plain move back to `from` (no rule).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Moved {
+    pub from: crate::db::Container,
+    pub to: crate::db::Container,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -454,6 +462,13 @@ mod tests {
                 "attachments":[{"n":0,"name":"a.pdf","type":"application/pdf","size":10}]}],
             "reply":{"from":"me@x.example","to":["a@b.example"],"cc":[],"subject":"Re: Hi"}}));
         rt::<Att>(json!({"n":1,"name":"b","type":"text/plain"}));
+    }
+
+    #[test]
+    fn moved() {
+        let m = rt::<Moved>(json!({"from":"needs-answer","to":"done"}));
+        assert_eq!(m.from, crate::db::Container::NeedsAnswer);
+        rt::<Option<Moved>>(Value::Null);
     }
 
     #[test]

@@ -129,3 +129,34 @@ pub fn test_device(state: &AppState) {
         })
         .unwrap();
 }
+
+/// Asserts that each `(method, path)` answers 401 without a token and 401 with only a valid
+/// session cookie (the API takes Bearer device tokens only). For WP-S3 / WP-S4 route tests.
+pub async fn api_guard(app: &Router, state: &AppState, routes: &[(&str, &str)]) {
+    use axum::body::Body;
+    use axum::http::{StatusCode, header};
+    use tower::ServiceExt;
+    let cookie = fresh_session_cookie(state);
+    for &(method, path) in routes {
+        for with_cookie in [false, true] {
+            let mut b = Request::builder()
+                .method(method)
+                .uri(path)
+                .header("sec-fetch-site", "same-origin")
+                .header(header::CONTENT_TYPE, "application/json");
+            if with_cookie {
+                b = b.header(header::COOKIE, &cookie);
+            }
+            let res = app
+                .clone()
+                .oneshot(b.body(Body::from("{}")).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(
+                res.status(),
+                StatusCode::UNAUTHORIZED,
+                "{method} {path} (session cookie: {with_cookie})"
+            );
+        }
+    }
+}

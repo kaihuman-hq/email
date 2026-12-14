@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { FlatList, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { router } from 'expo-router';
+import { goBack } from '../src/nav/back';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useApi } from '../src/api/client';
@@ -101,7 +102,7 @@ export default function SearchScreen() {
         <TextInput value={q} onChangeText={setQ} autoFocus placeholder="Search mail" accessibilityLabel="Search mail" placeholderTextColor={p.mut}
           autoCapitalize="none" autoCorrect={false} returnKeyType="search" clearButtonMode="while-editing"
           style={[st.input, { color: p.fg, backgroundColor: p.card, borderColor: p.edge }, lift(p, 1)]} />
-        <Pressable accessibilityRole="button" accessibilityLabel="Close search" onPress={() => router.back()} style={st.close}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Close search" onPress={() => goBack()} style={st.close}>
           <Text style={[st.closeText, { color: p.fg2 }]}>Close</Text>
         </Pressable>
       </View>

@@ -23,7 +23,7 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | ISC | 2 |
 | ISC AND (Apache-2.0 OR ISC) | 1 |
 | ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0) | 1 |
-| MIT | 58 |
+| MIT | 59 |
 | MIT AND BSD-3-Clause | 1 |
 | MIT OR Apache-2.0 | 155 |
 | MIT OR Apache-2.0 OR LGPL-2.1-or-later | 1 |
@@ -205,6 +205,7 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | proc-macro2-diagnostics | 0.10.1 | MIT/Apache-2.0 | no | no | https://github.com/SergioBenitez/proc-macro2-diagnostics |
 | cargo | pulldown-cmark | 0.13.6 | MIT | yes | no | https://github.com/raphlinus/pulldown-cmark |
 | cargo | pulldown-cmark-escape | 0.11.0 | MIT | no | no | https://github.com/raphlinus/pulldown-cmark |
+| cargo | qrcodegen | 1.8.0 | MIT | yes | no | https://github.com/nayuki/QR-Code-generator |
 | cargo | quinn | 0.11.12 | MIT OR Apache-2.0 | no | no | https://github.com/quinn-rs/quinn |
 | cargo | quinn-proto | 0.11.19 | MIT OR Apache-2.0 | no | no | https://github.com/quinn-rs/quinn |
 | cargo | quinn-udp | 0.5.16 | MIT OR Apache-2.0 | no | no | https://github.com/quinn-rs/quinn |

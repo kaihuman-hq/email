@@ -3,7 +3,7 @@
 // a success haptic and back to Today.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { router } from 'expo-router';
+import { goBack } from '../src/nav/back';
 import Animated, { FadeIn } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { Sender } from '../src/api/types';
@@ -41,7 +41,7 @@ export default function ScreenerScreen() {
     setEnded(true);
     if (cheer) haptics.success();
     clearTimeout(endTimer.current);
-    endTimer.current = setTimeout(() => { if (router.canGoBack()) router.back(); else router.replace('/today'); }, END_MS);
+    endTimer.current = setTimeout(() => goBack(), END_MS);
   }, []);
 
   useEffect(() => { if (senders && senders.length === 0) finish(false); }, [senders, finish]);
@@ -73,7 +73,7 @@ export default function ScreenerScreen() {
         <Text style={[s.count, { color: pal.mut }]} accessibilityLiveRegion="polite">
           {senders && !ended && total ? `${Math.min(i + 1, total)} of ${total}` : ''}
         </Text>
-        <Pressable onPress={() => router.back()} accessibilityRole="button" accessibilityLabel="Close" hitSlop={12} style={s.side}>
+        <Pressable onPress={() => goBack()} accessibilityRole="button" accessibilityLabel="Close" hitSlop={12} style={s.side}>
           <Close color={pal.fg} />
         </Pressable>
       </View>

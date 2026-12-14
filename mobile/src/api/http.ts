@@ -1,14 +1,24 @@
 // HTTP back end: /api/v1 on the paired server, Bearer token (mock demo: none needed).
 import type {
   Api, ActionsOut, Draft, Home, Identity, ListPage, LiveEvent, Meta, Op, PairOut, Prefs,
-  SearchOut, SendIn, SendOut, Sender, Suggestion, ThreadDoc, Upload, View, DevicePut,
+  SearchOut, SendIn, SendOut, Sender, Suggestion, ThreadDoc, Upload, View2, DevicePut,
 } from './types';
+import { triage } from './http-triage';
+import { manage } from './http-manage';
 
 export class ApiFailure extends Error {
   constructor(public status: number, public code: string, message: string) { super(message); }
 }
 
 export interface HttpConfig { base: string; token?: string; onUnauthorized?: () => void }
+
+/** What http-triage.ts / http-manage.ts get: the JSON call, a query builder, the `/api/v1` root. */
+export interface HttpCtx {
+  call<T>(method: string, path: string, body?: unknown, raw?: boolean, contentType?: string): Promise<T>;
+  qs(o: Record<string, string | number | undefined>): string;
+  root: string;
+  token?: string;
+}
 
 export function httpApi(cfg: HttpConfig): Api {
   const root = cfg.base.replace(/\/+$/, '') + '/api/v1';
@@ -42,11 +52,14 @@ export function httpApi(cfg: HttpConfig): Api {
     return p.length ? '?' + p.join('&') : '';
   };
 
+  const ctx: HttpCtx = { call, qs, root, token: cfg.token };
   return {
+    ...triage(ctx),
+    ...manage(ctx),
     meta: () => call<Meta>('GET', '/meta'),
     pair: (code, device) => call<PairOut>('POST', '/pair', { code, device }),
     home: (tzo) => call<Home>('GET', '/home' + qs({ tzo })),
-    list: (view: View, q = {}) => call<ListPage>('GET', `/list/${view}` + qs(q)),
+    list: (view: View2, q = {}) => call<ListPage>('GET', `/list/${view}` + qs(q)),
     screener: () => call<{ senders: Sender[] }>('GET', '/screener'),
     thread: (id) => call<ThreadDoc>('GET', `/threads/${id}`),
     htmlUrl: (msg, images) => `${root}/messages/${msg}/html?images=${images ? 1 : 0}`,

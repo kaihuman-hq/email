@@ -1,12 +1,23 @@
 // End-to-end flow of the web export against a FRESH mock demo (it changes the demo's data):
 // Pair -> Today -> list -> swipe Done -> Undo -> thread -> Later sheet -> reply -> Send -> Undo
-// -> Screener deck -> Clear -> Zero. Exit code 1 on a miss.
+// -> Screener deck -> Clear -> Zero; WP-0 bug checks (direct loads close to Today, gear, one pill,
+// leave the demo). Exit code 1 on a miss.
 //
 //   (cd mobile && pnpm install && npx expo export --platform web)
 //   DEMO_MOCK=1 DEMO_MOBILE_DIST=mobile/dist <demo binary built with
 //     cargo build --release -p email-server --example demo>
 //   node mobile/e2e/flow.mjs http://127.0.0.1:8099/m/
 import { launch, pairMock, url, drag, toZero, BASE } from './lib.mjs';
+
+/** WP-0 B1: a screen loaded directly (reload, deep link) closes to Today, not nowhere. */
+async function closesToToday(page, path, close) {
+  await page.goto(url(path));
+  await page.waitForTimeout(1200);
+  const btn = close(page).first();
+  if (!(await btn.waitFor({ state: 'visible', timeout: 6000 }).then(() => true, () => false))) return false;
+  await btn.click();
+  return page.waitForURL(/\/today/, { timeout: 6000 }).then(() => true, () => false);
+}
 
 let failed = 0;
 const check = (name, ok) => { console.log(ok ? 'ok  ' : 'FAIL', name); if (!ok) failed++; };
@@ -19,16 +30,27 @@ try {
   await pairMock(page);
   check('pair lands on Today', /\/today/.test(page.url()));
   check('Today shows a card', await seen(page.getByText('Needs you', { exact: true })));
+  check('gear on Today', await seen(page.getByRole('button', { name: 'Settings', exact: true })));
+
+  // 1b WP-0 B1: direct loads, Close -> Today
+  check('direct /search, Close -> Today', await closesToToday(page, 'search', (p) => p.getByRole('button', { name: 'Close search' })));
+  check('direct /compose, Cancel -> Today', await closesToToday(page, 'compose', (p) => p.getByLabel(/Cancel/)));
+  check('direct /clear, Close -> Today', await closesToToday(page, 'clear', (p) => p.getByRole('button', { name: 'Close', exact: true })));
+  check('direct /screener, Close -> Today', await closesToToday(page, 'screener', (p) => p.getByRole('button', { name: 'Close', exact: true })));
+  await page.goto(url('today'));
+  await seen(page.getByText('Needs you', { exact: true }));
 
   // 2 list, swipe Done, undo
   await page.getByText('Mail', { exact: true }).first().click();
   const row = page.getByText('Deploy to staging failed').first();
   check('list shows rows', await seen(row));
+  check('gear on List', await seen(page.getByRole('button', { name: 'Settings', exact: true })));
   const b = await row.boundingBox();
   await drag(page, 40, b.y + 10, 360);
   check('swipe right takes the row away', await gone(page.getByText('Deploy to staging failed')));
   const undo = page.getByText('Undo', { exact: true });
   check('Done pill has Undo', await seen(undo.last()));
+  check('exactly one pill after an action', (await undo.count()) === 1);
   await undo.last().click();
   check('Undo puts the row back', await seen(page.getByText('Deploy to staging failed')));
 
@@ -89,5 +111,30 @@ try {
   failed++;
 }
 await browser.close();
+
+// 7 WP-0 B3-B5: leave the demo (fresh browser storage), reload stays on Pair
+{
+  const { browser: b2, page: p2 } = await launch('light');
+  try {
+    await p2.goto(url('', '&demo=1'));
+    await p2.waitForURL(/today/, { timeout: 10000 });
+    check('demo chip opens settings', await seen(p2.getByRole('button', { name: 'Demo, open settings' })));
+    await p2.getByRole('button', { name: 'More', exact: true }).click();
+    check('More lists nine rows', await seen(p2.getByText('Outbox & drafts', { exact: true })));
+    await p2.getByRole('button', { name: 'Settings', exact: true }).last().click();
+    const leave = p2.getByText('Leave the demo', { exact: true });
+    check('More -> Settings', await seen(leave));
+    await leave.click();
+    check('Leave -> Pair', await p2.waitForURL(/\/pair/, { timeout: 8000 }).then(() => true, () => false)
+      && await seen(p2.getByText('Connect to my server')));
+    await p2.reload();
+    await p2.waitForTimeout(1500);
+    check('reload stays on Pair', !/today/.test(p2.url()) && await seen(p2.getByText('Connect to my server')));
+  } catch (e) {
+    console.log('FAIL exception (leave demo):', e.message.split('\n')[0]);
+    failed++;
+  }
+  await b2.close();
+}
 console.log(failed ? `${failed} miss(es)` : 'flow passed');
 process.exit(failed ? 1 : 0);

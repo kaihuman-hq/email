@@ -117,15 +117,7 @@ export default function Pair() {
 
   if (step === 'scan') {
     return (
-      <PairScan
-        onCancel={() => go('address')}
-        onScan={async (p) => {
-          setBusy(true); setError('');
-          try { await session.connectServer(p.baseUrl, p.code); after(); }
-          catch (e) { setError(words(e, 'code')); setBase(p.baseUrl); go('code'); }
-          finally { setBusy(false); }
-        }}
-      />
+      <PairScan onCancel={() => go('address')} />
     );
   }
   const isAddress = step === 'address';

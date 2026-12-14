@@ -3,6 +3,7 @@
 //! Paired phones (mobile WP-S2) live in [`phones`].
 
 mod phones;
+mod qr;
 
 use axum::extract::{Extension, Path, State};
 use axum::response::{IntoResponse, Redirect, Response};
