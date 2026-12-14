@@ -92,3 +92,40 @@ export function localDay(d: Date): string {
   const p = (n: number) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
+
+// ── Remind me / Delete in… (WP-M3): presets for the shared Later sheet in its other modes ──────
+
+/** Remind me: Tomorrow, In 3 days, Next week (all 8:00 local). */
+export function remindPresets(now: Date): Preset[] {
+  return [
+    { id: 'tomorrow', label: 'Tomorrow', at: at(now, 1) },
+    { id: 'later', label: 'In 3 days', at: at(now, 3) },
+    { id: 'next-week', label: 'In a week', at: at(now, 7) },
+  ];
+}
+
+/** `Delete/YYYY-MM-DD` date `days` from now (UTC day, as the server labels it). */
+export function deleteDate(now: Date, days: number): string {
+  const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + days));
+  return d.toISOString().slice(0, 10);
+}
+
+const WDL = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const MONL = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const ymd = (s: string) => { const [y, m, d] = s.split('-').map(Number); return new Date(Date.UTC(y!, m! - 1, d!)); };
+
+/** "Wed 24 Dec" (+ year when not this year); `long` = "Wednesday 24 December 2026" (screen readers). */
+export function formatDay(day: string, now: Date, long = false): string {
+  const d = ymd(day);
+  if (Number.isNaN(d.getTime())) return day;
+  if (long) return `${WDL[d.getUTCDay()]} ${d.getUTCDate()} ${MONL[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
+  const year = d.getUTCFullYear() === now.getFullYear() ? '' : ` ${d.getUTCFullYear()}`;
+  return `${WD[d.getUTCDay()]} ${d.getUTCDate()} ${MON[d.getUTCMonth()]}${year}`;
+}
+
+export interface DeletePreset { days: number; label: string; date: string }
+/** Delete in…: one row per configured day count (`Config.delete_after_days`, default 7 / 30 / 90). */
+export function deletePresets(now: Date, days: number[] = [7, 30, 90]): DeletePreset[] {
+  return days.filter((n) => Number.isInteger(n) && n > 0 && n <= 3650)
+    .map((n) => ({ days: n, label: n === 1 ? 'In 1 day' : `In ${n} days`, date: deleteDate(now, n) }));
+}

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chipsOf, saveAt, schedule, toServer, fromServer, isEmpty, splitAddrs, bareAddr, validAddr, replySubject, draftKey, type Form } from './draft-core.ts';
+import { chipsOf, saveAt, schedule, toServer, fromServer, isEmpty, splitAddrs, bareAddr, validAddr, replySubject, forwardSubject, draftKey, type Form } from './draft-core.ts';
 
 const form = (p: Partial<Form> = {}): Form => ({ to: [], cc: [], bcc: [], subject: '', body: '', mode: 'new', from: 'me@x.example', uploads: [], ...p });
 
@@ -70,4 +70,12 @@ test('chips follow the upload ids; unknown names read "Attachment"', () => {
     { id: 'b', name: 'Attachment', size: 0, type: '' },
   ]);
   assert.deepEqual(chipsOf([], known), []);
+});
+
+test('forward: own draft key and one Fwd: prefix', () => {
+  assert.equal(draftKey('77', true), '77:fwd');
+  assert.equal(draftKey(undefined, true), 'new');
+  assert.equal(forwardSubject('Hello'), 'Fwd: Hello');
+  assert.equal(forwardSubject('Fwd: Hello'), 'Fwd: Hello');
+  assert.equal((toServer(form({ mode: 'forward' }), 1).fields as Record<string, unknown>).mode, 'forward');
 });

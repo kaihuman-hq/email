@@ -30,8 +30,12 @@ export function Tag({ text }: { text: string }) {
   );
 }
 
-export const Row = memo(function Row({ thread, note, onPress, onLongPress, pad = gutter, surface }: {
+const SELECT_ACTIONS = [{ name: 'select', label: 'Select' }];
+
+export const Row = memo(function Row({ thread, note, onPress, onLongPress, pad = gutter, surface, selecting, selected, onSelect }: {
   thread: Thread; note?: string; onPress?: () => void; onLongPress?: () => void; pad?: number;
+  /** Multi-select: the avatar long-press selects; while `selecting` a tap on the row toggles. */
+  selecting?: boolean; selected?: boolean; onSelect?: () => void;
   /** Background when not pressed (a card's colour inside a card; default: transparent). */
   surface?: string;
 }) {
@@ -49,18 +53,30 @@ export const Row = memo(function Row({ thread, note, onPress, onLongPress, pad =
   const padY = 15;
   return (
     <Pressable
-      onPress={onPress}
+      onPress={selecting ? onSelect : onPress}
       onLongPress={onLongPress}
       accessibilityRole="button"
+      accessibilityState={selecting || selected ? { selected: !!selected } : undefined}
       accessibilityLabel={`${u ? 'Unread. ' : ''}${sender}. ${thread.subject}. ${time}`}
+      accessibilityActions={onSelect ? SELECT_ACTIONS : undefined}
+      onAccessibilityAction={onSelect ? (e) => { if (e.nativeEvent.actionName === 'select') onSelect(); } : undefined}
       style={({ pressed }) => ({
         flexDirection: 'row', alignItems: 'flex-start', minHeight: 84 * Math.max(1, fontScale * 0.9),
-        paddingVertical: padY, paddingHorizontal: pad, backgroundColor: pressed ? c.paper2 : (surface ?? 'transparent'),
+        paddingVertical: padY, paddingHorizontal: pad, backgroundColor: pressed || selected ? c.paper2 : (surface ?? 'transparent'),
       })}>
       {u ? <UnreadMark pad={pad} top={padY + 4} /> : null}
-      <View style={{ paddingTop: 2 }}>
-        <Avatar tile={thread.from.tile} addr={thread.from.addr} name={thread.from.mine ? '' : thread.from.name} size={TILE} />
-      </View>
+      {/* Not its own accessible element (no button in a button): screen readers select via the row's action. */}
+      <Pressable
+        accessible={false} testID={`select-${thread.id}`}
+        hitSlop={4} disabled={!onSelect} onLongPress={onSelect} onPress={selecting ? onSelect : onPress} style={{ paddingTop: 2 }}>
+        {selected ? (
+          <View style={{ width: TILE, height: TILE, borderRadius: TILE / 2, backgroundColor: c.acc, alignItems: 'center', justifyContent: 'center' }}>
+            <Icon name="check" color={c.onAcc} size={18} />
+          </View>
+        ) : (
+          <Avatar tile={thread.from.tile} addr={thread.from.addr} name={thread.from.mine ? '' : thread.from.name} size={TILE} />
+        )}
+      </Pressable>
       <View style={{ flex: 1, marginLeft: 14, gap: 2 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
           <T v="sender" c={u ? 'fg' : 'fg2'} numberOfLines={1}

@@ -1,0 +1,91 @@
+{
+  "thread": {
+    "t": "thread",
+    "id": "1012",
+    "subject": "Invitation: Design review, Wed 16 Dec",
+    "snippet": "Jonas Weber invited you to Design review.",
+    "at": 1797055200,
+    "unread": true,
+    "n": 1,
+    "container": "needs-answer",
+    "from": {
+      "name": "Jonas Weber",
+      "addr": "jonas@weber-studio.example",
+      "mine": false,
+      "tile": {
+        "text": "JW",
+        "ring": "mid",
+        "hue": 28
+      }
+    },
+    "att": true,
+    "needs": true,
+    "labels": [],
+    "projects": [
+      "Acme"
+    ],
+    "state": {
+      "todo": false,
+      "aside": false,
+      "muted": false
+    }
+  },
+  "messages": [
+    {
+      "id": "5101",
+      "from": {
+        "name": "Jonas Weber",
+        "addr": "jonas@weber-studio.example",
+        "mine": false,
+        "tile": {
+          "text": "JW",
+          "ring": "mid",
+          "hue": 28
+        }
+      },
+      "to": [
+        "me@kaihuman.example"
+      ],
+      "cc": [],
+      "at": 1797055200,
+      "read": false,
+      "text": "Jonas Weber invited you to Design review.\n\nWe walk through the new floor plan screens. Bring your notes.\n\nRoom 2 or video link in the invite.",
+      "has_html": false,
+      "show_html": false,
+      "blocked_images": false,
+      "trackers": [],
+      "attachments": [
+        {
+          "n": 0,
+          "name": "invite.ics",
+          "type": "text/calendar",
+          "size": 1830
+        },
+        {
+          "n": 1,
+          "name": "agenda.pdf",
+          "type": "application/pdf",
+          "size": 96256
+        }
+      ]
+    }
+  ],
+  "reply": {
+    "from": "me@kaihuman.example",
+    "to": [
+      "jonas@weber-studio.example"
+    ],
+    "cc": [],
+    "subject": "Re: Invitation: Design review, Wed 16 Dec"
+  },
+  "unsub": false,
+  "invite": {
+    "title": "Design review",
+    "start": 1797411600,
+    "end": 1797415200,
+    "all_day": false,
+    "where": "Room 2 / video",
+    "cancelled": false,
+    "can_answer": true
+  }
+}

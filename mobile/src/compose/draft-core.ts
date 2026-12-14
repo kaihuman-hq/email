@@ -4,15 +4,15 @@ import type { Upload } from '../api/types.ts';
 
 export interface Form {
   to: string[]; cc: string[]; bcc: string[]; subject: string; body: string;
-  mode: 'new' | 'reply' | 'reply_all'; from: string; uploads: string[];
+  mode: 'new' | 'reply' | 'reply_all' | 'forward'; from: string; uploads: string[];
 }
 
 /** Server key: `<thread id>` for a reply, `new` for new mail (same keys as the web). */
-export const draftKey = (thread?: string): string => (thread ? thread : 'new');
+export const draftKey = (thread?: string, forward = false): string => (thread ? (forward ? `${thread}:fwd` : thread) : 'new');
 
 /** `PUT /drafts/{key}` body (web shape: fields are strings, `atts` = comma-separated upload ids). */
 export function toServer(f: Form, at: number, rev?: number): Record<string, unknown> {
-  const mode = f.mode === 'new' ? '' : f.mode === 'reply_all' ? 'all' : 'reply';
+  const mode = f.mode === 'new' ? '' : f.mode === 'reply_all' ? 'all' : f.mode === 'forward' ? 'forward' : 'reply';
   const fields: Record<string, unknown> = { to: f.to.join(', '), cc: f.cc.join(', '), bcc: f.bcc.join(', '), subject: f.subject, mode, from: f.from };
   if (f.uploads.length) fields.atts = f.uploads.join(',');
   const out: Record<string, unknown> = { body: f.body, fields, updated_at: at };
@@ -105,4 +105,9 @@ export const validAddr = (s: string): boolean => /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]
 /** "Re: " once (Re/RE/Aw/Fwd kept as is). */
 export function replySubject(s: string): string {
   return /^(re|aw|sv|antw)\s*:/i.test(s.trim()) ? s.trim() : `Re: ${s.trim()}`;
+}
+
+/** "Fwd: " once (Fwd/Fw kept as is). */
+export function forwardSubject(s: string): string {
+  return /^(fwd?|wg)\s*:/i.test(s.trim()) ? s.trim() : `Fwd: ${s.trim()}`;
 }
