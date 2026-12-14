@@ -551,7 +551,7 @@ pub fn count_label_threads(conn: &Connection, label: &str, f: &ListFilter) -> Db
 }
 
 /// Add / remove labels on every stored message of a thread (local mirror of a STORE).
-fn edit_message_labels(
+pub(crate) fn edit_message_labels(
     conn: &Connection,
     gm_thrid: i64,
     add: &[String],

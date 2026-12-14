@@ -17,6 +17,7 @@ const KEYS: Hint[] = [
   { op: 'is:', desc: 'unread, read, starred, snoozed, muted, needs' },
   { op: 'has:attachment', desc: 'with an attachment' },
   { op: 'filename:', desc: 'attachment name, filename:pdf' },
+  { op: 'larger:', desc: 'message size, larger:5M (also smaller:, size:)' },
   { op: 'category:', desc: 'sender category, category:finance' },
   { op: 'label:', desc: 'Gmail label' },
   { op: 'newer_than:', desc: '2d, 3m, 1y' },
