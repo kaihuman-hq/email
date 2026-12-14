@@ -160,7 +160,7 @@ test('thread() synthesizes a doc for rows without one; search filters', async ()
 test('an op the fixture does not know answers unknown_op, the rest of the batch still runs', async () => {
   const api = mk();
   const out = await api.actions([
-    { op: 'mute', ids: ['1003'], on: true },
+    { op: 'teleport', ids: ['1003'] } as unknown as Op, // WP-M3 made the v2 ops (mute, …) real
     { op: 'frobnicate', ids: ['1003'] } as unknown as Op,
     { op: 'read', ids: ['1003'] },
   ]);

@@ -1,6 +1,6 @@
 // Pure in-memory back end over fixture data: reads, and ops applied for real with exact undo.
 import type {
-  Api, ActionsOut, Container, Counts, Home, ListPage, ThreadDoc, Sender, SearchOut, Identity, View, Op,
+  Api, ActionsOut, Config, Container, Counts, Home, ListPage, ThreadDoc, Sender, SearchOut, Identity, View, Op,
   OpResult, OpV1, Thread, Stack, Item, Section,
 } from './types.ts';
 import { applyTriage, listTriage, triage } from './fixture-triage-core.ts';
@@ -13,6 +13,8 @@ export interface FixtureData {
   screener: { senders: Sender[] };
   search: SearchOut;
   identities: { identities: Identity[] };
+  /** `GET /config` (WP-M3, fixtures/config.json). */
+  config?: Config;
 }
 
 export type Reason = 'trash' | 'snooze' | 'blocked' | 'screener' | 'spam';
