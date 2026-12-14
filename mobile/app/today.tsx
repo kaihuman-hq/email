@@ -111,7 +111,7 @@ function AgendaCard({ events }: { events: AgendaEvent[] }) {
   const off = tzo();
   const next = [...events].sort((a, b) => Number(b.all_day) - Number(a.all_day) || a.start - b.start).slice(0, 3);
   return (
-    <Card title="Agenda">
+    <Card title="Agenda" onPressTitle={() => router.push('/calendar' as never)}>
       <View style={{ flexDirection: 'row', paddingHorizontal: CARD_PAD - 4, paddingTop: 6, paddingBottom: CARD_PAD }}>
         {next.map((ev, i) => (
           <View key={i} style={{ flex: 1, paddingHorizontal: 4, borderLeftWidth: i ? 1 : 0, borderLeftColor: c.line, paddingLeft: i ? 12 : 4, gap: 3 }}>
@@ -148,6 +148,16 @@ function SectionCard({ s }: { s: Section }) {
   );
 }
 
+function ProblemsCard({ s }: { s: Section }) {
+  return (
+    <Card title="Problems" aside={String(s.total)} footer="Open outbox" onFooter={() => router.push('/outbox' as never)}>
+      <View style={{ paddingHorizontal: gutter - 4, paddingTop: 6, paddingBottom: 14 }}>
+        <T v="row2" c="fg2">{`${s.total} need a look`}</T>
+      </View>
+    </Card>
+  );
+}
+
 function Calm({ home }: { home: Home }) {
   const now = useNow();
   const lines: string[] = [];
@@ -171,13 +181,13 @@ export default function Today() {
 
   const home = q.data;
   const sections = home
-    ? ORDER.map((k) => home.sections.find((s) => s.key === k)).filter((s): s is Section => !!s && s.items.length > 0)
+    ? ORDER.map((k) => home.sections.find((s) => s.key === k)).filter((s): s is Section => !!s && (s.items.length > 0 || (s.key === 'problems' && s.total > 0)))
     : [];
   const blocks: { key: string; node: React.ReactNode }[] = [];
   if (home) {
     if (home.screener.senders > 0) blocks.push({ key: 'screener', node: <ScreenerCard home={home} /> });
     if (home.agenda.length > 0) blocks.push({ key: 'agenda', node: <AgendaCard events={home.agenda} /> });
-    for (const s of sections) blocks.push({ key: s.key, node: <SectionCard s={s} /> });
+    for (const s of sections) blocks.push({ key: s.key, node: s.key === 'problems' ? <ProblemsCard s={s} /> : <SectionCard s={s} /> });
   }
   const calm = home && home.sync.backfill_done && blocks.length === 0;
 
