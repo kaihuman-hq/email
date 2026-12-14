@@ -25,7 +25,7 @@ function Chip({ label, on, onPress, role = 'checkbox', a11y }: {
   const pal = usePalette();
   return (
     <Pressable onPress={onPress} accessibilityRole={role} accessibilityLabel={a11y ?? label}
-      accessibilityState={role === 'checkbox' ? { checked: on } : { selected: on }}
+      accessibilityState={role === 'checkbox' ? { checked: on } : { checked: on, selected: on }}
       style={({ pressed }) => [s.chip, {
         borderColor: on ? pal.acc : pal.line2, backgroundColor: on ? pal.accSub : pressed ? pal.pane : 'transparent',
       }]}>

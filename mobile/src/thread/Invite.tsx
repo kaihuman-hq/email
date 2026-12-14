@@ -56,7 +56,7 @@ export function Invite({ id, inv }: { id: string; inv: InviteDoc }) {
             const on = answer === o.answer;
             return (
               <Pressable key={o.answer} onPress={() => pick(o.answer)} accessibilityRole="radio" accessibilityLabel={o.label}
-                accessibilityState={{ selected: on, disabled: busy }}
+                aria-checked={on} accessibilityState={{ checked: on, selected: on, disabled: busy }}
                 style={({ pressed }) => [s.opt, i ? { borderLeftWidth: StyleSheet.hairlineWidth * 2, borderLeftColor: c.line2 } : null,
                   { backgroundColor: on ? c.acc : pressed ? c.pane : 'transparent' }]}>
                 <T v="ui" style={{ color: on ? c.onAcc : c.fg }} center>{o.label}</T>

@@ -51,7 +51,7 @@ export function Sender({ open, onClose, who }: { open: boolean; onClose: () => v
               const on = picked === c.id;
               return (
                 <Pressable key={c.id} onPress={() => pick(c.id)} accessibilityRole="radio" accessibilityLabel={c.label}
-                  accessibilityState={{ selected: on }}
+                  aria-checked={on} accessibilityState={{ checked: on, selected: on }}
                   style={({ pressed }) => [s.chip, { borderColor: on ? pal.acc : pal.line2, backgroundColor: on ? pal.accSub : pressed ? pal.pane : 'transparent' }]}>
                   <Text style={[s.chipText, { color: on ? pal.accText : pal.fg }]}>{c.label}</Text>
                 </Pressable>

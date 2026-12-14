@@ -1,7 +1,7 @@
-// Selection bar: count, Done / Move / Label / Delete / More, and Cancel. Sits at the bottom above
-// the safe area on a paper card.
+// Selection bar: count, Done / Move / Label / Delete / More, and Cancel. Sits just above the floating
+// dock (which stays: it is app-wide) on a paper card, in the thumb zone.
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useDockInset } from '../ui/Dock';
 import { usePalette } from '../actions/palette';
 import { lift } from '../theme';
 import { font, space } from '../theme/tokens';
@@ -13,9 +13,9 @@ const BTN: { id: BarAct; label: string }[] = [
 
 export function Bar({ n, onAct, onCancel }: { n: number; onAct: (a: BarAct) => void; onCancel: () => void }) {
   const p = usePalette();
-  const ins = useSafeAreaInsets();
+  const dock = useDockInset();
   return (
-    <View accessibilityViewIsModal={false} style={[st.bar, { bottom: ins.bottom + space.s, backgroundColor: p.card, borderColor: p.line2 }, lift(p, 2)]}>
+    <View accessibilityViewIsModal={false} style={[st.bar, { bottom: dock - 20, backgroundColor: p.card, borderColor: p.line2 }, lift(p, 2)]}>
       <View style={st.top}>
         <Text style={[st.count, { color: p.fg }]} accessibilityLiveRegion="polite">{n} selected</Text>
         <Pressable accessibilityRole="button" accessibilityLabel="Cancel selection" onPress={onCancel} style={st.hit}>

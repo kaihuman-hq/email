@@ -71,7 +71,7 @@ export function Picker({ open, onClose, title, lists, items, onDone, placeholder
         {rows.items.map((it) => (
           <Pressable key={it.name} onPress={() => flip(it.name)}
             accessibilityRole={single ? 'radio' : 'checkbox'}
-            accessibilityState={single ? { selected: it.state === 'on' } : { checked: it.state === 'mixed' ? 'mixed' : it.state === 'on' }}
+            accessibilityState={single ? { checked: it.state === 'on', selected: it.state === 'on' } : { checked: it.state === 'mixed' ? 'mixed' : it.state === 'on' }}
             accessibilityLabel={it.name}
             style={({ pressed }) => [s.row, { borderBottomColor: pal.line, backgroundColor: pressed ? pal.pane : 'transparent' }]}>
             <Box state={it.state} />
