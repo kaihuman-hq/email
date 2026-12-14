@@ -192,7 +192,7 @@ export function SwipeRow({ item, onDone, onLater, onDelete, children, doneLabel 
   const under = useAnimatedStyle(() => {
     const p = progress(x.value, width.value);
     if (x.value < 0 && deep && (x.value < 0 ? deepProgress(rawX.value, width.value) : 0) > 0) {
-      return { backgroundColor: interpolateColor((x.value < 0 ? deepProgress(rawX.value, width.value) : 0), [0, 1], [pal.warnBg, pal.bad]), opacity: 1 };
+      return { backgroundColor: interpolateColor((x.value < 0 ? deepProgress(rawX.value, width.value) : 0), [0, 0.8, 1], [pal.warnBg, pal.warnBg, pal.bad]), opacity: 1 };
     }
     const to = x.value >= 0 ? pal.acc : pal.warnBg;
     return { backgroundColor: interpolateColor(p, [0, 1], [pal.pane, to]), opacity: x.value === 0 ? 0 : 1 };
