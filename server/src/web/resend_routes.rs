@@ -30,9 +30,19 @@ pub fn router() -> Router<AppState> {
         .route("/outbox/{id}/refile", post(refile))
 }
 
-/// `GET /outbox/{id}/resend`: the compose form, filled from the failed row.
-async fn resend(State(s): State<AppState>, Path(id): Path<String>) -> AppResult<Markup> {
-    let id2 = id.clone();
+/// What the failed row held: the mail, its thread (a failed reply), its files and the project
+/// choice (all project names, the pending one).
+pub(crate) struct Resend {
+    pub mail: OutgoingEmail,
+    pub thread: Option<i64>,
+    pub files: Vec<Meta>,
+    pub projects: Vec<String>,
+    pub project: String,
+}
+
+/// Read the failed row `id` (shared with `/api/v1`); 404 when it is not a failed send.
+pub(crate) async fn resend_core(s: &AppState, id: &str) -> AppResult<Resend> {
+    let id2 = id.to_string();
     let found =
         s.db.call(move |c| {
             let Some(row) = outbox::get(c, &id2)?.filter(|r| r.status == OutboxStatus::Failed)
@@ -57,11 +67,29 @@ async fn resend(State(s): State<AppState>, Path(id): Path<String>) -> AppResult<
                 .and_then(|l| projects::name_of(&l).map(str::to_string))
                 .filter(|n| all.contains(n))
                 .unwrap_or_default();
-            Ok(Some((mail, thread, files, (all, pre))))
+            Ok(Some((mail, thread, files, all, pre)))
         })
         .await?;
-    let (mail, thread, files, (all, pre)) =
+    let (mail, thread, files, projects, project) =
         found.ok_or_else(|| AppError::not_found("failed message not found"))?;
+    Ok(Resend {
+        mail,
+        thread,
+        files,
+        projects,
+        project,
+    })
+}
+
+/// `GET /outbox/{id}/resend`: the compose form, filled from the failed row.
+async fn resend(State(s): State<AppState>, Path(id): Path<String>) -> AppResult<Markup> {
+    let Resend {
+        mail,
+        thread,
+        files,
+        projects: all,
+        project: pre,
+    } = resend_core(&s, &id).await?;
     let from = s
         .cfg
         .identity(&mail.from)
@@ -144,10 +172,11 @@ fn fill(form: &str, bcc: &str, body: &str, extra: &str) -> Option<String> {
     ))
 }
 
-/// `POST /outbox/{id}/refile`: file a delivered mail in Sent again; answers with the
-/// refreshed Scheduled page.
-async fn refile(State(s): State<AppState>, Path(id): Path<String>) -> AppResult<Response> {
-    if !s.db.call(move |c| outbox::refile(c, &id)).await? {
+/// Reset the APPEND tries and retry the APPEND now (shared with `/api/v1`). Returns whether
+/// the mail is filed afterwards (a slower APPEND keeps running in the background).
+pub(crate) async fn refile_core(s: &AppState, id: String) -> AppResult<bool> {
+    let id2 = id.clone();
+    if !s.db.call(move |c| outbox::refile(c, &id2)).await? {
         return Err(AppError::not_found("message not found"));
     }
     // Retry the APPEND now instead of waiting for the worker's next pass. Wait up to 2.5 s so
@@ -163,6 +192,17 @@ async fn refile(State(s): State<AppState>, Path(id): Path<String>) -> AppResult<
         }
     });
     let _ = tokio::time::timeout(std::time::Duration::from_millis(2500), job).await;
+    let filed =
+        s.db.call(move |c| Ok(outbox::get(c, &id)?.map(|r| r.status)))
+            .await?
+            != Some(OutboxStatus::SentUnarchived);
+    Ok(filed)
+}
+
+/// `POST /outbox/{id}/refile`: file a delivered mail in Sent again; answers with the
+/// refreshed Scheduled page.
+async fn refile(State(s): State<AppState>, Path(id): Path<String>) -> AppResult<Response> {
+    refile_core(&s, id).await?;
     let mut r = super::compose_extra::scheduled_markup(&s)
         .await?
         .into_response();

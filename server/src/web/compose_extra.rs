@@ -63,7 +63,7 @@ pub struct ScheduledRow {
 }
 
 impl ScheduledRow {
-    fn from_outbox(r: &OutboxRow) -> Self {
+    pub(crate) fn from_outbox(r: &OutboxRow) -> Self {
         let m: OutgoingEmail = serde_json::from_str(&r.payload_json).unwrap_or_default();
         Self {
             id: r.id.clone(),
@@ -80,7 +80,7 @@ pub fn wants_json(h: &HeaderMap) -> bool {
         .is_some_and(|v| v.contains("application/json"))
 }
 
-async fn rows(s: &AppState) -> AppResult<Vec<ScheduledRow>> {
+pub(crate) async fn rows(s: &AppState) -> AppResult<Vec<ScheduledRow>> {
     let list = s.db.call(|c| outbox::list_scheduled(c, now_unix())).await?;
     Ok(list.iter().map(ScheduledRow::from_outbox).collect())
 }
@@ -95,7 +95,7 @@ pub struct FailedRow {
     pub files: Vec<String>,
 }
 
-async fn failed_rows(s: &AppState) -> AppResult<Vec<FailedRow>> {
+pub(crate) async fn failed_rows(s: &AppState) -> AppResult<Vec<FailedRow>> {
     s.db.call(|c| {
         let failed = outbox::list_failed(c)?.into_iter().map(|r| (r, false));
         let not_filed = outbox::list_not_filed(c)?.into_iter().map(|r| (r, true));
@@ -132,12 +132,8 @@ async fn scheduled(State(s): State<AppState>, h: HeaderMap) -> AppResult<Respons
     Ok(tpl::scheduled_page(&list, &failed, now_unix()).into_response())
 }
 
-/// `DELETE /outbox/{id}/failed`: drop a failed send; answers with the refreshed page.
-async fn discard_failed(
-    State(s): State<AppState>,
-    Path(id): Path<String>,
-    h: HeaderMap,
-) -> AppResult<Response> {
+/// Drop a failed send and undo its after-send move (shared with `/api/v1`).
+pub(crate) async fn discard_failed_core(s: &AppState, id: String) -> AppResult<()> {
     let moved =
         s.db.call(move |c| {
             let tx = c.transaction()?;
@@ -158,6 +154,16 @@ async fn discard_failed(
             .ui_tx
             .send(crate::web::UiEvent::ThreadUpdated { gm_thrid: t });
     }
+    Ok(())
+}
+
+/// `DELETE /outbox/{id}/failed`: drop a failed send; answers with the refreshed page.
+async fn discard_failed(
+    State(s): State<AppState>,
+    Path(id): Path<String>,
+    h: HeaderMap,
+) -> AppResult<Response> {
+    discard_failed_core(&s, id).await?;
     let mut r = if wants_json(&h) {
         axum::Json(serde_json::json!({"discarded": true})).into_response()
     } else {
@@ -170,18 +176,24 @@ async fn discard_failed(
     Ok(r)
 }
 
-/// `POST /outbox/{id}/send-now`: due immediately; answers with the refreshed list.
-async fn send_now(
-    State(s): State<AppState>,
-    Path(id): Path<String>,
-    h: HeaderMap,
-) -> AppResult<Response> {
+/// Make a scheduled row due now (shared with `/api/v1`).
+pub(crate) async fn send_now_core(s: &AppState, id: String) -> AppResult<()> {
     let ok =
         s.db.call(move |c| outbox::send_now(c, &id, now_unix()))
             .await?;
     if !ok {
         return Err(AppError::not_found("scheduled message not found"));
     }
+    Ok(())
+}
+
+/// `POST /outbox/{id}/send-now`: due immediately; answers with the refreshed list.
+async fn send_now(
+    State(s): State<AppState>,
+    Path(id): Path<String>,
+    h: HeaderMap,
+) -> AppResult<Response> {
+    send_now_core(&s, id).await?;
     let mut r = if wants_json(&h) {
         axum::Json(serde_json::json!({"sent": true})).into_response()
     } else {
@@ -277,19 +289,15 @@ async fn unsub_get(
     })
 }
 
-/// `POST /threads/{id}/unsubscribe`: one-click → POST to the sender, mailto → queue the mail,
-/// link → hand the URL back for the browser. Then the thread moves to Done.
-async fn unsub_post(
-    State(s): State<AppState>,
-    Path(id): Path<i64>,
-    h: HeaderMap,
-) -> AppResult<Response> {
+/// Unsubscribe for a thread (one-click POST, mailto queued, link handed back) and move it to
+/// Done. Returns the method used and the URL for a link (shared with `/api/v1`).
+pub(crate) async fn unsub_core(s: &AppState, id: i64) -> AppResult<(Method, Option<String>)> {
     let msgs = s
         .db
         .call(move |c| Ok(threads::get_thread(c, id)?.map(|_| threads::thread_messages(c, id))))
         .await?
         .ok_or_else(|| AppError::not_found("thread not found"))??;
-    let method = method_of(&s, id)
+    let method = method_of(s, id)
         .await?
         .ok_or_else(|| AppError::bad("no unsubscribe link in this conversation"))?;
     let mut url = None;
@@ -308,7 +316,7 @@ async fn unsub_post(
             }
         }
         Method::Mailto { to, subject, body } => {
-            let from = super::compose::reply_identity(&s, &msgs);
+            let from = super::compose::reply_identity(s, &msgs);
             let ident = s
                 .cfg
                 .identity(&from)
@@ -332,7 +340,18 @@ async fn unsub_post(
         }
         Method::Link { url: u } => url = Some(u.clone()),
     }
-    super::routes::apply_container(&s, id, Container::Done).await?;
+    super::routes::apply_container(s, id, Container::Done).await?;
+    Ok((method, url))
+}
+
+/// `POST /threads/{id}/unsubscribe`: one-click → POST to the sender, mailto → queue the mail,
+/// link → hand the URL back for the browser. Then the thread moves to Done.
+async fn unsub_post(
+    State(s): State<AppState>,
+    Path(id): Path<i64>,
+    h: HeaderMap,
+) -> AppResult<Response> {
+    let (method, url) = unsub_core(&s, id).await?;
     let mut r = if wants_json(&h) {
         axum::Json(serde_json::json!({"method": method.kind(), "url": url})).into_response()
     } else {
