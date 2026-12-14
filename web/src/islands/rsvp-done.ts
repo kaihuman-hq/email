@@ -19,8 +19,24 @@ export function movedToDone(thrid: string, from: string, answer: Answer): void {
   const row = listRow(thrid);
   if (row) removeRows([row]);
   settle();
-  toast(movedText(answer), () => {
+  const back = (): void => {
     void send(`/threads/${encodeURIComponent(thrid)}/container`, undoBody(from)).then(refresh, () => {});
+  };
+  // Reader card: the out-of-band send toast (undo of the RSVP mail) stays; its Undo / `z` also
+  // moves the thread back, so one visible undo undoes the whole answer.
+  const sending = document.querySelector<HTMLElement>('#toast-root [data-outbox-id]')?.dataset.outboxId;
+  if (sending) {
+    const on = (e: Event): void => {
+      if ((e as CustomEvent<{ id?: string }>).detail?.id !== sending) return;
+      window.removeEventListener('outbox-cancelled', on);
+      back();
+    };
+    window.addEventListener('outbox-cancelled', on);
+    setTimeout(() => window.removeEventListener('outbox-cancelled', on), 120_000);
+    return;
+  }
+  toast(movedText(answer), () => {
+    back();
     toast('Move undone');
   });
 }
