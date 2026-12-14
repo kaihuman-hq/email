@@ -82,7 +82,11 @@ pub async fn delete_due(state: &AppState, now: i64) -> Result<Vec<i64>, crate::d
     let res = state
         .db
         .call(move |c| {
+            use crate::workflow::delete_after as da;
+            let tx = c.transaction()?;
+            let c = &tx;
             let mut ids = Vec::new();
+            let mut ops = Vec::new();
             let mut stmt = c.prepare(
                 "SELECT DISTINCT tl.gm_thrid, tl.label FROM thread_labels tl
                  JOIN threads t ON t.gm_thrid = tl.gm_thrid
@@ -98,13 +102,31 @@ pub async fn delete_due(state: &AppState, now: i64) -> Result<Vec<i64>, crate::d
                     && crate::db::trash::trash(c, id)?
                 {
                     ids.push(id);
+                    // Drop the schedule labels (locally + Gmail) so a restore is not trashed again.
+                    let e = crate::workflow::smart::Effects {
+                        remove_labels: crate::db::workflow::thread_labels(c, id)?
+                            .into_iter()
+                            .filter(|l| da::is_schedule_label(l))
+                            .collect(),
+                        ..Default::default()
+                    };
+                    if let Some(a) = crate::db::workflow::apply_effects(c, id, &e)? {
+                        ops.extend(a.ops);
+                    }
                 }
             }
-            Ok(ids)
+            let ops = merge_ops(ops);
+            let any = !ops.is_empty();
+            push_ops(c, ops)?;
+            tx.commit()?;
+            Ok((ids, any))
         })
         .await;
     match res {
-        Ok(ids) => {
+        Ok((ids, any)) => {
+            if any {
+                let _ = state.imap_tx.try_send(crate::imap::ImapCommand::Wake);
+            }
             for &id in &ids {
                 crate::trash::schedule(state, id);
             }

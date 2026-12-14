@@ -210,6 +210,22 @@ async fn daily_job_trashes_due_threads_only() {
 }
 
 #[tokio::test]
+async fn daily_job_removes_schedule_labels_of_trashed_threads() {
+    let c = ctx();
+    add(&c.state, 1, 10, "a@x.com", Container::Feed);
+    post(&c.app, "/threads/10/delete-after", "days=2", true).await;
+    assert!(!labels(&c.state, 10).is_empty());
+    let now = email_server::db::now_unix() + 3 * 86_400;
+    assert_eq!(delete_due(&c.state, now).await.unwrap(), vec![10]);
+    assert!(trashed(&c.state, 10));
+    assert!(
+        labels(&c.state, 10).is_empty(),
+        "{:?}",
+        labels(&c.state, 10)
+    );
+}
+
+#[tokio::test]
 async fn rule_effects_delete_and_delete_after() {
     let c = ctx();
     add(&c.state, 1, 10, "a@x.com", Container::Feed);
