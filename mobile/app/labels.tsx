@@ -1,7 +1,7 @@
 // Labels from the server config: hue dot, counts; tap opens the label's list.
 import { FlatList, Pressable, RefreshControl, View } from 'react-native';
 import { router } from 'expo-router';
-import { useConfig } from '../src/data/queries';
+import { useConfig } from '../src/data/queries-triage';
 import { goBack } from '../src/nav/back';
 import { gutter, useTheme } from '../src/theme';
 import { Bar } from '../src/ui/Bar';
@@ -21,7 +21,7 @@ export default function Labels() {
         keyExtractor={(l) => l.name}
         ItemSeparatorComponent={() => <Hairline inset={gutter + 26} right={gutter} />}
         refreshControl={<RefreshControl refreshing={q.isRefetching} onRefresh={() => { void q.refetch(); }} tintColor={c.mut} />}
-        ListEmptyComponent={q.isPending ? undefined : q.data === null || q.isError
+        ListEmptyComponent={q.isPending ? undefined : q.isError
           ? <Empty title="Labels appear here once your server shares them." />
           : <Empty title="No labels yet." />}
         contentContainerStyle={{ paddingBottom: 60 }}

@@ -1,7 +1,8 @@
 // Fixture back end, manage part (pure, in-memory; the seed comes from fixture-manage-data.ts).
 // `manage(ctx)` is spread into the fixture Api; mutations persist within one store.
 import type {
-  Activity, ApiManage, Outbox, Prefs, PrefsPut, Project, ProjectContact, Rule, SenderRule, Signature, SendIn,
+  Activity, ApiManage, Failed, Outbox, Prefs, PrefsPut, Project, ProjectContact, Resend, Rule, SenderRule, Signature,
+  SyncProblem,
 } from './types.ts';
 import type { FixtureCtx } from './fixture-core.ts';
 
@@ -13,6 +14,8 @@ export interface ManageSeed {
   senderRules: { items: SenderRule[]; next: string | null };
   outbox: Outbox;
   signatures: { items: Signature[] };
+  /** Parked Gmail changes (`GET /sync/problems`). */
+  problems?: SyncProblem[];
   /** Stored demo prefs (web: localStorage) and where a change goes. */
   prefs?: Prefs;
   savePrefs?: (p: Prefs) => void;
@@ -39,6 +42,12 @@ export function setManageSeed(s: ManageSeed): void { seed = s; }
 export function currentSeed(): ManageSeed { return seed; }
 
 const clone = <T,>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
+
+/** The store's outbox, for the fixture send (`resend_of` takes a failed row, undo puts it back). */
+const outboxes = new WeakMap<FixtureCtx, { take(id: string): Failed | undefined; put(row: Failed): void }>();
+export const takeFailed = (ctx: FixtureCtx, id: string): Failed | undefined => outboxes.get(ctx)?.take(id);
+export const putFailed = (ctx: FixtureCtx, row: Failed): void => outboxes.get(ctx)?.put(row);
+
 const fail = (code: string, message = code): never => { throw Object.assign(new Error(message), { code }); };
 
 export function manage(ctx: FixtureCtx, from: ManageSeed = currentSeed()): ApiManage {
@@ -53,6 +62,34 @@ export function manage(ctx: FixtureCtx, from: ManageSeed = currentSeed()): ApiMa
   const outboxRow = (id: string) =>
     s.outbox.scheduled.find((r) => r.id === id) ?? s.outbox.failed.find((r) => r.id === id) ?? s.outbox.unfiled.find((r) => r.id === id);
   const drop = <T extends { id: string }>(a: T[], id: string) => { const i = a.findIndex((r) => r.id === id); if (i >= 0) a.splice(i, 1); };
+  const problems: SyncProblem[] = clone(from.problems ?? []);
+  // Today's Problems card: failed sends + parked changes, as the server's home counts them.
+  const syncHome = () => {
+    const home = ctx.data?.home;
+    if (!home) return;
+    const total = s.outbox.failed.length + problems.length;
+    const i = home.sections.findIndex((x) => x.key === 'problems');
+    if (total === 0) { if (i >= 0) home.sections.splice(i, 1); return; }
+    if (i >= 0) home.sections[i]!.total = total;
+    else home.sections.push({ key: 'problems', title: 'Problems', total, items: [] });
+  };
+  syncHome();
+  outboxes.set(ctx, {
+    take: (id) => {
+      const i = s.outbox.failed.findIndex((r) => r.id === id);
+      if (i < 0) return undefined;
+      const [row] = s.outbox.failed.splice(i, 1);
+      syncHome();
+      return row;
+    },
+    put: (row) => { if (!s.outbox.failed.some((r) => r.id === row.id)) s.outbox.failed.push(row); syncHome(); },
+  });
+  const problem = (id: string) => {
+    const i = problems.findIndex((p) => p.id === id);
+    if (i < 0) fail('not_found', 'No such sync problem');
+    problems.splice(i, 1);
+    syncHome();
+  };
 
   return {
     activity: async () => clone(s.activity),
@@ -104,13 +141,13 @@ export function manage(ctx: FixtureCtx, from: ManageSeed = currentSeed()): ApiMa
     outbox: {
       get: async () => clone(s.outbox),
       sendNow: async (id) => { if (!s.outbox.scheduled.some((r) => r.id === id)) fail('not_found'); drop(s.outbox.scheduled, id); },
-      discard: async (id) => { if (!s.outbox.failed.some((r) => r.id === id)) fail('not_found'); drop(s.outbox.failed, id); },
+      discard: async (id) => { if (!s.outbox.failed.some((r) => r.id === id)) fail('not_found'); drop(s.outbox.failed, id); syncHome(); },
       refile: async (id) => { if (!s.outbox.unfiled.some((r) => r.id === id)) fail('not_found'); drop(s.outbox.unfiled, id); return { filed: true }; },
       resend: async (id) => {
         const r = outboxRow(id) ?? fail('not_found');
-        const out: SendIn = {
+        const out: Resend = {
           from: ctx.data.identities.identities[0]?.addr ?? '', to: 'to' in r ? [...r.to] : [], subject: r.subject,
-          body: '', mode: 'new', quote: 'none', tzo: 0,
+          body: '', mode: 'new', quote: 'none', tzo: 0, uploads: [],
         };
         return out;
       },
@@ -131,6 +168,10 @@ export function manage(ctx: FixtureCtx, from: ManageSeed = currentSeed()): ApiMa
         return clone(sig);
       },
     },
-    syncProblem: { retry: async () => {}, drop: async () => {} },
+    syncProblem: {
+      list: async () => ({ items: clone(problems) }),
+      retry: async (id) => problem(id), // due again: no longer parked
+      drop: async (id) => problem(id),
+    },
   };
 }

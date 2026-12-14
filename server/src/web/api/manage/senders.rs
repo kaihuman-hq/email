@@ -17,7 +17,7 @@ const PAGE: usize = 50;
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/sender-rules", get(sender_rules))
-        .route("/senders/category", put(set_category))
+        .route("/senders/category", put(set_category).get(get_category))
 }
 
 #[derive(Deserialize)]
@@ -78,6 +78,41 @@ async fn sender_rules(
     Ok(Json(SenderRules { items, next }))
 }
 
+#[derive(Deserialize)]
+struct CategoryQuery {
+    #[serde(default)]
+    addr: String,
+}
+
+/// The sender's current category (manual, else auto, else none): the sender sheet shows it.
+async fn get_category(
+    State(s): State<AppState>,
+    Query(q): Query<CategoryQuery>,
+) -> ApiResult<Json<CategoryState>> {
+    let addr = categories::normalize_pattern(&q.addr)
+        .filter(|a| !a.starts_with('@'))
+        .ok_or_else(|| ApiError::bad("bad_request", "invalid address"))?;
+    Ok(Json(resolve(&s, addr).await?))
+}
+
+async fn resolve(s: &AppState, probe: String) -> ApiResult<CategoryState> {
+    let found =
+        s.db.call(move |c| categories::resolve_many(c, &[&probe]))
+            .await?
+            .into_values()
+            .next();
+    Ok(match found {
+        Some(sc) => CategoryState {
+            category: Some(sc.category.id().into()),
+            source: sc.source.as_str().into(),
+        },
+        None => CategoryState {
+            category: None,
+            source: "none".into(),
+        },
+    })
+}
+
 async fn set_category(
     State(s): State<AppState>,
     Json(b): Json<CategoryBody>,
@@ -101,19 +136,5 @@ async fn set_category(
     } else {
         addr
     };
-    let found =
-        s.db.call(move |c| categories::resolve_many(c, &[&probe]))
-            .await?
-            .into_values()
-            .next();
-    Ok(Json(match found {
-        Some(sc) => CategoryState {
-            category: Some(sc.category.id().into()),
-            source: sc.source.as_str().into(),
-        },
-        None => CategoryState {
-            category: None,
-            source: "none".into(),
-        },
-    }))
+    Ok(Json(resolve(&s, probe).await?))
 }

@@ -48,7 +48,7 @@ pub struct Problems {
     pub problems: Vec<Problem>,
 }
 
-async fn load(s: &AppState) -> AppResult<Problems> {
+pub(crate) async fn load(s: &AppState) -> AppResult<Problems> {
     Ok(s.db
         .call(|c| {
             let rows = imap_queue::parked(c)?;

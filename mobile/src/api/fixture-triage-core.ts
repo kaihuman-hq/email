@@ -8,6 +8,7 @@ import type {
 import type { FixtureCtx } from './fixture-core.ts';
 import { isAppLabel } from '../sheets/picker-core.ts';
 import { deleteDate } from '../when-core.ts';
+import { fromHome } from '../calendar/agenda-core.ts';
 
 const clone = <T,>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
 
@@ -98,7 +99,7 @@ export function triage(ctx: FixtureCtx): ApiTriage {
       const base = clone(ctx.data.config ?? DEFAULT_CONFIG);
       const counts = new Map<string, { n: number; unread: number }>();
       for (const t of live(ctx)) for (const l of t.labels) {
-        if (isAppLabel(l)) continue;
+        if (isAppLabel(l, base.dev_label)) continue;
         const c = counts.get(l) ?? { n: 0, unread: 0 };
         c.n += 1; if (t.unread) c.unread += 1;
         counts.set(l, c);
@@ -129,6 +130,8 @@ export function triage(ctx: FixtureCtx): ApiTriage {
         ? [{ id: `inv${d.thread.id}`, start: d.invite.start, end: d.invite.end, all_day: d.invite.all_day, title: d.invite.title,
           ...(d.invite.where ? { where: d.invite.where } : {}), ...(d.invite.answer ? { answer: d.invite.answer } : {}) }]
         : []));
+      // The home agenda (fixtures/home.json) is the demo calendar; invites come on top.
+      for (const e of fromHome(ctx.data.home?.agenda ?? [])) if (e.end >= from && e.start <= until) items.push(e);
       return { connected: true, items: items.sort((a, b) => a.start - b.start) };
     },
     unsubscribe: async (id) => {
@@ -191,6 +194,10 @@ export function triage(ctx: FixtureCtx): ApiTriage {
       const k = addr.toLowerCase();
       if (category) s.categories.set(k, category); else s.categories.delete(k);
       return category ? { category, source: 'manual' } : { source: 'none' };
+    },
+    senderCategory: async (addr) => {
+      const c = s.categories.get(addr.trim().toLowerCase());
+      return c ? { category: c, source: 'manual' } : { source: 'none' };
     },
     searchGmail: async () => ({ items: [], next: null, notice: 'Gmail has nothing more for this search.' }),
   };
@@ -304,4 +311,23 @@ export function listTriage(ctx: FixtureCtx, view: View2, q: { after?: string; l?
   const items = ctx.threads().filter(f).sort((a, b) => b.at - a.at);
   if (q.after) return { items: [], next: null, asof: '0', total: items.length };
   return clone({ items, next: null, asof: '0', total: items.length });
+}
+
+/** Demo Spam / Trash content ("Try the demo"): threads no list holds, hidden with that reason. */
+export function demoHidden(now: number): { spam: Thread[]; trash: Thread[] } {
+  const t = (id: string, name: string, addr: string, subject: string, snippet: string, ago: number, container: Container): Thread => ({
+    t: 'thread', id, subject, snippet, at: now - ago, unread: false, n: 1, container,
+    from: { name, addr, mine: false, tile: { text: name.charAt(0), hue: hueOf(addr), ring: 'lo' } },
+    att: false, needs: false, labels: [], state: { todo: false, aside: false, muted: false },
+  });
+  return {
+    spam: [
+      t('9101', 'Prize Desk', 'win@prizes.example', 'You have won a cruise', 'Claim your prize within 24 hours…', 3 * 3600, 'feed'),
+      t('9102', 'Crypto Alerts', 'alerts@coinpump.example', 'This coin will 100x', 'Last chance to get in early…', 26 * 3600, 'feed'),
+    ],
+    trash: [
+      t('9201', 'Old Newsletter', 'news@oldletter.example', 'Weekly digest #212', 'Ten links worth your time…', 5 * 3600, 'feed'),
+      t('9202', 'Ines Weber', 'ines@weber.example', 'Lunch moved?', 'Can we do 13:00 instead…', 50 * 3600, 'done'),
+    ],
+  };
 }

@@ -3,8 +3,7 @@ import { useEffect, useMemo, type ReactNode } from 'react';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { PersistQueryClientProvider } from '@tanstack/react-query-persist-client';
 import '../api/fixture-manage-data';
-import type { ActionsOut, ActivityRange, AgendaItem2, Config, Home, ListPage, SenderRule, View, View2 } from '../api/types';
-import { fromHome } from '../calendar/agenda-core';
+import type { ActionsOut, ActivityRange, Home, ListPage, SenderRule, View, View2 } from '../api/types';
 import { badge } from '../outbox/outbox-core';
 import { setFailedSends } from '../nav/more-core';
 import { useApi, useMode } from '../api/client';
@@ -178,39 +177,14 @@ export function useList2(view: View2, q: { l?: string; p?: string } = {}) {
   });
 }
 
-type AgendaOut = { connected: boolean; items: AgendaItem2[] };
-type AgendaApi = { agenda?: (tzo: number, days: number) => Promise<AgendaOut> };
-
-/** `api.agenda` (ApiTriage) when present; a 404 / network failure or no method falls back to the home agenda. */
+/** `GET /agenda?tzo=&days=` (ApiTriage). */
 export function useAgenda(days = 14) {
   const api = useApi();
-  return useQuery({
-    queryKey: ['agenda', days],
-    queryFn: async (): Promise<AgendaOut> => {
-      const fn = (api as AgendaApi).agenda;
-      if (fn) {
-        try {
-          const out = await fn.call(api, tzo(), days);
-          if (out && Array.isArray(out.items)) return out;
-        } catch (e) {
-          const s = (e as { status?: number }).status;
-          if (s !== undefined && s !== 404 && s !== 0) throw e;
-        }
-      }
-      return { connected: true, items: fromHome((await api.home(tzo())).agenda) };
-    },
-  });
+  return useQuery({ queryKey: ['agenda', days], queryFn: () => api.agenda(tzo(), days) });
 }
 
-/** `api.config` (ApiTriage, WP-M3) when present, else null. */
-export function useConfig() {
+/** `GET /sync/problems`: parked Gmail changes (Today's Problems card). */
+export function useSyncProblems(enabled = true) {
   const api = useApi();
-  return useQuery({
-    queryKey: ['config'],
-    queryFn: async (): Promise<Config | null> => {
-      const fn = (api as { config?: () => Promise<Config> }).config;
-      return fn ? fn.call(api) : null;
-    },
-    staleTime: 10 * 60_000,
-  });
+  return useQuery({ queryKey: ['sync-problems'], queryFn: () => api.syncProblem.list(), enabled });
 }

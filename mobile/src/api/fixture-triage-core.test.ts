@@ -2,6 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createStore, type FixtureData } from './fixture-core.ts';
+import { demoHidden } from './fixture-triage-core.ts';
+import { currentSeed, setManageSeed } from './fixture-manage-core.ts';
 import type { Config, ListPage, Home, ThreadDoc, Sender, SearchOut, Identity, View, Op } from './types.ts';
 
 const j = (f: string) => JSON.parse(readFileSync(new URL(`../../fixtures/${f}.json`, import.meta.url), 'utf8'));
@@ -148,7 +150,8 @@ test('config: fixture labels plus live ones, no app labels', async () => {
 test('agenda lists the invite', async () => {
   const a = await mk().agenda(-60, 14);
   assert.equal(a.connected, true);
-  assert.deepEqual(a.items.map((i) => i.title), ['Design review']);
+  assert.ok(a.items.some((i) => i.title === 'Design review'));
+  assert.deepEqual(a.items.map((i) => i.start), a.items.map((i) => i.start).sort((x, y) => x - y));
 });
 
 test('mute: undo keeps a thread that was muted before muted', async () => {
@@ -181,4 +184,68 @@ test('remind: undo restores an old time that has passed meanwhile', async () => 
   assert.ok(out.results.every((x) => x.ok), JSON.stringify(out.results));
   assert.equal((await api.thread('1001')).thread.state.remind_at, NOW + 100);
   assert.equal((await one(api, { op: 'remind', ids: ['1001'], at: NOW + 150 })).error, 'bad_time');
+});
+
+test('demo spam and trash: seeded items show, Not spam / Restore bring them back', async () => {
+  const api = createStore({ ...data(), hidden: demoHidden(NOW) }, { now: () => NOW }).api;
+  const spam = await ids(api, 'spam');
+  const trash = await ids(api, 'trash');
+  assert.ok(spam.length >= 1 && trash.length >= 1, `${spam} / ${trash}`);
+  assert.ok(!(await ids(api, 'needs-answer')).includes(spam[0]!));
+  assert.equal((await one(api, { op: 'not_spam', ids: [spam[0]!] })).ok, true);
+  assert.equal((await ids(api, 'spam')).includes(spam[0]!), false);
+  assert.equal((await one(api, { op: 'untrash', ids: [trash[0]!] })).ok, true);
+  assert.equal((await ids(api, 'trash')).includes(trash[0]!), false);
+  const t = (await api.thread(trash[0]!)).thread;
+  assert.ok((await ids(api, t.container as View)).includes(trash[0]!));
+});
+
+test('agenda also lists the home agenda events', async () => {
+  const api = mk();
+  const h = await api.home(0);
+  const a = await api.agenda(0, 31);
+  for (const e of h.agenda) assert.ok(a.items.some((x) => x.title === e.title && x.start === e.start), e.title);
+});
+
+test('senderCategory reads what setCategory stored', async () => {
+  const api = mk();
+  assert.deepEqual(await api.senderCategory('a@shop.example'), { source: 'none' });
+  await api.setCategory('A@shop.example', 'shopping');
+  assert.deepEqual(await api.senderCategory('a@SHOP.example'), { category: 'shopping', source: 'manual' });
+});
+
+test('config sends the dev label; config labels hide it', async () => {
+  const api = createStore({ ...data(), config: { ...(j('config') as Config), dev_label: 'Code' } }, { now: () => NOW }).api;
+  await one(api, { op: 'label', ids: ['1001'], add: ['Code', 'Receipts'], remove: [] });
+  const c = await api.config();
+  assert.equal(c.dev_label, 'Code');
+  assert.equal(c.labels.some((l) => l.name === 'Code'), false);
+});
+
+test('resend round trip: send with resend_of takes the failed row, undo puts it back', async () => {
+  setManageSeed({ ...currentSeed(), outbox: j('outbox') });
+  const api = mk();
+  const failed = (await api.outbox.get()).failed[0]!;
+  const pre = await api.outbox.resend(failed.id);
+  const out = await api.send({ ...pre, resend_of: failed.id });
+  assert.equal((await api.outbox.get()).failed.some((f) => f.id === failed.id), false);
+  await assert.rejects(api.send({ ...pre, resend_of: failed.id }));
+  await api.cancelSend(out.outbox_id);
+  assert.equal((await api.outbox.get()).failed.some((f) => f.id === failed.id), true);
+});
+
+test('problems: home section counts failed sends and parked changes; retry / drop clear them', async () => {
+  setManageSeed({ ...currentSeed(), outbox: j('outbox'), problems: [{ id: '7', kind: 'labels', add: ['Receipts'], remove: [], tries: 5, at: NOW, subject: 'Invoice' }] });
+  const api = mk();
+  const total = async () => (await api.home(0)).sections.find((s) => s.key === 'problems')?.total ?? 0;
+  assert.equal(await total(), 2);
+  const { items } = await api.syncProblem.list();
+  assert.equal(items.length, 1);
+  await api.syncProblem.retry('7');
+  assert.equal((await api.syncProblem.list()).items.length, 0);
+  assert.equal(await total(), 1);
+  await assert.rejects(api.syncProblem.drop('7'));
+  await api.outbox.discard((await api.outbox.get()).failed[0]!.id);
+  assert.equal((await api.home(0)).sections.some((s) => s.key === 'problems'), false);
+  setManageSeed({ ...currentSeed(), outbox: { scheduled: [], failed: [], unfiled: [] }, problems: [] });
 });

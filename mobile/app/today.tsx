@@ -6,7 +6,13 @@ import Animated from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
 import type { AgendaEvent, Home, Item, Section, SectionKey, View as MailView } from '../src/api/types';
-import { useHome } from '../src/data/queries';
+import { invalidate, useHome, useSyncProblems } from '../src/data/queries';
+import { useApi } from '../src/api/client';
+import { haptics } from '../src/actions/haptics';
+import { showPill } from '../src/actions/pill';
+import { ERROR_MS } from '../src/actions/pill-core';
+import { problemLine } from '../src/outbox/outbox-core';
+import { Button } from '../src/ui/Button';
 import { useSession } from '../src/data/session';
 import { agendaTime, countLine, greeting, headline, summaryLine } from '../src/time-core';
 import { enter, gutter, listLayout, rowExit, useTheme } from '../src/theme';
@@ -149,10 +155,38 @@ function SectionCard({ s }: { s: Section }) {
 }
 
 function ProblemsCard({ s }: { s: Section }) {
+  const api = useApi();
+  const q = useSyncProblems();
+  const [busy, setBusy] = useState<string | null>(null);
+  const items = q.data?.items ?? [];
+  const sends = Math.max(0, s.total - items.length);
+  const act = async (id: string, f: () => Promise<void>, text: string) => {
+    setBusy(id);
+    try { await f(); haptics.success(); showPill({ kind: 'info', text }); } catch {
+      haptics.warning(); showPill({ kind: 'error', text: 'Could not reach the server', ms: ERROR_MS });
+    }
+    setBusy(null);
+    invalidate('sync-problems', 'home');
+  };
   return (
     <Card title="Problems" aside={String(s.total)} footer="Open outbox" onFooter={() => router.push('/outbox' as never)}>
-      <View style={{ paddingHorizontal: gutter - 4, paddingTop: 6, paddingBottom: 14 }}>
-        <T v="row2" c="fg2">{`${s.total} need a look`}</T>
+      <View style={{ paddingHorizontal: gutter - 4, paddingTop: 6, paddingBottom: 14, gap: 12 }}>
+        {sends > 0 ? <T v="row2" c="fg2">{sends === 1 ? '1 message was not sent' : `${sends} messages were not sent`}</T> : null}
+        {items.map((p) => (
+          <View key={p.id} style={{ gap: 6 }} accessible={false}>
+            <T v="row2" numberOfLines={2}>{problemLine(p)}</T>
+            {p.error ? <T v="meta" c="mut" numberOfLines={2}>{`Gmail refused: ${p.error}`}</T> : null}
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              <Button label="Retry" kind="ink" disabled={busy === p.id} style={{ flex: 1 }}
+                accessibilityLabel={`Retry: ${problemLine(p)}`}
+                onPress={() => void act(p.id, () => api.syncProblem.retry(p.id), 'Will try again')} />
+              <Button label="Drop" kind="danger" disabled={busy === p.id} style={{ flex: 1 }}
+                accessibilityLabel={`Drop: ${problemLine(p)}`}
+                onPress={() => void act(p.id, () => api.syncProblem.drop(p.id), 'Change dropped')} />
+            </View>
+          </View>
+        ))}
+        {!sends && !items.length ? <T v="row2" c="fg2">{`${s.total} need a look`}</T> : null}
       </View>
     </Card>
   );

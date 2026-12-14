@@ -323,6 +323,19 @@ fn after_key(outbox_id: &str) -> String {
     format!("after_send:{outbox_id}")
 }
 
+/// Record that queued outbox row `outbox_id` moved thread `thrid` from `prev` to `to`, so a
+/// cancel of the row (undo send) moves it back ([`undo_after_send`]). Used by RSVP answers.
+pub(crate) fn record_after_send(
+    c: &Connection,
+    outbox_id: &str,
+    thrid: i64,
+    prev: Container,
+    to: Container,
+) -> DbResult<()> {
+    let v = serde_json::json!({"thrid": thrid, "prev": prev.as_str(), "to": to.as_str()});
+    kv_set(c, &after_key(outbox_id), &v.to_string())
+}
+
 /// Move a thread and queue the Gmail label mirror inside the caller's transaction. Returns the
 /// previous container when something moved (`None`: unknown thread or already there).
 fn move_in_txn(c: &Connection, gm_thrid: i64, target: Container) -> DbResult<Option<Container>> {

@@ -318,9 +318,23 @@ async fn category_set_clear_and_domain() {
     add(&st, 1, 1, "a@shop.example", "s");
     let app = router(st);
     let put = |b: Value| call(&app, "PUT", "/api/v1/senders/category", b);
+    let get = |q: &str| {
+        let path = format!("/api/v1/senders/category?addr={q}");
+        let app = &app;
+        async move { call(app, "GET", &path, Value::Null).await }
+    };
+    let (code, v) = get("a%40shop.example").await;
+    assert_eq!(code, StatusCode::OK, "{v}");
+    assert_ne!(v["source"], "manual", "{v}");
     let (code, v) = put(json!({"addr": "a@shop.example", "category": "shopping"})).await;
     assert_eq!(code, StatusCode::OK, "{v}");
     assert_eq!(v, json!({"category": "shopping", "source": "manual"}));
+    // The sender sheet reads the current category (case of the address does not matter).
+    let (code, v) = get("A%40Shop.example").await;
+    assert_eq!(code, StatusCode::OK, "{v}");
+    assert_eq!(v, json!({"category": "shopping", "source": "manual"}));
+    let (code, _) = get("").await;
+    assert_eq!(code, StatusCode::BAD_REQUEST);
     let (_, v) =
         put(json!({"addr": "a@shop.example", "category": "finance", "domain": true})).await;
     // The address choice beats the domain choice.
@@ -364,6 +378,7 @@ async fn guard_over_all_rule_and_sender_paths() {
             ("GET", "/api/v1/rules/from-thread/1"),
             ("GET", "/api/v1/sender-rules"),
             ("PUT", "/api/v1/senders/category"),
+            ("GET", "/api/v1/senders/category?addr=a%40b.example"),
         ],
     )
     .await;

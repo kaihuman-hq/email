@@ -27,6 +27,7 @@ pub(crate) fn user_label(name: &str, dev_label: &str) -> bool {
 
 pub async fn config(State(s): State<AppState>) -> ApiResult<Json<Config>> {
     let dev_label = s.cfg.dev.label.clone();
+    let dev_name = dev_label.trim().to_string();
     let (scope, labels) =
         s.db.call(move |c| {
             let labels = workflow::list_labels(c)?
@@ -57,6 +58,7 @@ pub async fn config(State(s): State<AppState>) -> ApiResult<Json<Config>> {
             .collect(),
         delete_after_days: DELETE_AFTER_DAYS.to_vec(),
         labels,
+        dev_label: (!dev_name.is_empty()).then_some(dev_name),
     }))
 }
 

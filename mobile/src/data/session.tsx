@@ -56,7 +56,7 @@ export interface Session {
   /** Pair with `code`; `replace`: only after the new server accepted it, leave the current session. */
   connectServer(base: string, code: string, opts?: { replace?: boolean }): Promise<void>;
   disconnect(): Promise<void>;
-  /** Push token off the server, then `disconnect()`. No navigation (see `leaveSession`). */
+  /** Same as `disconnect()` (its one DELETE /device also drops the push token). No navigation (see `leaveSession`). */
   leave(): Promise<void>;
 }
 
@@ -118,13 +118,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     setMode(null);
   }, []);
 
-  const leave = useCallback(async () => {
-    try {
-      const { unregisterPush } = await import('../native/push');
-      await unregisterPush();
-    } catch { /* web, offline or already revoked */ }
-    await disconnect();
-  }, [disconnect]);
+  // One DELETE /device (in disconnect) drops the device and its push token on the server.
+  const leave = disconnect;
 
   const unauthorized = useRef(false);
   const onUnauthorized = useCallback(() => {

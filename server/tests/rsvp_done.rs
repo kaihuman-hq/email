@@ -280,3 +280,71 @@ async fn calendar_route_moves_the_thread_of_the_events_invite() {
     );
     assert_eq!(container(&st, 1), "done");
 }
+
+async fn delete(app: &Router, ck: &str, uri: &str) -> StatusCode {
+    app.clone()
+        .oneshot(
+            Request::builder()
+                .method("DELETE")
+                .uri(uri)
+                .header(header::COOKIE, ck)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap()
+        .status()
+}
+
+/// Cancelling the queued RSVP mail (outbox undo, web `DELETE /outbox/{id}`) moves the thread
+/// back like the Undo of the move; a later move by hand is kept.
+#[tokio::test]
+async fn cancelling_the_rsvp_mail_moves_the_thread_back() {
+    let st = state();
+    put(&st, 5, 51, &ics("REQUEST", "e@x", ME), Container::Feed);
+    put(
+        &st,
+        6,
+        61,
+        &ics("REQUEST", "f@x", ME),
+        Container::NeedsAnswer,
+    );
+    let app = router(st.clone());
+    let ck = cookie();
+    let r = call(&app, &ck, "/threads/5/rsvp", "answer=accepted").await;
+    let v: Value = serde_json::from_str(&r.body).unwrap();
+    let id = v["outbox_id"].as_str().unwrap().to_string();
+    assert_eq!(container(&st, 5), "done");
+    assert_eq!(
+        delete(&app, &ck, &format!("/outbox/{id}")).await,
+        StatusCode::OK
+    );
+    assert_eq!(container(&st, 5), "feed", "cancel puts it back");
+
+    // Reader card path; moved again by hand before the cancel: stays where the user put it.
+    let r = call(&app, &ck, "/invites/61/rsvp", "answer=declined").await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(container(&st, 6), "done");
+    let id: String = st
+        .db
+        .with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT id FROM outbox WHERE status = 'queued' ORDER BY rowid DESC LIMIT 1",
+                [],
+                |r| r.get(0),
+            )?)
+        })
+        .unwrap();
+    call(
+        &app,
+        &ck,
+        "/threads/6/container",
+        "container=waiting&always=0",
+    )
+    .await;
+    assert_eq!(
+        delete(&app, &ck, &format!("/outbox/{id}")).await,
+        StatusCode::OK
+    );
+    assert_eq!(container(&st, 6), "waiting");
+}

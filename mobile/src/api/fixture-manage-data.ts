@@ -18,6 +18,9 @@ function stored(): Prefs | undefined {
 
 setManageSeed({
   ...(JSON.parse(JSON.stringify({ activity, projects, contacts, rules, senderRules, outbox, signatures })) as ManageSeed),
+  // One parked Gmail change, as the mock demo seeds with DEMO_SYNC_PROBLEM=1.
+  problems: [{ id: '9001', thread: '1001', subject: 'Q1 plan', kind: 'labels', add: ['Receipts'], remove: [], tries: 5,
+    error: 'NO [CANNOT] Label not allowed', at: Math.floor(Date.now() / 1000) - 3 * 3600 }],
   prefs: stored(),
   savePrefs: (p: Prefs) => { try { store?.setItem(KEY, JSON.stringify(p)); } catch { /* private mode */ } },
 });

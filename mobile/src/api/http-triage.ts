@@ -18,6 +18,7 @@ export function triage(ctx: HttpCtx): ApiTriage {
     ruleCreate: (input: RuleInput) => call('POST', '/rules', input),
     ruleApply: (id) => call('POST', `/rules/${enc(id)}/apply`),
     setCategory: (addr, category, domain) => call('PUT', '/senders/category', { addr, category, ...(domain ? { domain: true } : {}) }),
+    senderCategory: (addr) => call('GET', '/senders/category' + qs({ addr })),
     searchGmail: (q) => call('GET', '/search' + qs({ q, gmail: 1 })),
   };
 }

@@ -20,6 +20,8 @@ export interface PickerProps {
   createWord: string;
   /** Compose: one choice, picked at once (no Done). */
   single?: boolean;
+  /** `Config.dev_label`: hidden like the other app labels. */
+  dev?: string;
 }
 
 function Box({ state }: { state: Check }) {
@@ -33,7 +35,7 @@ function Box({ state }: { state: Check }) {
   );
 }
 
-export function Picker({ open, onClose, title, lists, items, onDone, placeholder, createWord, single }: PickerProps) {
+export function Picker({ open, onClose, title, lists, items, onDone, placeholder, createWord, single, dev }: PickerProps) {
   const pal = usePalette();
   const { height } = useWindowDimensions();
   const start = useMemo(() => {
@@ -45,7 +47,7 @@ export function Picker({ open, onClose, title, lists, items, onDone, placeholder
   const [q, setQ] = useState('');
   useEffect(() => { if (open) { setState(start); setQ(''); } }, [open, start]);
 
-  const rows = pickRows(items, state, q);
+  const rows = pickRows(items, state, q, dev);
   const flip = (name: string) => {
     haptics.armed();
     if (single) { onDone({ add: [name], remove: [] }); return; }

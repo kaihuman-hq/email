@@ -60,3 +60,11 @@ test('pickOps: one label op, none when nothing changed', () => {
   assert.deepEqual(pickOps('label', ['1', '2'], { add: ['C'], remove: ['A'] }), [{ op: 'label', ids: ['1', '2'], add: ['C'], remove: ['A'] }]);
   assert.deepEqual(pickOps('project', ['1'], { add: [], remove: [] }), []);
 });
+
+test('pickRows hides the config dev label from the list and from thread labels', () => {
+  const all = [{ name: 'Code', hue: 1, n: 3 }, { name: 'Receipts', hue: 2, n: 1 }];
+  const r = pickRows(all, { Code: 'on', 'To do': 'on', 'Size/1MB+': 'on' }, '', 'Code');
+  assert.deepEqual(r.items.map((x) => x.name), ['Receipts']);
+  assert.equal(pickRows(all, {}, 'code', 'Code').create, null);
+  assert.deepEqual(pickRows(all, {}, '').items.map((x) => x.name), ['Code', 'Receipts']);
+});

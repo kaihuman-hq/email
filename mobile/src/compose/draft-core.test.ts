@@ -79,3 +79,15 @@ test('forward: own draft key and one Fwd: prefix', () => {
   assert.equal(forwardSubject('Fwd: Hello'), 'Fwd: Hello');
   assert.equal((toServer(form({ mode: 'forward' }), 1).fields as Record<string, unknown>).mode, 'forward');
 });
+
+test('the chosen project travels with the draft', () => {
+  const f = { to: ['a@b.example'], cc: [], bcc: [], subject: 's', body: 'b', mode: 'new' as const, from: 'me@x.example', uploads: [], project: 'Acme' };
+  const s = toServer(f, 5);
+  assert.equal((s.fields as Record<string, unknown>).project, 'Acme');
+  const base = { to: [], cc: [], bcc: [], subject: '', body: '', mode: 'new' as const, from: '', uploads: [] };
+  assert.equal(fromServer(s, base).project, 'Acme');
+  assert.equal(fromServer({ body: 'x', fields: { to: 'a@b.example' } }, base).project, undefined);
+  const none = toServer({ ...f, project: '' }, 5);
+  assert.equal('project' in (none.fields as object), false);
+  assert.equal(isEmpty({ ...base, project: 'Acme' }, base), false);
+});

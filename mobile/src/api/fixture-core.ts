@@ -4,7 +4,8 @@ import type {
   OpResult, OpV1, Thread, Stack, Item, Section,
 } from './types.ts';
 import { applyTriage, listTriage, triage } from './fixture-triage-core.ts';
-import { manage } from './fixture-manage-core.ts';
+import { manage, putFailed, takeFailed } from './fixture-manage-core.ts';
+import type { Failed } from './types-manage.ts';
 
 export interface FixtureData {
   home: Home;
@@ -15,6 +16,8 @@ export interface FixtureData {
   identities: { identities: Identity[] };
   /** `GET /config` (WP-M3, fixtures/config.json). */
   config?: Config;
+  /** Threads that start in Spam / Trash (no list holds them; `demoHidden` in fixture-triage-core.ts). */
+  hidden?: { spam?: Thread[]; trash?: Thread[] };
 }
 
 export type Reason = 'trash' | 'snooze' | 'blocked' | 'screener' | 'spam';
@@ -59,6 +62,8 @@ export function createStore(data: FixtureData, opts: { now?: () => number } = {}
   const memberOf = new Map<string, string>(); // thread id -> stack key
   const detachedStacks = new Map<string, { item: Stack; index: number; view: Container }>();
   let outbox = 0;
+  /** Sends that took a failed row ("Edit and resend"): undo puts the row back. */
+  const resent = new Map<string, Failed>();
 
   const list = (v: Container): ListPage => (data.lists[v] ??= empty());
   for (const v of CONTAINERS) for (const it of list(v).items) {
@@ -77,6 +82,9 @@ export function createStore(data: FixtureData, opts: { now?: () => number } = {}
     }
   }
   for (const d of data.threads) if (!reg.has(d.thread.id)) reg.set(d.thread.id, d.thread);
+  for (const reason of ['spam', 'trash'] as const) {
+    for (const t of data.hidden?.[reason] ?? []) if (!reg.has(t.id)) { reg.set(t.id, t); hidden.set(t.id, reason); }
+  }
   // sections share the registry objects
   for (const s of home.sections) s.items = s.items.map((i) => (i.t === 'thread' ? reg.get(i.id) ?? i : i));
 
@@ -432,8 +440,20 @@ export function createStore(data: FixtureData, opts: { now?: () => number } = {}
         });
       return clone<SearchOut>({ items, next: null });
     },
-    send: async () => ({ outbox_id: `demo-${++outbox}`, undo_until: now() + 10 }),
-    cancelSend: async () => undefined,
+    send: async (input) => {
+      let taken: Failed | undefined;
+      if (input.resend_of) {
+        taken = takeFailed(ctx, input.resend_of);
+        if (!taken) throw Object.assign(new Error('This failed send is gone'), { code: 'resend_gone' });
+      }
+      const id = `demo-${++outbox}`;
+      if (taken) resent.set(id, taken);
+      return { outbox_id: id, undo_until: now() + 10 };
+    },
+    cancelSend: async (id) => {
+      const row = resent.get(id);
+      if (row) { resent.delete(id); putFailed(ctx, row); }
+    },
     identities: async () => clone(data.identities),
     draft: { get: async () => null, put: async () => undefined, del: async () => undefined },
     upload: async (name, type) => ({ id: 'u1', name, type, size: 0 }),

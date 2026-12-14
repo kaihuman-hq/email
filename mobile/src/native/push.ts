@@ -51,9 +51,3 @@ export function listenForTaps(go: (route: string) => void): () => void {
   const sub = N.addNotificationResponseReceivedListener(open);
   return () => sub.remove();
 }
-
-/** Disconnect this phone: drop the token on the server. */
-export async function unregisterPush(): Promise<void> {
-  if (!native) return;
-  await currentApi().device.del();
-}

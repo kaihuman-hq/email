@@ -37,6 +37,8 @@ export interface Config {
   kaihuman_url?: string; calendar: boolean; notify_scope: 'important' | 'all';
   categories: { id: string; label: string }[]; delete_after_days: number[];
   labels: ConfigLabel[];
+  /** `[dev] label` (an app label: pickers hide it). */
+  dev_label?: string;
 }
 export interface AgendaItem2 { id: string; start: number; end: number; all_day: boolean; title: string; where?: string; answer?: string }
 export type RsvpAnswer = 'yes' | 'maybe' | 'no';
@@ -87,6 +89,8 @@ export interface ApiTriage {
   ruleCreate(input: RuleInput): Promise<Rule>;
   ruleApply(id: string): Promise<RuleMatch>;
   setCategory(addr: string, category: string | null, domain?: boolean): Promise<CategoryOut>;
+  /** `GET /senders/category?addr=`: the sender's current category (manual, auto or none). */
+  senderCategory(addr: string): Promise<CategoryOut>;
   /** Search in Gmail (`GET /search?gmail=1`): the fallback button on an empty result. */
   searchGmail(q: string): Promise<SearchOut>;
 }

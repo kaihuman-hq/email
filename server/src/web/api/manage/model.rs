@@ -260,6 +260,29 @@ pub struct SigIn {
 pub struct SigsOut {
     pub items: Vec<Sig>,
 }
+/// `GET /sync/problems`: one parked Gmail change (refused 5 times).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SyncProblem {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subject: Option<String>,
+    /// `labels` or `flags`.
+    pub kind: String,
+    pub add: Vec<String>,
+    pub remove: Vec<String>,
+    pub tries: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    /// Unix seconds the change was first queued.
+    pub at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SyncProblems {
+    pub items: Vec<SyncProblem>,
+}
 // --- end: outbox, unsubscribe, sync, prefs, signatures ---
 
 // --- section: activity, projects ---

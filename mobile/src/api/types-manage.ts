@@ -41,6 +41,13 @@ export interface Unfiled { id: string; subject: string; error?: string }
 export interface Outbox { scheduled: Scheduled[]; failed: Failed[]; unfiled: Unfiled[] }
 export type Resend = SendIn & { uploads?: Upload[] | string[] };
 
+// ---- Sync problems (GET /sync/problems) ----
+/** One parked Gmail change; `kind` labels / flags; `add` / `remove` = label names or IMAP flags. */
+export interface SyncProblem {
+  id: string; thread?: string; subject?: string; kind: 'labels' | 'flags'; add: string[]; remove: string[];
+  tries: number; error?: string; at: number;
+}
+
 // ---- Settings ----
 export interface Signature { addr: string; markdown: string; new_mail: boolean; replies: boolean }
 /** The names `PUT /prefs` accepts. */
@@ -77,5 +84,5 @@ export interface ApiManage {
     list(): Promise<{ items: Signature[] }>;
     put(addr: string, s: Omit<Signature, 'addr'>): Promise<Signature>;
   };
-  syncProblem: { retry(id: string): Promise<void>; drop(id: string): Promise<void> };
+  syncProblem: { list(): Promise<{ items: SyncProblem[] }>; retry(id: string): Promise<void>; drop(id: string): Promise<void> };
 }

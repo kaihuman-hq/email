@@ -417,6 +417,9 @@ pub struct Config {
     pub categories: Vec<ConfigCategory>,
     pub delete_after_days: Vec<u32>,
     pub labels: Vec<ConfigLabel>,
+    /// `[dev] label`: an app label, hidden from label pickers (`is_app_label`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dev_label: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

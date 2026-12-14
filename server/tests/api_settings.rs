@@ -12,7 +12,7 @@ use email_server::db::imap_queue::{self, MAX_TRIES, Op};
 use email_server::db::{Db, now_unix};
 use email_server::sender::SenderRegistry;
 use email_server::web::AppState;
-use email_server::web::api::manage::model::{Sig, SigIn, SigsOut};
+use email_server::web::api::manage::model::{Sig, SigIn, SigsOut, SyncProblems};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use tokio::sync::{broadcast, mpsc};
@@ -192,6 +192,17 @@ async fn sync_problem_retry_and_drop() {
     let c = ctx();
     let (a, b) = (park(&c), park(&c));
     assert_eq!(parked(&c), 2);
+    let (st, v) = call(&c, "GET", "/api/v1/sync/problems", Value::Null).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    let items = v["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2, "{v}");
+    assert_eq!(items[0]["id"], a.to_string());
+    assert_eq!(items[0]["kind"], "flags");
+    assert_eq!(items[0]["add"], json!(["\\Seen"]));
+    assert_eq!(items[0]["tries"], MAX_TRIES);
+    assert_eq!(items[0]["error"], "NO");
+    assert!(items[0]["at"].is_i64());
+    assert!(items[0].get("thread").is_none() && items[0].get("subject").is_none());
     let (st, _) = call(
         &c,
         "POST",
@@ -236,6 +247,7 @@ async fn paths_need_a_bearer_token() {
         &c.state,
         &[
             ("PUT", "/api/v1/prefs"),
+            ("GET", "/api/v1/sync/problems"),
             ("GET", "/api/v1/signatures"),
             ("PUT", "/api/v1/signatures/me@a.com"),
             ("POST", "/api/v1/sync/problems/1/retry"),
@@ -253,4 +265,8 @@ fn model_round_trips() {
     let i = json!({"markdown":"m","new_mail":false,"replies":true});
     let o: SigIn = serde_json::from_value(i.clone()).unwrap();
     assert_eq!(serde_json::to_value(&o).unwrap(), i);
+    let p = json!({"items":[{"id":"3","thread":"12","subject":"Hi","kind":"labels","add":["A"],"remove":[],"tries":5,"error":"NO","at":9},
+        {"id":"4","kind":"flags","add":[],"remove":["\\Seen"],"tries":5,"at":10}]});
+    let o: SyncProblems = serde_json::from_value(p.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&o).unwrap(), p);
 }

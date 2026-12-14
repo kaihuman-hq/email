@@ -474,6 +474,8 @@ async fn config_lists_user_labels_categories_and_presets() {
     assert_eq!(v["notify_scope"], "important");
     assert_eq!(v["kaihuman_url"], "https://app.kaihuman.com");
     assert_eq!(v["delete_after_days"], json!([14, 30, 182, 365]));
+    // The `[dev]` label name, so the app hides it from label pickers like the server does.
+    assert_eq!(v["dev_label"], "Dev");
     let cats = v["categories"].as_array().unwrap();
     assert_eq!(cats.len(), 10);
     assert_eq!(cats[0]["id"], "finance");

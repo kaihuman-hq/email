@@ -5,6 +5,8 @@ import type { Upload } from '../api/types.ts';
 export interface Form {
   to: string[]; cc: string[]; bcc: string[]; subject: string; body: string;
   mode: 'new' | 'reply' | 'reply_all' | 'forward'; from: string; uploads: string[];
+  /** Project the sent conversation joins (web field `project`); absent / '' = none. */
+  project?: string;
 }
 
 /** Server key: `<thread id>` for a reply, `new` for new mail (same keys as the web). */
@@ -15,6 +17,7 @@ export function toServer(f: Form, at: number, rev?: number): Record<string, unkn
   const mode = f.mode === 'new' ? '' : f.mode === 'reply_all' ? 'all' : f.mode === 'forward' ? 'forward' : 'reply';
   const fields: Record<string, unknown> = { to: f.to.join(', '), cc: f.cc.join(', '), bcc: f.bcc.join(', '), subject: f.subject, mode, from: f.from };
   if (f.uploads.length) fields.atts = f.uploads.join(',');
+  if (f.project) fields.project = f.project;
   const out: Record<string, unknown> = { body: f.body, fields, updated_at: at };
   if (rev !== undefined) out.rev = rev;
   return out;
@@ -37,6 +40,7 @@ export function fromServer(d: { body?: unknown; fields?: unknown; atts?: unknown
     to: list(f.to, base.to), cc: list(f.cc, base.cc), bcc: list(f.bcc, base.bcc),
     subject: str(f.subject, base.subject), body: str(d.body, base.body), from: str(f.from, base.from) || base.from,
     uploads: atts,
+    ...(typeof f.project === 'string' && f.project ? { project: f.project } : {}),
   };
 }
 
@@ -48,6 +52,7 @@ export function chipsOf(ids: string[], known: ReadonlyMap<string, Upload>): Uplo
 /** Nothing worth keeping: no text typed beyond what the form opened with. */
 export function isEmpty(f: Form, opened: Form): boolean {
   return f.body.trim() === opened.body.trim() && f.subject === opened.subject && f.uploads.length === 0
+    && (f.project ?? '') === (opened.project ?? '')
     && f.to.join() === opened.to.join() && f.cc.join() === opened.cc.join() && f.bcc.length === 0;
 }
 

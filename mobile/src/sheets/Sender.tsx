@@ -20,16 +20,34 @@ export function Sender({ open, onClose, who }: { open: boolean; onClose: () => v
   const pal = usePalette();
   const cfg = useConfig();
   const [picked, setPicked] = useState<string | null>(null);
+  const [auto, setAuto] = useState(false);
   const addr = who?.addr ?? '';
-  useEffect(() => { setPicked(null); }, [addr]);
+  // The sender's current category (manual or auto) is the picked chip when the sheet opens.
+  useEffect(() => {
+    setPicked(null); setAuto(false);
+    if (!open || !addr) return;
+    let live = true;
+    api.senderCategory(addr).then((c) => {
+      if (!live) return;
+      setPicked(c.category ?? null);
+      setAuto(c.source === 'auto');
+    }).catch(() => {});
+    return () => { live = false; };
+  }, [api, addr, open]);
 
   const pick = (id: string) => {
     haptics.armed();
     const before = picked;
     const next = picked === id ? null : id;
+    const wasAuto = auto;
     setPicked(next);
-    api.setCategory(addr, next).catch(() => {
+    setAuto(false);
+    api.setCategory(addr, next).then((c) => {
+      setPicked(c.category ?? null);
+      setAuto(c.source === 'auto');
+    }).catch(() => {
       setPicked(before);
+      setAuto(wasAuto);
       haptics.warning();
       showPill({ kind: 'error', text: 'Could not set the category', ms: ERROR_MS });
     });
@@ -45,7 +63,7 @@ export function Sender({ open, onClose, who }: { open: boolean; onClose: () => v
         <>
           <Text style={[s.addr, { color: pal.mut }]} selectable>{who.addr}</Text>
           <ActionRow label="All mail from sender" onPress={() => { onClose(); router.push(`/search?q=${encodeURIComponent(`from:${addr}`)}`); }} />
-          <Text style={[s.head, { color: pal.mut }]} accessibilityRole="header">Category</Text>
+          <Text style={[s.head, { color: pal.mut }]} accessibilityRole="header">{auto ? 'Category · auto' : 'Category'}</Text>
           <View style={s.wrap} accessibilityRole="radiogroup" accessibilityLabel="Category">
             {(cfg.data?.categories ?? []).map((c) => {
               const on = picked === c.id;

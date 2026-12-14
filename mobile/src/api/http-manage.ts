@@ -1,5 +1,5 @@
 // HTTP back end, manage methods (spread into httpApi in http.ts).
-import type { Activity, ApiManage, Outbox, Prefs, Project, ProjectContact, Resend, Rule, SenderRule, Signature } from './types';
+import type { Activity, ApiManage, Outbox, Prefs, Project, ProjectContact, Resend, Rule, SenderRule, Signature, SyncProblem } from './types';
 import { ApiFailure, type HttpCtx } from './http';
 
 const id = encodeURIComponent;
@@ -42,6 +42,7 @@ export function manage(ctx: HttpCtx): ApiManage {
       put: (addr, s) => call<Signature>('PUT', `/signatures/${id(addr)}`, s),
     },
     syncProblem: {
+      list: () => call<{ items: SyncProblem[] }>('GET', '/sync/problems'),
       retry: (pid) => call<void>('POST', `/sync/problems/${id(pid)}/retry`),
       drop: (pid) => call<void>('DELETE', `/sync/problems/${id(pid)}`),
     },

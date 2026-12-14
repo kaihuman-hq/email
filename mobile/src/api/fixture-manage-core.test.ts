@@ -88,8 +88,12 @@ test('signatures put replaces or adds; sync problems resolve', async () => {
   const l = (await m.signatures.list()).items;
   assert.equal(l.length, 3);
   assert.equal(l[0].markdown, 'New');
-  await m.syncProblem.retry('1');
-  await m.syncProblem.drop('1');
+  const p = { kind: 'labels' as const, add: ['A'], remove: [], tries: 5, at: 1 };
+  const m2 = manage(ctx, { ...seed(), problems: [{ id: '1', ...p }, { id: '2', ...p }] });
+  await m2.syncProblem.retry('1');
+  await m2.syncProblem.drop('2');
+  assert.deepEqual((await m2.syncProblem.list()).items, []);
+  await assert.rejects(m2.syncProblem.drop('2'), (e) => code(e) === 'not_found');
 });
 test('stores do not share state', async () => {
   const a = mk(), b = mk();

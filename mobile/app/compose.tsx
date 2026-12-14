@@ -19,14 +19,16 @@ import { SendMenu, type SendChoice } from '../src/sheets/SendMenu';
 import { ProjectPicker } from '../src/sheets/ProjectPicker';
 import { rememberSent, sentForm } from '../src/compose/last-sent';
 import { chipsOf, draftKey, forwardSubject, fromServer, isEmpty, replySubject, schedule, toServer, validAddr, type Form } from '../src/compose/draft-core.ts';
+import { uploads as uploadTracker, waitText } from '../src/compose/upload-core.ts';
 
 const blank = (mode: Form['mode']): Form => ({ to: [], cc: [], bcc: [], subject: '', body: '', mode, from: '', uploads: [] });
 const DAY = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 export default function ComposeScreen() {
-  const q = useLocalSearchParams<{ thread?: string; mode?: string; restore?: string }>();
+  // `resend`: "Edit and resend" of a failed outbox row; `draft`: a stored new-mail draft (`new:<id>`).
+  const q = useLocalSearchParams<{ thread?: string; mode?: string; restore?: string; resend?: string; draft?: string }>();
   const mode: Form['mode'] = q.mode === 'forward' && q.thread ? 'forward' : q.mode === 'reply_all' ? 'reply_all' : q.mode === 'reply' || q.thread ? 'reply' : 'new';
-  const key = draftKey(q.thread, mode === 'forward');
+  const key = q.resend ? `resend:${q.resend}` : !q.thread && q.draft?.startsWith('new') ? q.draft : draftKey(q.thread, mode === 'forward');
   const isReply = mode !== 'new';
   const bodyRef = useRef<React.ComponentRef<typeof TextInput>>(null);
   const p = usePalette();
@@ -42,8 +44,14 @@ export default function ComposeScreen() {
   const [ready, setReady] = useState(false);
   const [menu, setMenu] = useState(false);
   const [projPick, setProjPick] = useState(false);
-  const [project, setProject] = useState('');
   const [adding, setAdding] = useState(false);
+  /** Files of the failed row a resend carries (the server attaches them via `resend_of`). */
+  const [resentFiles, setResentFiles] = useState<Upload[]>([]);
+  const resendThread = useRef<string | undefined>(undefined);
+  /** Uploads in flight (Files and Photo): Send waits for them. */
+  const up = useRef(uploadTracker());
+  const [waiting, setWaiting] = useState<string | null>(null);
+  const project = form.project ?? '';
 
   const opened = useRef<Form>(blank(mode));
   const formRef = useRef(form);
@@ -59,9 +67,17 @@ export default function ComposeScreen() {
   const projectLists = useMemo(() => (project ? [[project]] : [[]]), [project]);
   formRef.current = form;
 
+  // formRef is updated at once (not in a state updater): a Send waiting for uploads reads it
+  // right after the last upload landed.
   const edit = useCallback((patch: Partial<Form>) => {
-    setForm((f) => { const n = { ...f, ...patch }; formRef.current = n; return n; });
+    const n = { ...formRef.current, ...patch };
+    formRef.current = n;
+    setForm(n);
     sched.current.edit(Date.now());
+  }, []);
+  const uploadPhase = useCallback((phase: 'start' | boolean) => {
+    if (phase === 'start') up.current.start(1); else up.current.one(phase);
+    setWaiting((w) => (w === null ? null : waitText(up.current.state())));
   }, []);
 
   // Open: identities, reply prefill, then the stored draft (or the undone send) over it.
@@ -80,6 +96,17 @@ export default function ComposeScreen() {
             : { ...base, from: doc.reply.from || base.from, to: doc.reply.to, cc: mode === 'reply_all' ? doc.reply.cc : [], subject: doc.reply.subject ? replySubject(doc.reply.subject) : replySubject(doc.thread.subject) };
           const m = doc.messages[doc.messages.length - 1];
           if (m) setQuoted(`Quoted: ${m.from.name || m.from.addr}, ${DAY[new Date(m.at * 1000).getDay()]}`);
+        }
+        if (q.resend) {
+          const r = await api.outbox.resend(q.resend);
+          if (!live) return;
+          resendThread.current = r.thread;
+          setResentFiles(((r.uploads ?? []) as (Upload | string)[]).map((u) => (typeof u === 'string' ? { id: u, name: 'Attachment', size: 0, type: '' } : u)));
+          setQuote(r.quote === 'none' ? 'none' : 'below');
+          base = {
+            ...base, from: r.from || base.from, to: r.to ?? [], cc: r.cc ?? [], bcc: r.bcc ?? [], subject: r.subject ?? '',
+            body: r.body ?? '', mode: r.mode ?? 'new', ...(r.project ? { project: r.project } : {}),
+          };
         }
       } catch { /* offline: an empty form still works for drafting */ }
       opened.current = base;
@@ -106,7 +133,7 @@ export default function ComposeScreen() {
       setReady(true);
     })();
     return () => { live = false; };
-  }, [api, key, mode, q.thread, q.restore]);
+  }, [api, key, mode, q.thread, q.restore, q.resend]);
 
   // One PUT of the current form. A refused PUT (409: another writer moved the rev, e.g. the draft
   // last-sent.ts wrote back after an undone send) is "keep mine": this device is the active editor,
@@ -152,7 +179,7 @@ export default function ComposeScreen() {
 
   // Focus the body of a reply once the prefill landed (autoFocus only works on mount).
   useEffect(() => { if (ready && isReply && mode !== 'forward') { const t = setTimeout(() => bodyRef.current?.focus(), 60); return () => clearTimeout(t); } }, [ready, isReply, mode]);
-  const valid = form.to.length > 0 && form.to.every(validAddr) && form.cc.every(validAddr) && (form.body.trim() !== '' || form.uploads.length > 0 || ((!isReply || mode === 'forward') && form.subject.trim() !== ''));
+  const valid = form.to.length > 0 && form.to.every(validAddr) && form.cc.every(validAddr) && (form.body.trim() !== '' || form.uploads.length > 0 || resentFiles.length > 0 || ((!isReply || mode === 'forward') && form.subject.trim() !== ''));
 
   const cancel = () => {
     if (sched.current.dirty() && !isEmpty(formRef.current, opened.current)) showPill({ kind: 'info', text: 'Draft saved' });
@@ -165,18 +192,19 @@ export default function ComposeScreen() {
     try {
       const r = await DocumentPicker.getDocumentAsync({ multiple: true, copyToCacheDirectory: true });
       if (r.canceled) return;
-      const added: Upload[] = [];
+      r.assets.forEach(() => uploadPhase('start'));
       for (const a of r.assets) {
         try {
           const blob = await (await fetch(a.uri)).blob();
-          const up = await api.upload(a.name, a.mimeType ?? (blob.type || 'application/octet-stream'), blob);
-          known.current.set(up.id, up);
-          added.push(up);
+          const u = await api.upload(a.name, a.mimeType ?? (blob.type || 'application/octet-stream'), blob);
+          known.current.set(u.id, u);
+          edit({ uploads: [...formRef.current.uploads, u.id] }); // each file joins the form as it lands
+          uploadPhase(true);
         } catch (e) {
+          uploadPhase(false);
           showPill({ kind: 'error', text: `${a.name} not added · ${e instanceof Error ? e.message : 'failed'}` });
         }
       }
-      if (added.length) edit({ uploads: [...formRef.current.uploads, ...added.map((u) => u.id)] });
     } catch (e) {
       showPill({ kind: 'error', text: `Files not added · ${e instanceof Error ? e.message : 'failed'}` });
     } finally { setAdding(false); }
@@ -187,11 +215,25 @@ export default function ComposeScreen() {
     sending.current = true;
     setMenu(false);
     setBusy(true);
+    if (up.current.busy()) {
+      // Send during uploads: wait, then go by itself; a failed upload stops it.
+      setWaiting(waitText(up.current.state()));
+      const r = await up.current.settled();
+      setWaiting(null);
+      if (!r.ok) {
+        haptics.warning();
+        showPill({ kind: 'error', text: 'Not sent · a file did not upload', ms: 6000 });
+        sending.current = false;
+        setBusy(false);
+        return;
+      }
+    }
     const f: Form = formRef.current; // form.uploads is the one truth for attachments
     const input: SendIn = {
-      from: f.from, to: f.to, cc: f.cc, bcc: f.bcc, subject: f.subject, body: f.body, thread: q.thread, mode: f.mode,
+      from: f.from, to: f.to, cc: f.cc, bcc: f.bcc, subject: f.subject, body: f.body, thread: q.thread ?? resendThread.current, mode: f.mode,
       quote, uploads: f.uploads, draft_key: key, tzo: new Date().getTimezoneOffset(),
-      ...(project ? { project } : {}),
+      ...(f.project ? { project: f.project } : {}),
+      ...(q.resend ? { resend_of: q.resend } : {}),
       ...(c && 'send_at' in c ? { send_at: c.send_at } : {}),
       ...(c && 'after' in c ? { after: c.after } : {}),
     };
@@ -219,7 +261,7 @@ export default function ComposeScreen() {
           <Pressable accessibilityRole="button" accessibilityLabel="Send" accessibilityState={{ disabled: !valid || busy }} disabled={!valid || busy}
             onPress={() => void send()} onLongPress={() => setMenu(true)}
             style={[st.send, { backgroundColor: valid && !busy ? p.acc : p.line }]}>
-            <Text style={[st.sendText, { color: valid && !busy ? p.onAcc : p.mut }]}>{busy ? 'Sending…' : 'Send'}</Text>
+            <Text style={[st.sendText, { color: valid && !busy ? p.onAcc : p.mut }]}>{waiting ?? (busy ? 'Sending…' : 'Send')}</Text>
           </Pressable>
           <Pressable accessibilityRole="button" accessibilityLabel="Delivery options" disabled={!valid || busy} onPress={() => setMenu(true)}
             style={[st.opts, { backgroundColor: valid && !busy ? p.acc : p.line }]}>
@@ -263,7 +305,12 @@ export default function ComposeScreen() {
           <Text style={[st.label, { color: p.mut, paddingTop: 0 }]}>Project</Text>
           <Text style={[st.link, { color: project ? p.accText : p.fg2 }]} numberOfLines={1}>{project || 'None'}</Text>
         </Pressable>
-        <Photo files={chipsOf(form.uploads, known.current)} onChange={(f) => {
+        {resentFiles.length ? (
+          <View style={st.filesRow} accessible accessibilityLabel={`Files from the failed send: ${resentFiles.map((f) => f.name).join(', ')}`}>
+            {resentFiles.map((f) => <Text key={f.id} style={[st.quoteText, { color: p.fg2 }]} numberOfLines={1}>{`Attached · ${f.name}`}</Text>)}
+          </View>
+        ) : null}
+        <Photo files={chipsOf(form.uploads, known.current)} onUpload={uploadPhase} onChange={(f) => {
           for (const u of f) if (!formRef.current.uploads.includes(u.id)) known.current.set(u.id, u); // a new upload
           for (const id of formRef.current.uploads) if (!f.some((u) => u.id === id)) api.uploadDel(id).catch(() => {});
           edit({ uploads: f.map((u) => u.id) });
@@ -277,7 +324,7 @@ export default function ComposeScreen() {
       </ScrollView>
       <SendMenu open={menu} onClose={() => setMenu(false)} replyLike={isReply} onChoose={(c) => void send(c)} />
       <ProjectPicker open={projPick} onClose={() => setProjPick(false)} lists={projectLists} single
-        onDone={(d) => { setProjPick(false); const n = d.add[0] ?? ''; setProject(n === project ? '' : n); }} />
+        onDone={(d) => { setProjPick(false); const n = d.add[0] ?? ''; edit({ project: n === project ? '' : n }); }} />
     </KeyboardAvoidingView>
   );
 }
