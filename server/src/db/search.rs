@@ -110,6 +110,8 @@ impl Sql {
             Cond::NewerThan(s) => format!("{m}.received_at >= {}", self.p(now - s)),
             Cond::Before(t) => format!("{m}.received_at < {}", self.p(*t)),
             Cond::After(t) => format!("{m}.received_at >= {}", self.p(*t)),
+            Cond::Larger(n) => format!("{m}.size > {}", self.p(*n)),
+            Cond::Smaller(n) => format!("{m}.size < {}", self.p(*n)),
             Cond::Text { .. } => {
                 let q = self.p(fts_term(c));
                 format!("{m}.id IN (SELECT rowid FROM messages_fts WHERE messages_fts MATCH {q})")
@@ -1684,6 +1686,12 @@ mod tests {
             assert_eq!(ids(c, "label:\"work stuff\""), vec![2]);
             assert_eq!(ids(c, "has:attachment"), vec![1]);
             assert_eq!(ids(c, "filename:pdf"), vec![1]);
+            c.execute("UPDATE messages SET size = 2000000 WHERE gm_thrid = 2", [])?;
+            c.execute("UPDATE messages SET size = 500 WHERE gm_thrid = 1", [])?;
+            assert_eq!(ids(c, "larger:1M"), vec![2]);
+            assert_eq!(ids(c, "size:1m"), vec![2]);
+            assert_eq!(ids(c, "smaller:1k"), vec![1]);
+            assert_eq!(ids(c, "invoice -larger:1M"), vec![1, 3]);
             assert_eq!(ids(c, "is:unread"), vec![1, 3]);
             assert_eq!(ids(c, "is:read"), vec![2]);
             assert_eq!(ids(c, "is:starred"), vec![3]);

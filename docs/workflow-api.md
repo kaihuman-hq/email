@@ -586,6 +586,7 @@ the chip bar edits it and the address bar mirrors it (`#search?q=…`). Parser:
 | `is:` | `unread`, `read`, `starred` (set aside), `snoozed`, `muted`, `needs` (needs you), `todo` (label `To do`, same set as the To do view) |
 | `newer_than:` `older_than:` | `Nh`, `Nd`, `Nw`, `Nm` (30 d), `Ny` (365 d), against message dates |
 | `after:` `before:` | `YYYY-MM-DD` or `YYYY/MM/DD`, UTC midnight; after is inclusive, before exclusive |
+| `larger:` `size:` `smaller:` | message size in bytes, or with `K` / `M` / `KB` / `MB` (1024 multiples, any case); `size:` = `larger:` (Gmail); per message, uses `messages.size` (NULL = unknown, never matches). `label:Size/10MB+` / `label:"Size/1MB+"` match the Gmail size labels (thread labels) |
 | `sort:` | `newest` (default), `oldest`, `relevance` |
 
 - Message operators (from/to/cc/subject/filename/has/dates/words) must all hold for one message
@@ -1389,6 +1390,29 @@ rolling window, not a calendar day.
 Storage: migration 039 `arrival_hours(hour, n)` (insert trigger on `messages` for mail not in `app_kv` `stats_me`, last 28 days; seeded once; the trigger prunes rows older than 28 days; deleting mail does not lower it) + index `idx_messages_received(received_at, from_addr)`. Migration 040 `action_hours(hour, kind, n)`, kinds `archived` / `deleted` / `spam`, kept by triggers on `threads` (container to `done`, `trashed_at` set; `trash_dest = 'junk'` = spam); an undo (leaving Done, trash cleared within 15 min) takes one back from the current hour; pruned at 28 days on insert. Hours, not days: the server has no time zone, local days are cut from hours.
 
 Browser: `home.ts` chunk (loaded with `late.ts`): tooltips for `.home [data-tip]`, remembered radios (localStorage `home:home-ar`, `home:home-rep`), heat map scrolled to the newest week on narrow screens. `today-core.ts::isTodayPath` adds `tzo` to `/home` as for `/today`.
+
+## Size labels (migration 042)
+
+Archived threads carry one Gmail label by total size (sum of RFC822.SIZE of their
+messages, MiB): `Size/10MB+` (> 10), else `Size/5MB+` (> 5), else `Size/1MB+` (> 1), else
+none. Only container Done, not trashed / reported spam (a trashed thread keeps what it had).
+
+- Storage: `messages.size` (NULL = unknown), `threads.size_bytes` (triggers on `messages`
+  insert / delete / size or thread change), `threads.size_label` = label last mirrored
+  (`'?'` after a new message: the whole thread is relabeled so the new message has it too).
+- Size at ingest: `FetchedMessage.size` (`uid_fetch_capped` asks RFC822.SIZE), else the raw
+  length (never a stub's).
+- Backfill: `Syncer::size_pass` (each worker pass, in `run_commands` before `run_queue`):
+  `UID FETCH <set> (UID RFC822.SIZE)` for rows with NULL size, 500 UIDs x 5 per pass, IDLE
+  1 s while more remain; marker `app_kv` `size_backfill` `{"after":<messages.id>,"done":bool}`
+  (resumable; UIDs Gmail no longer has stay NULL). A refused FETCH skips its batch.
+- Labels: `db::size_labels::reconcile` (after the backfill is done; 500 threads per pass)
+  reads the partial index `idx_threads_size_due` (wanted != mirrored), edits the stored
+  labels and queues one `imap_queue` Labels row per thread (whole thread, add the wanted
+  label, remove the other two); equal rows share a STORE. Any container change (routes,
+  rules, timers, ingest) is picked up on the next pass: no per-route code.
+- Filter: the labels show under Labels in the sidebar at once (`thread_labels`) and
+  search `label:"Size/10MB+"` works.
 
 ## Mobile API (`/api/v1`, WP-S1 read side)
 

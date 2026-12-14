@@ -23,18 +23,30 @@ fn msg(c: &mut Connection, id: i64, thr: i64, container: Container, size: Option
 }
 
 fn thread_size(c: &Connection, thr: i64) -> i64 {
-    c.query_row("SELECT size_bytes FROM threads WHERE gm_thrid = ?1", [thr], |r| r.get(0))
-        .unwrap()
+    c.query_row(
+        "SELECT size_bytes FROM threads WHERE gm_thrid = ?1",
+        [thr],
+        |r| r.get(0),
+    )
+    .unwrap()
 }
 
 fn applied(c: &Connection, thr: i64) -> Option<String> {
-    c.query_row("SELECT size_label FROM threads WHERE gm_thrid = ?1", [thr], |r| r.get(0))
-        .unwrap()
+    c.query_row(
+        "SELECT size_label FROM threads WHERE gm_thrid = ?1",
+        [thr],
+        |r| r.get(0),
+    )
+    .unwrap()
 }
 
 fn labels_of(c: &Connection, msgid: i64) -> Vec<String> {
     let j: String = c
-        .query_row("SELECT labels_json FROM messages WHERE gm_msgid = ?1", [msgid], |r| r.get(0))
+        .query_row(
+            "SELECT labels_json FROM messages WHERE gm_msgid = ?1",
+            [msgid],
+            |r| r.get(0),
+        )
         .unwrap();
     serde_json::from_str(&j).unwrap()
 }
@@ -128,7 +140,10 @@ fn done_threads_get_one_bucket_and_lose_it_when_they_leave() {
             assert_eq!(applied(c, 12).as_deref(), Some(LABEL_1));
             assert_eq!(applied(c, 13), None);
             assert_eq!(applied(c, 14), None);
-            assert_eq!(labels_of(c, 1), vec!["Work".to_string(), LABEL_10.to_string()]);
+            assert_eq!(
+                labels_of(c, 1),
+                vec!["Work".to_string(), LABEL_10.to_string()]
+            );
             let q = queued(c);
             assert_eq!(q.len(), 3);
             assert_eq!(
@@ -142,6 +157,11 @@ fn done_threads_get_one_bucket_and_lose_it_when_they_leave() {
                     }
                 )
             );
+            let names: Vec<String> = crate::db::workflow::list_labels(c)?
+                .into_iter()
+                .map(|l| l.name)
+                .collect();
+            assert!(names.iter().any(|n| n == LABEL_10), "{names:?}");
             // Nothing left to do.
             assert_eq!(reconcile(c, 1, 100)?, 0);
 
@@ -183,7 +203,10 @@ fn new_message_rebuckets_and_relabels_the_whole_thread() {
             msg(c, 3, 10, Container::Done, Some(4 * MB));
             reconcile(c, 3, 100)?;
             assert_eq!(applied(c, 10).as_deref(), Some(LABEL_5));
-            assert_eq!(labels_of(c, 1), vec!["Work".to_string(), LABEL_5.to_string()]);
+            assert_eq!(
+                labels_of(c, 1),
+                vec!["Work".to_string(), LABEL_5.to_string()]
+            );
             Ok(())
         })
         .unwrap();

@@ -161,7 +161,9 @@ pub fn backfill_batch(conn: &Connection, limit: usize) -> DbResult<Vec<(i64, u32
             "SELECT id, imap_uid FROM messages WHERE id > ?1 AND size IS NULL
              ORDER BY id LIMIT ?2",
         )?
-        .query_map(params![m.after, limit as i64], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .query_map(params![m.after, limit as i64], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })?
         .collect::<Result<_, _>>()?;
     if rows.is_empty() {
         write_marker(conn, Marker { done: true, ..m })?;

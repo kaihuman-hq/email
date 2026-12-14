@@ -419,7 +419,10 @@ pub fn is_stub(raw: &[u8]) -> bool {
 const STUB_MARK: &[u8] = b"[Message too large to download (";
 
 /// `UID FETCH <set> (RFC822.SIZE)` as `(uid, size)`.
-pub async fn uid_fetch_sizes(session: &mut ImapSession, set: &str) -> anyhow::Result<Vec<(u32, u64)>> {
+pub async fn uid_fetch_sizes(
+    session: &mut ImapSession,
+    set: &str,
+) -> anyhow::Result<Vec<(u32, u64)>> {
     let cmd = format!("UID FETCH {set} (UID RFC822.SIZE)");
     let id = session.run_command(&cmd).await?;
     let mut out = Vec::new();
