@@ -3,14 +3,15 @@ import type { Rule } from '../api/types-triage.ts';
 
 export const sortRules = (rules: readonly Rule[]): Rule[] => [...rules].sort((a, b) => a.position - b.position);
 
-/** Moves rule `id` one place; `position` is its new index (for `rules.state`). Null at the edges or when unknown. */
+/** Moves rule `id` one place; `position` is its new 1-based rank (for `rules.state`, as the server's
+ * `smart_rules::move_to`). Null at the edges or when unknown. */
 export function move(rules: readonly Rule[], id: string, dir: -1 | 1): { rules: Rule[]; position: number } | null {
   const l = sortRules(rules);
   const i = l.findIndex((r) => r.id === id);
   const j = i + dir;
   if (i < 0 || j < 0 || j >= l.length) return null;
   [l[i], l[j]] = [l[j], l[i]];
-  return { rules: l.map((r, k) => ({ ...r, position: k })), position: j };
+  return { rules: l.map((r, k) => ({ ...r, position: k })), position: j + 1 };
 }
 
 export interface A11yAction { name: 'moveUp' | 'moveDown'; label: 'Move up' | 'Move down' }

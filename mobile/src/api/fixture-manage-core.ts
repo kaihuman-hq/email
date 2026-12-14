@@ -128,7 +128,7 @@ export function manage(ctx: FixtureCtx, from: ManageSeed = currentSeed()): ApiMa
         if (st.enabled !== undefined) r.enabled = st.enabled;
         if (st.position !== undefined) {
           const rest = sorted().filter((x) => x !== r);
-          rest.splice(Math.max(0, Math.min(st.position, rest.length)), 0, r);
+          rest.splice(Math.max(0, Math.min(st.position - 1, rest.length)), 0, r); // 1-based rank, as the server
           rest.forEach((x, i) => { x.position = i; });
         }
         return clone(r);

@@ -10,10 +10,10 @@ test('sortRules by position', () => assert.deepEqual(sortRules(rules).map((x) =>
 test('move down and up renumbers', () => {
   const d = move(rules, 'a', 1)!;
   assert.deepEqual(d.rules.map((x) => [x.id, x.position]), [['b', 0], ['a', 1], ['c', 2]]);
-  assert.equal(d.position, 1);
+  assert.equal(d.position, 2); // 1-based rank for rules.state (server smart_rules::move_to)
   const u = move(rules, 'c', -1)!;
   assert.deepEqual(u.rules.map((x) => x.id), ['a', 'c', 'b']);
-  assert.equal(u.position, 1);
+  assert.equal(u.position, 2);
 });
 test('edges and unknown ids give null', () => {
   assert.equal(move(rules, 'a', -1), null);

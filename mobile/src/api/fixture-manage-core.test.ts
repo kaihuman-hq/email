@@ -36,7 +36,11 @@ test('create and rename project, case-insensitive conflict', async () => {
 test('rules: toggle, move renumbers, update, delete', async () => {
   const m = mk();
   assert.equal((await m.rules.state('1', { enabled: false })).enabled, false);
-  await m.rules.state('4', { position: 0 });
+  // position = 1-based rank, as the server's smart_rules::move_to
+  await m.rules.state('1', { position: 2 });
+  assert.deepEqual((await m.rules.list()).smart.map((r) => r.id), ['2', '1', '3', '4']);
+  await m.rules.state('1', { position: 1 });
+  await m.rules.state('4', { position: 1 });
   const l = (await m.rules.list()).smart;
   assert.deepEqual(l.map((r) => r.id), ['4', '1', '2', '3']);
   assert.deepEqual(l.map((r) => r.position), [0, 1, 2, 3]);

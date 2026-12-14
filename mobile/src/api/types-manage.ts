@@ -67,6 +67,7 @@ export interface ApiManage {
     list(): Promise<{ smart: Rule[]; sender_total: number }>;
     update(id: string, input: RuleInput): Promise<Rule>;
     del(id: string): Promise<void>;
+    /** `position`: new 1-based rank (server `smart_rules::move_to`). */
     state(id: string, s: { enabled?: boolean; position?: number }): Promise<Rule>;
   };
   senderRules(q?: string, after?: string): Promise<{ items: SenderRule[]; next: string | null }>;
