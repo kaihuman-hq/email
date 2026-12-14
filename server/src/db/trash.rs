@@ -193,6 +193,45 @@ pub fn purge(conn: &mut Connection, gm_thrid: i64, uids: &[u32]) -> DbResult<boo
     Ok(gone)
 }
 
+/// `WHERE` of the trashed threads still stored: deleted (`junk = false`) or reported as spam.
+fn list_where(junk: bool) -> &'static str {
+    if junk {
+        "t.trashed_at IS NOT NULL AND t.trash_dest = 'junk'"
+    } else {
+        "t.trashed_at IS NOT NULL AND coalesce(t.trash_dest, '') != 'junk'"
+    }
+}
+
+/// Trashed threads not yet purged (newest mail first, keyset after `after`): the Trash view
+/// (`junk = false`) or locally reported spam (`junk = true`).
+pub fn list_after(
+    conn: &Connection,
+    junk: bool,
+    after: Option<super::keyset::Cursor>,
+    limit: i64,
+) -> DbResult<Vec<super::threads::ThreadRow>> {
+    use super::threads::{THREAD_COLS, ThreadRow};
+    let (ks, kv) = super::keyset::clause(after, 2);
+    let mut p: Vec<rusqlite::types::Value> = vec![limit.into()];
+    p.extend(kv);
+    let mut st = conn.prepare_cached(&format!(
+        "SELECT {THREAD_COLS} FROM threads t WHERE {}{ks}
+         ORDER BY t.last_message_at DESC, t.gm_thrid DESC LIMIT ?1",
+        list_where(junk)
+    ))?;
+    let rows = st.query_map(rusqlite::params_from_iter(p), ThreadRow::from_row)?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// Number of threads [`list_after`] lists.
+pub fn count(conn: &Connection, junk: bool) -> DbResult<i64> {
+    Ok(conn.query_row(
+        &format!("SELECT COUNT(*) FROM threads t WHERE {}", list_where(junk)),
+        [],
+        |r| r.get(0),
+    )?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

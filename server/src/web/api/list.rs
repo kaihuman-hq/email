@@ -4,6 +4,9 @@
 //! stacks are real [`Item::Stack`]s that never split across pages. `todos`, `set-aside` and
 //! `snoozed` page by position (`next` = number of rows already sent). `stack=<key>` lists that
 //! stack's threads of the view, flat.
+//!
+//! Mobile v2 views `spam`, `trash`, `needs-you`, `label` (`?l=`) and `project` (`?p=`) are flat
+//! (no stacks) and page by keyset like containers.
 
 use axum::Json;
 use axum::extract::{Path, Query, State};
@@ -34,6 +37,12 @@ pub struct ListQuery {
     n: Option<i64>,
     #[serde(default)]
     stack: Option<String>,
+    /// Label of the `label` view.
+    #[serde(default)]
+    l: Option<String>,
+    /// Project name of the `project` view.
+    #[serde(default)]
+    p: Option<String>,
 }
 
 pub async fn list(
@@ -43,6 +52,9 @@ pub async fn list(
 ) -> ApiResult<Json<ListPage>> {
     let n = q.n.unwrap_or(DEFAULT_N).clamp(1, MAX_N);
     let me = my_addrs(&s);
+    if let Some(f) = Flat::of(&view, &q)? {
+        return flat(&s, f, &q.after, n, me).await;
+    }
     let kind = match view.as_str() {
         "todos" | "set-aside" | "snoozed" => Kind::Parked,
         v => Kind::Container(
@@ -163,4 +175,179 @@ pub async fn list(
 enum Kind {
     Container(Container),
     Parked,
+}
+
+/// A flat v2 view.
+enum Flat {
+    Spam,
+    Trash,
+    NeedsYou,
+    Label(String),
+    Project(String),
+}
+
+impl Flat {
+    fn of(view: &str, q: &ListQuery) -> ApiResult<Option<Self>> {
+        let need = |v: &Option<String>, k: &str| -> ApiResult<String> {
+            v.as_deref()
+                .map(str::trim)
+                .filter(|x| !x.is_empty())
+                .map(str::to_string)
+                .ok_or_else(|| ApiError::bad("bad_request", format!("missing {k}")))
+        };
+        Ok(Some(match view {
+            "spam" => Self::Spam,
+            "trash" => Self::Trash,
+            "needs-you" => Self::NeedsYou,
+            "label" => Self::Label(need(&q.l, "l")?),
+            "project" => Self::Project(need(&q.p, "p")?),
+            _ => return Ok(None),
+        }))
+    }
+}
+
+/// One page of a flat view: `n` threads after the keyset cursor.
+async fn flat(
+    s: &AppState,
+    f: Flat,
+    after: &str,
+    n: i64,
+    me: Vec<String>,
+) -> ApiResult<Json<ListPage>> {
+    let cursor = if after.is_empty() {
+        None
+    } else {
+        Some(Cursor::parse(after).ok_or_else(|| ApiError::bad("bad_after", "bad after cursor"))?)
+    };
+    let page =
+        s.db.call(move |c| {
+            use crate::db::{projects, trash, workflow as wf};
+            let none = ListFilter::none();
+            let label_rows = |c: &rusqlite::Connection, label: &str| -> crate::db::DbResult<_> {
+                let rows = wf::label_threads_after(c, label, &none, n + 1, cursor)?;
+                let total = wf::count_label_threads(c, label, &none)?;
+                Ok(Some((rows.into_iter().map(|i| i.thread).collect(), total)))
+            };
+            let found: Option<(Vec<ThreadRow>, i64)> = match &f {
+                Flat::Spam => return spam_page(c, &me, cursor, n).map(Some),
+                Flat::Trash => Some((
+                    trash::list_after(c, false, cursor, n + 1)?,
+                    trash::count(c, false)?,
+                )),
+                Flat::NeedsYou => Some((
+                    wf::needs_action_threads_after(c, &none, n + 1, cursor)?
+                        .into_iter()
+                        .map(|i| i.thread)
+                        .collect(),
+                    wf::count_needs_action(c, &none)?,
+                )),
+                Flat::Label(l) => label_rows(c, l)?,
+                Flat::Project(p) => match projects::find(c, p)? {
+                    Some(name) => label_rows(c, &projects::label_of(&name))?,
+                    None => None,
+                },
+            };
+            let Some((mut list, total)) = found else {
+                return Ok(None);
+            };
+            let more = list.len() as i64 > n;
+            list.truncate(n as usize);
+            let next = more
+                .then(|| list.last().map(|t| Cursor::of(t).param()))
+                .flatten();
+            let rows = conv::load_rows(c, &me, list)?;
+            Ok(Some(ListPage {
+                items: conv::items(c, &rows, false)?,
+                next,
+                asof: "0".into(),
+                total,
+            }))
+        })
+        .await?
+        .ok_or_else(|| ApiError::not_found("no such project"))?;
+    Ok(Json(page))
+}
+
+/// Spam: threads reported here (trashed toward Gmail's Spam, not yet moved) merged with the last
+/// Gmail Spam snapshot (one entry per thread, its newest message), newest first.
+fn spam_page(
+    c: &rusqlite::Connection,
+    me: &[String],
+    cursor: Option<Cursor>,
+    n: i64,
+) -> crate::db::DbResult<ListPage> {
+    use super::model::{Item, State, Thread};
+    use crate::db::{trash, workflow as wf};
+    let local = trash::list_after(c, true, None, i64::MAX)?;
+    let known: std::collections::HashSet<i64> = local.iter().map(|t| t.gm_thrid).collect();
+    // Snapshot rows come newest first: the first row of a thread is its newest message.
+    let mut snap: Vec<(wf::SpamRow, i64)> = Vec::new();
+    for r in wf::list_spam(c)? {
+        if known.contains(&r.gm_thrid) {
+            continue;
+        }
+        match snap.iter_mut().find(|(s, _)| s.gm_thrid == r.gm_thrid) {
+            Some((_, k)) => *k += 1,
+            None => snap.push((r, 1)),
+        }
+    }
+    enum Src {
+        Local(ThreadRow),
+        Snap(wf::SpamRow, i64),
+    }
+    let mut all: Vec<(Cursor, Src)> = local
+        .into_iter()
+        .map(|t| (Cursor::of(&t), Src::Local(t)))
+        .chain(snap.into_iter().map(|(r, k)| {
+            (
+                Cursor {
+                    at: r.received_at,
+                    id: r.gm_thrid,
+                },
+                Src::Snap(r, k),
+            )
+        }))
+        .collect();
+    all.sort_by_key(|(k, _)| std::cmp::Reverse((k.at, k.id)));
+    let total = all.len() as i64;
+    let mut page: Vec<(Cursor, Src)> = all
+        .into_iter()
+        .filter(|(k, _)| cursor.is_none_or(|c| (k.at, k.id) < (c.at, c.id)))
+        .take(n as usize + 1)
+        .collect();
+    let more = page.len() as i64 > n;
+    page.truncate(n as usize);
+    let next = more.then(|| page.last().map(|(k, _)| k.param())).flatten();
+    let mut items = Vec::with_capacity(page.len());
+    for (_, src) in page {
+        items.push(match src {
+            Src::Local(t) => {
+                let rows = conv::load_rows(c, me, vec![t])?;
+                conv::items(c, &rows, false)?.remove(0)
+            }
+            Src::Snap(r, k) => Item::Thread(Thread {
+                id: r.gm_thrid.to_string(),
+                subject: r.subject,
+                snippet: r.snippet,
+                at: r.received_at,
+                unread: false,
+                n: k,
+                container: conv::container_name("spam"),
+                from: conv::who(&r.from_name, &r.from_addr, false, 0),
+                att: false,
+                needs: false,
+                labels: Vec::new(),
+                state: State::default(),
+                stack: None,
+                excerpt: None,
+                projects: Vec::new(),
+            }),
+        });
+    }
+    Ok(ListPage {
+        items,
+        next,
+        asof: "0".into(),
+        total,
+    })
 }

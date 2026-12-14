@@ -35,6 +35,12 @@ pub struct State {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub snoozed_until: Option<i64>,
     pub muted: bool,
+    /// Follow-up reminder (v2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remind_at: Option<i64>,
+    /// `YYYY-MM-DD` of the earliest `Delete/<date>` label (v2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delete_on: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -61,6 +67,9 @@ pub struct Thread {
     pub stack: Option<StackRef>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub excerpt: Option<String>,
+    /// Project names (v2); omitted when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub projects: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -208,6 +217,12 @@ pub struct ThreadDoc {
     pub thread: Thread,
     pub messages: Vec<Msg>,
     pub reply: ReplyHint,
+    /// The thread offers an unsubscribe method (v2).
+    #[serde(default)]
+    pub unsub: bool,
+    /// Calendar invite of the thread (v2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub invite: Option<Invite>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -415,6 +430,57 @@ pub struct Moved {
     pub to: crate::db::Container,
 }
 
+/// Calendar invite of a thread (`ThreadDoc.invite`, v2). `start` / `end` are unix seconds.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Invite {
+    pub title: String,
+    pub start: i64,
+    pub end: i64,
+    pub all_day: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub r#where: Option<String>,
+    /// `yes` / `maybe` / `no`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer: Option<String>,
+    pub cancelled: bool,
+    pub can_answer: bool,
+}
+
+/// One row of `GET /agenda` (v2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgendaEntry {
+    pub id: String,
+    pub start: i64,
+    pub end: i64,
+    pub all_day: bool,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub r#where: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer: Option<String>,
+}
+
+/// `GET /agenda?tzo=&days=` (v2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Agenda {
+    pub connected: bool,
+    pub items: Vec<AgendaEntry>,
+}
+
+/// `POST /threads/{id}/rsvp` body: `answer` = `yes` / `maybe` / `no`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RsvpIn {
+    pub answer: String,
+}
+
+/// `POST /threads/{id}/rsvp` answer; `via` = `calendar` / `mail`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RsvpOut {
+    pub answer: String,
+    pub via: String,
+    pub moved: Option<Moved>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -503,7 +569,8 @@ mod tests {
                 "text":"t","has_html":true,"show_html":false,"blocked_images":true,
                 "trackers":["t.example"],
                 "attachments":[{"n":0,"name":"a.pdf","type":"application/pdf","size":10}]}],
-            "reply":{"from":"me@x.example","to":["a@b.example"],"cc":[],"subject":"Re: Hi"}}));
+            "reply":{"from":"me@x.example","to":["a@b.example"],"cc":[],"subject":"Re: Hi"},
+            "unsub":false}));
         rt::<Att>(json!({"n":1,"name":"b","type":"text/plain"}));
     }
 
@@ -594,5 +661,54 @@ mod tests_ops2 {
             rt(v);
         }
         assert!(serde_json::from_value::<Op>(json!({"op":"label","ids":["1"],"add":[]})).is_err());
+    }
+}
+
+#[cfg(test)]
+mod tests_views2 {
+    use super::*;
+    use serde::de::DeserializeOwned;
+    use serde_json::{Value, json};
+
+    fn rt<T: DeserializeOwned + Serialize>(v: Value) -> T {
+        let t: T = serde_json::from_value(v.clone()).expect("parse");
+        assert_eq!(serde_json::to_value(&t).expect("ser"), v);
+        t
+    }
+
+    #[test]
+    fn state_and_thread_v2_fields() {
+        let s = rt::<State>(json!({"todo":false,"aside":false,"muted":false,
+            "remind_at":1700000000,"delete_on":"2026-12-24"}));
+        assert_eq!(s.delete_on.as_deref(), Some("2026-12-24"));
+        let t = rt::<Thread>(
+            json!({"id":"1","subject":"s","snippet":"","at":1,"unread":false,
+            "n":1,"container":"done","from":{"name":"A","addr":"a@b.example","mine":false},
+            "att":false,"needs":false,"labels":[],
+            "state":{"todo":false,"aside":false,"muted":false},"projects":["Acme"]}),
+        );
+        assert_eq!(t.projects, ["Acme"]);
+    }
+
+    #[test]
+    fn invite_and_doc() {
+        rt::<Invite>(json!({"title":"Planning","start":1,"end":2,"all_day":false,
+            "where":"Room 1","answer":"yes","cancelled":false,"can_answer":true}));
+        rt::<Invite>(json!({"title":"Off","start":1,"end":2,"all_day":true,
+            "cancelled":true,"can_answer":false}));
+    }
+
+    #[test]
+    fn agenda_and_rsvp() {
+        rt::<Agenda>(
+            json!({"connected":true,"items":[{"id":"a1","start":1,"end":2,
+            "all_day":false,"title":"Standup","where":"Cafe","answer":"maybe"},
+            {"id":"b","start":0,"end":86400,"all_day":true,"title":"Trip"}]}),
+        );
+        rt::<Agenda>(json!({"connected":false,"items":[]}));
+        rt::<RsvpIn>(json!({"answer":"no"}));
+        rt::<RsvpOut>(json!({"answer":"yes","via":"calendar",
+            "moved":{"from":"needs-answer","to":"done"}}));
+        rt::<RsvpOut>(json!({"answer":"maybe","via":"mail","moved":null}));
     }
 }
