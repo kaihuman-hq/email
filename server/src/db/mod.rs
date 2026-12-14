@@ -34,6 +34,7 @@ pub mod search_snap;
 pub mod search_suggest;
 pub mod sender_counts;
 pub mod signatures;
+pub mod size_labels;
 pub mod smart_rules;
 pub mod snippets;
 pub mod stats;
@@ -113,6 +114,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (39, include_str!("../../migrations/039_arrival_hours.sql")),
     (40, include_str!("../../migrations/040_action_hours.sql")),
     (41, include_str!("../../migrations/041_devices.sql")),
+    (42, include_str!("../../migrations/042_size_labels.sql")),
 ];
 
 #[derive(Debug, thiserror::Error)]

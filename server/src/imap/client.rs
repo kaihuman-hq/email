@@ -194,6 +194,8 @@ pub struct FetchedMessage {
     pub modseq: Option<u64>,
     /// Full RFC 822 bytes (only with [`FETCH_FULL`]).
     pub raw: Option<Vec<u8>>,
+    /// RFC822.SIZE when known (asked by [`uid_fetch_capped`]).
+    pub size: Option<u64>,
 }
 
 impl FetchedMessage {
@@ -220,6 +222,7 @@ pub fn fetched_from_response(resp: &Response<'_>) -> Option<FetchedMessage> {
             AttributeValue::Flags(f) => m.flags = f.iter().map(|s| s.to_string()).collect(),
             AttributeValue::InternalDate(d) => m.internal_date = parse_internal_date(d),
             AttributeValue::ModSeq(v) => m.modseq = Some(*v),
+            AttributeValue::Rfc822Size(n) => m.size = Some(u64::from(*n)),
             AttributeValue::Rfc822(Some(b)) => m.raw = Some(b.to_vec()),
             AttributeValue::BodySection { data: Some(b), .. } => m.raw = Some(b.to_vec()),
             _ => {}
@@ -416,7 +419,7 @@ pub fn is_stub(raw: &[u8]) -> bool {
 const STUB_MARK: &[u8] = b"[Message too large to download (";
 
 /// `UID FETCH <set> (RFC822.SIZE)` as `(uid, size)`.
-async fn uid_fetch_sizes(session: &mut ImapSession, set: &str) -> anyhow::Result<Vec<(u32, u64)>> {
+pub async fn uid_fetch_sizes(session: &mut ImapSession, set: &str) -> anyhow::Result<Vec<(u32, u64)>> {
     let cmd = format!("UID FETCH {set} (UID RFC822.SIZE)");
     let id = session.run_command(&cmd).await?;
     let mut out = Vec::new();
@@ -497,6 +500,11 @@ pub async fn uid_fetch_capped_each(
             let size = sizes.iter().find(|(u, _)| *u == m.uid).map(|(_, n)| *n);
             m.raw = Some(stub_message(header, size));
             out.push(m);
+        }
+    }
+    for m in &mut out {
+        if m.size.is_none() {
+            m.size = sizes.iter().find(|(u, _)| *u == m.uid).map(|(_, n)| *n);
         }
     }
     out.sort_by_key(|m| m.uid);
