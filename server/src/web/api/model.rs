@@ -278,6 +278,49 @@ pub enum Op {
         key: String,
         from: String,
     },
+    Mute {
+        ids: Vec<Id>,
+        on: bool,
+    },
+    Needs {
+        ids: Vec<Id>,
+        on: bool,
+    },
+    /// Reminder at `at` (unix seconds); `0` clears it.
+    Remind {
+        ids: Vec<Id>,
+        at: i64,
+    },
+    Label {
+        ids: Vec<Id>,
+        add: Vec<String>,
+        remove: Vec<String>,
+    },
+    Project {
+        ids: Vec<Id>,
+        add: Vec<String>,
+        remove: Vec<String>,
+    },
+    /// `days` 0 cancels; `restore` (`YYYY-MM-DD`, undo only) puts that date back.
+    DeleteAfter {
+        ids: Vec<Id>,
+        days: i64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        restore: Option<String>,
+    },
+    Spam {
+        ids: Vec<Id>,
+    },
+    NotSpam {
+        ids: Vec<Id>,
+    },
+    StackMove {
+        key: String,
+        from: String,
+        to: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        always: Option<bool>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -519,5 +562,37 @@ mod tests {
         );
         rt::<SendOut>(json!({"outbox_id":"5","undo_until":1700000010,"moved_to":"done"}));
         rt::<ErrorBody>(json!({"error":{"code":"too_late","message":"sent"}}));
+    }
+}
+
+#[cfg(test)]
+mod tests_ops2 {
+    use super::*;
+    use serde_json::{Value, json};
+
+    fn rt(v: Value) {
+        let t: Op = serde_json::from_value(v.clone()).expect("parse");
+        assert_eq!(serde_json::to_value(&t).expect("ser"), v);
+    }
+
+    #[test]
+    fn op2_round_trips() {
+        for v in [
+            json!({"op":"mute","ids":["1"],"on":true}),
+            json!({"op":"needs","ids":["1","2"],"on":false}),
+            json!({"op":"remind","ids":["1"],"at":1700000000}),
+            json!({"op":"remind","ids":["1"],"at":0}),
+            json!({"op":"label","ids":["1"],"add":["Receipts"],"remove":[]}),
+            json!({"op":"project","ids":["1"],"add":[],"remove":["Acme"]}),
+            json!({"op":"delete_after","ids":["1"],"days":30}),
+            json!({"op":"delete_after","ids":["1"],"days":0,"restore":"2027-01-13"}),
+            json!({"op":"spam","ids":["1"]}),
+            json!({"op":"not_spam","ids":["1"]}),
+            json!({"op":"stack_move","key":"github:a/b","from":"feed","to":"paper-trail"}),
+            json!({"op":"stack_move","key":"k","from":"feed","to":"done","always":false}),
+        ] {
+            rt(v);
+        }
+        assert!(serde_json::from_value::<Op>(json!({"op":"label","ids":["1"],"add":[]})).is_err());
     }
 }

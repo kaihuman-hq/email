@@ -179,15 +179,24 @@ async fn remind(
     Path(id): Path<i64>,
     Form(f): Form<RemindForm>,
 ) -> AppResult<Response> {
+    let found = remind_core(&s, id, f.at).await?;
+    respond(&s, &h, id, found).await
+}
+
+/// Set (`at` unix seconds) or clear (`0`) the follow-up reminder; local only. Returns whether
+/// the thread exists.
+pub(crate) async fn remind_core(s: &AppState, id: i64, at: i64) -> AppResult<bool> {
     let now = now_unix();
-    if f.at < 0 || (f.at != 0 && f.at <= now) {
+    if at < 0 || (at != 0 && at <= now) {
         return Err(AppError::bad("`at` must be 0 or a time in the future"));
     }
-    let at = f.at;
     let found =
         s.db.call(move |c| thread_state::set_reminder(c, id, at, now))
             .await?;
-    finish(&s, &h, id, found).await
+    if found {
+        wake_notify(s, id);
+    }
+    Ok(found)
 }
 
 #[derive(Deserialize)]
@@ -206,6 +215,13 @@ async fn mute(
     Form(f): Form<ValueForm>,
 ) -> AppResult<Response> {
     let on = bool_field(&f.value)?;
+    let found = mute_core(&s, id, on).await?;
+    respond(&s, &h, id, found).await
+}
+
+/// Mute (archive, `Muted` label, read) or unmute, mirrored to Gmail. Returns whether the
+/// thread exists.
+pub(crate) async fn mute_core(s: &AppState, id: i64, on: bool) -> AppResult<bool> {
     let found =
         s.db.call(move |c| {
             let tx = c.transaction()?;
@@ -216,7 +232,10 @@ async fn mute(
         })
         .await
         .map_err(queue_failed)?;
-    finish(&s, &h, id, found).await
+    if found {
+        wake_notify(s, id);
+    }
+    Ok(found)
 }
 
 /// `POST /threads/:id/pin` (`value=true|false`): set aside (starred in Gmail) or put back.
