@@ -21,9 +21,11 @@ export function toInput(f: EditorForm): { ok: true; input: RuleInput } | { ok: f
   if (!f.name.trim()) return { ok: false, error: 'Give the rule a name' };
   if (!f.conds.length) return { ok: false, error: 'Add a condition' };
   for (const c of f.conds) {
-    if (!valueless(c.op) && !c.value.trim()) return { ok: false, error: 'Add a condition' };
+    if (!valueless(c.op) && !c.value.trim()) return { ok: false, error: 'Fill in the condition' };
   }
+  if (!f.acts.length) return { ok: false, error: 'Add an action' };
   for (const a of f.acts) {
+    if (a.type === 'delete_after' && !(a.days >= 1)) return { ok: false, error: 'Days must be 1 or more' };
     if ((a.type === 'add_label' || a.type === 'remove_label') && !a.label.trim()) return { ok: false, error: 'Choose a label' };
   }
   return {

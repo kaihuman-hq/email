@@ -1,5 +1,6 @@
 // Settings, a full screen of inset grouped lists: Account, Notifications, Mail, Signatures, Look, Lock.
 import { useEffect, useState, type ReactNode } from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform, Pressable, ScrollView, Switch, View } from 'react-native';
 import { router } from 'expo-router';
 import { useApi } from '../src/api/client';
@@ -32,8 +33,8 @@ function Group({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-function Item({ label, value, sub, onPress, last, right }: {
-  label: string; value?: string; sub?: string; onPress?: () => void; last?: boolean; right?: ReactNode;
+function Item({ label, value, sub, onPress, last, right, selected }: {
+  selected?: boolean; label: string; value?: string; sub?: string; onPress?: () => void; last?: boolean; right?: ReactNode;
 }) {
   const { c } = useTheme();
   const body = (
@@ -50,6 +51,7 @@ function Item({ label, value, sub, onPress, last, right }: {
     <>
       {onPress ? (
         <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={value ? `${label}, ${value}` : label}
+          accessibilityState={selected === undefined ? undefined : { selected }}
           style={({ pressed }) => ({ backgroundColor: pressed ? c.line : 'transparent' })}>{body}</Pressable>
       ) : body}
       {last ? null : <Hairline inset={16} />}
@@ -68,7 +70,7 @@ function Toggle({ label, sub, value, onChange, last }: { label: string; sub?: st
 type Picker = 'after_send' | 'start' | 'undo' | null;
 
 export default function Settings() {
-  const { pref, setPref } = useTheme();
+  const { c, pref, setPref } = useTheme();
   const api = useApi();
   const session = useSession();
   const prefsQ = usePrefs();
@@ -83,6 +85,7 @@ export default function Settings() {
   const [note, setNote] = useState('');
 
   useEffect(() => { if (config.data?.notify_scope) setScope(config.data.notify_scope); }, [config.data?.notify_scope]);
+  useEffect(() => { void AsyncStorage.getItem('kmail.hideContent').then((v) => { if (v === '1') setHide(true); }).catch(() => {}); }, []);
   useEffect(() => { void loadLockPref().then(setLock); void lockAvailable().then(setLockOk); }, []);
 
   const demo = session.mode?.kind === 'demo';
@@ -101,7 +104,7 @@ export default function Settings() {
   };
   const toggleHide = async (v: boolean) => {
     setHide(v);
-    try { await setHideContent(v); } catch { setHide(!v); haptics.warning(); }
+    try { await setHideContent(v); await AsyncStorage.setItem('kmail.hideContent', v ? '1' : '0'); } catch { setHide(!v); haptics.warning(); }
   };
   const toggleLock = async (v: boolean) => {
     if (v && !(await authenticate())) return;
@@ -120,8 +123,8 @@ export default function Settings() {
   const pk = picker ? options[picker] : null;
 
   return (
-    <View style={{ flex: 1 }}>
-      <Bar onBack={() => goBack('/today')} title="Settings" />
+    <View style={{ flex: 1, backgroundColor: c.bg }}>
+      <Bar onBack={() => goBack('/today')} title={<T v="ui" weight="semi" accessibilityRole="header">Settings</T>} />
       <ScrollView contentContainerStyle={{ paddingBottom: 48 }}>
         <Group title="Account">
           <Item label={demo ? 'Demo mail' : session.meta?.name || server} sub={demo ? 'Sample data on this phone. Actions reset on restart.' : server} />
@@ -132,7 +135,7 @@ export default function Settings() {
           {native ? <>
             {SCOPE.map(([k, l]) => (
               <Item key={k} label={l} onPress={() => void saveScope(k as 'important' | 'all')}
-                right={<T v="ui" c="accText">{scope === k ? '✓' : ''}</T>} />
+                selected={scope === k} right={<T v="ui" c="accText">{scope === k ? '✓' : ''}</T>} />
             ))}
             <Toggle label="Hide content" sub="Notifications say only “New mail”." value={hide} onChange={(v) => void toggleHide(v)} last />
           </> : <Item label="On the phone app" sub="Notifications are set on the phone." last />}
@@ -156,7 +159,7 @@ export default function Settings() {
         <Group title="Look">
           {THEMES.map(([k, l], i) => (
             <Item key={k} label={l} onPress={() => setPref(k)} last={i === THEMES.length - 1}
-              right={<T v="ui" c="accText">{pref === k ? '✓' : ''}</T>} />
+              selected={pref === k} right={<T v="ui" c="accText">{pref === k ? '✓' : ''}</T>} />
           ))}
         </Group>
 

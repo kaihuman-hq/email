@@ -77,6 +77,8 @@ export interface ApiManage {
     refile(id: string): Promise<{ filed: boolean }>;
     resend(id: string): Promise<Resend>;
   };
+  /** Same answer as v1 `prefs()`; the fixture back end keeps its own (v1 `prefs()` there is empty). */
+  prefsGet(): Promise<Prefs>;
   prefsPut(p: PrefsPut): Promise<Prefs>;
   signatures: {
     list(): Promise<{ items: Signature[] }>;

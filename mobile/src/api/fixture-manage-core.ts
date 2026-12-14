@@ -13,6 +13,9 @@ export interface ManageSeed {
   senderRules: { items: SenderRule[]; next: string | null };
   outbox: Outbox;
   signatures: { items: Signature[] };
+  /** Stored demo prefs (web: localStorage) and where a change goes. */
+  prefs?: Prefs;
+  savePrefs?: (p: Prefs) => void;
 }
 
 export const seedPrefs: Prefs = { after_send: 'stay', start: 'today', undo_seconds: 10, theme: 'system' };
@@ -40,7 +43,7 @@ const fail = (code: string, message = code): never => { throw Object.assign(new 
 
 export function manage(ctx: FixtureCtx, from: ManageSeed = currentSeed()): ApiManage {
   const s = clone(from);
-  const prefs: Prefs = clone(seedPrefs);
+  const prefs: Prefs = { ...clone(seedPrefs), ...(from.prefs ? clone(from.prefs) : {}) };
   const rules = (): Rule[] => s.rules.smart;
   const sorted = () => rules().sort((a, b) => a.position - b.position);
   const renumber = () => sorted().forEach((r, i) => { r.position = i; });
@@ -115,8 +118,10 @@ export function manage(ctx: FixtureCtx, from: ManageSeed = currentSeed()): ApiMa
     prefsPut: async (p: PrefsPut) => {
       for (const k of Object.keys(p)) if (!PREF_KEYS.has(k)) fail('bad_pref', `Unknown setting ${k}`);
       Object.assign(prefs, p);
+      from.savePrefs?.(clone(prefs));
       return clone(prefs);
     },
+    prefsGet: async () => clone(prefs),
     signatures: {
       list: async () => clone(s.signatures),
       put: async (addr, v) => {

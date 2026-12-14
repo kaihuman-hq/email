@@ -73,6 +73,14 @@ test('prefs merge, unknown key rejected', async () => {
   assert.equal(p.start, 'today');
   await assert.rejects(m.prefsPut({ keymap: {} } as never), (e) => code(e) === 'bad_pref');
 });
+test('prefs: stored demo prefs load, a change is saved and read back', async () => {
+  let saved: Record<string, unknown> | undefined;
+  const m = manage(ctx, { ...seed(), prefs: { after_send: 'waiting' }, savePrefs: (p) => { saved = p; } });
+  assert.equal((await m.prefsGet()).after_send, 'waiting');
+  await m.prefsPut({ after_send: 'done' });
+  assert.equal(saved?.after_send, 'done');
+  assert.equal((await m.prefsGet()).after_send, 'done');
+});
 test('signatures put replaces or adds; sync problems resolve', async () => {
   const m = mk();
   await m.signatures.put('me@kaihuman.example', { markdown: 'New', new_mail: false, replies: true });

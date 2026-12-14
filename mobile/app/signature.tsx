@@ -11,6 +11,16 @@ import { Bar } from '../src/ui/Bar';
 import { Button } from '../src/ui/Button';
 import { T } from '../src/ui/T';
 
+function Row({ label, v, set }: { label: string; v: boolean; set: (b: boolean) => void }) {
+  const { c } = useTheme();
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', minHeight: 48 }}>
+      <T v="row1" style={{ flex: 1 }}>{label}</T>
+      <Switch value={v} onValueChange={set} accessibilityRole="switch" accessibilityLabel={label} trackColor={{ true: c.acc, false: c.line2 }} />
+    </View>
+  );
+}
+
 export default function SignatureScreen() {
   const { addr = '' } = useLocalSearchParams<{ addr?: string }>();
   const api = useApi();
@@ -33,15 +43,9 @@ export default function SignatureScreen() {
       goBack('/settings');
     } catch { haptics.warning(); setErr('Could not save. Try again.'); setBusy(false); }
   };
-  const Row = ({ label, v, set }: { label: string; v: boolean; set: (b: boolean) => void }) => (
-    <View style={{ flexDirection: 'row', alignItems: 'center', minHeight: 48 }}>
-      <T v="row1" style={{ flex: 1 }}>{label}</T>
-      <Switch value={v} onValueChange={set} accessibilityRole="switch" accessibilityLabel={label} trackColor={{ true: c.acc, false: c.line2 }} />
-    </View>
-  );
   return (
-    <View style={{ flex: 1 }}>
-      <Bar onBack={() => goBack('/settings')} title="Signature" />
+    <View style={{ flex: 1, backgroundColor: c.bg }}>
+      <Bar onBack={() => goBack('/settings')} title={<T v="ui" weight="semi" accessibilityRole="header">Signature</T>} />
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: gutter, paddingBottom: 40, gap: 12 }}>
         <T v="meta" c="mut">{addr}</T>
         <TextInput value={md} onChangeText={setMd} multiline placeholder="Your signature (markdown)" placeholderTextColor={c.mut}

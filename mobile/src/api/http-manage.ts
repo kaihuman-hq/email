@@ -28,6 +28,7 @@ export function manage(ctx: HttpCtx): ApiManage {
       refile: (oid) => call<{ filed: boolean }>('POST', `/outbox/${id(oid)}/refile`),
       resend: (oid) => call<Resend>('GET', `/outbox/${id(oid)}/resend`),
     },
+    prefsGet: () => call<Prefs>('GET', '/prefs.json'),
     prefsPut: (p) => call<Prefs>('PUT', '/prefs', p),
     signatures: {
       list: () => call<{ items: Signature[] }>('GET', '/signatures'),

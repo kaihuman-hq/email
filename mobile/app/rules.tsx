@@ -5,6 +5,7 @@ import type { Rule, SenderRule } from '../src/api/types';
 import { useApi } from '../src/api/client';
 import { haptics } from '../src/actions/haptics';
 import { runOps } from '../src/actions/run';
+import { queryClient } from '../src/data/cache';
 import { invalidate, useRules, useSenderRules } from '../src/data/queries';
 import { goBack } from '../src/nav/back';
 import { gutter, useTheme } from '../src/theme';
@@ -46,7 +47,10 @@ function Smart() {
 
   const toggle = async (r: Rule, enabled: boolean) => {
     haptics.commit();
-    try { await api.rules.state(r.id, { enabled }); } catch { haptics.warning(); }
+    type Rules = { smart: Rule[]; sender_total: number };
+    const prev = queryClient.getQueryData<Rules>(['rules']);
+    queryClient.setQueryData<Rules>(['rules'], (d) => d && { ...d, smart: d.smart.map((x) => (x.id === r.id ? { ...x, enabled } : x)) });
+    try { await api.rules.state(r.id, { enabled }); } catch { haptics.warning(); queryClient.setQueryData(['rules'], prev); }
     invalidate('rules');
   };
   const shift = async (r: Rule, dir: -1 | 1) => {
@@ -73,11 +77,10 @@ function Smart() {
         ListEmptyComponent={rules.isLoading ? undefined : <Empty title="No rules yet" lines={['Create a rule from an email, or on the web.']} />}
         ItemSeparatorComponent={() => <Hairline inset={gutter} right={gutter} />}
         renderItem={({ item, index }) => (
-          <View accessible accessibilityLabel={`${item.name}. ${sentence(item.conditions.match, item.conditions.conditions.map(decode), item.actions)}`}
-            accessibilityActions={a11yActions(index, list.length).map((a) => ({ name: a.name, label: a.label }))}
-            onAccessibilityAction={(e) => { void shift(item, e.nativeEvent.actionName === 'moveUp' ? -1 : 1); }}
-            style={{ flexDirection: 'row', alignItems: 'center', minHeight: 64, paddingHorizontal: gutter }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', minHeight: 64, paddingHorizontal: gutter }}>
             <Pressable disabled={reorder} onPress={() => setEdit(item)} accessibilityRole="button" accessibilityLabel={`Edit ${item.name}`}
+              accessibilityActions={a11yActions(index, list.length).map((a) => ({ name: a.name, label: a.label }))}
+              onAccessibilityAction={(e) => { void shift(item, e.nativeEvent.actionName === 'moveUp' ? -1 : 1); }}
               style={{ flex: 1, paddingVertical: 10, gap: 2 }}>
               <T v="row1" weight="medium" numberOfLines={1}>{item.name}</T>
               <T v="meta" c="mut" numberOfLines={2}>{sentence(item.conditions.match, item.conditions.conditions.map(decode), item.actions)}</T>
@@ -165,10 +168,11 @@ function Senders() {
 }
 
 export default function Rules() {
+  const { c } = useTheme();
   const [tab, setTab] = useState<Tab>('smart');
   return (
-    <View style={{ flex: 1 }}>
-      <Bar onBack={() => goBack('/today')} title="Rules" />
+    <View style={{ flex: 1, backgroundColor: c.bg }}>
+      <Bar onBack={() => goBack('/today')} title={<T v="ui" weight="semi" accessibilityRole="header">Rules</T>} />
       <Segment tab={tab} onTab={setTab} />
       {tab === 'smart' ? <Smart /> : <Senders />}
     </View>

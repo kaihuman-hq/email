@@ -164,7 +164,7 @@ export function useSignatures() {
 
 export function usePrefs() {
   const api = useApi();
-  return useQuery({ queryKey: ['prefs'], queryFn: () => api.prefs() });
+  return useQuery({ queryKey: ['prefs'], queryFn: () => api.prefsGet() });
 }
 
 /** Any v2 view: label (`l`) and project (`p`) views take their name. */

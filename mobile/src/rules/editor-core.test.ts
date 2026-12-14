@@ -29,8 +29,12 @@ test('validation errors in order', () => {
   f.name = ' R ';
   assert.deepEqual(toInput(f), { ok: false, error: 'Add a condition' });
   f.conds = [{ field: 'subject', op: 'contains', value: '  ' }];
-  assert.deepEqual(toInput(f), { ok: false, error: 'Add a condition' });
+  assert.deepEqual(toInput(f), { ok: false, error: 'Fill in the condition' });
   f.conds = [{ field: 'to', op: 'is_empty', value: '' }];
+  assert.deepEqual(toInput(f), { ok: false, error: 'Add an action' });
+  f.acts = [{ type: 'delete_after', days: 0 }];
+  assert.deepEqual(toInput(f), { ok: false, error: 'Days must be 1 or more' });
+  f.acts = [{ type: 'delete_after', days: 3 }];
   assert.ok(toInput(f).ok);
   f.acts = [{ type: 'add_label', label: '' }];
   assert.deepEqual(toInput(f), { ok: false, error: 'Choose a label' });

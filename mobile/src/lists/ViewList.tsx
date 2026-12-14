@@ -1,5 +1,5 @@
 // Flat list for the View2 views (spam, trash, label, project): keyset paging, pull to refresh,
-// right swipe = Not spam / Restore (spam, trash) or Done (label, project). No left action.
+// right swipe = Not spam / Restore (spam, trash) or Done (label, project). No left action: uncontrolled SwipeRow (no `parked`) springs a left commit back.
 import { useCallback, useMemo, useState } from 'react';
 import { RefreshControl } from 'react-native';
 import Animated from 'react-native-reanimated';
@@ -57,7 +57,7 @@ export function ViewList({ view, l, p, header }: {
   const renderItem = useCallback(({ item, index }: { item: Item; index: number }) => (
     <Animated.View exiting={rowExit(reduceMotion)}>
       {index > 0 ? <Hairline inset={ROW_TEXT_INSET} /> : null}
-      <SwipeRow item={item} doneLabel={doneLabel} parked={false} onDone={() => commit(item)} onLater={() => {}}>
+      <SwipeRow item={item} doneLabel={doneLabel} onDone={() => commit(item)} onLater={() => {}}>
         {item.t === 'thread' ? <Row thread={item} onPress={() => open(item)} /> : <></>}
       </SwipeRow>
     </Animated.View>

@@ -39,6 +39,9 @@ function useDrafts() {
   });
 }
 
+function Act({ label, kind, disabled, on }: { label: string; kind?: 'ink' | 'danger' | 'plain'; disabled?: boolean; on: () => void }) {
+  return <Button label={label} kind={kind ?? 'ink'} disabled={disabled} onPress={on} style={{ flex: 1 }} />;
+}
 function Line({ children }: { children: React.ReactNode }) {
   return <View style={{ paddingHorizontal: gutter, paddingVertical: 12, gap: 6 }}>{children}</View>;
 }
@@ -53,6 +56,7 @@ export default function Outbox() {
   const drafts = useDrafts();
   const [busy, setBusy] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<string | null>(null);
+  const [replace, setReplace] = useState<{ id: string; x: Failed } | null>(null);
   const secs = ob.data ? sections(ob.data) : [];
   const dl = drafts.data ?? [];
 
@@ -62,26 +66,32 @@ export default function Outbox() {
     setBusy(null);
     invalidate('outbox');
   };
-  const resend = (x: Failed) => run(x.id, async () => {
+  // Prefill of a failed send -> draft. `resend_of` cannot be carried: compose (another WP) does not
+  // pass it on, so a resent message does not link back to the failed row.
+  const resend = (x: Failed, force = false) => run(x.id, async () => {
     const r = await api.outbox.resend(x.id);
+    const mode = r.mode === 'reply_all' ? 'reply_all' : r.mode === 'reply' ? 'reply' : 'new';
     const form: Form = {
-      to: r.to ?? [], cc: r.cc ?? [], bcc: r.bcc ?? [], subject: r.subject ?? '', body: r.body ?? '', mode: 'new', from: r.from ?? '',
+      to: r.to ?? [], cc: r.cc ?? [], bcc: r.bcc ?? [], subject: r.subject ?? '', body: r.body ?? '', mode, from: r.from ?? '',
       uploads: ((r.uploads ?? []) as (string | { id: string })[]).map((u) => (typeof u === 'string' ? u : u.id)),
     };
-    await api.draft.put('new', toServer(form, (Date.now() / 1000) | 0));
-    router.push('/compose' as never);
+    const key = r.thread ? r.thread : 'new';
+    if (key === 'new' && !force) {
+      const d = await api.draft.get('new').catch(() => null);
+      const f = d ? fromServer(d as { body?: unknown; fields?: unknown }, { to: [], cc: [], bcc: [], subject: '', body: '', mode: 'new', from: '', uploads: [] }) : null;
+      if (f && (f.subject || f.body.trim() || f.to.length)) { setReplace({ id: x.id, x }); return; }
+    }
+    await api.draft.put(key, toServer(form, (Date.now() / 1000) | 0));
+    router.push((key === 'new' ? '/compose' : `/compose?thread=${encodeURIComponent(key)}&mode=${mode}`) as never);
   });
   const openDraft = (d: DraftRow) => router.push((d.key === 'new' ? '/compose' : `/compose?thread=${encodeURIComponent(d.key)}`) as never);
   const refresh = () => { void ob.refetch(); void drafts.refetch(); };
 
-  const Act = ({ id, label, kind, on }: { id: string; label: string; kind?: 'ink' | 'danger' | 'plain'; on: () => void }) => (
-    <Button label={label} kind={kind ?? 'ink'} disabled={busy === id} onPress={on} style={{ flex: 1 }} />
-  );
   const empty = ob.data && !secs.length && !dl.length;
 
   return (
-    <View style={{ flex: 1 }}>
-      <Bar onBack={() => goBack('/today')} title="Outbox" />
+    <View style={{ flex: 1, backgroundColor: c.bg }}>
+      <Bar onBack={() => goBack('/today')} title={<T v="ui" weight="semi" accessibilityRole="header">Outbox</T>} />
       <ScrollView refreshControl={<RefreshControl refreshing={ob.isRefetching} onRefresh={refresh} />} contentContainerStyle={{ paddingBottom: 40 }}>
         {empty ? <Empty title="Nothing waiting to go out." /> : null}
         {secs.map((s) => (
@@ -95,31 +105,39 @@ export default function Outbox() {
                   {s.key === 'failed' ? <>
                     <T v="meta" c="mut" numberOfLines={1}>To {toLine((x as Failed).to)}</T>
                     <T v="meta" c="bad">{(x as Failed).error}</T>
-                    {confirm === x.id ? (
+                    {replace?.id === x.id ? (
+                      <View style={{ gap: 8 }}>
+                        <T v="ui" c="bad">Replace your unsent new message?</T>
+                        <View style={{ flexDirection: 'row', gap: 8 }}>
+                          <Act disabled={busy === x.id} label="Replace" kind="danger" on={() => { setReplace(null); void resend(x as Failed, true); }} />
+                          <Act disabled={busy === x.id} label="Cancel" on={() => setReplace(null)} />
+                        </View>
+                      </View>
+                    ) : confirm === x.id ? (
                       <View style={{ gap: 8 }}>
                         <T v="ui" c="bad">Discard this message for good?</T>
                         <View style={{ flexDirection: 'row', gap: 8 }}>
-                          <Act id={x.id} label="Discard" kind="danger" on={() => { setConfirm(null); haptics.warning(); void run(x.id, () => api.outbox.discard(x.id)); }} />
-                          <Act id={x.id} label="Cancel" on={() => setConfirm(null)} />
+                          <Act disabled={busy === x.id} label="Discard" kind="danger" on={() => { setConfirm(null); haptics.warning(); void run(x.id, () => api.outbox.discard(x.id)); }} />
+                          <Act disabled={busy === x.id} label="Cancel" on={() => setConfirm(null)} />
                         </View>
                       </View>
                     ) : (
                       <View style={{ flexDirection: 'row', gap: 8 }}>
-                        <Act id={x.id} label="Edit and resend" on={() => void resend(x as Failed)} />
-                        <Act id={x.id} label="Discard" kind="danger" on={() => setConfirm(x.id)} />
+                        <Act disabled={busy === x.id} label="Edit and resend" on={() => void resend(x as Failed)} />
+                        <Act disabled={busy === x.id} label="Discard" kind="danger" on={() => setConfirm(x.id)} />
                       </View>
                     )}
                   </> : null}
                   {s.key === 'scheduled' ? <>
                     <T v="meta" c="mut" numberOfLines={1}>To {toLine((x as Scheduled).to)} · {when((x as Scheduled).send_at)}</T>
                     <View style={{ flexDirection: 'row', gap: 8 }}>
-                      <Act id={x.id} label="Send now" on={() => void run(x.id, () => api.outbox.sendNow(x.id))} />
-                      <Act id={x.id} label="Cancel" kind="danger" on={() => void run(x.id, () => api.cancelSend(x.id))} />
+                      <Act disabled={busy === x.id} label="Send now" on={() => void run(x.id, () => api.outbox.sendNow(x.id))} />
+                      <Act disabled={busy === x.id} label="Cancel" kind="danger" on={() => void run(x.id, () => api.cancelSend(x.id))} />
                     </View>
                   </> : null}
                   {s.key === 'unfiled' ? <>
                     {(x as Unfiled).error ? <T v="meta" c="mut">{(x as Unfiled).error}</T> : null}
-                    <Act id={x.id} label="Retry" on={() => void run(x.id, async () => {
+                    <Act disabled={busy === x.id} label="Retry" on={() => void run(x.id, async () => {
                       const r = await api.outbox.refile(x.id);
                       if (!r.filed) throw new Error('not filed');
                     })} />
