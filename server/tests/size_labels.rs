@@ -120,11 +120,14 @@ fn fake_has_label(srv: &fake::Fake, uid: u32, label: &str) -> bool {
 async fn live_ingest_labels_a_big_archived_thread() {
     let srv = fake::Fake::start().await;
     let (state, rx) = state();
-    synced(&state, 0);
     // No \Inbox: the thread lands in Done.
-    srv.add_message(1, 1, 1001, &[], &big(2 * MIB));
     let client = ImapClient::plain("127.0.0.1", srv.addr().port(), "me@gmail.com");
     let worker = tokio::spawn(run_sync_with(state.clone(), rx, client, fast()));
+    // Connected and idle on an empty mailbox; the message then arrives live.
+    wait_for("worker connected", || !srv.commands().is_empty()).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    srv.add_message(1, 1, 1001, &[], &big(2 * MIB));
+    srv.push_exists();
 
     wait_for("size label stored", || {
         fake_has_label(&srv, 1, size_labels::LABEL_1)
@@ -210,7 +213,6 @@ fn label_of_exists(state: &AppState, thrid: i64) -> bool {
 async fn leaving_done_removes_the_size_label() {
     let srv = fake::Fake::start().await;
     let (state, rx) = state();
-    synced(&state, 0);
     srv.add_message(1, 1, 1001, &[], &big(2 * MIB));
     let client = ImapClient::plain("127.0.0.1", srv.addr().port(), "me@gmail.com");
     let worker = tokio::spawn(run_sync_with(state.clone(), rx, client, fast()));
