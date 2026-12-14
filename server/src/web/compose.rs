@@ -461,14 +461,23 @@ fn join_addrs(v: &[String]) -> String {
 }
 
 impl SendForm {
-    /// Build the form from the mobile API's `SendIn`; `after` is `stay` / `done` / `waiting`.
+    /// Build the form from the mobile API's `SendIn`; `after` is the `after_send` pref (`stay` /
+    /// `done` / `waiting`), used when the request names none.
     pub(crate) fn from_api(i: &super::api::model::SendIn, after: &str) -> Self {
         let mode = match i.mode.as_str() {
             "reply" => "reply",
             "reply_all" => "all",
+            "forward" => "forward",
             _ => "",
         };
         let thread = i.thread.as_deref().and_then(|t| t.parse().ok());
+        // As the web composer: a forward is not an answer (the thread stays); an explicit
+        // `after` wins over the pref; new mail never moves anything.
+        let after = match (thread, mode) {
+            (None, _) => "",
+            (Some(_), "forward") => "stay",
+            (Some(_), _) => i.after.as_deref().unwrap_or(after),
+        };
         Self {
             from: i.from.clone(),
             to: join_addrs(&i.to),
@@ -478,7 +487,7 @@ impl SendForm {
             body: i.body.clone(),
             thread,
             remind_days: String::new(),
-            send_at: None,
+            send_at: i.send_at,
             mode: mode.into(),
             quote: if i.quote == "none" { "none" } else { "below" }.into(),
             quote_body: None,
@@ -486,15 +495,11 @@ impl SendForm {
             tz: Some(-i.tzo),
             atts: i.uploads.clone().unwrap_or_default().join(","),
             fwd_drop: String::new(),
-            resend: String::new(),
+            resend: i.resend_of.clone().unwrap_or_default(),
             resend_drop: String::new(),
-            after: if thread.is_some() {
-                after.into()
-            } else {
-                String::new()
-            },
+            after: after.into(),
             separate: String::new(),
-            project: String::new(),
+            project: i.project.clone().unwrap_or_default(),
             create_project: String::new(),
         }
     }

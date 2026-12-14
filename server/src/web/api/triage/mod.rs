@@ -7,11 +7,13 @@ use axum::routing::{get, post};
 use crate::web::AppState;
 
 pub mod agenda;
+pub mod config;
 pub mod rsvp;
 
-/// WP-S3 adds its routes here; `api/mod.rs` is not edited again.
+/// WP-S3's routes; `api/mod.rs` is not edited again.
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/threads/{id}/rsvp", post(rsvp::rsvp))
         .route("/agenda", get(agenda::agenda))
+        .route("/config", get(config::config))
 }

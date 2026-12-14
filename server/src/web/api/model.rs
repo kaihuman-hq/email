@@ -372,7 +372,7 @@ pub struct SendIn {
     pub body: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread: Option<Id>,
-    /// `new` / `reply` / `reply_all`.
+    /// `new` / `reply` / `reply_all` / `forward` (forward re-attaches the original's files).
     pub mode: String,
     /// `below` / `none`.
     pub quote: String,
@@ -381,6 +381,18 @@ pub struct SendIn {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub draft_key: Option<String>,
     pub tzo: i64,
+    /// Unix seconds: send later (a scheduled outbox row); absent = now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub send_at: Option<i64>,
+    /// `stay` / `done` / `waiting` for the replied-to thread; absent = the `after_send` pref.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<String>,
+    /// Existing project the sent mail's conversation joins.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+    /// Failed outbox row this mail replaces ("Edit and resend"); undo puts it back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resend_of: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -389,6 +401,36 @@ pub struct SendOut {
     pub undo_until: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub moved_to: Option<String>,
+    /// Scheduled sends only: when the mail goes out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub send_at: Option<i64>,
+}
+
+/// `GET /api/v1/config`: what the app needs to offer the triage actions.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Config {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kaihuman_url: Option<String>,
+    pub calendar: bool,
+    /// `important` / `all`.
+    pub notify_scope: String,
+    pub categories: Vec<ConfigCategory>,
+    pub delete_after_days: Vec<u32>,
+    pub labels: Vec<ConfigLabel>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ConfigCategory {
+    pub id: String,
+    pub label: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ConfigLabel {
+    pub name: String,
+    pub hue: u32,
+    pub n: i64,
+    pub unread: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -710,5 +752,46 @@ mod tests_views2 {
         rt::<RsvpOut>(json!({"answer":"yes","via":"calendar",
             "moved":{"from":"needs-answer","to":"done"}}));
         rt::<RsvpOut>(json!({"answer":"maybe","via":"mail","moved":null}));
+    }
+}
+
+#[cfg(test)]
+mod tests_send2 {
+    use super::*;
+    use serde::de::DeserializeOwned;
+    use serde_json::{Value, json};
+
+    fn rt<T: DeserializeOwned + Serialize>(v: Value) -> T {
+        let t: T = serde_json::from_value(v.clone()).expect("parse");
+        assert_eq!(serde_json::to_value(&t).expect("ser"), v);
+        t
+    }
+
+    #[test]
+    fn send_fields() {
+        let i = rt::<SendIn>(
+            json!({"from":"me@x.example","to":["a@b.example"],"subject":"s",
+            "body":"b","thread":"7","mode":"forward","quote":"below","tzo":0,
+            "send_at":1700003600,"after":"done","project":"Acme","resend_of":"9"}),
+        );
+        assert_eq!(i.send_at, Some(1_700_003_600));
+        assert_eq!(i.after.as_deref(), Some("done"));
+        let o =
+            rt::<SendOut>(json!({"outbox_id":"5","undo_until":1700003600,"send_at":1700003600}));
+        assert_eq!(o.send_at, Some(1_700_003_600));
+    }
+
+    #[test]
+    fn config() {
+        rt::<Config>(
+            json!({"kaihuman_url":"https://app.kaihuman.com","calendar":true,
+            "notify_scope":"all","categories":[{"id":"finance","label":"Finance"}],
+            "delete_after_days":[14,30,182,365],
+            "labels":[{"name":"Work","hue":12,"n":3,"unread":1}]}),
+        );
+        rt::<Config>(
+            json!({"calendar":false,"notify_scope":"important","categories":[],
+            "delete_after_days":[],"labels":[]}),
+        );
     }
 }
