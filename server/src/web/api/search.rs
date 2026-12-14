@@ -1,5 +1,7 @@
 //! `GET /api/v1/search?q=&snap=&n=` (or `after=<snap>.<pos>`): ranked search over stored mail.
-//! `next` is `<snap>.<pos>`; page size is fixed (40).
+//! `next` is `<snap>.<pos>`; page size is fixed (40). `gmail=1` (mobile v2) asks Gmail instead
+//! (`ImapCommand::SearchRaw`, like the web's "Search Gmail instead"): one page of the stored
+//! threads Gmail names, newest first; `notice` counts those not stored here; 503 when Gmail fails.
 
 use axum::Json;
 use axum::extract::{Query, State};
@@ -24,6 +26,8 @@ pub struct SearchQuery {
     n: i64,
     #[serde(default)]
     after: String,
+    #[serde(default)]
+    gmail: String,
 }
 
 fn escape(s: &str) -> String {
@@ -69,6 +73,9 @@ pub async fn search(
             did_you_mean: None,
             notice: None,
         }));
+    }
+    if !p.gmail.is_empty() && p.gmail != "0" {
+        return gmail(&s, q).await.map(Json);
     }
     let offset = if snap.is_empty() { 0 } else { pos };
     let me = my_addrs(&s);
@@ -134,4 +141,51 @@ pub async fn search(
             "search snapshot expired".into(),
         )
     })
+}
+
+/// Gmail's hits (`X-GM-RAW`) that are stored here, as rows; one page, no tail.
+async fn gmail(s: &AppState, q: String) -> ApiResult<SearchOut> {
+    let thrids = crate::web::search_extra::ask(s, &q)
+        .await
+        .map_err(|e| ApiError(StatusCode::SERVICE_UNAVAILABLE, "gmail_unavailable", e))?;
+    let me = my_addrs(s);
+    let out =
+        s.db.call(move |c| {
+            let mut found = Vec::new();
+            let (_, missing) = crate::web::search_extra::split_known(&thrids, |t| {
+                match crate::db::threads::get_thread(c, t) {
+                    Ok(Some(row)) => {
+                        found.push(row);
+                        true
+                    }
+                    _ => false,
+                }
+            });
+            let mut rows = Vec::new();
+            for t in found {
+                let m = row_meta(c, &me, t.gm_thrid)?;
+                rows.push((t, m));
+            }
+            fill_sender_counts(c, &me, &mut rows)?;
+            let mut items = Vec::new();
+            for (t, m) in &rows {
+                items.push(conv::thread(c, t, m, None)?);
+            }
+            let notice = (missing > 0).then(|| {
+                let verb = if missing == 1 {
+                    "result is"
+                } else {
+                    "results are"
+                };
+                format!("{missing} {verb} not stored locally")
+            });
+            Ok(SearchOut {
+                items,
+                next: None,
+                did_you_mean: None,
+                notice,
+            })
+        })
+        .await?;
+    Ok(out)
 }

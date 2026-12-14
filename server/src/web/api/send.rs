@@ -1,5 +1,7 @@
 //! `POST /api/v1/send` and `DELETE /api/v1/outbox/{id}`: the web's send and undo-send, as JSON.
-//! The after-send move follows the `after_send` pref (replies only).
+//! The after-send move follows `after` or else the `after_send` pref (replies only; a forward
+//! keeps its thread). v2 fields (`docs/plans/mobile2-plan.md`, section 3): `forward`, `send_at`,
+//! `after`, `project`, `resend_of`; each maps onto the web form field `POST /send` reads.
 
 use axum::Json;
 use axum::extract::{Path, State};
@@ -13,8 +15,17 @@ use crate::web::AppState;
 use crate::web::compose::{SendForm, cancel_core, send_core};
 
 pub async fn send(State(s): State<AppState>, Json(i): Json<SendIn>) -> ApiResult<Json<SendOut>> {
-    if !matches!(i.mode.as_str(), "new" | "reply" | "reply_all") {
-        return Err(ApiError::bad("bad_mode", "mode is new, reply or reply_all"));
+    if !matches!(i.mode.as_str(), "new" | "reply" | "reply_all" | "forward") {
+        return Err(ApiError::bad(
+            "bad_mode",
+            "mode is new, reply, reply_all or forward",
+        ));
+    }
+    if i.after
+        .as_deref()
+        .is_some_and(|a| !matches!(a, "stay" | "done" | "waiting"))
+    {
+        return Err(ApiError::bad("bad_after", "after is stay, done or waiting"));
     }
     if i.mode != "new"
         && i.thread
@@ -22,7 +33,10 @@ pub async fn send(State(s): State<AppState>, Json(i): Json<SendIn>) -> ApiResult
             .and_then(|t| t.parse::<i64>().ok())
             .is_none()
     {
-        return Err(ApiError::bad("bad_thread", "a reply needs a thread id"));
+        return Err(ApiError::bad(
+            "bad_thread",
+            "a reply or forward needs a thread id",
+        ));
     }
     let after = s.db.call(|c| crate::db::prefs::load(c)).await?.after_send;
     let r = send_core(&s, SendForm::from_api(&i, &after)).await?;
@@ -34,8 +48,14 @@ pub async fn send(State(s): State<AppState>, Json(i): Json<SendIn>) -> ApiResult
     }
     Ok(Json(SendOut {
         outbox_id: r.id,
-        undo_until: r.now + UNDO_DELAY_SECS,
+        // A queued row can be cancelled until it goes: now + the undo delay, or the scheduled time.
+        undo_until: if r.later {
+            r.send_at
+        } else {
+            r.now + UNDO_DELAY_SECS
+        },
         moved_to: r.moved_to.map(|c| c.as_str().to_string()),
+        send_at: r.later.then_some(r.send_at),
     }))
 }
 

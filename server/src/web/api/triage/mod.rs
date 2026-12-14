@@ -2,10 +2,13 @@
 //! views, thread doc, send fields, rsvp, agenda, config. Merged by `api::private_routes()`.
 
 use axum::Router;
+use axum::routing::get;
 
 use crate::web::AppState;
 
+pub mod config;
+
 /// WP-S3 adds its routes here; `api/mod.rs` is not edited again.
 pub fn routes() -> Router<AppState> {
-    Router::new()
+    Router::new().route("/config", get(config::config))
 }
