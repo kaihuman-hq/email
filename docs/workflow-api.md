@@ -586,6 +586,7 @@ the chip bar edits it and the address bar mirrors it (`#search?q=…`). Parser:
 | `is:` | `unread`, `read`, `starred` (set aside), `snoozed`, `muted`, `needs` (needs you), `todo` (label `To do`, same set as the To do view) |
 | `newer_than:` `older_than:` | `Nh`, `Nd`, `Nw`, `Nm` (30 d), `Ny` (365 d), against message dates |
 | `after:` `before:` | `YYYY-MM-DD` or `YYYY/MM/DD`, UTC midnight; after is inclusive, before exclusive |
+| `larger:` `size:` `smaller:` | message size in bytes, or with `K` / `M` / `KB` / `MB` (1024 multiples, any case); `size:` = `larger:` (Gmail); per message, uses `messages.size` (NULL = unknown, never matches). `label:Size/10MB+` / `label:"Size/1MB+"` match the Gmail size labels (thread labels) |
 | `sort:` | `newest` (default), `oldest`, `relevance` |
 
 - Message operators (from/to/cc/subject/filename/has/dates/words) must all hold for one message
@@ -1390,6 +1391,29 @@ Storage: migration 039 `arrival_hours(hour, n)` (insert trigger on `messages` fo
 
 Browser: `home.ts` chunk (loaded with `late.ts`): tooltips for `.home [data-tip]`, remembered radios (localStorage `home:home-ar`, `home:home-rep`), heat map scrolled to the newest week on narrow screens. `today-core.ts::isTodayPath` adds `tzo` to `/home` as for `/today`.
 
+## Size labels (migration 042)
+
+Archived threads carry one Gmail label by total size (sum of RFC822.SIZE of their
+messages, MiB): `Size/10MB+` (> 10), else `Size/5MB+` (> 5), else `Size/1MB+` (> 1), else
+none. Only container Done, not trashed / reported spam (a trashed thread keeps what it had).
+
+- Storage: `messages.size` (NULL = unknown), `threads.size_bytes` (triggers on `messages`
+  insert / delete / size or thread change), `threads.size_label` = label last mirrored
+  (`'?'` after a new message: the whole thread is relabeled so the new message has it too).
+- Size at ingest: `FetchedMessage.size` (`uid_fetch_capped` asks RFC822.SIZE), else the raw
+  length (never a stub's).
+- Backfill: `Syncer::size_pass` (each worker pass, in `run_commands` before `run_queue`):
+  `UID FETCH <set> (UID RFC822.SIZE)` for rows with NULL size, 500 UIDs x 5 per pass, IDLE
+  1 s while more remain; marker `app_kv` `size_backfill` `{"after":<messages.id>,"done":bool}`
+  (resumable; UIDs Gmail no longer has stay NULL). A refused FETCH skips its batch.
+- Labels: `db::size_labels::reconcile` (after the backfill is done; 500 threads per pass)
+  reads the partial index `idx_threads_size_due` (wanted != mirrored), edits the stored
+  labels and queues one `imap_queue` Labels row per thread (whole thread, add the wanted
+  label, remove the other two); equal rows share a STORE. Any container change (routes,
+  rules, timers, ingest) is picked up on the next pass: no per-route code.
+- Filter: the labels show under Labels in the sidebar at once (`thread_labels`) and
+  search `label:"Size/10MB+"` works.
+
 ## Mobile API (`/api/v1`, WP-S1 read side)
 
 Shapes: `server/src/web/api/model.rs` (plan `docs/plans/mobile-plan.md`, section 3). Errors are
@@ -1444,3 +1468,26 @@ curl -N $B/events                                 # SSE
 ```
 
 `DEMO_MOBILE_DIST=<dir>` makes the demo (mock mode) also serve an Expo web export at `/m/`.
+
+## Delete rules and Delete in…
+
+Gmail labels are the truth; no table or column. Smart-rule actions (`POST /smart-rules`):
+`{"type":"delete"}` trashes the thread (same path as the Delete key: hidden at once, committed to
+Gmail Trash by the sweeper after the undo window, logged in `delete_log`; it wins over every
+other effect) and `{"type":"delete_after","days":30}` (1..=3650, else 400) archives the thread
+(Done) and adds `To be deleted` + `Delete/YYYY-MM-DD` (UTC date now + days); an older `Delete/*`
+label of the thread is removed. Both apply on live mail and in `POST /smart-rules/{id}/apply`.
+
+Routes (form body, JSON answer, Gmail ops queued like other routes, 503 when the queue insert fails):
+
+- `POST /threads/{id}/delete-after` `days=N` -> `{"prev":"<container before>","date":"YYYY-MM-DD","label":"Delete/YYYY-MM-DD"}`.
+  `cancel=1` [`restore=<container>`] removes `To be deleted` and every `Delete/*`, and moves back
+  when `restore` is given -> `{"prev":..}`. 400 for bad days / container, 404 unknown thread.
+- `POST /threads/delete-after` `ids=1,2,3` + `days=N` or `cancel=1` [`restore`] ->
+  `{"threads":n,"changed":[..],"prev":{"<id>":"<container>"},"date":"YYYY-MM-DD"}`.
+
+Daily job (`workflow::timers::delete_due`, at start and once per UTC day): every live thread with
+a `Delete/<date>` label whose date is today or earlier is trashed and scheduled for commit, and its `To be deleted` / `Delete/*` labels are removed in the same transaction (Gmail ops queued), so a restore in Gmail is not trashed again; labels
+that do not parse as a valid `YYYY-MM-DD` are ignored. `To be deleted` and `Delete/*` are hidden
+from the sidebar Labels and from row label chips; a row shows `span.chip.chip-delete` ("Deletes 14 Mar",
+title "Deletes on <date>") and `data-delete-on` on `div.thread-row` and `article.thread`.

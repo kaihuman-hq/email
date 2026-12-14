@@ -114,3 +114,16 @@ test('token budget', () => {
   assert.ok(r.system.length <= 520, `system ${r.system.length}`);
   assert.ok(total <= 900, `total ${total}`);
 });
+
+test('delete actions: compact tokens and object format', () => {
+  const c = [['from', 'contains', 'x']];
+  const d = (a: unknown[]) => normalize({ n: 'r', m: 'all', c, a }, [])?.actions;
+  assert.deepEqual(d(['delete']), [{ type: 'delete' }]);
+  assert.deepEqual(d(['archive', 'delete:30']), [{ type: 'archive' }, { type: 'delete_after', days: 30 }]);
+  assert.deepEqual(d([{ type: 'delete_after', days: 14 }]), [{ type: 'delete_after', days: 14 }]);
+  assert.equal(d(['delete:0']), undefined);
+  assert.equal(d(['delete:9999']), undefined);
+  assert.equal(d(['delete:abc']), undefined);
+  const draft = normalize({ n: 'r', m: 'all', c, a: ['delete', 'delete:30'] }, [])!;
+  assert.deepEqual(compact(draft).a, ['delete', 'delete:30']);
+});

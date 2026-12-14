@@ -24,7 +24,7 @@ use crate::config::Config;
 use crate::db::threads::{self, NewMessage, SyncState};
 use crate::db::workflow::{self as wf, GmailOp};
 use crate::db::{Container, DbResult, now_unix, smart_rules, thread_state};
-use crate::db::{gmail_drafts, imap_jobs, imap_queue};
+use crate::db::{gmail_drafts, imap_jobs, imap_queue, size_labels};
 use crate::triage::rules::decide;
 use crate::web::{AppState, UiEvent};
 use crate::workflow::Facts;
@@ -430,6 +430,7 @@ async fn session_loop(
         timing,
         // The first check waits a full interval: copies APPENDed right after connecting are new.
         drafts_checked: now_unix(),
+        size_more: false,
     };
     sync.initial(&mut s, mailbox_modseq).await?;
     // Only a lost connection ends the session here; a refused command is counted and logged.
@@ -465,7 +466,10 @@ async fn session_loop(
                 })
             })
             .await?;
-        let wait = idle_wait(timing.idle, next_due, now_unix());
+        let mut wait = idle_wait(timing.idle, next_due, now_unix());
+        if sync.size_more {
+            wait = wait.min(Duration::from_secs(1));
+        }
         let mut idle = s.idle();
         bounded(timing, Bound::Command, async { Ok(idle.init().await?) }).await?;
         let (response, cmd) = {
@@ -510,6 +514,12 @@ async fn session_loop(
         }
     }
 }
+
+/// Size backfill: UIDs per `UID FETCH (RFC822.SIZE)` and batches per loop pass.
+const SIZE_BATCH: usize = client::STORE_CHUNK;
+const SIZE_BATCHES_PER_PASS: usize = 5;
+/// Threads relabeled per loop pass (their rows share STOREs in `run_queue`).
+const SIZE_RECONCILE_LIMIT: usize = 500;
 
 /// How long to IDLE: the re-issue period, cut short when a backed-off queue row falls due.
 pub fn idle_wait(idle: Duration, next_due: Option<i64>, now: i64) -> Duration {
@@ -671,6 +681,8 @@ struct Syncer<'a> {
     timing: Timing,
     /// Unix time of the last look for vanished Gmail drafts (0 = none yet).
     drafts_checked: i64,
+    /// The size backfill has more rows: IDLE only briefly so it keeps going.
+    size_more: bool,
 }
 
 /// What a request / reply command's ack gets for a failure: [`super::IMAP_OFFLINE`] when the
@@ -691,6 +703,7 @@ impl Syncer<'_> {
         absorb(self.state, cmds, self.pending).await?;
         // Label jobs first: no STORE may name a label Gmail does not know yet.
         self.run_label_jobs(s).await?;
+        self.size_pass(s).await?;
         self.run_queue(s).await?;
         self.run_jobs(s).await?;
         self.run_drafts(s).await?;
@@ -701,6 +714,51 @@ impl Syncer<'_> {
                 }
                 return Err(e);
             }
+        }
+        Ok(())
+    }
+
+    /// Size labels (migration 042): fill missing `messages.size` with `UID FETCH (RFC822.SIZE)`
+    /// in a few small batches per pass (resumable: `app_kv` `size_backfill`), then queue the
+    /// size label changes of due threads. A refused FETCH skips its batch; connection errors
+    /// propagate.
+    async fn size_pass(&mut self, s: &mut ImapSession) -> anyhow::Result<()> {
+        self.size_more = false;
+        for _ in 0..SIZE_BATCHES_PER_PASS {
+            let batch = self
+                .state
+                .db
+                .call(|c| size_labels::backfill_batch(c, SIZE_BATCH))
+                .await?;
+            let Some(last) = batch.last().map(|b| b.0) else {
+                break;
+            };
+            let uids: Vec<u32> = batch.iter().map(|b| b.1).collect();
+            let set = client::uid_set(&uids);
+            let fetch = client::uid_fetch_sizes(s, &set);
+            let sizes = match bounded(self.timing, Bound::Fetch, fetch).await {
+                Ok(v) => v,
+                Err(e) if is_connection_error(&e) || is_timeout(&e) => return Err(e),
+                Err(e) => {
+                    tracing::warn!(error = %format!("{e:#}"), "size backfill batch refused; skipped");
+                    Vec::new()
+                }
+            };
+            self.state
+                .db
+                .call(move |c| size_labels::record_sizes(c, &sizes, last))
+                .await?;
+            self.size_more = true;
+        }
+        let n = self
+            .state
+            .db
+            .call(|c| size_labels::reconcile(c, now_unix(), SIZE_RECONCILE_LIMIT))
+            .await?;
+        if n > 0 {
+            tracing::info!(threads = n, "size labels queued");
+            // More due threads may remain: come back soon.
+            self.size_more |= n == SIZE_RECONCILE_LIMIT;
         }
         Ok(())
     }
@@ -2308,6 +2366,16 @@ fn ingest_parsed(
         headers: parsed.headers,
     };
     let inserted = threads::upsert_message(conn, &nm, container)?;
+    // Size for the Gmail size labels (migration 042): RFC822.SIZE, else the raw length.
+    let size = f.size.or_else(|| {
+        f.raw
+            .as_deref()
+            .filter(|r| !client::is_stub(r))
+            .map(|r| r.len() as u64)
+    });
+    if let Some(n) = size {
+        crate::db::size_labels::set_size(conn, gm_msgid, n)?;
+    }
     if inserted {
         // The sent copy of a mail composed with a project: label its thread.
         crate::db::projects::apply_at_ingest(conn, gm_thrid, &nm.message_id_header)?;
@@ -2434,7 +2502,7 @@ fn ingest_parsed(
                 && let Some(applied) = wf::apply_effects(conn, gm_thrid, &effects)?
             {
                 tracing::debug!(gm_thrid, ?hits, "smart rules applied");
-                if let Some(c) = effects.container {
+                if let Some(c) = applied.container.or(effects.container) {
                     container = c;
                 }
                 container_changed |= applied.container_changed;
@@ -2638,6 +2706,7 @@ mod tests {
             internal_date: Some(1000 + i64::from(uid)),
             modseq: None,
             raw: Some(raw.into_bytes()),
+            size: None,
         }
     }
 

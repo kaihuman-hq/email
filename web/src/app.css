@@ -969,3 +969,8 @@ dialog.confirm-all p { margin: 0 0 14px; }
 .bar-menu form { display: contents; }
 @media (min-width: 721px) { #sidebar .sidebar-foot { display: none; } }
 @media (max-width: 720px) { .bar-compose, .bar-menu-btn, .bar-menu { display: none; } }
+
+/* Scheduled deletion chip ("Deletes 14 Mar") and the "Delete in…" dialog. */
+.chip-delete { color: var(--danger, var(--fg2)); background: color-mix(in oklab, var(--danger, var(--fg2)) 12%, transparent); font-weight: 500; }
+dialog.delete-in .confirm-foot { flex-wrap: wrap; justify-content: flex-start; margin-bottom: 10px; }
+dialog.delete-in .input { flex: 1 1 8em; }

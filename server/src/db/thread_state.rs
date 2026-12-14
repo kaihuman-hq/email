@@ -29,6 +29,7 @@ pub fn is_app_label(name: &str, dev_label: &str) -> bool {
         .any(|l| !l.is_empty() && name.eq_ignore_ascii_case(l))
         || name == "c"
         || name.starts_with("c/")
+        || crate::workflow::delete_after::is_schedule_label(name)
 }
 
 // ---- own mail (X7) ------------------------------------------------------------------
@@ -705,6 +706,9 @@ mod tests {
             assert!(!is_app_label(l, "Dev"), "{l}");
         }
         assert!(!is_app_label("Work", ""));
+        assert!(is_app_label("To be deleted", "") && is_app_label("Delete/2027-01-01", ""));
+        assert!(!is_app_label("Delete/junk", ""));
+        assert!(!is_app_label("Deleted", ""));
     }
 
     fn add(c: &mut Connection, msgid: i64, thrid: i64, from: &str, cont: Container) {

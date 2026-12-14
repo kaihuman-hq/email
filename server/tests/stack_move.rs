@@ -232,6 +232,7 @@ async fn stack_rule_routes_new_mail_and_beats_a_sender_rule() {
             )
             .into_bytes(),
         ),
+        size: None,
     }
     };
     let cfg = c.state.cfg.clone();

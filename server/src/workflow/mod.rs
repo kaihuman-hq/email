@@ -1,6 +1,7 @@
 //! Workflow logic without I/O: grouping ("stacks"), needs-action detection and
 //! smart-rule evaluation ([`smart`]). Storage lives in `db::workflow` / `db::smart_rules`.
 
+pub mod delete_after;
 pub mod dev;
 pub mod smart;
 pub mod stack_group;

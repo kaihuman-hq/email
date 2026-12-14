@@ -2,7 +2,7 @@
 // Candidates come from the server (`GET /smart-rules?thread=`, `data-from-mail`).
 
 export interface Cond { field: string; header?: string; op?: string; value: string; negate?: boolean }
-export interface Act { type: string; label?: string; container?: string; value?: boolean }
+export interface Act { type: string; label?: string; container?: string; value?: boolean; days?: number }
 export interface Candidate { id: string; label: string; group?: string | null; checked: boolean; condition: Cond }
 export interface FromMail { thread: string | number; sender?: string; candidates: Candidate[]; actions?: Act[] }
 
