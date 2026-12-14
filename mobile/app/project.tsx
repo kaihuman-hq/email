@@ -21,7 +21,7 @@ function Tabs({ value, onChange }: { value: Tab; onChange: (t: Tab) => void }) {
         const on = t === value;
         const label = t === 'mail' ? 'Mail' : 'People';
         return (
-          <Pressable key={t} onPress={() => onChange(t)} accessibilityRole="tab" accessibilityState={{ selected: on }} accessibilityLabel={label}
+          <Pressable key={t} onPress={() => onChange(t)} accessibilityRole="tab" accessibilityState={{ selected: on }} aria-selected={on} accessibilityLabel={label}
             style={{ flex: 1, minHeight: Math.max(44, 44 * Math.min(fontScale, 1.5)), borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: on ? c.card : 'transparent' }}>
             <T v="ui" weight={on ? 'semi' : 'regular'} c={on ? 'fg' : 'mut'}>{label}</T>
           </Pressable>

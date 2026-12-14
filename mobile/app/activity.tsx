@@ -28,7 +28,7 @@ function Chips({ value, onChange }: { value: ActivityRange; onChange: (r: Activi
       {RANGES.map((r) => {
         const on = r.id === value;
         return (
-          <Pressable key={r.id} onPress={() => onChange(r.id)} accessibilityRole="tab" accessibilityState={{ selected: on }}
+          <Pressable key={r.id} onPress={() => onChange(r.id)} accessibilityRole="tab" accessibilityState={{ selected: on }} aria-selected={on}
             accessibilityLabel={r.label} style={{ flex: 1, minHeight: Math.max(44, 44 * Math.min(fontScale, 1.5)), borderRadius: 999,
               alignItems: 'center', justifyContent: 'center', backgroundColor: on ? c.card : 'transparent' }}>
             <T v="ui" weight={on ? 'semi' : 'regular'} c={on ? 'fg' : 'mut'}>{r.label}</T>

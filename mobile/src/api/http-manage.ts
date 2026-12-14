@@ -1,11 +1,18 @@
 // HTTP back end, manage methods (spread into httpApi in http.ts).
 import type { Activity, ApiManage, Outbox, Prefs, Project, ProjectContact, Resend, Rule, SenderRule, Signature } from './types';
-import type { HttpCtx } from './http';
+import { ApiFailure, type HttpCtx } from './http';
 
 const id = encodeURIComponent;
 
 export function manage(ctx: HttpCtx): ApiManage {
-  const { call, qs } = ctx;
+  const { qs } = ctx;
+  // A server without a route may answer its web page (200, text/html): a GET that is not JSON is
+  // "not found", so screens show their error / fallback instead of reading fields of a string.
+  const call = async <T,>(method: string, path: string, body?: unknown): Promise<T> => {
+    const r = await ctx.call<T>(method, path, body);
+    if (method === 'GET' && (typeof r !== 'object' || r === null)) throw new ApiFailure(404, 'not_found', `${path}: no JSON answer`);
+    return r;
+  };
   return {
     activity: (tzo, range) => call<Activity>('GET', '/activity' + qs({ tzo, range })),
     projects: {

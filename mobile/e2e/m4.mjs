@@ -5,7 +5,7 @@
 //   (cd mobile && pnpm install && npx expo export --platform web)
 //   DEMO_MOCK=1 DEMO_MOBILE_DIST=mobile/dist <demo binary>
 //   node mobile/e2e/m4.mjs http://127.0.0.1:8099/m/ [--shots]
-import { launch, url } from './lib.mjs';
+import { launch, pairMock, url } from './lib.mjs';
 
 const SHOTS = process.argv.includes('--shots');
 const OUT = new URL('../../docs/design/mobile/', import.meta.url);
@@ -24,9 +24,10 @@ async function demo(page, q = '') {
 async function viaMore(page, label) {
   await page.goto(url('today'));
   await btn(page, 'More').first().click();
-  const row = page.getByRole('button', { name: label, exact: true });
-  if (!(await seen(row))) return false;
-  await row.first().click();
+  const esc = label.replace(/[&]/g, '\\&');
+  const row = page.getByRole('button', { name: new RegExp(`^${esc}(,|$)`) });
+  if (!(await seen(row.last()))) return false;
+  await row.last().click(); // last: the sheet sits above Today's own gear ("Settings")
   await page.waitForTimeout(700);
   return true;
 }
@@ -74,11 +75,12 @@ try {
 
   // Rules: switch off, reorder, edit name, delete with confirm
   await viaMore(page, 'Rules');
-  const sw = page.getByRole('switch', { name: 'CI noise enabled' }).first();
-  const before = await sw.getAttribute('aria-checked');
-  await sw.click();
+  const sw = page.locator('input[aria-label="CI noise enabled"]').first(); // RN web: div[role=switch] wraps an input
+  const on = () => sw.evaluate((e) => e.checked);
+  const before = await on();
+  await sw.evaluate((e) => e.click()); // RN web: the checkbox is an invisible input over the track
   await page.waitForTimeout(500);
-  check('Rules: switch flips', (await sw.getAttribute('aria-checked')) !== before);
+  check('Rules: switch flips', (await on()) !== before);
   await btn(page, 'Reorder').first().click();
   await page.getByRole('button', { name: 'Move down, Newsletters to Feed' }).first().click();
   await page.waitForTimeout(600);
@@ -107,9 +109,15 @@ try {
   await btn(page, 'Send now').first().click();
   check('Outbox: scheduled sent now', await gone(page.getByText('Re: Q1 plan', { exact: true })));
 
-  // Calendar: 14 days (demo: the home agenda when the server's /agenda is not there)
-  await viaMore(page, 'Calendar');
-  check('Calendar: day groups shown', await seen(page.getByRole('header').filter({ hasText: /Today|Tomorrow|Mon|Tue|Wed|Thu|Fri|Sat|Sun/ })));
+  // Calendar: 14 days. The demo's agenda is a dated snapshot, so this one runs paired to the mock
+  // server (its /api/v1/agenda, or the home agenda before WP-S3 serves it).
+  {
+    const s = await launch('light');
+    await pairMock(s.page);
+    await s.page.goto(url('calendar'));
+    check('Calendar: day groups shown', await seen(s.page.getByRole('heading').filter({ hasText: /Today|Tomorrow|Mon|Tue|Wed|Thu|Fri|Sat|Sun/ }), 10000));
+    await s.browser.close();
+  }
 
   // Spam: the demo has no spam rows until WP-M3's fixture views land; empty state or a row
   await viaMore(page, 'Spam');

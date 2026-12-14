@@ -189,7 +189,10 @@ export function useAgenda(days = 14) {
     queryFn: async (): Promise<AgendaOut> => {
       const fn = (api as AgendaApi).agenda;
       if (fn) {
-        try { return await fn.call(api, tzo(), days); } catch (e) {
+        try {
+          const out = await fn.call(api, tzo(), days);
+          if (out && Array.isArray(out.items)) return out;
+        } catch (e) {
           const s = (e as { status?: number }).status;
           if (s !== undefined && s !== 404 && s !== 0) throw e;
         }
