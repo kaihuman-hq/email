@@ -30,7 +30,7 @@ export function SendMenu({ open, onClose, replyLike, onChoose }: {
         <View style={[s.pick, { borderBottomColor: pal.line }]}>
           <TextInput autoFocus value={text} onChangeText={setText} onSubmitEditing={() => { if (typed) at(typed); }} returnKeyType="done"
             autoCapitalize="none" autoCorrect={false} placeholder="3h, fri 9, 2026-12-24" placeholderTextColor={pal.mut}
-            accessibilityLabel="Send at" style={[s.input, { color: pal.fg, borderColor: pal.line2, backgroundColor: pal.pane }]} />
+            accessibilityLabel="Delivery time" style={[s.input, { color: pal.fg, borderColor: pal.line2, backgroundColor: pal.pane }]} />
           <Text style={[s.preview, { color: typed ? pal.accText : pal.mut }]} accessibilityLiveRegion="polite">
             {typed ? formatFuture(typed, now) : text.trim() ? 'Not a time ahead' : 'Type a time'}
           </Text>

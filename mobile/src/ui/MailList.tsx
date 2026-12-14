@@ -1,6 +1,6 @@
 // The list body shared by Mail and Stack: rows, stack rows, keyset paging on end reached, pull to
 // refresh, the dock hider, row leave 180 ms and the list closing the gap.
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, RefreshControl, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 import { router } from 'expo-router';
@@ -41,22 +41,43 @@ export function MailList({ view, stack, header, onScroll, emptyText }: {
   const items = useMemo(() => q.data?.pages.flatMap((p) => p.items) ?? [], [q.data]);
   const total = q.data?.pages[0]?.total;
 
+  const selRef = useRef(sel);
+  selRef.current = sel;
+  // Side effects stay out of the updater (it may run twice in strict mode).
   const pick = useCallback((id: string) => {
-    setSel((cur) => {
-      const n = toggleSel(cur, id);
-      if (cur.length === 0) haptics.armed();
-      AccessibilityInfo.announceForAccessibility(announce(n.length));
-      return n;
-    });
+    const cur = selRef.current;
+    const n = toggleSel(cur, id);
+    selRef.current = n;
+    setSel(n);
+    if (cur.length === 0) haptics.armed();
+    AccessibilityInfo.announceForAccessibility(announce(n.length));
   }, []);
-  const end = useCallback(() => { setSel([]); setSheet(null); AccessibilityInfo.announceForAccessibility(announce(0)); }, []);
+  const threadItems = useMemo(() => items.filter((i) => i.t === 'thread') as never[], [items]);
+  const lists = useMemo(() => labelLists(threadItems, sel), [threadItems, sel]);
+  // Spam is not a quiet act: the first tap arms ("Tap again to mark as spam"), the second marks.
+  const [spamArmed, setSpamArmed] = useState(false);
+  useEffect(() => {
+    if (!spamArmed) return;
+    const t = setTimeout(() => setSpamArmed(false), 4000);
+    return () => clearTimeout(t);
+  }, [spamArmed]);
+  useEffect(() => { if (sheet !== 'more') setSpamArmed(false); }, [sheet]);
+  const end = useCallback(() => { selRef.current = []; setSel([]); setSheet(null); AccessibilityInfo.announceForAccessibility(announce(0)); }, []);
   const bulk = useCallback((a: Parameters<typeof bulkOps>[0]) => { const b = bulkOps(a, sel, view); act(b.ops, b.label); end(); }, [sel, view, end]);
   const onBar = (a: BarAct) => {
     if (a === 'done') bulk('done');
     else if (a === 'delete') bulk('trash');
     else setSheet(a);
   };
-  const plain = (ops: Parameters<typeof act>[0], label: string) => { act(ops, label); end(); };
+  const plain = (ops: Parameters<typeof act>[0], label: string) => {
+    if (!ops.length) { setSheet(null); return; }
+    act(ops, label); end();
+  };
+  const spam = () => {
+    if (!spamArmed) { haptics.warning(); setSpamArmed(true); return; }
+    setSpamArmed(false);
+    plain([{ op: 'spam', ids: sel }], 'Marked as spam');
+  };
 
   const open = useCallback((item: Item) => {
     if (item.t === 'stack') {
@@ -113,12 +134,12 @@ export function MailList({ view, stack, header, onScroll, emptyText }: {
     <Move open={sheet === 'move'} onClose={() => setSheet(null)}
       onMove={(to: Container) => bulk({ move: to })} onDelete={() => bulk('trash')} />
     <LabelPicker open={sheet === 'label'} onClose={() => setSheet(null)}
-      lists={labelLists(items.filter((i) => i.t === 'thread') as never[], sel)}
+      lists={lists}
       onDone={(d) => plain(pickOps('label', sel, d), 'Labels updated')} />
     <BottomSheet open={sheet === 'more'} onClose={() => setSheet(null)} title="More">
       <SheetRow label="Mark read" onPress={() => plain([{ op: 'read', ids: sel }], 'Marked read')} />
       <SheetRow label="Mark unread" onPress={() => plain([{ op: 'unread', ids: sel }], 'Marked unread')} />
-      <SheetRow label="Spam" danger onPress={() => plain([{ op: 'spam', ids: sel }], 'Marked as spam')} />
+      <SheetRow label="Spam" danger sub={spamArmed ? 'Tap again to mark as spam' : undefined} onPress={spam} />
       <SheetRow label="Mute" onPress={() => plain([{ op: 'mute', ids: sel, on: true }], 'Muted')} />
     </BottomSheet>
     </View>

@@ -30,6 +30,8 @@ export function Tag({ text }: { text: string }) {
   );
 }
 
+const SELECT_ACTIONS = [{ name: 'select', label: 'Select' }];
+
 export const Row = memo(function Row({ thread, note, onPress, onLongPress, pad = gutter, surface, selecting, selected, onSelect }: {
   thread: Thread; note?: string; onPress?: () => void; onLongPress?: () => void; pad?: number;
   /** Multi-select: the avatar long-press selects; while `selecting` a tap on the row toggles. */
@@ -56,13 +58,16 @@ export const Row = memo(function Row({ thread, note, onPress, onLongPress, pad =
       accessibilityRole="button"
       accessibilityState={selecting || selected ? { selected: !!selected } : undefined}
       accessibilityLabel={`${u ? 'Unread. ' : ''}${sender}. ${thread.subject}. ${time}`}
+      accessibilityActions={onSelect ? SELECT_ACTIONS : undefined}
+      onAccessibilityAction={onSelect ? (e) => { if (e.nativeEvent.actionName === 'select') onSelect(); } : undefined}
       style={({ pressed }) => ({
         flexDirection: 'row', alignItems: 'flex-start', minHeight: 84 * Math.max(1, fontScale * 0.9),
         paddingVertical: padY, paddingHorizontal: pad, backgroundColor: pressed || selected ? c.paper2 : (surface ?? 'transparent'),
       })}>
       {u ? <UnreadMark pad={pad} top={padY + 4} /> : null}
+      {/* Not its own accessible element (no button in a button): screen readers select via the row's action. */}
       <Pressable
-        accessibilityRole="button" accessibilityLabel={`Select ${sender}`} accessibilityState={{ selected: !!selected }}
+        accessible={false} testID={`select-${thread.id}`}
         hitSlop={4} disabled={!onSelect} onLongPress={onSelect} onPress={selecting ? onSelect : onPress} style={{ paddingTop: 2 }}>
         {selected ? (
           <View style={{ width: TILE, height: TILE, borderRadius: TILE / 2, backgroundColor: c.acc, alignItems: 'center', justifyContent: 'center' }}>

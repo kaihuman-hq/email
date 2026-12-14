@@ -150,3 +150,35 @@ test('agenda lists the invite', async () => {
   assert.equal(a.connected, true);
   assert.deepEqual(a.items.map((i) => i.title), ['Design review']);
 });
+
+test('mute: undo keeps a thread that was muted before muted', async () => {
+  const api = mk();
+  await one(api, { op: 'mute', ids: ['1003'], on: true });
+  const r = await one(api, { op: 'mute', ids: ['1003', '1001'], on: true });
+  await api.actions(r.undo!);
+  assert.equal((await api.thread('1003')).thread.state.muted, true);
+  assert.equal((await api.thread('1001')).thread.state.muted, false);
+  assert.ok((await ids(api, 'needs-answer')).includes('1001'));
+});
+
+test('label: removing one of several and undo restores the exact array', async () => {
+  const api = mk();
+  await one(api, { op: 'label', ids: ['1001'], add: ['Beta', 'Alpha', 'Gamma'], remove: [] });
+  const before = (await api.thread('1001')).thread.labels;
+  const r = await one(api, { op: 'label', ids: ['1001'], add: [], remove: ['Alpha'] });
+  await api.actions(r.undo!);
+  assert.deepEqual((await api.thread('1001')).thread.labels, before);
+  assert.deepEqual(before, [...before].sort());
+});
+
+test('remind: undo restores an old time that has passed meanwhile', async () => {
+  let now = NOW;
+  const api = createStore(data(), { now: () => now }).api;
+  await one(api, { op: 'remind', ids: ['1001'], at: NOW + 100 });
+  const r = await one(api, { op: 'remind', ids: ['1001'], at: NOW + 86400 });
+  now = NOW + 200;
+  const out = await api.actions(r.undo!);
+  assert.ok(out.results.every((x) => x.ok), JSON.stringify(out.results));
+  assert.equal((await api.thread('1001')).thread.state.remind_at, NOW + 100);
+  assert.equal((await one(api, { op: 'remind', ids: ['1001'], at: NOW + 150 })).error, 'bad_time');
+});

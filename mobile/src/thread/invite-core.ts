@@ -13,8 +13,9 @@ function local(t: number, tzo: number) {
 }
 
 export function inviteWhen(inv: Pick<Invite, 'start' | 'end' | 'all_day'>, tzo: number): string {
+  // All-day events carry a UTC midnight: the date is the UTC date, never shifted by the offset.
+  if (inv.all_day) return `${local(inv.start, 0).day}, all day`;
   const a = local(inv.start, tzo);
-  if (inv.all_day) return `${a.day}, all day`;
   const b = local(inv.end, tzo);
   return a.day === b.day ? `${a.day}, ${a.hm}–${b.hm}` : `${a.day}, ${a.hm} – ${b.day}, ${b.hm}`;
 }
@@ -27,6 +28,9 @@ export const ANSWERS: { answer: RsvpAnswer; label: string }[] = [
 ];
 const WORD: Record<RsvpAnswer, string> = { yes: 'Accepted', maybe: 'Maybe', no: 'Declined' };
 export const answerWord = (a: RsvpAnswer): string => WORD[a];
+const CONFIRM: Record<RsvpAnswer, string> = { yes: 'Tap again to accept', maybe: 'Tap again for maybe', no: 'Tap again to decline' };
+/** The answer goes out by mail and cannot be undone: the first tap arms, this text asks for the second. */
+export const confirmAnswerText = (a: RsvpAnswer): string => CONFIRM[a];
 
 type Moved = { from: Container; to: Container } | null;
 export function rsvpPill(a: RsvpAnswer, moved: Moved): string {

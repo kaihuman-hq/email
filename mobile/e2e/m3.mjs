@@ -58,10 +58,12 @@ try {
   await btn(/^In 30 days/, false).click().catch(async () => { await btn('Delete in…').click(); await btn(/^In 30 days/, false).click(); });
   check('delete in 30 d shows the date', await seen(page.getByText(/Deletes \w{3} \d+ \w{3}/)));
 
-  // Invite: Accept pressed, pill with undo
+  // Invite: first tap arms ("Tap again to accept"), the second sends; Accept pressed, pill with undo
   await open('thread/1012');
   const accept = page.getByRole('radio', { name: 'Accept' });
   check('invite card shown', await seen(accept));
+  await accept.click();
+  check('first tap arms', await seen(page.getByText('Tap again to accept', { exact: true })));
   await accept.click();
   check('Accept pressed', await accept.getAttribute('aria-checked').then((v) => v === 'true'));
   check('pill "Accepted · moved to Done"', await seen(page.getByText('Accepted · moved to Done')));
@@ -81,13 +83,13 @@ try {
   // Send later from a reply
   await open('compose', '&thread=1001&mode=reply');
   await page.getByLabel('Message').fill('Seven thirty works.');
-  await btn('Send options').click();
+  await btn('Delivery options').click();
   await btn(/^Tomorrow/, false).click();
   check('send later: pill "Scheduled"', await seen(page.getByText(/^Scheduled · /)));
 
   // Multi-select: long-press an avatar, two more, Done
   await open('list');
-  const avatars = page.getByRole('button', { name: /^Select / });
+  const avatars = page.locator('[data-testid^="select-"]');
   await seen(avatars);
   await avatars.nth(0).click({ delay: 900 });
   await avatars.nth(1).click();
@@ -115,8 +117,8 @@ try {
     await sheet('Delete in…', 'delete-in');
     await sheet('Create rule…', 'rule');
     await open('thread/1012', '&fontScale=1.3'); await shot('invite');
-    await open('compose', '&thread=1001&mode=reply&fontScale=1.3'); await page.getByLabel('Message').fill('Hi'); await btn('Send options').click(); await shot('send');
-    await open('list', '&fontScale=1.3'); await page.getByRole('button', { name: /^Select / }).nth(0).click({ delay: 900 }); await shot('select');
+    await open('compose', '&thread=1001&mode=reply&fontScale=1.3'); await page.getByLabel('Message').fill('Hi'); await btn('Delivery options').click(); await shot('send');
+    await open('list', '&fontScale=1.3'); await page.locator('[data-testid^="select-"]').nth(0).click({ delay: 900 }); await shot('select');
     console.log('shots in', shots);
   }
 } finally {

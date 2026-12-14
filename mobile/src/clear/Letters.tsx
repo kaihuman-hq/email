@@ -58,7 +58,7 @@ function Letter({ m, onOriginal, onFold, onSender, fresh }: {
   const head = (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
       {onSender ? (
-        <Pressable onPress={onSender} accessibilityRole="button" accessibilityLabel={`Sender ${who(m)}`} hitSlop={5}
+        <Pressable onPress={onSender} accessibilityRole="button" accessibilityLabel={`About ${who(m)}`} hitSlop={5}
           style={{ minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center', marginHorizontal: -5 }}>
           <Tile tile={m.from.tile} size={RAIL} />
         </Pressable>

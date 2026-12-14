@@ -1,5 +1,5 @@
 // Compose (reply or new). Drafts autosave to /drafts/{key}; Cancel keeps them.
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type React from 'react';
 import * as DocumentPicker from 'expo-document-picker';
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
@@ -54,6 +54,9 @@ export default function ComposeScreen() {
   const known = useRef(new Map<string, Upload>());
   const saving = useRef<Promise<void> | null>(null);
   const again = useRef(false);
+  /** Send in flight: Send and a SendMenu row in the same frame must not send twice. */
+  const sending = useRef(false);
+  const projectLists = useMemo(() => (project ? [[project]] : [[]]), [project]);
   formRef.current = form;
 
   const edit = useCallback((patch: Partial<Form>) => {
@@ -180,7 +183,8 @@ export default function ComposeScreen() {
   };
 
   const send = async (c?: SendChoice) => {
-    if (!valid || busy) return;
+    if (!valid || busy || sending.current) return;
+    sending.current = true;
     setMenu(false);
     setBusy(true);
     const f: Form = formRef.current; // form.uploads is the one truth for attachments
@@ -201,6 +205,7 @@ export default function ComposeScreen() {
     } catch (e) {
       haptics.warning();
       showPill({ kind: 'error', text: `Not sent · ${e instanceof Error ? e.message : 'try again'}` });
+      sending.current = false;
       setBusy(false);
     }
   };
@@ -216,7 +221,7 @@ export default function ComposeScreen() {
             style={[st.send, { backgroundColor: valid && !busy ? p.acc : p.line }]}>
             <Text style={[st.sendText, { color: valid && !busy ? p.onAcc : p.mut }]}>{busy ? 'Sending…' : 'Send'}</Text>
           </Pressable>
-          <Pressable accessibilityRole="button" accessibilityLabel="Send options" disabled={!valid || busy} onPress={() => setMenu(true)}
+          <Pressable accessibilityRole="button" accessibilityLabel="Delivery options" disabled={!valid || busy} onPress={() => setMenu(true)}
             style={[st.opts, { backgroundColor: valid && !busy ? p.acc : p.line }]}>
             <Text style={[st.sendText, { color: valid && !busy ? p.onAcc : p.mut }]}>⌄</Text>
           </Pressable>
@@ -271,7 +276,7 @@ export default function ComposeScreen() {
         </View>
       </ScrollView>
       <SendMenu open={menu} onClose={() => setMenu(false)} replyLike={isReply} onChoose={(c) => void send(c)} />
-      <ProjectPicker open={projPick} onClose={() => setProjPick(false)} lists={project ? [[project]] : [[]]} single
+      <ProjectPicker open={projPick} onClose={() => setProjPick(false)} lists={projectLists} single
         onDone={(d) => { setProjPick(false); const n = d.add[0] ?? ''; setProject(n === project ? '' : n); }} />
     </KeyboardAvoidingView>
   );

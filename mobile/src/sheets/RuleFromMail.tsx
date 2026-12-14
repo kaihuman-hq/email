@@ -53,12 +53,15 @@ export function RuleFromMail({ open, onClose, threadId }: { open: boolean; onClo
   const [counting, setCounting] = useState(false);
   const [busy, setBusy] = useState(false);
   const seq = useRef(0);
+  /** The rule made by this sheet: a retry after a failed apply only re-runs apply (no second rule). */
+  const created = useRef<string | null>(null);
 
   useEffect(() => {
     if (!open) return;
     let live = true;
     setData(null); setLoadErr(false); setLabel(''); setLabelOn(false); setArchive(false); setMove(null); setDays(null);
     setApply(true); setCount(null); setBusy(false);
+    created.current = null;
     api.ruleFromThread(threadId).then((d) => {
       if (!live) return;
       setData(d);
@@ -104,22 +107,35 @@ export function RuleFromMail({ open, onClose, threadId }: { open: boolean; onClo
   const create = async () => {
     if (!ready) return;
     setBusy(true);
-    try {
-      const rule = await api.ruleCreate({ name: name.trim(), enabled: true, conditions: { match: 'all', conditions }, actions });
-      let text = 'Rule created';
-      if (apply) {
-        const m = await api.ruleApply(rule.id);
+    let id = created.current;
+    if (!id) {
+      try {
+        id = (await api.ruleCreate({ name: name.trim(), enabled: true, conditions: { match: 'all', conditions }, actions })).id;
+        created.current = id;
+      } catch {
+        haptics.warning();
+        showPill({ kind: 'error', text: 'Could not create the rule', ms: ERROR_MS });
+        setBusy(false);
+        return;
+      }
+    }
+    let text = 'Rule created';
+    if (apply) {
+      try {
+        const m = await api.ruleApply(id);
         text = `Rule created · applied to ${m.n}`;
         for (const k of [['list'], ['home'], ['thread'], ['config']]) queryClient.invalidateQueries({ queryKey: k });
+      } catch {
+        // The rule exists; Create again only retries the apply.
+        haptics.warning();
+        showPill({ kind: 'error', text: 'Rule created · not applied', ms: ERROR_MS });
+        setBusy(false);
+        return;
       }
-      haptics.success();
-      showPill({ kind: 'info', text, ms: INFO_MS });
-      onClose();
-    } catch {
-      haptics.warning();
-      showPill({ kind: 'error', text: 'Could not create the rule', ms: ERROR_MS });
-      setBusy(false);
     }
+    haptics.success();
+    showPill({ kind: 'info', text, ms: INFO_MS });
+    onClose();
   };
 
   const countText = !conditions.length ? 'Pick at least one condition'

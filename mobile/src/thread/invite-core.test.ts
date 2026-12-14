@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { inviteWhen, inviteMode, answerWord, rsvpPill, rsvpUndo, ANSWERS } from './invite-core.ts';
+import { inviteWhen, inviteMode, answerWord, rsvpPill, rsvpUndo, ANSWERS, confirmAnswerText } from './invite-core.ts';
 
 const inv = (o = {}) => ({ title: 'Design review', start: Date.UTC(2026, 11, 16, 9) / 1000, end: Date.UTC(2026, 11, 16, 10) / 1000,
   all_day: false, cancelled: false, can_answer: true, ...o });
@@ -29,4 +29,16 @@ test('answers and pill text', () => {
 test('rsvpUndo moves the thread back, the answer stays', () => {
   assert.deepEqual(rsvpUndo('7', { from: 'needs-answer', to: 'done' }), [{ op: 'move', ids: ['7'], to: 'needs-answer', always: false }]);
   assert.equal(rsvpUndo('7', null), undefined);
+});
+
+test('inviteWhen: an all-day date is the UTC date whatever the offset', () => {
+  const day = inv({ all_day: true, start: Date.UTC(2026, 11, 16) / 1000, end: Date.UTC(2026, 11, 17) / 1000 });
+  assert.equal(inviteWhen(day, 300), 'Wed 16 Dec, all day');
+  assert.equal(inviteWhen(day, -60), 'Wed 16 Dec, all day');
+});
+
+test('confirmAnswerText: the second-tap prompt per answer', () => {
+  assert.equal(confirmAnswerText('yes'), 'Tap again to accept');
+  assert.equal(confirmAnswerText('maybe'), 'Tap again for maybe');
+  assert.equal(confirmAnswerText('no'), 'Tap again to decline');
 });

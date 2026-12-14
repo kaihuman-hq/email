@@ -182,6 +182,7 @@ export default function ThreadScreen() {
       {htmlMsg ? (
         <View style={{ flex: 1 }}>
           {title}
+          {doc.invite ? <View style={{ paddingBottom: 14, marginTop: -16 }}><Invite id={id} inv={doc.invite} /></View> : null}
           <View style={{ paddingHorizontal: gutter, paddingBottom: 14, gap: 12 }}>
             {htmlMsg.blocked_images && !images
               ? <Notice text="Images are blocked." action="Load images" onPress={() => setImages(true)} />

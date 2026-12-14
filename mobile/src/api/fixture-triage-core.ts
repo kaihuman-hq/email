@@ -18,11 +18,12 @@ export const DEFAULT_CONFIG: Config = {
     .map(([id, label]) => ({ id: id!, label: label! })),
 };
 
-interface TState { rules: Rule[]; categories: Map<string, string> }
+/** `replaced`: reminder times an op replaced (an undo may put one back after it passed). */
+interface TState { rules: Rule[]; categories: Map<string, string>; replaced: Set<number> }
 const states = new WeakMap<FixtureCtx, TState>();
 function st(ctx: FixtureCtx): TState {
   let s = states.get(ctx);
-  if (!s) { s = { rules: [], categories: new Map() }; states.set(ctx, s); }
+  if (!s) { s = { rules: [], categories: new Map(), replaced: new Set() }; states.set(ctx, s); }
   return s;
 }
 
@@ -79,8 +80,17 @@ function live(ctx: FixtureCtx): Thread[] {
   return ctx.threads().filter((t) => !ctx.hiddenReason(t.id) && t.container !== 'screener').sort((a, b) => b.at - a.at);
 }
 
+/** Label and project arrays stay sorted, so an undo (remove + add back) restores them exactly. */
+const byName = (v: string[]) => [...v].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+function sortNames(t: Thread) {
+  t.labels = byName(t.labels);
+  if (t.projects) t.projects = byName(t.projects);
+}
+
 export function triage(ctx: FixtureCtx): ApiTriage {
   place(ctx);
+  for (const t of ctx.threads()) sortNames(t);
+  for (const d of ctx.data.threads) sortNames(d.thread);
   const s = st(ctx);
   const matched = (cs: Conditions) => live(ctx).filter((t) => matches(t, cs));
   return {
@@ -166,7 +176,7 @@ export function triage(ctx: FixtureCtx): ApiTriage {
       if (!rule) throw new Error('not found');
       const m = matched(rule.conditions);
       for (const t of m) for (const a of rule.actions) {
-        if (a.type === 'add_label' && !t.labels.includes(a.label)) t.labels.push(a.label);
+        if (a.type === 'add_label' && !t.labels.includes(a.label)) t.labels = byName([...t.labels, a.label]);
         else if (a.type === 'remove_label') t.labels = t.labels.filter((l) => l !== a.label);
         else if (a.type === 'archive' && t.container !== 'done') ctx.moveTo(t.id, 'done');
         else if (a.type === 'move' && t.container !== a.container) ctx.moveTo(t.id, a.container);
@@ -214,12 +224,13 @@ export function applyTriage(ctx: FixtureCtx, op: Op): OpResult | null {
   const ts = op.ids.map((id) => ctx.thread(id)!);
   switch (op.op) {
     case 'mute': {
+      const was = grouped(ts, (t) => t.state.muted, (m, ids) => ({ op: 'mute', ids, on: m }));
       const back = grouped(ts, (t) => t.container, (c, ids) => ({ op: 'move', ids: ids.reverse(), to: c }));
       for (const t of ts) {
         t.state.muted = op.on;
         if (op.on && t.container !== 'done') ctx.moveTo(t.id, 'done');
       }
-      return { ok: true, undo: [{ op: 'mute', ids: op.ids.slice(), on: !op.on }, ...back] };
+      return { ok: true, undo: [...was, ...back] };
     }
     case 'needs': {
       const undo = grouped(ts, (t) => t.needs, (was, ids) => ({ op: 'needs', ids, on: was }));
@@ -227,7 +238,9 @@ export function applyTriage(ctx: FixtureCtx, op: Op): OpResult | null {
       return { ok: true, undo };
     }
     case 'remind': {
-      if (op.at !== 0 && op.at <= ctx.now()) return fail('bad_time');
+      const replaced = st(ctx).replaced;
+      if (op.at !== 0 && op.at <= ctx.now() && !replaced.has(op.at)) return fail('bad_time');
+      for (const t of ts) if (t.state.remind_at) replaced.add(t.state.remind_at);
       const undo = grouped(ts, (t) => t.state.remind_at ?? 0, (at, ids) => ({ op: 'remind', ids, at }));
       for (const t of ts) { if (op.at) t.state.remind_at = op.at; else delete t.state.remind_at; }
       return { ok: true, undo };
@@ -246,7 +259,7 @@ export function applyTriage(ctx: FixtureCtx, op: Op): OpResult | null {
         const cur = get(t);
         return { t, add: op.add.filter((n) => !cur.includes(n)), remove: op.remove.filter((n) => cur.includes(n)) };
       });
-      for (const { t, add, remove } of diffs) set(t, [...get(t).filter((n) => !remove.includes(n)), ...add]);
+      for (const { t, add, remove } of diffs) set(t, byName([...get(t).filter((n) => !remove.includes(n)), ...add]));
       const undo = grouped(diffs.filter((d) => d.add.length || d.remove.length).map((d) => d.t),
         (t) => { const d = diffs.find((x) => x.t === t)!; return { add: d.add, remove: d.remove }; },
         (d, ids) => ({ op: op.op, ids, add: d.remove, remove: d.add }));

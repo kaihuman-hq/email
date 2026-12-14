@@ -1,6 +1,7 @@
 // Invite card at the top of a thread: title, when, where; Accept / Maybe / Decline (current answer
-// pressed). The answer is not undoable (it went out); the pill's Undo only moves the thread back.
-import { useEffect, useState } from 'react';
+// pressed). The answer is not undoable (it went out), so the first tap arms ("Tap again to accept",
+// ~4 s) and a second tap on the same option sends; the pill's Undo only moves the thread back.
+import { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import type { Invite as InviteDoc, RsvpAnswer } from '../api/types';
 import { useApi } from '../api/client';
@@ -10,14 +11,32 @@ import { ERROR_MS, INFO_MS, UNDO_MS } from '../actions/pill-core.ts';
 import { queryClient } from '../data/cache';
 import { gutter, useTheme } from '../theme';
 import { T } from '../ui/T';
-import { ANSWERS, answerWord, inviteMode, inviteWhen, rsvpPill, rsvpUndo } from './invite-core.ts';
+import { ANSWERS, answerWord, confirmAnswerText, inviteMode, inviteWhen, rsvpPill, rsvpUndo } from './invite-core.ts';
+
+const ARM_MS = 4000;
 
 export function Invite({ id, inv }: { id: string; inv: InviteDoc }) {
   const { c } = useTheme();
   const api = useApi();
   const [answer, setAnswer] = useState<RsvpAnswer | undefined>(inv.answer);
   const [busy, setBusy] = useState(false);
+  const [armed, setArmed] = useState<RsvpAnswer | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => { setAnswer(inv.answer); }, [inv.answer]);
+  useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
+  const disarm = () => { if (timer.current) clearTimeout(timer.current); timer.current = null; setArmed(null); };
+  const arm = (a: RsvpAnswer) => {
+    if (timer.current) clearTimeout(timer.current);
+    setArmed(a);
+    haptics.warning();
+    timer.current = setTimeout(() => { timer.current = null; setArmed(null); }, ARM_MS);
+  };
+  const tap = (a: RsvpAnswer) => {
+    if (busy || a === answer) return;
+    if (armed !== a) { arm(a); return; }
+    disarm();
+    void pick(a);
+  };
   const mode = inviteMode(inv);
 
   const pick = async (a: RsvpAnswer) => {
@@ -54,16 +73,21 @@ export function Invite({ id, inv }: { id: string; inv: InviteDoc }) {
         <View style={[s.seg, { borderColor: c.line2 }]} accessibilityRole="radiogroup" accessibilityLabel="Your answer">
           {ANSWERS.map((o, i) => {
             const on = answer === o.answer;
+            const hot = armed === o.answer;
             return (
-              <Pressable key={o.answer} onPress={() => pick(o.answer)} accessibilityRole="radio" accessibilityLabel={o.label}
+              <Pressable key={o.answer} onPress={() => tap(o.answer)} accessibilityRole="radio" accessibilityLabel={o.label}
+                accessibilityHint={hot ? confirmAnswerText(o.answer) : undefined}
                 aria-checked={on} accessibilityState={{ checked: on, selected: on, disabled: busy }}
                 style={({ pressed }) => [s.opt, i ? { borderLeftWidth: StyleSheet.hairlineWidth * 2, borderLeftColor: c.line2 } : null,
-                  { backgroundColor: on ? c.acc : pressed ? c.pane : 'transparent' }]}>
-                <T v="ui" style={{ color: on ? c.onAcc : c.fg }} center>{o.label}</T>
+                  { backgroundColor: on ? c.acc : hot ? c.accSub : pressed ? c.pane : 'transparent' }]}>
+                <T v="ui" style={{ color: on ? c.onAcc : hot ? c.accText : c.fg }} center>{o.label}</T>
               </Pressable>
             );
           })}
         </View>
+      ) : null}
+      {mode === 'answer' && armed ? (
+        <T v="meta" weight="semi" c="accText" center accessibilityLiveRegion="polite">{confirmAnswerText(armed)}</T>
       ) : null}
     </View>
   );
