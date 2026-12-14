@@ -12,6 +12,7 @@ import { Hairline } from '../ui/Hairline';
 import { Icon } from '../ui/Icon';
 import { T } from '../ui/T';
 import { Tile } from '../ui/Tile';
+import { AttChip } from '../thread/AttChip';
 import { nowS, tzo } from '../ui/clock';
 import { excerpt, foldPlan, names, type Segment } from './fold-core.ts';
 
@@ -20,13 +21,6 @@ const when = (at: number) => foldDate(at, nowS(), tzo());
 
 /** Rail column: lines up with the letter's tile. */
 const RAIL = 34;
-
-function size(n?: number) {
-  if (!n) return '';
-  if (n < 1024) return `${n} B`;
-  if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`;
-  return `${(n / 1024 / 1024).toFixed(1)} MB`;
-}
 
 export function Chip({ text, icon, tone = 'mut' }: { text: string; icon?: 'clip'; tone?: 'mut' | 'accText' | 'warn' }) {
   const { c } = useTheme();
@@ -56,12 +50,19 @@ export function trackerText(trackers: string[]) {
 }
 
 /** An open message: a letter. */
-function Letter({ m, onOriginal, onFold, fresh }: { m: Msg; onOriginal?: () => void; onFold?: () => void; fresh: boolean }) {
+function Letter({ m, onOriginal, onFold, onSender, fresh }: {
+  m: Msg; onOriginal?: () => void; onFold?: () => void; onSender?: () => void; fresh: boolean;
+}) {
   const { c } = useTheme();
   const to = m.to.length ? `to ${m.to.slice(0, 2).join(', ')}${m.to.length > 2 ? ` +${m.to.length - 2}` : ''}` : '';
   const head = (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-      <Tile tile={m.from.tile} size={RAIL} />
+      {onSender ? (
+        <Pressable onPress={onSender} accessibilityRole="button" accessibilityLabel={`Sender ${who(m)}`} hitSlop={5}
+          style={{ minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center', marginHorizontal: -5 }}>
+          <Tile tile={m.from.tile} size={RAIL} />
+        </Pressable>
+      ) : <Tile tile={m.from.tile} size={RAIL} />}
       <View style={{ flex: 1, gap: 2 }}>
         <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8 }}>
           <T v="headline" numberOfLines={1} style={{ flexShrink: 1 }}>{who(m)}</T>
@@ -83,7 +84,7 @@ function Letter({ m, onOriginal, onFold, fresh }: { m: Msg; onOriginal?: () => v
       <View style={{ paddingRight: 4 }}><BodyText text={m.text} /></View>
       {m.attachments.length ? (
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-          {m.attachments.map((a) => <Chip key={a.n} icon="clip" text={`${a.name}${a.size ? `  ${size(a.size)}` : ''}`} tone="accText" />)}
+          {m.attachments.map((a) => <AttChip key={a.n} msgId={m.id} a={a} />)}
         </View>
       ) : null}
     </View>
@@ -148,7 +149,11 @@ function StackEdge({ msgs, onPress }: { msgs: Msg[]; onPress: () => void }) {
   );
 }
 
-export function Letters({ messages, onOriginal }: { messages: Msg[]; onOriginal?: (id: string) => void }) {
+export function Letters({ messages, onOriginal, onSender }: {
+  messages: Msg[]; onOriginal?: (id: string) => void;
+  /** Tap on a letter's avatar (thread screen: the Sender sheet); none = not pressable. */
+  onSender?: (m: Msg) => void;
+}) {
   const [opened, setOpened] = useState<Set<string>>(new Set());
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const byId = useMemo(() => new Map(messages.map((m) => [m.id, m])), [messages]);
@@ -171,6 +176,7 @@ export function Letters({ messages, onOriginal }: { messages: Msg[]; onOriginal?
           body = seg.kind === 'open'
             ? <Letter m={m} fresh={!m.read}
                 onOriginal={onOriginal ? () => onOriginal(m.id) : undefined}
+                onSender={onSender ? () => onSender(m) : undefined}
                 onFold={m.id !== lastId && m.read && opened.has(m.id) ? () => fold(m.id) : undefined} />
             : <Line m={m} onPress={() => add(setOpened, m.id)} />;
         }

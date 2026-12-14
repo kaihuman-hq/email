@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { topActions, listActions, todoLink } from './actions-core.ts';
+import { topActions, listActions, todoLink, confirmText, leaves } from './actions-core.ts';
 
 const now = new Date(2026, 11, 9, 10);
 const th = (o: any = {}) => ({ t: 'thread', id: '5', subject: 'Lunch', snippet: '', at: 0, unread: false, n: 1, container: 'needs-answer',
@@ -47,4 +47,21 @@ test('todoLink: fragment only', () => {
   assert.equal(todoLink('https://k.example/', 'Lunch  plans', 'https://mail.example/#thread=5'),
     'https://k.example/quick-todo#text=Lunch%20plans&url=https%3A%2F%2Fmail.example%2F%23thread%3D5');
   assert.equal(todoLink('', 'x', 'kmail://t'), 'https://app.kaihuman.com/quick-todo#text=x');
+});
+
+test('confirm step: Spam, Delete and Unsubscribe only', () => {
+  assert.equal(confirmText('trash'), 'Tap again to delete');
+  assert.equal(confirmText('spam'), 'Tap again to mark as spam');
+  assert.equal(confirmText('unsub'), 'Tap again to unsubscribe');
+  assert.equal(confirmText('mute'), undefined);
+});
+
+test('leaves: ops that take the thread out of the list', () => {
+  const t = th() as any;
+  for (const k of ['done', 'move', 'spam', 'not_spam', 'trash', 'unsub', 'unread'] as const) assert.equal(leaves(k, t), true, k);
+  for (const k of ['label', 'project', 'remind', 'needs', 'delete_after', 'aside', 'kaihuman'] as const) assert.equal(leaves(k, t), false, k);
+  assert.equal(leaves('mute', t), true);
+  assert.equal(leaves('mute', th({ state: { muted: true } }) as any), false);
+  assert.equal(leaves('todo', t), true);
+  assert.equal(leaves('todo', th({ state: { todo: true } }) as any), false);
 });

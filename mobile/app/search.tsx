@@ -1,7 +1,7 @@
 // Search: focused field, recent searches, debounced results with <mark> highlights, paging by cursor.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { FlatList, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { goBack } from '../src/nav/back';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -24,7 +24,9 @@ export default function SearchScreen() {
   const now = useNow();
   const api = useApi();
   const ins = useSafeAreaInsets();
-  const [q, setQ] = useState('');
+  const init = useLocalSearchParams<{ q?: string }>();
+  const [q, setQ] = useState(typeof init.q === 'string' ? init.q : '');
+  const [gmailBusy, setGmailBusy] = useState(false);
   const [recent, setRecent] = useState<string[]>([]);
   const [rows, setRows] = useState<Thread[]>([]);
   const [next, setNext] = useState<string | null>(null);
@@ -42,6 +44,7 @@ export default function SearchScreen() {
   useEffect(() => {
     const term = q.trim();
     const mine = ++seq.current;
+    setGmailBusy(false);
     if (!term) { setRows([]); setNext(null); setDym(undefined); setNotice(undefined); setDone(false); return; }
     const t = setTimeout(() => {
       api.search(term).then((r) => {
@@ -62,6 +65,19 @@ export default function SearchScreen() {
       setRows((cur) => { const seen = new Set(cur.map((x) => x.id)); return [...cur, ...r.items.filter((x) => !seen.has(x.id))]; });
       setNext(r.next);
     }).catch(() => {}).finally(() => { loadingMore.current = false; });
+  };
+
+  const gmail = async () => {
+    const term = q.trim();
+    const mine = seq.current;
+    setGmailBusy(true);
+    try {
+      const r = await api.searchGmail(term);
+      if (mine !== seq.current) return;
+      setRows(r.items); setNext(null); setNotice(r.notice ?? (r.items.length ? 'From Gmail' : 'Gmail has nothing more for this search.'));
+    } catch {
+      if (mine === seq.current) setNotice('Gmail search failed. Try again.');
+    } finally { setGmailBusy(false); }
   };
 
   const row = ({ item }: { item: Thread }) => (
@@ -120,7 +136,15 @@ export default function SearchScreen() {
         <FlatList
           data={rows} keyExtractor={(t) => t.id} renderItem={row} ListHeaderComponent={head} keyboardShouldPersistTaps="handled"
           onEndReached={more} onEndReachedThreshold={0.6} contentContainerStyle={{ paddingBottom: ins.bottom + space.xl }}
-          ListEmptyComponent={done ? <Text style={[st.empty, { color: p.mut }]}>No mail matches.</Text> : undefined}
+          ListEmptyComponent={done ? (
+            <View>
+              <Text style={[st.empty, { color: p.mut }]}>No mail matches.</Text>
+              <Pressable accessibilityRole="button" accessibilityLabel="Search in Gmail" disabled={gmailBusy} onPress={gmail}
+                style={[st.gmail, { borderColor: p.line2, opacity: gmailBusy ? 0.6 : 1 }]}>
+                <Text style={[st.closeText, { color: p.accText }]}>{gmailBusy ? 'Searching Gmail…' : 'Search in Gmail'}</Text>
+              </Pressable>
+            </View>
+          ) : undefined}
         />
       )}
     </View>
@@ -140,5 +164,6 @@ const st = StyleSheet.create({
   top: { flexDirection: 'row', alignItems: 'center', gap: space.m },
   excerpt: { fontFamily: font.sans, fontSize: 14, lineHeight: 20 },
   note: { fontFamily: font.sans, fontSize: 14, paddingHorizontal: space.l, paddingVertical: space.s },
+  gmail: { alignSelf: 'center', marginTop: space.l, minHeight: 44, justifyContent: 'center', paddingHorizontal: space.l, borderWidth: 1, borderRadius: 999 },
   empty: { fontFamily: font.serifItalic, fontSize: 22, textAlign: 'center', paddingTop: space.xxl },
 });

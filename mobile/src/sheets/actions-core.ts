@@ -52,3 +52,19 @@ export function todoLink(appUrl: string, subject: string, threadUrl: string): st
   if (/^https?:\/\//i.test(threadUrl)) parts.push(`url=${encodeURIComponent(threadUrl)}`);
   return `${base}/quick-todo${parts.length ? `#${parts.join('&')}` : ''}`;
 }
+
+const CONFIRM: Partial<Record<ActKey, string>> = {
+  trash: 'Tap again to delete', spam: 'Tap again to mark as spam', unsub: 'Tap again to unsubscribe',
+};
+/** Rows that need a second tap (destructive or not undoable); undefined = act at once. */
+export const confirmText = (key: ActKey): string | undefined => CONFIRM[key];
+
+/** Whether the action takes the open thread out of its list (the reader moves on after it). */
+export function leaves(key: ActKey, t: Thread): boolean {
+  switch (key) {
+    case 'done': case 'move': case 'spam': case 'not_spam': case 'trash': case 'unsub': case 'unread': return true;
+    case 'mute': return !t.state.muted;
+    case 'todo': return !t.state.todo;
+    default: return false;
+  }
+}

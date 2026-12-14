@@ -1,6 +1,7 @@
 // Compose (reply or new). Drafts autosave to /drafts/{key}; Cancel keeps them.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type React from 'react';
+import * as DocumentPicker from 'expo-document-picker';
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
 import { goBack } from '../src/nav/back';
@@ -14,16 +15,18 @@ import { haptics } from '../src/actions/haptics';
 import { font, space } from '../src/theme/tokens';
 import { Recipients } from '../src/compose/Recipients';
 import { Photo } from '../src/compose/Photo';
+import { SendMenu, type SendChoice } from '../src/sheets/SendMenu';
+import { ProjectPicker } from '../src/sheets/ProjectPicker';
 import { rememberSent, sentForm } from '../src/compose/last-sent';
-import { chipsOf, draftKey, fromServer, isEmpty, replySubject, schedule, toServer, validAddr, type Form } from '../src/compose/draft-core.ts';
+import { chipsOf, draftKey, forwardSubject, fromServer, isEmpty, replySubject, schedule, toServer, validAddr, type Form } from '../src/compose/draft-core.ts';
 
 const blank = (mode: Form['mode']): Form => ({ to: [], cc: [], bcc: [], subject: '', body: '', mode, from: '', uploads: [] });
 const DAY = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 export default function ComposeScreen() {
   const q = useLocalSearchParams<{ thread?: string; mode?: string; restore?: string }>();
-  const mode: Form['mode'] = q.mode === 'reply_all' ? 'reply_all' : q.mode === 'reply' || q.thread ? 'reply' : 'new';
-  const key = draftKey(q.thread);
+  const mode: Form['mode'] = q.mode === 'forward' && q.thread ? 'forward' : q.mode === 'reply_all' ? 'reply_all' : q.mode === 'reply' || q.thread ? 'reply' : 'new';
+  const key = draftKey(q.thread, mode === 'forward');
   const isReply = mode !== 'new';
   const bodyRef = useRef<React.ComponentRef<typeof TextInput>>(null);
   const p = usePalette();
@@ -37,6 +40,10 @@ export default function ComposeScreen() {
   const [quoted, setQuoted] = useState('');
   const [busy, setBusy] = useState(false);
   const [ready, setReady] = useState(false);
+  const [menu, setMenu] = useState(false);
+  const [projPick, setProjPick] = useState(false);
+  const [project, setProject] = useState('');
+  const [adding, setAdding] = useState(false);
 
   const opened = useRef<Form>(blank(mode));
   const formRef = useRef(form);
@@ -65,7 +72,9 @@ export default function ComposeScreen() {
         setIds(identities);
         base.from = (identities.find((i) => i.default) ?? identities[0])?.addr ?? '';
         if (doc) {
-          base = { ...base, from: doc.reply.from || base.from, to: doc.reply.to, cc: mode === 'reply_all' ? doc.reply.cc : [], subject: doc.reply.subject ? replySubject(doc.reply.subject) : replySubject(doc.thread.subject) };
+          base = mode === 'forward'
+            ? { ...base, subject: forwardSubject(doc.thread.subject) }
+            : { ...base, from: doc.reply.from || base.from, to: doc.reply.to, cc: mode === 'reply_all' ? doc.reply.cc : [], subject: doc.reply.subject ? replySubject(doc.reply.subject) : replySubject(doc.thread.subject) };
           const m = doc.messages[doc.messages.length - 1];
           if (m) setQuoted(`Quoted: ${m.from.name || m.from.addr}, ${DAY[new Date(m.at * 1000).getDay()]}`);
         }
@@ -139,28 +148,55 @@ export default function ComposeScreen() {
   }, [api, key, save]);
 
   // Focus the body of a reply once the prefill landed (autoFocus only works on mount).
-  useEffect(() => { if (ready && isReply) { const t = setTimeout(() => bodyRef.current?.focus(), 60); return () => clearTimeout(t); } }, [ready, isReply]);
-  const valid = form.to.length > 0 && form.to.every(validAddr) && form.cc.every(validAddr) && (form.body.trim() !== '' || form.uploads.length > 0 || (!isReply && form.subject.trim() !== ''));
+  useEffect(() => { if (ready && isReply && mode !== 'forward') { const t = setTimeout(() => bodyRef.current?.focus(), 60); return () => clearTimeout(t); } }, [ready, isReply, mode]);
+  const valid = form.to.length > 0 && form.to.every(validAddr) && form.cc.every(validAddr) && (form.body.trim() !== '' || form.uploads.length > 0 || ((!isReply || mode === 'forward') && form.subject.trim() !== ''));
 
   const cancel = () => {
     if (sched.current.dirty() && !isEmpty(formRef.current, opened.current)) showPill({ kind: 'info', text: 'Draft saved' });
     goBack();
   };
 
-  const send = async () => {
+  const addFiles = async () => {
+    if (adding) return;
+    setAdding(true);
+    try {
+      const r = await DocumentPicker.getDocumentAsync({ multiple: true, copyToCacheDirectory: true });
+      if (r.canceled) return;
+      const added: Upload[] = [];
+      for (const a of r.assets) {
+        try {
+          const blob = await (await fetch(a.uri)).blob();
+          const up = await api.upload(a.name, a.mimeType ?? (blob.type || 'application/octet-stream'), blob);
+          known.current.set(up.id, up);
+          added.push(up);
+        } catch (e) {
+          showPill({ kind: 'error', text: `${a.name} not added · ${e instanceof Error ? e.message : 'failed'}` });
+        }
+      }
+      if (added.length) edit({ uploads: [...formRef.current.uploads, ...added.map((u) => u.id)] });
+    } catch (e) {
+      showPill({ kind: 'error', text: `Files not added · ${e instanceof Error ? e.message : 'failed'}` });
+    } finally { setAdding(false); }
+  };
+
+  const send = async (c?: SendChoice) => {
     if (!valid || busy) return;
+    setMenu(false);
     setBusy(true);
     const f: Form = formRef.current; // form.uploads is the one truth for attachments
     const input: SendIn = {
       from: f.from, to: f.to, cc: f.cc, bcc: f.bcc, subject: f.subject, body: f.body, thread: q.thread, mode: f.mode,
       quote, uploads: f.uploads, draft_key: key, tzo: new Date().getTimezoneOffset(),
+      ...(project ? { project } : {}),
+      ...(c && 'send_at' in c ? { send_at: c.send_at } : {}),
+      ...(c && 'after' in c ? { after: c.after } : {}),
     };
     try {
       const out = await api.send(input);
       sentOk.current = true;
       rememberSent(out.outbox_id, { form: f, thread: q.thread, quote });
       api.draft.del(key).catch(() => {});
-      sentPill(out);
+      sentPill(out, c && 'send_at' in c ? c.text : c && 'after' in c ? `Sent · moved to ${c.after === 'done' ? 'Done' : 'Waiting'}` : 'Sent');
       goBack();
     } catch (e) {
       haptics.warning();
@@ -173,11 +209,18 @@ export default function ComposeScreen() {
     <KeyboardAvoidingView style={[st.fill, { backgroundColor: p.bg, paddingTop: Platform.OS === 'web' ? ins.top + space.s : ins.top > 0 ? 0 : space.s }]} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <View style={st.bar}>
         <Pressable accessibilityRole="button" accessibilityLabel="Cancel, keeps the draft" onPress={cancel} style={st.hit}><Text style={[st.link, { color: p.fg2 }]}>Cancel</Text></Pressable>
-        <Text style={[st.title, { color: p.fg }]} accessibilityRole="header">{mode === 'reply_all' ? 'Reply all' : isReply ? 'Reply' : 'New mail'}</Text>
-        <Pressable accessibilityRole="button" accessibilityLabel="Send" accessibilityState={{ disabled: !valid || busy }} disabled={!valid || busy} onPress={send}
-          style={[st.send, { backgroundColor: valid && !busy ? p.acc : p.line }]}>
-          <Text style={[st.sendText, { color: valid && !busy ? p.onAcc : p.mut }]}>{busy ? 'Sending…' : 'Send'}</Text>
-        </Pressable>
+        <Text style={[st.title, { color: p.fg }]} accessibilityRole="header">{mode === 'forward' ? 'Forward' : mode === 'reply_all' ? 'Reply all' : isReply ? 'Reply' : 'New mail'}</Text>
+        <View style={st.sendWrap}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Send" accessibilityState={{ disabled: !valid || busy }} disabled={!valid || busy}
+            onPress={() => void send()} onLongPress={() => setMenu(true)}
+            style={[st.send, { backgroundColor: valid && !busy ? p.acc : p.line }]}>
+            <Text style={[st.sendText, { color: valid && !busy ? p.onAcc : p.mut }]}>{busy ? 'Sending…' : 'Send'}</Text>
+          </Pressable>
+          <Pressable accessibilityRole="button" accessibilityLabel="Send options" disabled={!valid || busy} onPress={() => setMenu(true)}
+            style={[st.opts, { backgroundColor: valid && !busy ? p.acc : p.line }]}>
+            <Text style={[st.sendText, { color: valid && !busy ? p.onAcc : p.mut }]}>⌄</Text>
+          </Pressable>
+        </View>
       </View>
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: ins.bottom + space.xxl }}>
         {!isReply && ids.length > 1 ? (
@@ -199,11 +242,11 @@ export default function ComposeScreen() {
             <Text style={[st.link, { color: p.accText }]}>Cc</Text>
           </Pressable>
         )}
-        {!isReply ? (
+        {!isReply || mode === 'forward' ? (
           <TextInput value={form.subject} onChangeText={(subject) => edit({ subject })} placeholder="Subject" accessibilityLabel="Subject"
             placeholderTextColor={p.mut} style={[st.subject, { color: p.fg, borderBottomColor: p.line }]} />
         ) : null}
-        <TextInput ref={bodyRef} value={form.body} onChangeText={(body) => edit({ body })} placeholder={isReply ? 'Reply' : 'Message'} accessibilityLabel="Message"
+        <TextInput ref={bodyRef} value={form.body} onChangeText={(body) => edit({ body })} placeholder={isReply && mode !== 'forward' ? 'Reply' : 'Message'} accessibilityLabel="Message"
           placeholderTextColor={p.mut} multiline textAlignVertical="top" style={[st.body, { color: p.fg }, Platform.OS === 'web' ? ({ outlineStyle: 'none' } as object) : null]} />
         {isReply && quoted ? (
           <Pressable accessibilityRole="switch" accessibilityState={{ checked: quote === 'below' }} accessibilityLabel={`${quoted}. ${quote === 'below' ? 'Included' : 'Left out'}`}
@@ -211,11 +254,25 @@ export default function ComposeScreen() {
             <Text style={[st.quoteText, { color: p.mut, textDecorationLine: quote === 'none' ? 'line-through' : 'none' }]} numberOfLines={1}>{quoted}</Text>
           </Pressable>
         ) : null}
+        <Pressable accessibilityRole="button" accessibilityLabel={`Project, ${project || 'None'}`} onPress={() => setProjPick(true)} style={[st.row, { borderTopColor: p.line }]}>
+          <Text style={[st.label, { color: p.mut, paddingTop: 0 }]}>Project</Text>
+          <Text style={[st.link, { color: project ? p.accText : p.fg2 }]} numberOfLines={1}>{project || 'None'}</Text>
+        </Pressable>
         <Photo files={chipsOf(form.uploads, known.current)} onChange={(f) => {
           for (const u of f) if (!formRef.current.uploads.includes(u.id)) known.current.set(u.id, u); // a new upload
+          for (const id of formRef.current.uploads) if (!f.some((u) => u.id === id)) api.uploadDel(id).catch(() => {});
           edit({ uploads: f.map((u) => u.id) });
         }} />
+        <View style={st.filesRow}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Add files" onPress={addFiles} disabled={adding}
+            style={[st.filesBtn, { borderColor: p.line2, opacity: adding ? 0.5 : 1 }]}>
+            <Text style={[st.link, { color: p.fg2, fontSize: 14 }]}>{adding ? 'Adding…' : 'Files'}</Text>
+          </Pressable>
+        </View>
       </ScrollView>
+      <SendMenu open={menu} onClose={() => setMenu(false)} replyLike={isReply} onChoose={(c) => void send(c)} />
+      <ProjectPicker open={projPick} onClose={() => setProjPick(false)} lists={project ? [[project]] : [[]]} single
+        onDone={(d) => { setProjPick(false); const n = d.add[0] ?? ''; setProject(n === project ? '' : n); }} />
     </KeyboardAvoidingView>
   );
 }
@@ -226,7 +283,12 @@ const st = StyleSheet.create({
   hit: { minHeight: 44, justifyContent: 'center' },
   link: { fontFamily: font.sansMedium, fontSize: 16 },
   title: { fontFamily: font.sansSemi, fontSize: 16 },
-  send: { paddingHorizontal: 18, minHeight: 40, borderRadius: 999, justifyContent: 'center' },
+  sendWrap: { flexDirection: 'row', gap: 2 },
+  send: { paddingHorizontal: 18, minHeight: 44, borderTopLeftRadius: 999, borderBottomLeftRadius: 999, justifyContent: 'center' },
+  opts: { minWidth: 44, minHeight: 44, borderTopRightRadius: 999, borderBottomRightRadius: 999, alignItems: 'center', justifyContent: 'center' },
+  row: { flexDirection: 'row', alignItems: 'center', gap: space.m, marginHorizontal: space.l, minHeight: 44, borderTopWidth: StyleSheet.hairlineWidth },
+  filesRow: { paddingHorizontal: space.l, paddingBottom: space.m },
+  filesBtn: { paddingHorizontal: 14, minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start', borderRadius: 999, borderWidth: 1 },
   sendText: { fontFamily: font.sansSemi, fontSize: 15 },
   from: { flexDirection: 'row', paddingHorizontal: space.l, paddingVertical: space.s, borderBottomWidth: StyleSheet.hairlineWidth },
   fromList: { flex: 1, flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
