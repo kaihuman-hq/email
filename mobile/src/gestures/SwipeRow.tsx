@@ -12,15 +12,17 @@ import { scheduleOnRN } from 'react-native-worklets';
 import type { Item } from '../api/types';
 import { haptics } from '../actions/haptics';
 import { usePalette } from '../actions/palette';
-import { LOCK_PX, PARK_X, armed, decide, progress, resist, tickDue } from './swipe-core.ts';
+import { LOCK_PX, PARK_X, armed, decide, deepProgress, progress, resist, tickDue } from './swipe-core.ts';
 import { ROW_LEAVE_MS, fade, leave, settle, useReducedMotion } from './motion';
-import { Check, Clock } from './Glyphs';
+import { Check, Clock, Trash } from './Glyphs';
 import { laterStateOf, useLaterHosted, useLaterState } from '../sheets/later-store';
 
 export interface SwipeRowProps {
   item: Item;
   onDone: () => void;
   onLater: () => void;
+  /** Left past 70% deletes (two-tier swipe); without it the left swipe has one tier. */
+  onDelete?: () => void;
   children: ReactNode;
   /** Label of the right action (e.g. "Back" in the Done view). */
   doneLabel?: string;
@@ -34,34 +36,37 @@ export interface SwipeRowProps {
   radius?: number;
 }
 
-export function SwipeRow({ item, onDone, onLater, children, doneLabel = 'Done', parked, pane = false, surface, radius }: SwipeRowProps) {
+export function SwipeRow({ item, onDone, onLater, onDelete, children, doneLabel = 'Done', parked, pane = false, surface, radius }: SwipeRowProps) {
   const collapse = !pane;
   const pal = usePalette();
   const reduce = useReducedMotion();
   const x = useSharedValue(0);
+  const rawX = useSharedValue(0); // finger offset without resistance: the delete tier is judged on it
   const width = useSharedValue(0);
   const rowH = useSharedValue(0);
   const gap = useSharedValue(0); // 0 = full height, 1 = closed
   const op = useSharedValue(1);
   const leaving = useSharedValue(false);
-  const lastArmed = useSharedValue<-1 | 0 | 1>(0);
-  const ticked = useSharedValue(0); // bit 1 right, bit 2 left: one tick per side per gesture
+  const deep = !!onDelete;
+  const lastArmed = useSharedValue<-2 | -1 | 0 | 1>(0);
+  const ticked = useSharedValue(0); // bit 1 right, 2 left, 4 deep: one tick per side per gesture
   const backTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   // A different item starts fresh (keyed by identity: a re-render with a new object must not
   // snap a leaving row back; a row put back after undo / failure mounts anew).
   const itemKey = item.t === 'thread' ? `t:${item.id}` : `s:${item.key}`;
   useEffect(() => {
-    leaving.value = false; gap.value = 0; op.value = 1; x.value = 0;
-  }, [itemKey, leaving, gap, op, x]);
+    leaving.value = false; gap.value = 0; op.value = 1; x.value = 0; rawX.value = 0;
+  }, [itemKey, leaving, gap, op, x, rawX]);
 
   useEffect(() => () => clearTimeout(backTimer.current), []);
 
   const springBack = useCallback(() => {
     clearTimeout(backTimer.current);
+    rawX.value = 0;
     if (reduce) { x.value = withTiming(0, fade); op.value = withTiming(1, fade); }
     else x.value = withSpring(0, settle);
-  }, [op, reduce, x]);
+  }, [op, rawX, reduce, x]);
 
   useEffect(() => { if (parked === false) springBack(); }, [parked, springBack]);
 
@@ -94,7 +99,21 @@ export function SwipeRow({ item, onDone, onLater, children, doneLabel = 'Done', 
     else x.value = withSpring(Math.max(width.value, 320) * 1.05, leave, (done) => { 'worklet'; if (done) close(); });
   }, [collapse, gap, leaving, onDone, op, reduce, width, x]);
 
+  const commitDelete = useCallback(() => {
+    haptics.commit();
+    leaving.value = true;
+    const close = () => {
+      'worklet';
+      if (!onDelete) return;
+      if (!collapse) { scheduleOnRN(onDelete); return; }
+      gap.value = withTiming(1, { duration: ROW_LEAVE_MS }, (done) => { 'worklet'; if (done) scheduleOnRN(onDelete); });
+    };
+    if (reduce) op.value = withTiming(0, fade, (done) => { 'worklet'; if (done) close(); });
+    else x.value = withSpring(-Math.max(width.value, 320) * 1.05, leave, (done) => { 'worklet'; if (done) close(); });
+  }, [collapse, gap, leaving, onDelete, op, reduce, width, x]);
+
   const commitLeft = useCallback(() => {
+    rawX.value = 0; // a parked row shows Later, never the delete tint
     if (item.t === 'stack') { springBack(); return; } // stacks have no Later
     haptics.commit();
     if (reduce) { x.value = withTiming(0, fade); op.value = withTiming(0.5, fade); } // parked cue, no slide
@@ -106,15 +125,16 @@ export function SwipeRow({ item, onDone, onLater, children, doneLabel = 'Done', 
     // for this row (the caller declined to ask), come back too.
     if (!hosted) backTimer.current = setTimeout(springBack, 450);
     else backTimer.current = setTimeout(() => { if (laterStateOf(itemKey) === 'idle') springBack(); }, 400);
-  }, [hosted, item.t, itemKey, onLater, op, parked, reduce, springBack, x]);
+  }, [hosted, item.t, itemKey, onLater, op, parked, rawX, reduce, springBack, x]);
 
   // `decide` is plain JS (not a worklet), so the release is judged on the JS thread.
   const release = useCallback((dx: number, vx: number) => {
-    const o = decide({ dx, vx: vx / 1000, width: width.value, axis: 'x' });
+    const o = decide({ dx, vx: vx / 1000, width: width.value, axis: 'x', deep });
     if (o === 'right') commitRight();
+    else if (o === 'delete') commitDelete();
     else if (o === 'left') commitLeft();
     else springBack();
-  }, [commitLeft, commitRight, springBack, width]);
+  }, [commitDelete, commitLeft, commitRight, deep, springBack, width]);
 
   const tick = useCallback(() => haptics.armed(), []);
   // A drag must not end in a tap on the row (web fires the press on pointer up): children stop
@@ -146,8 +166,9 @@ export function SwipeRow({ item, onDone, onLater, children, doneLabel = 'Done', 
       if (leaving.value) return;
       const w = width.value;
       x.value = resist(e.translationX, w);
-      const a = armed(e.translationX, w);
-      const bit = a === 1 ? 1 : a === -1 ? 2 : 0;
+      rawX.value = e.translationX;
+      const a = armed(e.translationX, w, deep);
+      const bit = a === 1 ? 1 : a === -1 ? 2 : a === -2 ? 4 : 0;
       if (tickDue(lastArmed.value, a) && (ticked.value & bit) === 0) {
         ticked.value = ticked.value | bit;
         scheduleOnRN(tick);
@@ -162,7 +183,7 @@ export function SwipeRow({ item, onDone, onLater, children, doneLabel = 'Done', 
       if (e.canceled) scheduleOnRN(springBack);
       else scheduleOnRN(release, e.translationX, e.velocityX);
     },
-  }), [lastArmed, leaving, release, springBack, startDrag, stopDrag, tick, ticked, width, x]));
+  }), [deep, lastArmed, leaving, rawX, release, springBack, startDrag, stopDrag, tick, ticked, width, x]));
 
   const rowStyle = useAnimatedStyle(() => ({ transform: [{ translateX: x.value }], opacity: op.value }));
   const wrapStyle = useAnimatedStyle(() => (
@@ -170,6 +191,9 @@ export function SwipeRow({ item, onDone, onLater, children, doneLabel = 'Done', 
   ));
   const under = useAnimatedStyle(() => {
     const p = progress(x.value, width.value);
+    if (x.value < 0 && deep && (x.value < 0 ? deepProgress(rawX.value, width.value) : 0) > 0) {
+      return { backgroundColor: interpolateColor((x.value < 0 ? deepProgress(rawX.value, width.value) : 0), [0, 1], [pal.warnBg, pal.bad]), opacity: 1 };
+    }
     const to = x.value >= 0 ? pal.acc : pal.warnBg;
     return { backgroundColor: interpolateColor(p, [0, 1], [pal.pane, to]), opacity: x.value === 0 ? 0 : 1 };
   });
@@ -179,7 +203,12 @@ export function SwipeRow({ item, onDone, onLater, children, doneLabel = 'Done', 
   });
   const clockStyle = useAnimatedStyle(() => {
     const p = x.value < 0 ? progress(x.value, width.value) : 0;
-    return { opacity: p, transform: [{ scale: 0.6 + 0.4 * p }] };
+    const d = deep ? (x.value < 0 ? deepProgress(rawX.value, width.value) : 0) : 0;
+    return { opacity: p * (1 - d), transform: [{ scale: 0.6 + 0.4 * p }] };
+  });
+  const trashStyle = useAnimatedStyle(() => {
+    const d = deep ? (x.value < 0 ? deepProgress(rawX.value, width.value) : 0) : 0;
+    return { opacity: d, transform: [{ scale: 0.6 + 0.4 * d }] };
   });
 
   const onLayout = (e: LayoutChangeEvent) => {
@@ -190,19 +219,23 @@ export function SwipeRow({ item, onDone, onLater, children, doneLabel = 'Done', 
   const onA11y = (e: AccessibilityActionEvent) => {
     if (e.nativeEvent.actionName === 'done') commitRight();
     else if (e.nativeEvent.actionName === 'later') commitLeft();
+    else if (e.nativeEvent.actionName === 'delete') commitDelete();
   };
 
   return (
     <Animated.View
       style={[s.wrap, pane ? s.flex : null, radius ? { borderRadius: radius } : null, wrapStyle]}
       onLayout={onLayout}
-      accessibilityActions={[{ name: 'done', label: doneLabel }, { name: 'later', label: 'Later' }]}
+      accessibilityActions={[{ name: 'done', label: doneLabel }, { name: 'later', label: 'Later' }, ...(deep ? [{ name: 'delete', label: 'Delete' }] : [])]}
       onAccessibilityAction={onA11y}
     >
       <Animated.View style={[StyleSheet.absoluteFill, s.under, under]} pointerEvents="none">
         <Animated.View style={[s.icon, checkStyle]}><Check color={pal.onAcc} /></Animated.View>
         <View style={s.flex} />
-        <Animated.View style={[s.icon, clockStyle]}><Clock color={pal.warn} /></Animated.View>
+        <View style={s.right}>
+          <Animated.View style={[s.icon, clockStyle]}><Clock color={pal.warn} /></Animated.View>
+          {deep ? <Animated.View style={[s.icon, s.over, trashStyle]}><Trash color={pal.onAcc} /></Animated.View> : null}
+        </View>
       </Animated.View>
       <GestureDetector gesture={pan} touchAction="pan-y">
         <Animated.View style={[{ backgroundColor: surface ?? pal.bg }, pane ? s.flex : null, rowStyle]}>
@@ -219,4 +252,6 @@ const s = StyleSheet.create({
   under: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 24 },
   icon: { width: 28, alignItems: 'center' },
   flex: { flex: 1 },
+  right: { width: 28, alignItems: 'center', justifyContent: 'center' },
+  over: { position: 'absolute' },
 });

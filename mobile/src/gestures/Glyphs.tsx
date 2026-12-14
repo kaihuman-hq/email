@@ -30,6 +30,17 @@ export function Clock({ color, size = 22, stroke = 2 }: GlyphProps) {
   );
 }
 
+/** A trash can: lid with a handle, tapered body drawn as a box with side borders. */
+export function Trash({ color, size = 22, stroke = 2 }: GlyphProps) {
+  return (
+    <View style={{ width: size, height: size, alignItems: 'center' }}>
+      <View style={{ position: 'absolute', top: size * 0.08, width: size * 0.3, height: size * 0.12, borderTopLeftRadius: 2, borderTopRightRadius: 2, borderWidth: stroke * 0.8, borderBottomWidth: 0, borderColor: color }} />
+      <View style={{ position: 'absolute', top: size * 0.2, width: size * 0.86, height: stroke, backgroundColor: color, borderRadius: stroke }} />
+      <View style={{ position: 'absolute', top: size * 0.28, width: size * 0.62, height: size * 0.64, borderWidth: stroke, borderTopWidth: 0, borderBottomLeftRadius: 3, borderBottomRightRadius: 3, borderColor: color }} />
+    </View>
+  );
+}
+
 /** A close cross: two bars at ±45 deg. */
 export function Close({ color, size = 18, stroke = 2 }: GlyphProps) {
   const bar = { position: 'absolute' as const, width: size * 1.2, height: stroke, backgroundColor: color, borderRadius: stroke };

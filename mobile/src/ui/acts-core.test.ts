@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { allOk, canLater, doneOps } from './acts-core.ts';
+import { allOk, canLater, doneOps, trashOps } from './acts-core.ts';
 import type { Stack, Thread } from '../api/types.ts';
 
 const th = (container: Thread['container']): Thread => ({
@@ -25,4 +25,9 @@ test('later and allOk', () => {
   assert.equal(allOk(null), false);
   assert.equal(allOk({ results: [{ ok: true }, { ok: false }] }), false);
   assert.equal(allOk({ results: [{ ok: true }] }), true);
+});
+
+test('trash ops for a thread and a stack', () => {
+  assert.deepEqual(trashOps(th('feed')), [{ op: 'trash', ids: ['7'] }]);
+  assert.deepEqual(trashOps(stack), [{ op: 'stack_trash', key: 'k', from: 'feed' }]);
 });
