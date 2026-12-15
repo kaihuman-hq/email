@@ -7,6 +7,7 @@ import { useAgenda } from '../src/data/queries';
 import { goBack } from '../src/nav/back';
 import { gutter, useTheme } from '../src/theme';
 import { Bar } from '../src/ui/Bar';
+import { ScreenTitle } from '../src/ui/ScreenTitle';
 import { Empty } from '../src/ui/Empty';
 import { Hairline } from '../src/ui/Hairline';
 import { T } from '../src/ui/T';
@@ -26,11 +27,12 @@ export default function Calendar() {
   );
   return (
     <View style={{ flex: 1, backgroundColor: c.bg }}>
-      <Bar onBack={() => goBack('/today')} title={<T v="ui" weight="semi" accessibilityRole="header">Calendar</T>} />
+      <Bar onBack={() => goBack('/today')} />
       <SectionList
         sections={groups.map((g) => ({ title: g.label, data: g.items }))}
         keyExtractor={(e, i) => `${e.id}:${i}`}
         stickySectionHeadersEnabled={false}
+        ListHeaderComponent={<ScreenTitle title="Calendar" sub="The next two weeks" />}
         refreshControl={<RefreshControl refreshing={q.isRefetching} onRefresh={() => { void q.refetch(); }} tintColor={c.mut} />}
         ListEmptyComponent={q.isPending ? undefined : q.isError
           ? <Empty title="The calendar is out of reach." lines={['Pull to try again.']} action="Try again" onAction={() => q.refetch()} />

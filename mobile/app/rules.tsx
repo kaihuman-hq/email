@@ -13,6 +13,7 @@ import { a11yActions, move, sortRules } from '../src/rules/reorder-core';
 import { RuleEditor } from '../src/rules/Editor';
 import { decode, sentence } from '../src/rules/rule-text-core';
 import { Bar } from '../src/ui/Bar';
+import { ScreenTitle } from '../src/ui/ScreenTitle';
 import { Empty } from '../src/ui/Empty';
 import { Hairline } from '../src/ui/Hairline';
 import { Sheet, SheetItem } from '../src/ui/Sheet';
@@ -37,7 +38,7 @@ function Segment({ tab, onTab }: { tab: Tab; onTab: (t: Tab) => void }) {
   );
 }
 
-function Smart() {
+function Smart({ top }: { top: React.ReactElement }) {
   const api = useApi();
   const { c } = useTheme();
   const rules = useRules();
@@ -67,13 +68,13 @@ function Smart() {
         data={list}
         keyExtractor={(r) => r.id}
         refreshControl={<RefreshControl refreshing={rules.isRefetching} onRefresh={() => void rules.refetch()} />}
-        ListHeaderComponent={list.length ? (
+        ListHeaderComponent={<>{top}{list.length ? (
           <View style={{ alignItems: 'flex-end', paddingHorizontal: gutter - 8 }}>
             <Pressable onPress={() => setReorder(!reorder)} accessibilityRole="button" style={{ minHeight: 44, paddingHorizontal: 8, justifyContent: 'center' }}>
               <T v="ui" c="accText">{reorder ? 'Done' : 'Reorder'}</T>
             </Pressable>
           </View>
-        ) : undefined}
+        ) : null}</>}
         ListEmptyComponent={rules.isLoading ? undefined : <Empty title="No rules yet" lines={['Create a rule from an email, or on the web.']} />}
         ItemSeparatorComponent={() => <Hairline inset={gutter} right={gutter} />}
         renderItem={({ item, index }) => (
@@ -109,7 +110,7 @@ function Smart() {
   );
 }
 
-function Senders() {
+function Senders({ top }: { top: React.ReactElement }) {
   const { c, t } = useTheme();
   const [q, setQ] = useState('');
   const [dq, setDq] = useState('');
@@ -130,13 +131,16 @@ function Senders() {
 
   return (
     <>
+      <FlatList
+        data={items}
+        keyboardShouldPersistTaps="handled"
+        ListHeaderComponent={<>{top}
       <View style={{ paddingHorizontal: gutter, paddingTop: 10 }}>
         <TextInput value={q} onChangeText={setQ} placeholder="Search senders" placeholderTextColor={c.mut} accessibilityLabel="Search senders"
           autoCapitalize="none" autoCorrect={false} clearButtonMode="while-editing"
           style={[t.row1, { minHeight: 44, borderRadius: 12, borderWidth: 1, borderColor: c.line2, paddingHorizontal: 12, color: c.fg }]} />
       </View>
-      <FlatList
-        data={items}
+        </>}
         keyExtractor={(s) => s.addr}
         refreshControl={<RefreshControl refreshing={res.isRefetching && !res.isFetchingNextPage} onRefresh={() => void res.refetch()} />}
         onEndReached={() => { if (res.hasNextPage && !res.isFetchingNextPage) void res.fetchNextPage(); }}
@@ -170,11 +174,11 @@ function Senders() {
 export default function Rules() {
   const { c } = useTheme();
   const [tab, setTab] = useState<Tab>('smart');
+  const top = <><ScreenTitle title="Rules" /><Segment tab={tab} onTab={setTab} /></>;
   return (
     <View style={{ flex: 1, backgroundColor: c.bg }}>
-      <Bar onBack={() => goBack('/today')} title={<T v="ui" weight="semi" accessibilityRole="header">Rules</T>} />
-      <Segment tab={tab} onTab={setTab} />
-      {tab === 'smart' ? <Smart /> : <Senders />}
+      <Bar onBack={() => goBack('/today')} />
+      {tab === 'smart' ? <Smart top={top} /> : <Senders top={top} />}
     </View>
   );
 }

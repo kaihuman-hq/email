@@ -8,6 +8,7 @@ import { invalidate, useSignatures } from '../src/data/queries';
 import { goBack } from '../src/nav/back';
 import { gutter, useTheme } from '../src/theme';
 import { Bar } from '../src/ui/Bar';
+import { ScreenTitle } from '../src/ui/ScreenTitle';
 import { Button } from '../src/ui/Button';
 import { T } from '../src/ui/T';
 
@@ -45,8 +46,9 @@ export default function SignatureScreen() {
   };
   return (
     <View style={{ flex: 1, backgroundColor: c.bg }}>
-      <Bar onBack={() => goBack('/settings')} title={<T v="ui" weight="semi" accessibilityRole="header">Signature</T>} />
+      <Bar onBack={() => goBack('/settings')} />
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: gutter, paddingBottom: 40, gap: 12 }}>
+        <View style={{ marginHorizontal: -gutter, marginBottom: -12 }}><ScreenTitle title="Signature" /></View>
         <T v="meta" c="mut">{addr}</T>
         <TextInput value={md} onChangeText={setMd} multiline placeholder="Your signature (markdown)" placeholderTextColor={c.mut}
           accessibilityLabel="Signature text" autoCapitalize="sentences"

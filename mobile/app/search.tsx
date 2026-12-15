@@ -17,6 +17,7 @@ import { T } from '../src/ui/T';
 import { add } from '../src/search/recent-core.ts';
 import { SelectButton } from '../src/select/SelectButton';
 import { Bar } from '../src/ui/Bar';
+import { ScreenTitle } from '../src/ui/ScreenTitle';
 import { Dock, useDockInset } from '../src/ui/Dock';
 import { useSelection } from '../src/select/useSelection';
 import { Icon } from '../src/ui/Icon';
@@ -116,6 +117,7 @@ export default function SearchScreen() {
 
   const head = (
     <View>
+      <ScreenTitle title="Search" />
       {notice ? <Text style={[st.note, { color: p.mut }]}>{notice}</Text> : null}
       {dym ? (
         <Pressable accessibilityRole="button" accessibilityLabel={`Search ${dym} instead`} onPress={() => setQ(dym)}>
@@ -130,6 +132,7 @@ export default function SearchScreen() {
       <Bar onBack={() => goBack()} backLabel="Close search" right={!S.selecting && rows.length > 0 ? <SelectButton onPress={S.enter} /> : null} />
       {!q.trim() ? (
         <View>
+          <ScreenTitle title="Search" />
           {recent.length ? <Text style={[st.cap, { color: p.mut }]}>Recent</Text>
             : <Text style={[st.cap, { color: p.mut, textTransform: 'none', letterSpacing: 0 }]}>Search by sender, subject or words. Try from:maya or has:attachment.</Text>}
           {recent.map((r) => (

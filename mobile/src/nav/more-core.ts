@@ -38,3 +38,55 @@ export function moreRows(_counts?: Record<string, { total: number; unread: numbe
   if (failedCount <= 0) return MORE_ROWS;
   return MORE_ROWS.map((r) => (r.key === 'outbox' ? { ...r, badge: failedCount } : r));
 }
+
+// ---- Left drawer (mobile5): the More rows grouped by purpose, view tiles with counts, layout numbers.
+
+export interface DrawerGroup { key: string; title: string; rows: MoreRow[] }
+
+/** Tool groups under the view tiles; Settings sits in the account header and at the foot. */
+export const DRAWER_GROUPS: readonly { key: string; title: string; keys: readonly string[] }[] = [
+  { key: 'organize', title: 'Organize', keys: ['projects', 'labels', 'rules'] },
+  { key: 'review', title: 'Review', keys: ['activity', 'calendar', 'outbox'] },
+  { key: 'cleanup', title: 'Clean up', keys: ['spam', 'trash'] },
+];
+
+/** The rows of each group, in group order, with the badge from `rows` (moreRows()). */
+export function drawerGroups(rows: readonly MoreRow[] = moreRows()): DrawerGroup[] {
+  const by = new Map(rows.map((r) => [r.key, r]));
+  return DRAWER_GROUPS.map((g) => ({ key: g.key, title: g.title, rows: g.keys.map((k) => by.get(k)).filter((r): r is MoreRow => !!r) }));
+}
+
+export interface ViewTile { view: string; label: string; route: string; total: number; unread: number; big: boolean }
+
+/** Mail view tiles: Screener + Needs answer big (the two that need you), six small (two rows of three). Done stays in the view strip. */
+export const DRAWER_VIEWS: readonly { view: string; label: string }[] = [
+  { view: 'screener', label: 'Screener' }, { view: 'needs-answer', label: 'Needs answer' },
+  { view: 'waiting', label: 'Waiting' }, { view: 'feed', label: 'Feed' }, { view: 'paper-trail', label: 'Records' },
+  { view: 'todos', label: 'To do' }, { view: 'set-aside', label: 'Set aside' }, { view: 'snoozed', label: 'Snoozed' },
+];
+
+export function viewTiles(counts?: Record<string, { total: number; unread: number }>): ViewTile[] {
+  return DRAWER_VIEWS.map(({ view, label }, i) => ({
+    view, label, big: i < 2,
+    route: view === 'screener' ? '/screener' : `/list?view=${view}`,
+    total: Math.max(0, counts?.[view]?.total ?? 0), unread: Math.max(0, counts?.[view]?.unread ?? 0),
+  }));
+}
+
+/** "Needs answer, 3 unread" / "Screener, 4 waiting" / "Feed, 120" / "Done". */
+export function tileLabel(t: ViewTile): string {
+  if (t.view === 'screener') return t.total ? `${t.label}, ${t.total} waiting` : t.label;
+  if (t.unread) return `${t.label}, ${t.unread} unread`;
+  return t.total ? `${t.label}, ${t.total}` : t.label;
+}
+
+/** The big figure on a tile: senders waiting for Screener, else unread, else total; "99+" over 99. */
+export function tileFigure(t: ViewTile): string {
+  const n = t.view === 'screener' ? t.total : t.unread || t.total;
+  return n > 99 ? '99+' : String(n);
+}
+
+/** Drawer width: most of a phone, never wider than 420 pt, always a 56 pt strip of screen to tap. */
+export function drawerWidth(screen: number): number {
+  return Math.max(260, Math.min(420, Math.round(screen * 0.88), screen - 56));
+}
