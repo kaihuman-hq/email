@@ -10,6 +10,7 @@ import { Avatar } from './Avatar';
 import { tzo, useNow } from './clock';
 import { Icon } from './Icon';
 import { T } from './T';
+import { rowWho } from './who-core';
 
 export const TILE = 40;
 export const ROW_TEXT_INSET = gutter + TILE + 14;
@@ -45,7 +46,8 @@ export const Row = memo(function Row({ thread, note, onPress, onLongPress, pad =
   const now = useNow();
   const off = tzo();
   const u = thread.unread;
-  const sender = thread.from.mine ? 'You' : thread.from.name || thread.from.addr;
+  const who = rowWho(thread); // Sent rows: "To: …" and the first recipient's tile
+  const sender = who.label;
   const lines = fontScale > 1.15 ? 2 : 1;
   const marks: string[] = [];
   if (thread.state.todo) marks.push('To do');
@@ -75,7 +77,7 @@ export const Row = memo(function Row({ thread, note, onPress, onLongPress, pad =
             <Icon name="check" color={c.onAcc} size={18} />
           </View>
         ) : (
-          <Avatar tile={thread.from.tile} addr={thread.from.addr} name={thread.from.mine ? '' : thread.from.name} size={TILE} />
+          <Avatar tile={who.who.tile} addr={who.who.addr} name={who.avatarName} size={TILE} />
         )}
       </Pressable>
       <View style={{ flex: 1, marginLeft: 14, gap: 2 }}>

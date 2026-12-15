@@ -42,6 +42,8 @@ const save = (name, data) => {
 save('home', await get('/home?tzo=0'));
 save('identities', await get('/identities'));
 for (const v of ['needs-answer', 'feed', 'done']) save(`list-${v}`, await get(`/list/${v}`));
+// Sent view: rows carry `to` (checked, never written: the curated set has its own sent threads).
+if (CHECK) save('list-sent', await get('/list/sent'));
 save('screener', await get('/screener'));
 save('thread-1', await get('/threads/10'));
 save('thread-html', await get('/threads/6200'));

@@ -286,7 +286,6 @@ pub fn seed(db: &Db, cfg: &Config) -> anyhow::Result<()> {
             (351, Waiting, "lena@hart.example", "Dinner on Friday?", "Lena, are you free Friday evening? I booked nothing yet.", 400),
             (352, Done, "sam.notes@example.net", "Notes to self: Q1 plan", "Q1: ship notifications, trim the sidebar, review the rules page.", 900),
         ] {
-            let _ = to;
             put(conn, Msg {
                 thrid,
                 c,
@@ -298,6 +297,11 @@ pub fn seed(db: &Db, cfg: &Config) -> anyhow::Result<()> {
                 read: true,
                 ics: false,
             })?;
+            // `put` addresses every message to me: the Sent view shows the real recipient.
+            conn.execute(
+                "UPDATE messages SET to_addrs = json_array(?1) WHERE gm_thrid = ?2",
+                rusqlite::params![to, thrid],
+            )?;
         }
 
         // Scheduled sends.

@@ -70,6 +70,10 @@ pub struct Thread {
     /// Project names (v2); omitted when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub projects: Vec<String>,
+    /// Sent view only: recipients (To, then Cc) of my newest message in the thread; omitted
+    /// elsewhere.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub to: Vec<Who>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

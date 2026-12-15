@@ -25,13 +25,13 @@ import { Bar } from '../src/ui/Bar';
 import { ViewList } from '../src/lists/ViewList';
 import { goBack } from '../src/nav/back';
 
-const EXTRA = ['spam', 'trash', 'label', 'project'] as const;
+const EXTRA = ['spam', 'trash', 'sent', 'label', 'project'] as const;
 type Extra = (typeof EXTRA)[number];
 
-/** Spam / Trash / label / project: flat list with a title bar and back, no dock, no last-view pref. */
+/** Spam / Trash / Sent / label / project: flat list with a title bar and back, no dock, no last-view pref. */
 function ExtraList({ view, l, p }: { view: Extra; l?: string; p?: string }) {
   const { c } = useTheme();
-  const title = view === 'spam' ? 'Spam' : view === 'trash' ? 'Trash' : view === 'label' ? (l ?? 'Label') : (p ?? 'Project');
+  const title = view === 'spam' ? 'Spam' : view === 'trash' ? 'Trash' : view === 'sent' ? 'Sent' : view === 'label' ? (l ?? 'Label') : (p ?? 'Project');
   return (
     <View style={{ flex: 1, backgroundColor: c.bg }}>
       <ViewList key={`${view}:${l ?? p ?? ''}`} view={view} l={l} p={p}

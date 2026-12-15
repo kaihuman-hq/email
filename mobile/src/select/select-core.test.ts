@@ -48,3 +48,7 @@ test('bulkOps and barActs for trash / spam', () => {
   assert.ok(!barActs('trash').includes('delete'));
   assert.deepEqual(barActs('feed'), ['delete', 'done', 'move', 'label', 'more']);
 });
+
+test('barActs for sent: Delete and More only (moves do not leave Sent)', () => {
+  assert.deepEqual(barActs('sent'), ['delete', 'more']);
+});

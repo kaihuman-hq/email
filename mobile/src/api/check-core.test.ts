@@ -63,3 +63,13 @@ test('float time is reported', () => {
 test('non-object is reported', () => {
   assert.deepEqual(checkHome(null), ['home: expected object']);
 });
+
+test('sent rows: `to` must be a non-empty Who array when present', () => {
+  const t = okThread();
+  t.to = [{ name: 'Bob', addr: 'bob@x.example', mine: false }];
+  assert.deepEqual(checkListPage({ items: [t], next: null, asof: '0', total: 1 }), []);
+  t.to = [];
+  assert.ok(checkListPage({ items: [t], next: null, asof: '0', total: 1 }).some((x) => x.includes('items[0].to')));
+  t.to = [{ name: 'Bob' }];
+  assert.ok(checkListPage({ items: [t], next: null, asof: '0', total: 1 }).some((x) => x.includes('items[0].to[0].addr')));
+});

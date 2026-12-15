@@ -5,7 +5,7 @@
 //! `snoozed` page by position (`next` = number of rows already sent). `stack=<key>` lists that
 //! stack's threads of the view, flat.
 //!
-//! Mobile v2 views `spam`, `trash`, `needs-you`, `label` (`?l=`) and `project` (`?p=`) are flat
+//! Mobile v2 views `spam`, `trash`, `needs-you`, `sent`, `label` (`?l=`) and `project` (`?p=`) are flat
 //! (no stacks) and page by keyset like containers.
 
 use axum::Json;
@@ -184,6 +184,7 @@ enum Flat {
     NeedsYou,
     Label(String),
     Project(String),
+    Sent,
 }
 
 impl Flat {
@@ -199,6 +200,7 @@ impl Flat {
             "spam" => Self::Spam,
             "trash" => Self::Trash,
             "needs-you" => Self::NeedsYou,
+            "sent" => Self::Sent,
             "label" => Self::Label(need(&q.l, "l")?),
             "project" => Self::Project(need(&q.p, "p")?),
             _ => return Ok(None),
@@ -230,6 +232,7 @@ async fn flat(
             };
             let found: Option<(Vec<ThreadRow>, i64)> = match &f {
                 Flat::Spam => return spam_page(c, &me, cursor, n).map(Some),
+                Flat::Sent => return sent_page(c, &me, cursor, n).map(Some),
                 Flat::Trash => Some((
                     trash::list_after(c, false, cursor, n + 1)?,
                     trash::count(c, false)?,
@@ -266,6 +269,39 @@ async fn flat(
         .await?
         .ok_or_else(|| ApiError::not_found("no such project"))?;
     Ok(Json(page))
+}
+
+/// Sent: threads with a message from me, newest sent first; `at` = my newest message there,
+/// `to` = its recipients, the cursor pages on that time.
+fn sent_page(
+    c: &rusqlite::Connection,
+    me: &[String],
+    cursor: Option<Cursor>,
+    n: i64,
+) -> crate::db::DbResult<ListPage> {
+    use super::model::Item;
+    use crate::db::sent;
+    let mut list = sent::list_after(c, me, cursor, n + 1)?;
+    let total = sent::count(c, me)?;
+    let more = list.len() as i64 > n;
+    list.truncate(n as usize);
+    let next = more
+        .then(|| list.last().map(|r| r.cursor().param()))
+        .flatten();
+    let rows = conv::load_rows(c, me, list.iter().map(|r| r.thread.clone()).collect())?;
+    let mut items = conv::items(c, &rows, false)?;
+    for (item, r) in items.iter_mut().zip(&list) {
+        if let Item::Thread(t) = item {
+            t.at = r.sent_at;
+            t.to = conv::recipients(&r.to, me);
+        }
+    }
+    Ok(ListPage {
+        items,
+        next,
+        asof: "0".into(),
+        total,
+    })
 }
 
 /// Spam: threads reported here (trashed toward Gmail's Spam, not yet moved) merged with the last
@@ -341,6 +377,7 @@ fn spam_page(
                 stack: None,
                 excerpt: None,
                 projects: Vec::new(),
+                to: Vec::new(),
             }),
         });
     }

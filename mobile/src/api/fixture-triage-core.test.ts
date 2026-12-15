@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createStore, type FixtureData } from './fixture-core.ts';
-import { demoHidden } from './fixture-triage-core.ts';
+import { demoHidden, demoSent } from './fixture-triage-core.ts';
 import { currentSeed, setManageSeed } from './fixture-manage-core.ts';
 import type { Config, ListPage, Home, ThreadDoc, Sender, SearchOut, Identity, View, Op } from './types.ts';
 
@@ -198,6 +198,23 @@ test('demo spam and trash: seeded items show, Not spam / Restore bring them back
   assert.equal((await ids(api, 'trash')).includes(trash[0]!), false);
   const t = (await api.thread(trash[0]!)).thread;
   assert.ok((await ids(api, t.container as View)).includes(trash[0]!));
+});
+
+test('demo sent: newest sent first, recipients on rows and in the doc, Delete removes', async () => {
+  const api = createStore({ ...data(), sent: demoSent(NOW) }, { now: () => NOW }).api;
+  const page = await api.list('sent' as never, {});
+  const ts = page.items.filter((i) => i.t === 'thread');
+  assert.ok(ts.length >= 3, String(ts.length));
+  assert.equal(page.total, ts.length);
+  for (let i = 1; i < ts.length; i++) assert.ok(ts[i - 1]!.at >= ts[i]!.at);
+  for (const t of ts) { assert.ok(t.from.mine); assert.ok((t.to ?? []).length >= 1, t.id); }
+  const first = ts[0]!;
+  const doc = await api.thread(first.id);
+  assert.deepEqual(doc.messages[0]!.to, first.to!.map((w) => w.addr));
+  assert.equal((await one(api, { op: 'trash', ids: [first.id] })).ok, true);
+  assert.equal((await ids(api, 'sent' as View)).includes(first.id), false);
+  // Not in any container list.
+  assert.equal((await ids(api, 'done')).includes(first.id), false);
 });
 
 test('agenda also lists the home agenda events', async () => {

@@ -2,14 +2,15 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { MORE_ROWS, failedSends, moreRows, rowLabel, setFailedSends } from './more-core.ts';
 
-test('nine rows in the r2 order', () => {
+test('ten rows in the r2 order, Sent after Outbox', () => {
   assert.deepEqual(MORE_ROWS.map((r) => r.label),
-    ['Activity', 'Projects', 'Labels', 'Rules', 'Outbox & drafts', 'Calendar', 'Spam', 'Trash', 'Settings']);
-  assert.equal(new Set(MORE_ROWS.map((r) => r.key)).size, 9);
+    ['Activity', 'Projects', 'Labels', 'Rules', 'Sent', 'Outbox & drafts', 'Calendar', 'Spam', 'Trash', 'Settings']);
+  assert.equal(new Set(MORE_ROWS.map((r) => r.key)).size, 10);
+  assert.equal(MORE_ROWS.find((r) => r.key === 'sent')!.route, '/list?view=sent');
   for (const r of MORE_ROWS) assert.ok(r.route.startsWith('/') && r.icon, r.key);
 });
-test('all nine rows are ready', () => {
-  assert.equal(MORE_ROWS.filter((r) => r.ready).length, 9);
+test('all rows are ready', () => {
+  assert.equal(MORE_ROWS.filter((r) => r.ready).length, 10);
   assert.equal(MORE_ROWS.find((r) => r.key === 'settings')!.route, '/settings');
 });
 test('accessibility label reads the badge and readiness', () => {
@@ -19,9 +20,9 @@ test('accessibility label reads the badge and readiness', () => {
   assert.equal(rowLabel({ ...outbox, ready: false }), 'Outbox & drafts, coming soon');
   assert.equal(rowLabel(MORE_ROWS.find((r) => r.key === 'settings')!), 'Settings');
 });
-test('moreRows lists all nine', () => {
-  assert.equal(moreRows().length, 9);
-  assert.equal(moreRows({}).length, 9);
+test('moreRows lists all ten', () => {
+  assert.equal(moreRows().length, 10);
+  assert.equal(moreRows({}).length, 10);
 });
 test('failed sends put a badge on the outbox row only', () => {
   const o = (rows: readonly { key: string; badge?: number }[]) => rows.find((r) => r.key === 'outbox')!.badge;
