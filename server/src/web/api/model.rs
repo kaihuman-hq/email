@@ -855,3 +855,38 @@ mod tagged_tests {
         assert_eq!(back, t);
     }
 }
+
+/// `GET /api/v1/widget`: compact snapshot for iOS widgets.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Widget {
+    pub v: i64,
+    pub at: i64,
+    pub open: i64,
+    pub needs_you: i64,
+    pub needs_answer: Count,
+    pub screener: WidgetScreener,
+    pub waiting: WidgetTotal,
+    pub todos: WidgetTotal,
+    pub zero: Zero,
+    pub agenda: Vec<AgendaItem>,
+    pub top: Vec<WidgetTop>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WidgetScreener {
+    pub senders: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WidgetTotal {
+    pub total: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WidgetTop {
+    pub id: Id,
+    pub from: String,
+    pub subject: String,
+    pub at: i64,
+    pub unread: bool,
+}
