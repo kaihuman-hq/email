@@ -3,3 +3,4 @@ dist/
 .expo/
 web-build/
 *.tsbuildinfo
+targets/*/Assets.xcassets/
