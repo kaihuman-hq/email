@@ -1,0 +1,32 @@
+{
+  "scheduled": [
+    {
+      "id": "501",
+      "to": [
+        "ana@acme.example"
+      ],
+      "subject": "Re: Q1 plan",
+      "send_at": 1765786400
+    }
+  ],
+  "failed": [
+    {
+      "id": "502",
+      "to": [
+        "ben@acme.example",
+        "dee@bluebird.example",
+        "sam@bluebird.example"
+      ],
+      "subject": "Contract draft",
+      "error": "Resend: 422 invalid recipient",
+      "at": 1765698200
+    }
+  ],
+  "unfiled": [
+    {
+      "id": "503",
+      "subject": "Invoice 2041",
+      "error": "APPEND timed out"
+    }
+  ]
+}

@@ -135,6 +135,58 @@ pub(crate) fn push_ops(c: &rusqlite::Connection, ops: Vec<GmailOp>) -> DbResult<
     Ok(())
 }
 
+/// Undo a delete inside the undo window. A past-due `Delete/<date>` schedule is cleared (Gmail
+/// ops queued), so the daily job does not trash the restored thread again.
+pub(crate) async fn untrash_clearing(
+    s: &AppState,
+    id: i64,
+) -> AppResult<crate::db::trash::Untrash> {
+    let today = crate::db::now_unix().div_euclid(86_400);
+    let r =
+        s.db.call(move |c| {
+            use crate::workflow::delete_after as da;
+            let tx = c.transaction()?;
+            let mut woke = false;
+            let r = crate::db::trash::untrash(&tx, id)?;
+            if r == crate::db::trash::Untrash::Restored {
+                let have = wf::thread_labels(&tx, id)?;
+                let mut remove: Vec<String> = have
+                    .iter()
+                    .filter(|l| da::parse(l).is_some_and(|d| d <= today))
+                    .cloned()
+                    .collect();
+                let left = have
+                    .iter()
+                    .any(|l| da::parse(l).is_some() && !remove.contains(l));
+                if !remove.is_empty() && !left {
+                    remove.extend(
+                        have.iter()
+                            .filter(|l| l.eq_ignore_ascii_case(da::TO_BE_DELETED))
+                            .cloned(),
+                    );
+                }
+                if !remove.is_empty() {
+                    let e = crate::workflow::smart::Effects {
+                        remove_labels: remove,
+                        ..Default::default()
+                    };
+                    if let Some(a) = wf::apply_effects(&tx, id, &e)? {
+                        woke = !a.ops.is_empty();
+                        push_ops(&tx, wf::merge_ops(a.ops))?;
+                    }
+                }
+            }
+            tx.commit()?;
+            Ok((r, woke))
+        })
+        .await
+        .map_err(queue_failed)?;
+    if r.1 {
+        let _ = s.imap_tx.try_send(ImapCommand::Wake);
+    }
+    Ok(r.0)
+}
+
 pub(crate) fn notify(s: &AppState, ids: &[i64]) {
     for &gm_thrid in ids {
         let _ = s.ui_tx.send(UiEvent::ThreadUpdated { gm_thrid });
@@ -437,6 +489,13 @@ pub async fn spam_refresh(State(s): State<AppState>, h: HeaderMap) -> AppResult<
 }
 
 async fn spam_act(s: &AppState, h: &HeaderMap, id: i64, action: SpamAction) -> AppResult<Response> {
+    spam_core(s, id, action).await?;
+    let list = s.db.call(|c| wf::list_spam(c)).await?;
+    Ok(changed(h, &list, |l| tpl::spam(l)))
+}
+
+/// Act on one message of the spam snapshot in Gmail (waits for the IMAP worker).
+pub(crate) async fn spam_core(s: &AppState, id: i64, action: SpamAction) -> AppResult<()> {
     if s.db.call(move |c| wf::get_spam(c, id)).await?.is_none() {
         return Err(AppError::not_found("spam message not found"));
     }
@@ -445,9 +504,7 @@ async fn spam_act(s: &AppState, h: &HeaderMap, id: i64, action: SpamAction) -> A
         action,
         ack,
     })
-    .await?;
-    let list = s.db.call(|c| wf::list_spam(c)).await?;
-    Ok(changed(h, &list, |l| tpl::spam(l)))
+    .await
 }
 
 /// `POST /spam/:gm_msgid/not-spam`: move to INBOX (ingested by the next sync).
@@ -505,7 +562,7 @@ impl RuleForm {
     }
 }
 
-fn rule_err(e: RuleError) -> AppError {
+pub(crate) fn rule_err(e: RuleError) -> AppError {
     match e {
         RuleError::Invalid(m) => AppError(StatusCode::UNPROCESSABLE_ENTITY, m),
         RuleError::Db(e) => e.into(),
@@ -669,7 +726,7 @@ pub struct ApplyResult {
     pub sample: Vec<wf::ThreadInfo>,
 }
 
-async fn run_rule(
+pub(crate) async fn run_rule(
     s: &AppState,
     rule: smart::CompiledRule,
     dry_run: bool,

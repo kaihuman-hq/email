@@ -605,6 +605,22 @@ pub struct PushConfig {
     /// Env var with the VAPID key (base64url PKCS#8 P-256). Empty: generated once, kept in the DB.
     #[serde(default)]
     pub vapid_key_env: String,
+    /// Env var with the APNs auth key (`.p8`: PKCS#8 PEM or base64 DER). Empty: no APNs.
+    #[serde(default)]
+    pub apns_key_env: String,
+    /// Key ID of that key (JWT `kid`).
+    #[serde(default)]
+    pub apns_key_id: String,
+    /// Apple Developer Team ID (JWT `iss`).
+    #[serde(default)]
+    pub apns_team_id: String,
+    /// App bundle id (`apns-topic`).
+    #[serde(default = "default_apns_topic")]
+    pub apns_topic: String,
+}
+
+fn default_apns_topic() -> String {
+    "com.kaihuman.mail".to_string()
 }
 
 impl Default for PushConfig {
@@ -613,6 +629,10 @@ impl Default for PushConfig {
             enabled: true,
             subject: String::new(),
             vapid_key_env: String::new(),
+            apns_key_env: String::new(),
+            apns_key_id: String::new(),
+            apns_team_id: String::new(),
+            apns_topic: default_apns_topic(),
         }
     }
 }
@@ -889,6 +909,24 @@ mod tests {
         assert!(!cfg.push.enabled);
         assert_eq!(cfg.push.subject, "mailto:x@y.z");
         assert_eq!(cfg.push.vapid_key_env, "VAPID_KEY");
+    }
+
+    #[test]
+    fn push_apns_defaults_and_overrides() {
+        let cfg = Config::from_toml_str(MIN).unwrap();
+        assert!(cfg.push.apns_key_env.is_empty());
+        assert!(cfg.push.apns_key_id.is_empty() && cfg.push.apns_team_id.is_empty());
+        assert_eq!(cfg.push.apns_topic, "com.kaihuman.mail");
+        let t = format!(
+            "{MIN}[push]\napns_key_env=\"APNS_KEY\"\napns_key_id=\"ABC123DEFG\"\n\
+             apns_team_id=\"TEAM123456\"\napns_topic=\"com.example.mail\"\n"
+        );
+        let cfg = Config::from_toml_str(&t).unwrap();
+        assert!(cfg.push.enabled);
+        assert_eq!(cfg.push.apns_key_env, "APNS_KEY");
+        assert_eq!(cfg.push.apns_key_id, "ABC123DEFG");
+        assert_eq!(cfg.push.apns_team_id, "TEAM123456");
+        assert_eq!(cfg.push.apns_topic, "com.example.mail");
     }
 
     #[test]

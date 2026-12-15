@@ -7,6 +7,7 @@ pub mod agent_env;
 pub mod agent_help;
 pub mod ai_routes;
 pub mod ai_templates;
+pub mod api;
 pub mod attachment_templates;
 pub mod attachments;
 pub mod auth;
@@ -20,6 +21,7 @@ pub mod category_templates;
 pub mod compose;
 pub mod compose_extra;
 pub mod compose_extra_templates;
+pub mod delete_after_routes;
 pub mod dev_routes;
 pub mod draft_routes;
 pub mod empty;
@@ -350,6 +352,7 @@ fn limited_routes() -> Router<AppState> {
         .merge(trash_routes::router())
         .merge(stack_routes::router())
         .merge(bulk_routes::router())
+        .merge(delete_after_routes::router())
         .merge(view_bulk_routes::router())
         .merge(empty::router())
         .merge(overview::router())
@@ -364,6 +367,7 @@ fn limited_routes() -> Router<AppState> {
         .merge(calendar_routes::router())
         .merge(ai_routes::routes())
         .merge(sync_routes::router())
+        .merge(api::router())
         .merge(resend_routes::router())
         .fallback(routes::static_asset)
 }

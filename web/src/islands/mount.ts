@@ -21,7 +21,6 @@ const chunks = {
   'compose-extra': lazy(() => import('./compose-extra'), (m) => m.composeExtra),
   reply: lazy(() => import('./reply'), (m) => m.replyView),
   signature: lazy(() => import('./signature'), (m) => m.signature),
-  'agent-draft': lazy(() => import('./agent-draft'), (m) => m.agentDraft),
   attachments: lazy(() => import('./attachments'), (m) => m.attachments),
   'project-field': lazy(() => import('./project-field'), (m) => m.projectField),
   // Rules page only (v21 merge); not preloaded.

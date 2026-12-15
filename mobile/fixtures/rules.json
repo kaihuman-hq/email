@@ -1,0 +1,118 @@
+{
+  "smart": [
+    {
+      "id": "1",
+      "name": "Newsletters to Feed",
+      "enabled": true,
+      "position": 0,
+      "conditions": {
+        "match": "all",
+        "conditions": [
+          {
+            "field": "from",
+            "op": "ends_with",
+            "value": "@digest.example"
+          }
+        ]
+      },
+      "actions": [
+        {
+          "type": "add_label",
+          "label": "News"
+        },
+        {
+          "type": "move",
+          "container": "feed"
+        }
+      ]
+    },
+    {
+      "id": "2",
+      "name": "CI noise",
+      "enabled": true,
+      "position": 1,
+      "conditions": {
+        "match": "any",
+        "conditions": [
+          {
+            "field": "subject",
+            "op": "regex",
+            "value": "^(Build|Run) #[0-9]+ (passed|failed)"
+          },
+          {
+            "field": "from",
+            "op": "equals",
+            "value": "ci@build.example"
+          }
+        ]
+      },
+      "actions": [
+        {
+          "type": "mark_read"
+        },
+        {
+          "type": "archive"
+        }
+      ]
+    },
+    {
+      "id": "3",
+      "name": "Acme threads",
+      "enabled": true,
+      "position": 2,
+      "conditions": {
+        "match": "all",
+        "conditions": [
+          {
+            "field": "from",
+            "op": "ends_with",
+            "value": "@acme.example"
+          },
+          {
+            "field": "subject",
+            "op": "not_contains",
+            "value": "unsubscribe"
+          }
+        ]
+      },
+      "actions": [
+        {
+          "type": "add_label",
+          "label": "Projects/Acme"
+        },
+        {
+          "type": "set_needs_action",
+          "value": true
+        }
+      ]
+    },
+    {
+      "id": "4",
+      "name": "Old receipts",
+      "enabled": false,
+      "position": 3,
+      "conditions": {
+        "match": "all",
+        "conditions": [
+          {
+            "field": "subject",
+            "op": "starts_with",
+            "value": "Your receipt"
+          },
+          {
+            "field": "list_id",
+            "op": "not_empty",
+            "value": ""
+          }
+        ]
+      },
+      "actions": [
+        {
+          "type": "delete_after",
+          "days": 90
+        }
+      ]
+    }
+  ],
+  "sender_total": 8
+}

@@ -1,0 +1,74 @@
+{
+  "connected": true,
+  "items": [
+    {
+      "id": "9001",
+      "start": 1797240000,
+      "end": 1797243600,
+      "all_day": false,
+      "title": "Standup",
+      "answer": "yes"
+    },
+    {
+      "id": "9002",
+      "start": 1797258000,
+      "end": 1797261600,
+      "all_day": false,
+      "title": "Acme review",
+      "where": "Zoom",
+      "answer": "maybe"
+    },
+    {
+      "id": "9003",
+      "start": 1797294000,
+      "end": 1797380400,
+      "all_day": true,
+      "title": "Mum's birthday"
+    },
+    {
+      "id": "9004",
+      "start": 1797420000,
+      "end": 1797423600,
+      "all_day": false,
+      "title": "Dentist",
+      "where": "Main St 4"
+    },
+    {
+      "id": "9005",
+      "start": 1797610800,
+      "end": 1797618000,
+      "all_day": false,
+      "title": "Design workshop"
+    },
+    {
+      "id": "9006",
+      "start": 1797762000,
+      "end": 1797765600,
+      "all_day": false,
+      "title": "Home move: key handover",
+      "where": "Elm Road 7"
+    },
+    {
+      "id": "9007",
+      "start": 1798017600,
+      "end": 1798021200,
+      "all_day": false,
+      "title": "Standup"
+    },
+    {
+      "id": "9008",
+      "start": 1798158000,
+      "end": 1798244400,
+      "all_day": true,
+      "title": "Offsite"
+    },
+    {
+      "id": "9009",
+      "start": 1798384800,
+      "end": 1798388400,
+      "all_day": false,
+      "title": "Bluebird call",
+      "answer": "yes"
+    }
+  ]
+}

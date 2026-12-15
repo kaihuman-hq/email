@@ -6,6 +6,7 @@ import htmx from 'htmx.org';
 import { GOTO, applyLabel, archive, closeReader, compose, currentThread, devEnabled, fetchLabels, goDev, goList, hasLabel, kaihuman, moveContext, moveTo, moveToDev, reply, sendersRules, stackContext, subjectCount, toggleNeeds, trash, undo } from './actions';
 import { ALWAYS_TARGETS, MOVE_TARGETS } from './move-targets';
 import { clearPicks, cursor, pickAll, pickRead, targets } from '../list';
+import { cancelDelete, deleteIn, hasScheduled } from './delete-after-lazy';
 import { bulkAll, exportSelected, exportSelectedToGithub, markRead, reportSpam } from './bulk';
 import { stateCount, stateThreadCommands, stateViews, whenHint, whenItems } from './state';
 import { loadVisibleImages } from '../images';
@@ -43,6 +44,8 @@ interface Cmd {
   /** Variant for "always from this sender" (Tab / Shift+Enter in the move picker). */
   runAlways?: () => void;
   dev?: boolean;
+  /** Hidden unless this returns true (checked each time the list is built). */
+  when?: () => boolean;
 }
 
 const CONTAINERS: [string, string][] = [
@@ -162,6 +165,9 @@ const bulkCommands: Cmd[] = [
   { group: 'Conversation', label: 'Add to project…', id: 'project', run: () => openMode('project') },
   { group: 'Conversation', label: 'Remove from project…', run: () => openMode('project-remove') },
   { group: 'Conversation', label: 'Report spam', id: 'spam', run: () => reportSpam() },
+  ...[[14, '2 weeks'], [30, '1 month'], [182, '6 months'], [365, '1 year']].map(([d, l]): Cmd => ({ group: 'Conversation', label: `Delete in ${l}`, run: () => deleteIn(d as number) })),
+  { group: 'Conversation', label: 'Delete in… (custom)', run: () => deleteIn() },
+  { group: 'Conversation', label: 'Cancel scheduled delete', when: hasScheduled, run: () => cancelDelete() },
   { group: 'Conversation', label: 'Mark read', key: 'Shift I', run: () => markRead(true) },
   { group: 'Conversation', label: 'Mark unread', key: 'Shift U', run: () => markRead(false) },
   { group: 'Conversation', label: 'Export selected', run: () => exportSelected() },
@@ -290,7 +296,7 @@ function Palette() {
       setHint(stack ? `Move ${stack.name} to…` : n === 1 ? 'Move conversation to…' : `Move ${n} conversations to…`);
     } else {
       const dev = devEnabled();
-      setAll([...(currentThread() ? threadCommands : ruleThread() ? [ruleCommand] : []), ...(n ? [...bulkCommands, ...moveCommands] : []), ...commands].filter((c) => dev || !c.dev));
+      setAll([...(currentThread() ? threadCommands : ruleThread() ? [ruleCommand] : []), ...(n ? [...bulkCommands, ...moveCommands] : []), ...commands].filter((c) => (dev || !c.dev) && (!c.when || c.when())));
       setHint('');
     }
     setMode(m);

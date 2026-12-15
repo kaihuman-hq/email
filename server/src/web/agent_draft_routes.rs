@@ -138,7 +138,7 @@ pub async fn check_send(
 /// Banner and first-contact ticks at the top of the composer sheet.
 pub fn banner(a: &AgentInit) -> Markup {
     html! {
-        div.agent-banner data-island="agent-draft" role="note" {
+        div.agent-banner data-island="compose-extra" role="note" {
             input type="hidden" name="agent_draft" value=(a.key);
             input type="hidden" name="ack" value="" data-agent-ack;
             p.agent-who {

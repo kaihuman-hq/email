@@ -20,21 +20,24 @@ pub fn router() -> Router<AppState> {
         .route("/prefs.json", get(json))
 }
 
-async fn json(State(s): State<AppState>) -> AppResult<impl IntoResponse> {
+pub(crate) async fn json(State(s): State<AppState>) -> AppResult<impl IntoResponse> {
     let p = s.db.call(|c| prefs::load(c)).await?;
     Ok(Json(p))
+}
+
+/// Validate and merge a partial prefs update (shared with `/api/v1`).
+pub(crate) async fn save_core(s: &AppState, body: Map<String, Value>) -> AppResult<Prefs> {
+    prefs::validate(&body).map_err(AppError::bad)?;
+    s.db.call(move |c| Ok(prefs::update(c, &body)))
+        .await?
+        .map_err(AppError::bad)
 }
 
 async fn save(
     State(s): State<AppState>,
     Json(body): Json<Map<String, Value>>,
 ) -> AppResult<impl IntoResponse> {
-    prefs::validate(&body).map_err(AppError::bad)?;
-    let p =
-        s.db.call(move |c| Ok(prefs::update(c, &body)))
-            .await?
-            .map_err(AppError::bad)?;
-    Ok(Json(p))
+    Ok(Json(save_core(&s, body).await?))
 }
 
 async fn page(State(s): State<AppState>) -> AppResult<Markup> {

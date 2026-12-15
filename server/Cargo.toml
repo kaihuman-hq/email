@@ -32,8 +32,9 @@ mail-builder = "=2.0.1"
 mail-parser = "=0.11.9"
 maud = { version = "=0.27.0", features = ["axum"] }
 pulldown-cmark = "=0.13.6"
+qrcodegen.workspace = true
 regex = "=1.13.2"
-reqwest = { version = "=0.13.5", default-features = false, features = ["json", "rustls"] }
+reqwest = { version = "=0.13.5", default-features = false, features = ["json", "rustls", "http2"] }
 rusqlite = { version = "=0.43.0", features = ["bundled"] }
 ring = "=0.17.14"
 rust-embed = { version = "=8.14.0", features = ["mime-guess"] }

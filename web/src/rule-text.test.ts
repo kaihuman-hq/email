@@ -31,3 +31,12 @@ test('one readable sentence', () => {
   assert.equal(sentence('any', [{ field: 'from', op: 'contains', value: 'a' }, { field: 'to', op: 'contains', value: 'b' }], []), 'When From contains “a” or To / Cc contains “b”, …');
   assert.equal(sentence('all', [], []), 'Add a condition to describe the rule.');
 });
+
+import { describeAct as _da, sentence as _sentence } from './rule-text.ts';
+test('delete actions read as sentences', () => {
+  assert.equal(_da({ type: 'delete' }), 'delete it');
+  assert.equal(_da({ type: 'delete_after', days: 30 }), 'delete it after 30 days');
+  assert.equal(_da({ type: 'delete_after', days: 1 }), 'delete it after 1 day');
+  assert.equal(_sentence('all', [{ field: 'from', op: 'contains', value: 'x' }], [{ type: 'archive' }, { type: 'delete_after', days: 30 }]),
+    'When From contains “x”, move it to Done and delete it after 30 days.');
+});

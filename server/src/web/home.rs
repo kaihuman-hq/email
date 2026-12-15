@@ -655,13 +655,15 @@ pub fn page(d: &Data) -> Markup {
     }
 }
 
-async fn home_view(State(s): State<AppState>, Query(q): Query<HomeQuery>) -> AppResult<Markup> {
-    let tzo = q
-        .tzo
-        .as_deref()
-        .and_then(|v| v.trim().parse::<i64>().ok())
+/// Browser `getTimezoneOffset` minutes from a query value: unparsable = 0, clamped to +-14 h.
+pub(crate) fn parse_tzo(raw: Option<&str>) -> i64 {
+    raw.and_then(|v| v.trim().parse::<i64>().ok())
         .unwrap_or(0)
-        .clamp(-840, 840);
+        .clamp(-840, 840)
+}
+
+async fn home_view(State(s): State<AppState>, Query(q): Query<HomeQuery>) -> AppResult<Markup> {
+    let tzo = parse_tzo(q.tzo.as_deref());
     let now = now_unix();
     let me = my_addrs(&s);
     let d = s.db.call(move |c| load(c, &me, now, tzo)).await?;

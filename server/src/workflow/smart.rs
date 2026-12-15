@@ -104,6 +104,12 @@ pub enum Action {
     },
     /// Mark the thread as Dev by hand (and give it the `[dev] label`).
     MoveToDev,
+    /// Move the thread to Trash (after the usual undo window).
+    Delete,
+    /// Archive and schedule deletion `days` from now (labels `To be deleted`, `Delete/<date>`).
+    DeleteAfter {
+        days: u32,
+    },
 }
 
 /// Accumulated result of every matching rule, applied by `db::workflow::apply_effects`.
@@ -118,6 +124,10 @@ pub struct Effects {
     pub dev: bool,
     /// `[dev] label`, set by the caller (`with_dev_label`); added unless already on the thread.
     pub dev_label: Option<String>,
+    /// Trash the thread (wins over every other effect).
+    pub delete: bool,
+    /// Archive and schedule deletion in this many days.
+    pub delete_after: Option<u32>,
 }
 
 impl Effects {
@@ -151,6 +161,8 @@ impl Effects {
             Action::MarkRead => self.mark_read = true,
             Action::SetNeedsAction { value } => self.needs_action = Some(*value),
             Action::MoveToDev => self.dev = true,
+            Action::Delete => self.delete = true,
+            Action::DeleteAfter { days } => self.delete_after = Some(*days),
         }
     }
 }
@@ -238,6 +250,11 @@ pub fn compile(
         return Err("a rule needs at least one action".into());
     }
     for a in actions {
+        if let Action::DeleteAfter { days } = a
+            && !(1..=3650).contains(days)
+        {
+            return Err("delete after needs 1 to 3650 days".into());
+        }
         if let Action::AddLabel { label } | Action::RemoveLabel { label } = a
             && !crate::imap::labels::is_user_label(label.trim())
         {
@@ -724,6 +741,21 @@ mod tests {
         e.push(&Action::MoveToDev);
         assert!(e.dev && e.dev_label.is_none() && !e.is_empty());
         assert_eq!(e.with_dev_label("Dev").dev_label.as_deref(), Some("Dev"));
+    }
+
+    #[test]
+    fn delete_actions_validate_days_and_fold() {
+        let c = cond(r#"{"conditions":[{"field":"from","value":"x"}]}"#);
+        for d in [0, 3651] {
+            assert!(validate(&c, &[Action::DeleteAfter { days: d }]).is_err());
+        }
+        assert!(validate(&c, &[Action::DeleteAfter { days: 30 }]).is_ok());
+        assert!(validate(&c, &[Action::Delete]).is_ok());
+        let a: Action = serde_json::from_str(r#"{"type":"delete"}"#).unwrap();
+        let mut e = Effects::default();
+        e.push(&a);
+        e.push(&Action::DeleteAfter { days: 9 });
+        assert!(e.delete && e.delete_after == Some(9) && !e.is_empty());
     }
 
     #[test]

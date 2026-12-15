@@ -34,11 +34,14 @@ function setPressed(box: HTMLElement, answer: Answer | null): void {
 
 const current = (box: HTMLElement): Answer | null => (ANSWERS.find((a) => box.querySelector(`button.rsvp[data-answer=${a}][aria-pressed=true]`)) ?? null);
 
-async function post(thrid: string, answer: string): Promise<{ via: string }> {
+interface Out { via: string; moved?: { from?: unknown; to?: unknown } | null }
+async function post(thrid: string, answer: string): Promise<Out> {
   const r = await fetch(`/threads/${encodeURIComponent(thrid)}/rsvp`, { method: 'POST', headers: { 'HX-Request': 'true', Accept: 'application/json' }, body: new URLSearchParams({ answer }) });
   if (!r.ok) throw new Error(String(r.status));
-  return (await r.json()) as { via: string };
+  return (await r.json()) as Out;
 }
+
+const loadDone = () => import('./rsvp-done');
 
 /** Answer the invite on `row`; optimistic, reverted with an error toast on failure. */
 export async function answerRow(row: HTMLElement | null, answer: Answer): Promise<boolean> {
@@ -51,7 +54,10 @@ export async function answerRow(row: HTMLElement | null, answer: Answer): Promis
   setChip(row, answer);
   try {
     const out = await post(thrid, answer);
-    toast(confirmText(answer, titleOf(row), out.via));
+    const plain = () => toast(confirmText(answer, titleOf(row), out.via));
+    // Moved to Done (server): toast with Undo, row leaves; the chunk keeps app.js in budget.
+    if (out.moved) void loadDone().then((m) => m.answered(thrid, answer, out, plain), plain);
+    else plain();
   } catch {
     setPressed(box, before);
     setChip(row, before ?? shown ?? null);
@@ -94,6 +100,9 @@ let bound = false;
 export function initRsvpRows(): void {
   if (bound) return;
   bound = true;
+  // Reader invite card (`/invites/{id}/rsvp`, htmx): the server names the move in HX-Trigger.
+  // The chunk loads after the swap (the card's out-of-band send toast comes in with it).
+  document.addEventListener('rsvp-moved', (e) => void loadDone().then((m) => m.onMovedEvent((e as CustomEvent).detail)));
   // Capture: the button must not reach the row's click handler (it would open the thread).
   document.addEventListener('click', (e) => {
     const tg = (e.target as Element).closest<HTMLElement>('button[data-set-toggle]');

@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <title>kaihuman Mail</title>
+  <!-- The fold: a zoomed-in envelope flap, one bold chevron low in the tile at the open flap angle, kaihuman Ink #0C0D0C and Lime #E6FF4A. PNG: render 1024x1024, save as RGB (no alpha; App Store rejects alpha) -->
+  <defs><clipPath id="c"><rect width="1024" height="1024" rx="229"/></clipPath></defs><g clip-path="url(#c)"><rect width="1024" height="1024" fill="#E6FF4A"/><polygon fill="#0C0D0C" points="-1400,-1094 512,400 2424,-1094 2424,-694 512,800 -1400,-694"/></g>
+</svg>

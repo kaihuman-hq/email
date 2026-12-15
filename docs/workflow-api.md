@@ -586,6 +586,7 @@ the chip bar edits it and the address bar mirrors it (`#search?q=…`). Parser:
 | `is:` | `unread`, `read`, `starred` (set aside), `snoozed`, `muted`, `needs` (needs you), `todo` (label `To do`, same set as the To do view) |
 | `newer_than:` `older_than:` | `Nh`, `Nd`, `Nw`, `Nm` (30 d), `Ny` (365 d), against message dates |
 | `after:` `before:` | `YYYY-MM-DD` or `YYYY/MM/DD`, UTC midnight; after is inclusive, before exclusive |
+| `larger:` `size:` `smaller:` | message size in bytes, or with `K` / `M` / `KB` / `MB` (1024 multiples, any case); `size:` = `larger:` (Gmail); per message, uses `messages.size` (NULL = unknown, never matches). `label:Size/10MB+` / `label:"Size/1MB+"` match the Gmail size labels (thread labels) |
 | `sort:` | `newest` (default), `oldest`, `relevance` |
 
 - Message operators (from/to/cc/subject/filename/has/dates/words) must all hold for one message
@@ -1425,3 +1426,191 @@ From `docs/plans/agent-api-r2.md` section 5 and the final review (`docs/plans/ag
 12. `/oauth/token` shares 4 slots with the metadata routes and reads the body inside a slot: slow senders can delay refreshes (availability only).
 13. Anyone who knows a client id can spend the 10-minute pairing window with one `GET /oauth/authorize` (the owner presses Connect again; no access gained).
 
+## Size labels (migration 042)
+
+Archived threads carry one Gmail label by total size (sum of RFC822.SIZE of their
+messages, MiB): `Size/10MB+` (> 10), else `Size/5MB+` (> 5), else `Size/1MB+` (> 1), else
+none. Only container Done, not trashed / reported spam (a trashed thread keeps what it had).
+
+- Storage: `messages.size` (NULL = unknown), `threads.size_bytes` (triggers on `messages`
+  insert / delete / size or thread change), `threads.size_label` = label last mirrored
+  (`'?'` after a new message: the whole thread is relabeled so the new message has it too).
+- Size at ingest: `FetchedMessage.size` (`uid_fetch_capped` asks RFC822.SIZE), else the raw
+  length (never a stub's).
+- Backfill: `Syncer::size_pass` (each worker pass, in `run_commands` before `run_queue`):
+  `UID FETCH <set> (UID RFC822.SIZE)` for rows with NULL size, 500 UIDs x 5 per pass, IDLE
+  1 s while more remain; marker `app_kv` `size_backfill` `{"after":<messages.id>,"done":bool}`
+  (resumable; UIDs Gmail no longer has stay NULL). A refused FETCH skips its batch.
+- Labels: `db::size_labels::reconcile` (after the backfill is done; 500 threads per pass)
+  reads the partial index `idx_threads_size_due` (wanted != mirrored), edits the stored
+  labels and queues one `imap_queue` Labels row per thread (whole thread, add the wanted
+  label, remove the other two); equal rows share a STORE. Any container change (routes,
+  rules, timers, ingest) is picked up on the next pass: no per-route code.
+- Filter: the labels show under Labels in the sidebar at once (`thread_labels`) and
+  search `label:"Size/10MB+"` works.
+
+## Mobile API (`/api/v1`, WP-S1 read side)
+
+Shapes: `server/src/web/api/model.rs` (plan `docs/plans/mobile-plan.md`, section 3). Errors are
+`{"error":{"code","message"}}`. Read routes: `GET /home?tzo=`, `/list/{view}?after&asof&n&stack`
+(containers by keyset, `todos` / `set-aside` / `snoozed` by position: `next` = rows already sent),
+`/screener`, `/threads/{id}` (does not mark read), `/messages/{gm_msgid}/html?images=0|1`,
+`/messages/{gm_msgid}/attachments/{n}`, `/search?q=&snap=&n=` (also `after=<snap>.<pos>`; `next` is
+`<snap>.<pos>`; a gone snapshot answers 409 `stale`), `/identities`. Aliases of the web handlers:
+`/drafts*`, `/uploads*`, `/contacts/suggest`, `/prefs.json`, `/zero/tick` (form body), `/events`.
+`/meta` has `demo: true` only for the mock router.
+
+Row details (mobile5-rows): every `Thread` (lists, stacks' `newest`, search, thread doc) may carry
+`dev` (`templates::devmail` on sender + subject + snippet: `{source: github|npm|crates, repo?, kind:
+pr|issue|ci|release|security|package|account|other, status: open|merged|closed|failed|passed|info,
+ref?, title, needs?, status_label?}`), `category` (sender category id), `warn` (link check, desktop
+"Double-check") and `invite` (`{kind: invite|update|cancelled|reply, when?, answer?: yes|maybe|no}`);
+each is omitted when absent. The app draws them with `mobile/src/ui/dev-core.ts` (sender
+"GitHub · owner/repo", ref before the title, chip line).
+
+`GET /widget?tzo=` (iOS widgets, plan `docs/plans/mobile4-widgets.md`): `{v:1, at, open, needs_you,
+needs_answer:{total,unread}, screener:{senders}, waiting:{total}, todos:{total},
+zero:{streak,best,done_today}, agenda (<= 3 events of today / tomorrow not ended yet),
+top (<= 3 "Needs you" threads {id,from,subject,at,unread}, a stack once)}`. The app builds the same
+shape from `/home` (`mobile/src/widgets/snapshot-core.ts::fromHome`); the widget extension fetches it
+with the device Bearer token when its stored copy is older than 10 min.
+
+### Actions and send (WP-S1 write side)
+
+`POST /api/v1/actions` `{ops: Op[]}` (at most 50, else 400 `too_many_ops`; at most 500 ids per op) ->
+`{results: [{ok, error?, undo?: Op[]}], counts, open, needs_you}`. Ops run in order on the web's own
+cores (`routes::apply_container`, `move_routes::move_thread_core`, `stack_routes::group_move_core` /
+`group_trash_core`, `routes::screener_decide_core`, `state_routes::snooze_core` / `unsnooze_core`,
+`thread_state::set_todo` / `set_pinned`, `trash`); each thread is one transaction that also stores
+its Gmail rows in `imap_queue`. A failing op (unknown id, bad container, 409 for `untrash` after the
+undo window) answers `ok: false` + `error` and does not stop the next; ids of that op before the
+failure stay applied and no `undo` is returned. `undo` is the inverse op list (`done` / `move` / `screen` /
+`stack_done` -> `move` back per previous container with `always: false`; `trash` / `stack_trash` ->
+`untrash`; `read` / `unread` -> the other, only when `\Seen` changed; `snooze` / `unsnooze` -> `snooze`
+with the old time or `unsnooze`; `todo` / `aside` -> same op with the old `on`). `move` saves a stack /
+sender rule for sorting targets unless `always: false`; the undo does not remove that rule (gap).
+`screen` takes every Screener thread of `addr` (no domain scope).
+
+`POST /api/v1/send` (`SendIn`) -> `SendOut {outbox_id, undo_until, moved_to?}`: the web's `POST /send`
+(`compose::send_core`; `SendForm::from_api`: `reply_all` = web `all`, `tzo` = minus the web's `tz`,
+`uploads` = `atts`). A reply moves its thread by the `after_send` pref (default `done`); `moved_to` is
+that container when the thread moved. No send-later, forward, project or separate send over the API.
+`DELETE /api/v1/outbox/{id}` -> 204 (also a batch id; restores the after-send move) or 409 `too_late`.
+
+### Mobile API: curl list (mock demo, no token)
+
+```bash
+B=http://127.0.0.1:8099/api/v1
+curl -s $B/meta                                   # {api, name, build, demo:true}
+curl -s "$B/home?tzo=0"
+curl -s "$B/widget?tzo=0"
+curl -s "$B/list/needs-answer?n=20"               # next -> &after=<next>&asof=<asof>
+curl -s $B/screener
+curl -s $B/threads/<id>
+curl -s "$B/messages/<id>/html?images=0"
+curl -s "$B/search?q=invoice"
+curl -s $B/identities
+curl -s $B/drafts ; curl -s $B/prefs.json ; curl -s "$B/contacts/suggest?q=a"
+curl -s -X POST $B/actions -H 'content-type: application/json' \
+  -d '{"ops":[{"op":"done","ids":["<id>"]}]}'
+curl -s -X POST $B/zero/tick -d "day=$(date -u +%F)"
+curl -s -X POST "$B/uploads?name=a.txt" -H 'content-type: text/plain' -d hi
+curl -N $B/events                                 # SSE
+```
+
+`DEMO_MOBILE_DIST=<dir>` makes the demo (mock mode) also serve an Expo web export at `/m/`.
+
+### Mobile API v2: triage (WP-S3)
+
+Shapes: `docs/plans/mobile2-plan.md`, section 3 (`api` stays 1, all additive). Code: `server/src/web/api/actions/ops2.rs`,
+`api/{list,thread,send,device,search}.rs`, `api/triage/{config,rsvp,agenda}.rs`.
+
+- New ops on `POST /actions`: `mute`, `needs` (`on`), `remind` (`at`, 0 clears, past = `bad_time`), `label` / `project`
+  (`add`, `remove`), `delete_after` (`days` 0..3650, 0 cancels, `restore` = undo date), `spam`, `not_spam`, `stack_move`
+  (`key`, `from`, `to`, `always?`; `to == from` = `same_container`). Every result carries `undo` (post it back unchanged).
+  `label` refuses app labels, `Projects*`, `Delete/*`, `Size/*` and system labels (`bad_label`); a nested project is `conflict`.
+  `spam` reports the thread (hidden, moved to Gmail Spam by the sweeper after the undo window; a thread in Trash = `deleted`);
+  `not_spam` accepts a stored thread id or a Gmail spam-snapshot id (message or thread); snapshot-only mail gets no undo.
+- `GET /list/{spam|trash|needs-you|label?l=|project?p=}`: flat `ListPage`, keyset `after=<at>.<id>`. Spam items use `gm_thrid`.
+- `GET /list/sent`: flat `ListPage` of live threads holding a message from one of my addresses (same test as search `in:sent` / `from:me`), newest sent first. Items: `at` = time of my newest message in the thread (the cursor `after=<at>.<id>` pages on it), `to: [Who]` = its recipients (To, then Cc; my own addresses left out unless nobody else is on it). `to` is omitted in every other view.
+- `GET /threads/{id}`: `unsub`, `invite?` (`can_answer` only for the newest message), `thread.state.remind_at?`,
+  `thread.state.delete_on?`, `thread.projects?` (also on list / search / home items).
+- `POST /threads/{id}/rsvp` `{"answer":"yes|maybe|no"}` -> `{"answer","via":"calendar|mail","moved":{from,to}|null}`.
+- `GET /agenda?tzo=&days=1..31` -> `{"connected","items":[{id,start,end,all_day,title,where?,answer?}]}` (cancelled / declined left out).
+- `POST /send` adds `mode:"forward"` (needs `thread`, re-attaches files, never moves), `send_at` (scheduled; `SendOut.send_at`),
+  `after` (`stay|done|waiting`, wins over the pref; outbox cancel undoes it), `project` (existing only), `resend_of` (409 when taken).
+- `PUT /device` `scope: important|all` writes the app-wide `notify_scope`. `GET /search?gmail=1`: one page of the stored threads
+  Gmail names (`notice` counts the rest), 503 `gmail_unavailable` on failure.
+- `GET /config`: `kaihuman_url?`, `calendar`, `notify_scope`, `categories`, `delete_after_days` `[14,30,182,365]`, user `labels` with hue.
+
+```bash
+ID=$(curl -s $B/list/feed | jq -r '.items[0].id // .items[0].newest.id')
+curl -s -X POST $B/actions -H 'content-type: application/json' \
+  -d '{"ops":[{"op":"label","ids":["'$ID'"],"add":["Receipts"],"remove":[]}]}' | jq '.results[0].undo'
+curl -s "$B/list/label?l=Receipts" ; curl -s $B/list/spam ; curl -s $B/list/trash
+curl -s $B/list/needs-you ; curl -s $B/list/sent ; curl -s "$B/list/project?p=Acme"
+curl -s $B/threads/390 | jq '.invite,.unsub'
+curl -s -X POST $B/threads/390/rsvp -H 'content-type: application/json' -d '{"answer":"yes"}'
+curl -s $B/config ; curl -s "$B/agenda?tzo=-60&days=14"
+```
+
+### Mobile API v2: manage (WP-S4, WP-Q2)
+
+Shapes: `docs/plans/mobile2-plan.md`, section 3; Rust shapes `server/src/web/api/manage/model.rs`. Code:
+`server/src/web/api/manage/{activity,projects,rules,senders,outbox,prefs,signatures,sync,unsubscribe}.rs`.
+
+- `GET /activity?tzo=&range=24h|7d|4w`: heat map, report, arrivals, rules at work (Home view data).
+- `GET|POST /projects` (`{"name"}`), `POST /projects/rename` (`{"from","to"}`, case-insensitive conflict = 409),
+  `GET /projects/contacts?p=`.
+- `GET /rules` -> `{"smart":[Rule],"sender_total"}`; `POST /rules`, `PUT|DELETE /rules/{id}`, `POST /rules/{id}/state`
+  (`{"enabled"?, "position"?}`, `position` is 1-based), `POST /rules/preview` (`{"conditions"}` -> `{n,threads}`),
+  `GET /rules/from-thread/{id}`, `POST /rules/{id}/apply`.
+- `GET /sender-rules?q=&after=` -> `{"items","next"}` (`next` is `null` on the last page).
+- `GET|PUT /senders/category` (`?addr=` -> `{"category"|null,"source"}`; PUT `{"addr","category"|null,"domain"?}`).
+- `GET /outbox` -> `{"scheduled","failed","unfiled"}` (ids are opaque strings); `POST /outbox/{id}/send-now|discard|refile`,
+  `GET /outbox/{id}/resend` (prefill; send it with `resend_of`). A cancel of an RSVP mail (web `DELETE /outbox/{id}`, tested; the API route shares `compose::cancel_core`) moves
+  the thread back like the Undo of the move (`after_send:<id>`, `compose::record_after_send`).
+- `PUT /prefs` (partial prefs object), `GET /signatures`, `PUT /signatures/{addr}`.
+- `GET /sync/problems` -> `{"items":[{id,thread?,subject?,kind,add,remove,tries,error?,at}]}`; `POST /sync/problems/{id}/retry`,
+  `DELETE /sync/problems/{id}`. `POST /threads/{id}/unsubscribe`.
+- Bare threads (stack `newest`, search `items`, thread doc `thread`) carry `"t":"thread"` like list items.
+  `GET /config` also sends `dev_label?` (hidden from the label picker with the app labels).
+
+```bash
+curl -s "$B/activity?tzo=-60&range=7d" | jq '.report.week'
+curl -s $B/projects ; curl -s "$B/projects/contacts?p=Acme%20relaunch"
+curl -s -X POST $B/projects -H 'content-type: application/json' -d '{"name":"Garden"}'
+curl -s $B/rules | jq '.smart[0]'
+RID=$(curl -s $B/rules | jq -r '.smart[0].id')
+curl -s -X POST $B/rules/$RID/state -H 'content-type: application/json' -d '{"enabled":false}'
+curl -s -X POST $B/rules/$RID/state -H 'content-type: application/json' -d '{"position":2}'
+curl -s "$B/sender-rules?q=example" ; curl -s "$B/senders/category?addr=alerts@builds.example.org"
+curl -s $B/outbox | jq '.failed'
+OID=$(curl -s $B/outbox | jq -r '.failed[0].id') ; curl -s $B/outbox/$OID/resend
+curl -s -X PUT $B/prefs -H 'content-type: application/json' -d '{"after_send":"stay"}'
+curl -s $B/signatures ; curl -s $B/sync/problems
+PID=$(curl -s $B/sync/problems | jq -r '.items[0].id') ; curl -s -X POST $B/sync/problems/$PID/retry
+```
+
+## Delete rules and Delete in…
+
+Gmail labels are the truth; no table or column. Smart-rule actions (`POST /smart-rules`):
+`{"type":"delete"}` trashes the thread (same path as the Delete key: hidden at once, committed to
+Gmail Trash by the sweeper after the undo window, logged in `delete_log`; it wins over every
+other effect) and `{"type":"delete_after","days":30}` (1..=3650, else 400) archives the thread
+(Done) and adds `To be deleted` + `Delete/YYYY-MM-DD` (UTC date now + days); an older `Delete/*`
+label of the thread is removed. Both apply on live mail and in `POST /smart-rules/{id}/apply`.
+
+Routes (form body, JSON answer, Gmail ops queued like other routes, 503 when the queue insert fails):
+
+- `POST /threads/{id}/delete-after` `days=N` -> `{"prev":"<container before>","date":"YYYY-MM-DD","label":"Delete/YYYY-MM-DD"}`.
+  `cancel=1` [`restore=<container>`] removes `To be deleted` and every `Delete/*`, and moves back
+  when `restore` is given -> `{"prev":..}`. 400 for bad days / container, 404 unknown thread.
+- `POST /threads/delete-after` `ids=1,2,3` + `days=N` or `cancel=1` [`restore`] ->
+  `{"threads":n,"changed":[..],"prev":{"<id>":"<container>"},"date":"YYYY-MM-DD"}`.
+
+Daily job (`workflow::timers::delete_due`, at start and once per UTC day): every live thread with
+a `Delete/<date>` label whose date is today or earlier is trashed and scheduled for commit, and its `To be deleted` / `Delete/*` labels are removed in the same transaction (Gmail ops queued), so a restore in Gmail is not trashed again; labels
+that do not parse as a valid `YYYY-MM-DD` are ignored. `To be deleted` and `Delete/*` are hidden
+from the sidebar Labels and from row label chips; a row shows `span.chip.chip-delete` ("Deletes 14 Mar",
+title "Deletes on <date>") and `data-delete-on` on `div.thread-row` and `article.thread`.

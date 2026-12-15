@@ -383,6 +383,7 @@ fn fetched(uid: u32, msgid: u64, thrid: u64, labels: &[&str]) -> FetchedMessage 
         internal_date: Some(1000),
         modseq: None,
         raw: None,
+        size: None,
     }
 }
 

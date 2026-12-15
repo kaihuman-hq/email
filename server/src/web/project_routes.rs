@@ -128,14 +128,7 @@ pub async fn contacts(
     h: HeaderMap,
     Query(q): Query<ProjectQuery>,
 ) -> AppResult<Response> {
-    let me = my_addrs(&s);
-    let list: Vec<ProjectContact> =
-        s.db.call(move |c| {
-            Ok(match projects::find(c, &q.p)? {
-                Some(n) => Some(projects::contacts(c, &projects::label_of(&n), &me)?),
-                None => None,
-            })
-        })
+    let list = contacts_core(&s, &q.p)
         .await?
         .ok_or_else(|| AppError::not_found("no such project"))?;
     Ok(reply(&h, &list, |l| tpl::people_items(l)))
@@ -291,22 +284,14 @@ pub struct ExportQuery {
 
 // ---- create / rename / delete ---------------------------------------------------------------
 
-#[derive(Deserialize)]
-pub struct NameForm {
-    name: String,
-}
-
-/// `POST /projects` (`name`): 201 `ProjectSummary`; 409 when a label of that name exists.
-pub async fn create(
-    State(s): State<AppState>,
-    h: HeaderMap,
-    Form(f): Form<NameForm>,
-) -> AppResult<Response> {
-    let me = my_addrs(&s);
+/// Create a project (shared with `/api/v1/projects`); wakes the IMAP worker.
+pub(crate) async fn create_core(s: &AppState, name: &str) -> AppResult<ProjectSummary> {
+    let me = my_addrs(s);
+    let name = name.to_string();
     let sum =
         s.db.call(move |c| {
             let tx = c.transaction()?;
-            let r = split(projects::create(&tx, &f.name, now_unix()))?;
+            let r = split(projects::create(&tx, &name, now_unix()))?;
             Ok(match r {
                 Ok(name) => {
                     let sum = projects::summary(&tx, &name, &me)?;
@@ -320,7 +305,66 @@ pub async fn create(
         .map_err(queue_failed)?
         .map_err(perr)?
         .ok_or_else(|| AppError::not_found("no such project"))?;
-    wake(&s);
+    wake(s);
+    Ok(sum)
+}
+
+/// Rename a project (shared with `/api/v1/projects/rename`).
+pub(crate) async fn rename_core(s: &AppState, from: &str, to: &str) -> AppResult<ProjectSummary> {
+    let me = my_addrs(s);
+    let (from, to) = (from.to_string(), to.to_string());
+    let (sum, ids) =
+        s.db.call(move |c| {
+            let tx = c.transaction()?;
+            let r = split(projects::rename(&tx, &from, &to, now_unix()))?;
+            Ok(match r {
+                Ok(name) => {
+                    let sum = projects::summary(&tx, &name, &me)?;
+                    let ids = thread_ids_with(&tx, &projects::label_of(&name))?;
+                    tx.commit()?;
+                    Ok((sum, ids))
+                }
+                Err(e) => Err(e),
+            })
+        })
+        .await
+        .map_err(queue_failed)?
+        .map_err(perr)?;
+    let sum = sum.ok_or_else(|| AppError::not_found("no such project"))?;
+    wake(s);
+    notify_some(s, &ids);
+    Ok(sum)
+}
+
+/// People of a project by name (`None` = no such project).
+pub(crate) async fn contacts_core(
+    s: &AppState,
+    name: &str,
+) -> AppResult<Option<Vec<ProjectContact>>> {
+    let me = my_addrs(s);
+    let name = name.to_string();
+    Ok(s.db
+        .call(move |c| {
+            Ok(match projects::find(c, &name)? {
+                Some(n) => Some(projects::contacts(c, &projects::label_of(&n), &me)?),
+                None => None,
+            })
+        })
+        .await?)
+}
+
+#[derive(Deserialize)]
+pub struct NameForm {
+    name: String,
+}
+
+/// `POST /projects` (`name`): 201 `ProjectSummary`; 409 when a label of that name exists.
+pub async fn create(
+    State(s): State<AppState>,
+    h: HeaderMap,
+    Form(f): Form<NameForm>,
+) -> AppResult<Response> {
+    let sum = create_core(&s, &f.name).await?;
     let mut r = changed(&h, &sum, |p| {
         templates::note(&format!("Project {} created", p.name))
     });
@@ -340,27 +384,7 @@ pub async fn rename(
     h: HeaderMap,
     Form(f): Form<RenameForm>,
 ) -> AppResult<Response> {
-    let me = my_addrs(&s);
-    let (sum, ids) =
-        s.db.call(move |c| {
-            let tx = c.transaction()?;
-            let r = split(projects::rename(&tx, &f.from, &f.to, now_unix()))?;
-            Ok(match r {
-                Ok(name) => {
-                    let sum = projects::summary(&tx, &name, &me)?;
-                    let ids = thread_ids_with(&tx, &projects::label_of(&name))?;
-                    tx.commit()?;
-                    Ok((sum, ids))
-                }
-                Err(e) => Err(e),
-            })
-        })
-        .await
-        .map_err(queue_failed)?
-        .map_err(perr)?;
-    let sum = sum.ok_or_else(|| AppError::not_found("no such project"))?;
-    wake(&s);
-    notify_some(&s, &ids);
+    let sum = rename_core(&s, &f.from, &f.to).await?;
     Ok(changed(&h, &sum, |p| {
         templates::note(&format!("Project renamed to {}", p.name))
     }))

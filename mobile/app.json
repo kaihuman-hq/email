@@ -1,0 +1,81 @@
+{
+  "expo": {
+    "name": "kaihuman Mail",
+    "slug": "kmail",
+    "scheme": "kmail",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "ios": {
+      "bundleIdentifier": "com.kaihuman.mail",
+      "supportsTablet": false,
+      "icon": {
+        "light": "./assets/icon.png",
+        "dark": "./assets/icon-dark.png"
+      },
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false,
+        "NSCameraUsageDescription": "The camera scans the pairing code shown on your mail server's Security page.",
+        "NSFaceIDUsageDescription": "Face ID unlocks the app when you open it."
+      },
+      "config": {
+        "usesNonExemptEncryption": false
+      },
+      "entitlements": {
+        "com.apple.security.application-groups": [
+          "group.com.kaihuman.mail"
+        ],
+        "keychain-access-groups": [
+          "$(AppIdentifierPrefix)com.kaihuman.mail.shared"
+        ]
+      },
+      "appleTeamId": "5893T4Z373"
+    },
+    "web": {
+      "bundler": "metro",
+      "output": "single"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-font",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash.png",
+          "backgroundColor": "#F8F6F1",
+          "imageWidth": 112,
+          "dark": {
+            "image": "./assets/splash.png",
+            "backgroundColor": "#18191D"
+          }
+        }
+      ],
+      "expo-notifications",
+      "expo-secure-store",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "The camera scans the pairing code shown on your mail server's Security page.",
+          "recordAudioAndroid": false
+        }
+      ],
+      [
+        "expo-local-authentication",
+        {
+          "faceIDPermission": "Face ID unlocks the app when you open it."
+        }
+      ],
+      "@bacons/apple-targets"
+    ],
+    "experiments": {
+      "baseUrl": "/m",
+      "typedRoutes": false
+    },
+    "icon": "./assets/icon.png",
+    "extra": {
+      "eas": {
+        "projectId": "23530c2a-c159-47a8-b358-b7a7bcb67026"
+      }
+    }
+  }
+}

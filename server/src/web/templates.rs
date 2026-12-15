@@ -2,11 +2,11 @@
 
 use maud::{DOCTYPE, Markup, PreEscaped, html};
 
-mod devmail;
+pub(crate) mod devmail;
 mod invite_chip;
-mod services;
+pub(crate) mod services;
 mod snippet;
-mod trackers;
+pub(crate) mod trackers;
 use devmail::{DevInfo, Kind, Status};
 pub use invite_chip::{InviteKind, RowInvite};
 
@@ -21,6 +21,7 @@ use crate::db::rules::SenderRule;
 use crate::db::threads::{MessageRow, ScreenerRow, SearchHit, ThreadRow};
 use crate::db::workflow::LabelSummary;
 use crate::workflow::Group;
+use crate::workflow::stack_group::{Cand, Slot, group};
 use std::collections::{BTreeMap, HashMap};
 
 fn head(title: &str) -> Markup {
@@ -508,7 +509,7 @@ pub(super) fn hue(s: &str) -> u32 {
         % 360
 }
 
-fn initial(name: &str) -> String {
+pub(crate) fn initial(name: &str) -> String {
     name.chars()
         .find(|c| c.is_alphanumeric())
         .map(|c| c.to_uppercase().collect())
@@ -553,7 +554,7 @@ fn link_warning(m: &MessageRow) -> Markup {
     }
 }
 
-fn display_name<'a>(name: &'a str, addr: &'a str) -> &'a str {
+pub(crate) fn display_name<'a>(name: &'a str, addr: &'a str) -> &'a str {
     if name.trim().is_empty() { addr } else { name }
 }
 
@@ -695,10 +696,29 @@ fn category_chip(c: SenderCategory) -> Markup {
 
 /// First two label chips, then `+N`.
 fn label_chips(labels: &[String]) -> Markup {
+    use crate::workflow::delete_after as da;
+    let shown: Vec<&String> = labels
+        .iter()
+        .filter(|l| !da::is_schedule_label(l))
+        .collect();
     html! {
-        @for l in labels.iter().take(2) { (label_chip(l)) }
-        @if labels.len() > 2 { span.chip.chip-label { "+" (labels.len() - 2) } }
+        @for l in shown.iter().take(2) { (label_chip(l)) }
+        @if shown.len() > 2 { span.chip.chip-label { "+" (shown.len() - 2) } }
     }
+}
+
+/// Earliest valid `Delete/<date>` label of a thread: (`YYYY-MM-DD`, chip text).
+fn delete_on(labels: &[String]) -> Option<(String, String)> {
+    use crate::workflow::delete_after as da;
+    labels
+        .iter()
+        .filter_map(|l| Some((da::parse(l)?, da::date_of(l)?, da::chip_text(l)?)))
+        .min()
+        .map(|(_, d, t)| (d, t))
+}
+
+fn delete_chip(on: Option<&(String, String)>) -> Markup {
+    html! { @if let Some((d, t)) = on { span.chip.chip-delete title={"Deletes on " (d)} { (t) } } }
 }
 
 /// DOM id of a thread's list item: refreshes are morphed by id, so a row keeps its node.
@@ -713,7 +733,7 @@ fn sender_n(n: i64) -> Markup {
 
 /// Ring class for sender activity (emails received from the sender): many / mid / few.
 /// Empty for unknown (0).
-fn activity_class(n: i64) -> &'static str {
+pub(crate) fn activity_class(n: i64) -> &'static str {
     match n {
         20.. => "act-hi",
         5..=19 => "act-mid",
@@ -794,6 +814,7 @@ fn thread_row(
     let dev = parse_row(t, m);
     let unread = t.unread_count > 0;
     let needs = m.needs_action;
+    let del = delete_on(&m.labels);
     let subject = match &dev {
         Some(d) if !d.title.is_empty() => d.title.as_str(),
         _ => subject_or_default(&t.subject),
@@ -802,6 +823,7 @@ fn thread_row(
         div class={"thread-row" @if unread { " unread" } @if needs { " needs" } @if dev.is_some() { " dev" } @if m.mine { " mine" }}
             data-thrid=(t.gm_thrid) data-container=(t.container) data-status=[dev.as_ref().map(|d| d.status.as_str())]
             data-needs=[needs.then_some("1")] data-labels=(labels_json(&m.labels))
+            data-delete-on=[del.as_ref().map(|d| d.0.as_str())]
             data-projects=[(!m.projects.is_empty()).then(|| labels_json(&m.projects))]
             data-from=(m.from_addr.to_lowercase()) data-proposed=[m.proposed.as_ref().map(|p| p.1.as_str())] {
             span class={"lead" @if dev.is_none() && !m.mine { " " (activity_class(m.sender_count)) }}
@@ -841,6 +863,7 @@ fn thread_row(
                 (dev_chip(dev.as_ref(), needs))
                 @if let Some(c) = m.category { (category_chip(c)) }
                 @for p in &m.projects { (super::project_templates::chip(p)) }
+                (delete_chip(del.as_ref()))
                 (label_chips(&m.labels))
                 @if m.messages > 1 { span.msg-count title="Messages in thread" { (m.messages) } }
                 @if m.attachments { span.clip title="Has attachments" { (icon("clip")) } }
@@ -851,64 +874,6 @@ fn thread_row(
             }
         }
     }
-}
-
-/// Input for [`group`]: what the stacking rules need to know about one row.
-#[derive(Debug, Clone)]
-struct Cand {
-    /// The thread's stack key (`group.key`).
-    key: Option<String>,
-    needs: bool,
-    ts: i64,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-enum Slot {
-    One(usize),
-    /// Group key and member indices: needs-attention first, then newest first.
-    Stack(String, Vec<usize>),
-}
-
-/// Stacks rows by key (two or more); a stack sits at its newest member.
-fn group(c: &[Cand]) -> Vec<Slot> {
-    use std::collections::HashMap;
-    let mut by_key: HashMap<&str, Vec<usize>> = HashMap::new();
-    for (i, x) in c.iter().enumerate() {
-        if let Some(k) = &x.key {
-            by_key.entry(k).or_default().push(i);
-        }
-    }
-    let mut out = Vec::new();
-    let mut done: Vec<bool> = vec![false; c.len()];
-    for i in 0..c.len() {
-        if done[i] {
-            continue;
-        }
-        let Some(k) = c[i].key.as_deref() else {
-            out.push(Slot::One(i));
-            continue;
-        };
-        let members = &by_key[k];
-        if members.len() < 2 {
-            out.push(Slot::One(i));
-            continue;
-        }
-        let newest = members
-            .iter()
-            .copied()
-            .min_by_key(|&j| (std::cmp::Reverse(c[j].ts), j))
-            .unwrap_or(i);
-        if newest != i {
-            continue; // emitted at its newest member's position
-        }
-        let mut ms = members.clone();
-        ms.sort_by_key(|&j| (!c[j].needs, std::cmp::Reverse(c[j].ts), j));
-        for &j in &ms {
-            done[j] = true;
-        }
-        out.push(Slot::Stack(k.to_string(), ms));
-    }
-    out
 }
 
 /// Stack icon by group kind.
@@ -1714,7 +1679,7 @@ fn rewrite_cid_images(h: &str, gm_msgid: i64) -> String {
     out
 }
 
-fn message_doc(h: &str, gm_msgid: i64) -> String {
+pub(crate) fn message_doc(h: &str, gm_msgid: i64) -> String {
     format!(
         "<!doctype html><meta charset=utf-8>\
          <meta http-equiv=\"Content-Security-Policy\" content=\"{FRAME_CSP}\"><base target=_blank>\
@@ -1865,6 +1830,7 @@ pub fn thread_view(
         article.thread data-thrid=(t.gm_thrid)
             data-container=(if labels.iter().any(|l| l == crate::db::thread_state::TODO_LABEL) { "todo" } else { t.container.as_str() })
             data-from=(reply_from)
+            data-delete-on=[delete_on(labels).map(|d| d.0)]
             data-labels=(labels_json(labels)) data-projects=(labels_json(projects)) data-needs=[needs.then_some("1")] {
             header.pane-head {
                 (back_button())
@@ -2391,6 +2357,27 @@ mod tests {
             key: key.into(),
             title: title.into(),
         })
+    }
+
+    #[test]
+    fn delete_labels_become_a_chip_not_label_chips() {
+        let mut m = meta("Dana", "d@x.com");
+        m.labels = vec![
+            "To be deleted".into(),
+            "Delete/2027-03-14".into(),
+            "Work".into(),
+        ];
+        let a = thread_row(&row(1, "S", "x", 0), &m, None, 0, true).into_string();
+        assert!(a.contains(r#"data-delete-on="2027-03-14""#), "{a}");
+        assert!(
+            a.contains(r#"<span class="chip chip-delete" title="Deletes on 2027-03-14">Deletes 14 Mar</span>"#),
+            "{a}"
+        );
+        assert!(
+            !a.contains(">To be deleted<") && !a.contains(">Delete/2027-03-14<"),
+            "{a}"
+        );
+        assert!(a.contains(">Work<"), "{a}");
     }
 
     #[test]

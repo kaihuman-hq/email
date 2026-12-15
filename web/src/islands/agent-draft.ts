@@ -1,6 +1,5 @@
 // Agent draft banner (plan WP-C owner UI): the Send button is off until each first-contact
 // recipient is ticked; the ticks fill the hidden `ack` field. The server checks the same rule.
-import '../agent-draft.css';
 import { ackValue, canSend, waitText, type Tick } from '../agent-draft-core';
 
 export function agentDraft(el: HTMLElement): void {

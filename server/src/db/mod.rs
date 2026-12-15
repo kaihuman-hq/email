@@ -13,6 +13,7 @@ pub mod calendar;
 pub mod categories;
 pub mod contacts;
 pub mod delete_log;
+pub mod devices;
 pub mod drafts;
 pub mod filters;
 pub mod gmail_drafts;
@@ -35,7 +36,9 @@ pub mod search_query;
 pub mod search_snap;
 pub mod search_suggest;
 pub mod sender_counts;
+pub mod sent;
 pub mod signatures;
+pub mod size_labels;
 pub mod smart_rules;
 pub mod snippets;
 pub mod stats;
@@ -114,8 +117,10 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (38, include_str!("../../migrations/038_rule_runs.sql")),
     (39, include_str!("../../migrations/039_arrival_hours.sql")),
     (40, include_str!("../../migrations/040_action_hours.sql")),
-    (41, include_str!("../../migrations/041_agent_auth.sql")),
-    (42, include_str!("../../migrations/042_agent_data.sql")),
+    (41, include_str!("../../migrations/041_devices.sql")),
+    (42, include_str!("../../migrations/042_size_labels.sql")),
+    (43, include_str!("../../migrations/043_agent_auth.sql")),
+    (44, include_str!("../../migrations/044_agent_data.sql")),
 ];
 
 #[derive(Debug, thiserror::Error)]

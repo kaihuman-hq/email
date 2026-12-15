@@ -1,0 +1,31 @@
+{
+  "items": [
+    {
+      "name": "Acme",
+      "threads": 14,
+      "unread_threads": 3,
+      "last_at": 1765692800,
+      "contacts": 3,
+      "hue": 210,
+      "editable": true
+    },
+    {
+      "name": "Home move",
+      "threads": 6,
+      "unread_threads": 0,
+      "last_at": 1765440800,
+      "contacts": 2,
+      "hue": 30,
+      "editable": true
+    },
+    {
+      "name": "Clients/Bluebird",
+      "threads": 9,
+      "unread_threads": 1,
+      "last_at": 1765613600,
+      "contacts": 2,
+      "hue": 140,
+      "editable": false
+    }
+  ]
+}

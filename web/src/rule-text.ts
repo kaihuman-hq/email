@@ -68,6 +68,8 @@ export function describeAct(a: Act): string {
     case 'mark_read': return 'mark it read';
     case 'move_to_dev': return 'move it to Dev';
     case 'set_needs_action': return a.value === false ? 'clear the “needs you” flag' : 'flag it “needs you”';
+    case 'delete': return 'delete it';
+    case 'delete_after': return `delete it after ${a.days === 1 ? '1 day' : `${a.days ?? 0} days`}`;
     default: return a.type;
   }
 }

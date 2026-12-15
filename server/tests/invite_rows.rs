@@ -173,7 +173,8 @@ async fn route_by_outbox_queues_a_reply_and_marks_the_row() {
         .with_conn(|c| Ok(c.query_row("SELECT COUNT(*) FROM outbox", [], |r| r.get(0))?))
         .unwrap();
     assert_eq!(n, 1);
-    let (_, html) = call(&app, &ck, "GET", "/containers/needs-answer", None).await;
+    // The answer moved the thread to Done (`workflow::rsvp_done`).
+    let (_, html) = call(&app, &ck, "GET", "/containers/done", None).await;
     assert!(
         html.contains(r#"data-rsvp="tentative""#) && html.contains("Maybe"),
         "{html}"
@@ -235,7 +236,7 @@ async fn route_by_calendar_when_the_event_is_cached() {
         .with_conn(|c| Ok(c.query_row("SELECT COUNT(*) FROM outbox", [], |r| r.get(0))?))
         .unwrap();
     assert_eq!(n, 0, "no mail on the calendar path");
-    let (_, html) = call(&app, &ck, "GET", "/containers/needs-answer", None).await;
+    let (_, html) = call(&app, &ck, "GET", "/containers/done", None).await;
     assert!(
         html.contains(r#"data-rsvp="declined""#) && html.contains("Not going"),
         "{html}"

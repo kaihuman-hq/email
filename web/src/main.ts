@@ -46,6 +46,7 @@ import { archive, closeReader, disarmAdvance, kaihuman, wantThread, wantedThread
 import { cacheable, lists, shown } from './list-cache.ts';
 import { threadIdOf, threads } from './thread-cache.ts';
 import { initPrefetch } from './prefetch';
+import { deleteIn } from './islands/delete-after-lazy';
 import { bulkAll, exportSelected, exportSelectedToGithub, loadBulk, markRead, reportSpam } from './islands/bulk-lazy';
 import { clearPicks, isHead, pickAll, restore, atTop, setCursor, stackOf, toggleStack, togglePick } from './list';
 import { initView } from './view';
@@ -395,6 +396,7 @@ document.addEventListener('click', (e) => {
       case 'clear': clearPicks(); break;
       case 'pick-all': pickAll(true); break;
       case 'all-done': void bulkAll('done'); break;
+      case 'delete-in': deleteIn(undefined, row); break;
       case 'all-trash': void bulkAll('trash'); break;
       case 'mark-read': markRead(true, row); break;
       case 'mark-unread': markRead(false, row); break;

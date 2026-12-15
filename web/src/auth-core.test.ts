@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { assertionJson, attestationJson, b64urlToBytes, bytesToB64url, creationOptions, requestOptions } from './auth-core.ts';
+import { assertionJson, attestationJson, b64urlToBytes, bytesToB64url, creationOptions, mmss, remaining, requestOptions } from './auth-core.ts';
 
 test('b64url round trip without padding', () => {
   for (const n of [0, 1, 2, 3, 31, 32, 33]) {
@@ -33,4 +33,27 @@ test('credentials encode to the server JSON', () => {
   assert.deepEqual(a, { id: 'AQ', rawId: 'AQ', type: 'public-key', name: 'Phone', response: { clientDataJSON: 'Ag', attestationObject: 'Aw' } });
   const g = assertionJson({ id: 'AQ', rawId: buf(1), type: 'public-key', response: { clientDataJSON: buf(2), authenticatorData: buf(4), signature: buf(5), userHandle: null } });
   assert.deepEqual(g.response, { clientDataJSON: 'Ag', authenticatorData: 'BA', signature: 'BQ', userHandle: null });
+});
+
+test('remaining: whole seconds left, never below 0', () => {
+  assert.equal(remaining(1_000, 400), 600);
+  assert.equal(remaining(1_000, 999.2), 0);
+  assert.equal(remaining(1_000, 999), 1);
+  assert.equal(remaining(1_000, 1_000), 0);
+  assert.equal(remaining(1_000, 5_000), 0);
+  assert.equal(remaining(Number.NaN, 0), 0);
+});
+
+test('mmss: zero-padded minutes and seconds', () => {
+  assert.equal(mmss(600), '10:00');
+  assert.equal(mmss(61), '01:01');
+  assert.equal(mmss(9), '00:09');
+  assert.equal(mmss(0), '00:00');
+  assert.equal(mmss(-5), '00:00');
+});
+
+test('expiry: the countdown reaches 00:00 exactly at expires', () => {
+  const expires = 1_700_000_600;
+  assert.equal(mmss(remaining(expires, expires - 0.5)), '00:00');
+  assert.equal(mmss(remaining(expires, expires - 1)), '00:01');
 });

@@ -122,6 +122,9 @@ pub enum Cond {
     After(i64),
     /// `a OR b`: any alternative holds (positive clauses only).
     Any(Vec<Clause>),
+    /// A message larger / smaller than this many bytes (`larger:` / `size:` / `smaller:`).
+    Larger(i64),
+    Smaller(i64),
 }
 
 impl Cond {
@@ -266,6 +269,19 @@ pub fn parse_age(v: &str) -> Option<i64> {
     (n >= 0).then(|| n.saturating_mul(secs))
 }
 
+/// `500`, `10k`, `5M`, `5MB` (1024 multiples) → bytes.
+pub fn parse_size(v: &str) -> Option<i64> {
+    let v = v.trim().to_ascii_lowercase();
+    let v = v.strip_suffix('b').filter(|r| !r.is_empty()).unwrap_or(&v);
+    let (num, mul) = match v.chars().last()? {
+        'k' => (&v[..v.len() - 1], 1024),
+        'm' => (&v[..v.len() - 1], 1024 * 1024),
+        _ => (v, 1),
+    };
+    let n: i64 = num.parse().ok()?;
+    (n >= 0).then(|| n.saturating_mul(mul))
+}
+
 /// `YYYY-MM-DD` or `YYYY/MM/DD` (also `YYYY/M/D`) → unix time of that UTC midnight.
 pub fn parse_date(v: &str) -> Option<i64> {
     let parts: Vec<&str> = v.split(['-', '/']).collect();
@@ -324,6 +340,8 @@ fn cond_for(key: &str, value: &str) -> Option<Cond> {
         "newer_than" | "newer" => Cond::NewerThan(parse_age(v)?),
         "before" => Cond::Before(parse_date(v)?),
         "after" => Cond::After(parse_date(v)?),
+        "larger" | "size" => Cond::Larger(parse_size(v)?),
+        "smaller" => Cond::Smaller(parse_size(v)?),
         _ => return None,
     })
 }
@@ -749,6 +767,36 @@ mod tests {
                 (Cond::NewerThan(365 * 86_400), false),
                 (Cond::Before(1_709_251_200), false),
                 (Cond::After(1_704_067_200), false),
+            ]
+        );
+    }
+
+    #[test]
+    fn size_operators() {
+        assert_eq!(parse_size("500"), Some(500));
+        assert_eq!(parse_size("5M"), Some(5 * 1024 * 1024));
+        assert_eq!(parse_size("10mb"), Some(10 * 1024 * 1024));
+        assert_eq!(parse_size("2k"), Some(2048));
+        assert_eq!(parse_size("1KB"), Some(1024));
+        assert_eq!(parse_size("big"), None);
+        assert_eq!(parse_size("M"), None);
+        let q = parse("larger:5M size:1k smaller:10 -larger:2m larger:huge");
+        assert_eq!(
+            conds(&q),
+            vec![
+                (Cond::Larger(5 * 1024 * 1024), false),
+                (Cond::Larger(1024), false),
+                (Cond::Smaller(10), false),
+                (Cond::Larger(2 * 1024 * 1024), true),
+                (text("larger:huge", false), false),
+            ]
+        );
+        let q = parse(r#"label:"Size/10MB+" label:Size/1MB+"#);
+        assert_eq!(
+            conds(&q),
+            vec![
+                (Cond::Label("Size/10MB+".into()), false),
+                (Cond::Label("Size/1MB+".into()), false),
             ]
         );
     }

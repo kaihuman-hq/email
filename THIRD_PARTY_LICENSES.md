@@ -9,6 +9,7 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | 0BSD | 1 |
 | 0BSD OR MIT OR Apache-2.0 | 1 |
 | Apache-2.0 | 5 |
+| Apache-2.0 / MIT | 1 |
 | Apache-2.0 AND ISC | 1 |
 | Apache-2.0 OR BSL-1.0 | 1 |
 | Apache-2.0 OR GPL-2.0-only | 1 |
@@ -22,7 +23,7 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | ISC | 2 |
 | ISC AND (Apache-2.0 OR ISC) | 1 |
 | ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0) | 1 |
-| MIT | 57 |
+| MIT | 59 |
 | MIT AND BSD-3-Clause | 1 |
 | MIT OR Apache-2.0 | 155 |
 | MIT OR Apache-2.0 OR LGPL-2.1-or-later | 1 |
@@ -103,6 +104,7 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | fastrand | 2.5.0 | Apache-2.0 OR MIT | no | no | https://github.com/smol-rs/fastrand |
 | cargo | find-msvc-tools | 0.1.16 | MIT OR Apache-2.0 | no | no | https://github.com/rust-lang/cc-rs |
 | cargo | flate2 | 1.1.11 | MIT OR Apache-2.0 | no | no | https://github.com/rust-lang/flate2-rs |
+| cargo | fnv | 1.0.7 | Apache-2.0 / MIT | no | no | https://github.com/servo/rust-fnv |
 | cargo | foldhash | 0.2.0 | Zlib | no | no | https://github.com/orlp/foldhash |
 | cargo | form_urlencoded | 1.2.3 | MIT OR Apache-2.0 | no | no | https://github.com/servo/rust-url |
 | cargo | fs_extra | 1.3.0 | MIT | no | no | https://github.com/webdesus/fs_extra |
@@ -119,6 +121,7 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | getopts | 0.2.24 | MIT OR Apache-2.0 | no | no | https://github.com/rust-lang/getopts |
 | cargo | getrandom | 0.2.17 | MIT OR Apache-2.0 | no | no | https://github.com/rust-random/getrandom |
 | cargo | getrandom | 0.4.3 | MIT OR Apache-2.0 | no | no | https://github.com/rust-random/getrandom |
+| cargo | h2 | 0.4.21 | MIT | no | no | https://github.com/hyperium/h2 |
 | cargo | half | 2.7.1 | MIT OR Apache-2.0 | no | no | https://github.com/VoidStarKat/half-rs |
 | cargo | hashbrown | 0.17.2 | MIT OR Apache-2.0 | no | no | https://github.com/rust-lang/hashbrown |
 | cargo | hashify | 0.2.9 | Apache-2.0 OR MIT | no | no | https://github.com/stalwartlabs/hashify |
@@ -202,6 +205,7 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | proc-macro2-diagnostics | 0.10.1 | MIT/Apache-2.0 | no | no | https://github.com/SergioBenitez/proc-macro2-diagnostics |
 | cargo | pulldown-cmark | 0.13.6 | MIT | yes | no | https://github.com/raphlinus/pulldown-cmark |
 | cargo | pulldown-cmark-escape | 0.11.0 | MIT | no | no | https://github.com/raphlinus/pulldown-cmark |
+| cargo | qrcodegen | 1.8.0 | MIT | yes | no | https://github.com/nayuki/QR-Code-generator |
 | cargo | quinn | 0.11.12 | MIT OR Apache-2.0 | no | no | https://github.com/quinn-rs/quinn |
 | cargo | quinn-proto | 0.11.19 | MIT OR Apache-2.0 | no | no | https://github.com/quinn-rs/quinn |
 | cargo | quinn-udp | 0.5.16 | MIT OR Apache-2.0 | no | no | https://github.com/quinn-rs/quinn |
