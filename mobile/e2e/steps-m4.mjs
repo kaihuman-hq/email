@@ -55,7 +55,8 @@ export async function m4({ page, check, seen, gone, D, demo }) {
 
   // Projects -> project -> Mail / People
   await more('Projects');
-  await page.getByText(D.project.name, { exact: true }).first().click();
+  // Project names are also row chips on screens kept mounted under this one: click the visible one.
+  await page.getByText(D.project.name, { exact: true }).filter({ visible: true }).first().click();
   await page.waitForURL(/\/project\?/, { timeout: 6000 }).catch(() => {});
   check(`Projects -> ${D.project.name}`, D.project.url.test(page.url()));
   await page.getByRole('tab', { name: 'People' }).first().click();

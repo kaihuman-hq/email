@@ -110,6 +110,32 @@ function thread(v: unknown, path: string, p: P): void {
     }
   }
   optStr(o, 'excerpt', path, p);
+  if (o.dev !== undefined) dev(o.dev, `${path}.dev`, p);
+  if (o.invite !== undefined) rowInvite(o.invite, `${path}.invite`, p);
+  optStr(o, 'category', path, p);
+  optStr(o, 'warn', path, p);
+}
+
+const DEV_SOURCES = ['github', 'npm', 'crates'];
+const DEV_KINDS = ['pr', 'issue', 'ci', 'release', 'security', 'package', 'account', 'other'];
+const DEV_STATUS = ['open', 'merged', 'closed', 'failed', 'passed', 'info'];
+
+function dev(v: unknown, path: string, p: P): void {
+  const o = obj(v, path, p);
+  if (!o) return;
+  oneOf(o.source, DEV_SOURCES, `${path}.source`, p);
+  oneOf(o.kind, DEV_KINDS, `${path}.kind`, p);
+  oneOf(o.status, DEV_STATUS, `${path}.status`, p);
+  str(o, 'title', path, p);
+  for (const k of ['repo', 'ref', 'needs', 'status_label']) optStr(o, k, path, p);
+}
+
+function rowInvite(v: unknown, path: string, p: P): void {
+  const o = obj(v, path, p);
+  if (!o) return;
+  oneOf(o.kind, ['invite', 'update', 'cancelled', 'reply'], `${path}.kind`, p);
+  optStr(o, 'when', path, p);
+  if (o.answer !== undefined) oneOf(o.answer, ['yes', 'maybe', 'no'], `${path}.answer`, p);
 }
 
 function stack(v: unknown, path: string, p: P): void {

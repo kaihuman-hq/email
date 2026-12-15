@@ -341,6 +341,10 @@ fn spam_page(
                 stack: None,
                 excerpt: None,
                 projects: Vec::new(),
+                dev: None,
+                category: None,
+                warn: None,
+                invite: None,
             }),
         });
     }

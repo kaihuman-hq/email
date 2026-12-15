@@ -96,6 +96,16 @@
         "stack": {
           "key": "gh:kaihuman/mail",
           "title": "kaihuman/mail"
+        },
+        "dev": {
+          "source": "github",
+          "repo": "kaihuman/mail",
+          "kind": "ci",
+          "status": "failed",
+          "ref": "a1b2c3d",
+          "title": "CI / build (main)",
+          "needs": "CI failed",
+          "status_label": "Failed"
         }
       }
     },

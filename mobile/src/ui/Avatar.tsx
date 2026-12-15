@@ -1,10 +1,11 @@
 // The one sender avatar. Brands (by address, or the server's tile.svc) are brand-coloured rounded
-// squares with their monogram ("gh", "TR"); people are circles with serif initials on a hue tint
+// squares with their Simple Icons mark (assets/logos), or their monogram ("TR") when there is none; people are circles with serif initials on a hue tint
 // from the address, inside a thin activity ring (hi / mid; "me" = accent).
 import { memo } from 'react';
-import { View } from 'react-native';
+import { Image, View } from 'react-native';
 import type { Tile as TileData } from '../api/types';
 import { font, useTheme } from '../theme';
+import { LOGOS } from './logos';
 import { brandFor, hueOf, initials } from './services-core';
 import { T } from './T';
 
@@ -40,13 +41,14 @@ export const Avatar = memo(function Avatar({ tile, addr = '', name = '', size = 
   if (brand) {
     const g = brand.glyph;
     const k = g.length >= 3 ? 0.3 : g.length === 2 ? 0.38 : 0.46;
+    const logo = brand.slug ? LOGOS[brand.slug] : undefined;
     return (
-      <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
+      <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" testID={logo ? `logo-${brand.slug}` : undefined}
         style={{ width: size, height: size, borderRadius: size * 0.3, backgroundColor: brand.bg,
           alignItems: 'center', justifyContent: 'center',
           borderWidth: dark && isDarkHex(brand.bg) ? 1 : 0, borderColor: c.line2 }}>
-        <T allowFontScaling={false} style={{ color: brand.fg, fontFamily: font.sansSemi, fontSize: size * k,
-          lineHeight: size * k * 1.2, letterSpacing: g.length > 1 ? -0.4 : 0 }}>{g}</T>
+        {logo ? <Image source={logo} resizeMode="contain" style={{ width: size * 0.54, height: size * 0.54 }} /> : <T allowFontScaling={false} style={{ color: brand.fg, fontFamily: font.sansSemi, fontSize: size * k,
+          lineHeight: size * k * 1.2, letterSpacing: g.length > 1 ? -0.4 : 0 }}>{g}</T>}
       </View>
     );
   }

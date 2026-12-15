@@ -60,9 +60,9 @@ function Letter({ m, onOriginal, onFold, onSender, fresh }: {
       {onSender ? (
         <Pressable onPress={onSender} accessibilityRole="button" accessibilityLabel={`About ${who(m)}`} hitSlop={5}
           style={{ minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center', marginHorizontal: -5 }}>
-          <Tile tile={m.from.tile} size={RAIL} />
+          <Tile tile={m.from.tile} addr={m.from.addr} name={m.from.name} size={RAIL} />
         </Pressable>
-      ) : <Tile tile={m.from.tile} size={RAIL} />}
+      ) : <Tile tile={m.from.tile} addr={m.from.addr} name={m.from.name} size={RAIL} />}
       <View style={{ flex: 1, gap: 2 }}>
         <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8 }}>
           <T v="headline" numberOfLines={1} style={{ flexShrink: 1 }}>{who(m)}</T>
@@ -135,7 +135,7 @@ function StackEdge({ msgs, onPress }: { msgs: Msg[]; onPress: () => void }) {
         <View style={{ flexDirection: 'row' }}>
           {tiles.map((m, i) => (
             <View key={m.id} style={{ marginLeft: i ? -8 : 0, borderRadius: 99, backgroundColor: c.pane }}>
-              <Tile tile={m.from.tile} size={24} />
+              <Tile tile={m.from.tile} addr={m.from.addr} name={m.from.name} size={24} />
             </View>
           ))}
         </View>

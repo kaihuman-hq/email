@@ -1425,6 +1425,14 @@ Shapes: `server/src/web/api/model.rs` (plan `docs/plans/mobile-plan.md`, section
 `/drafts*`, `/uploads*`, `/contacts/suggest`, `/prefs.json`, `/zero/tick` (form body), `/events`.
 `/meta` has `demo: true` only for the mock router.
 
+Row details (mobile5-rows): every `Thread` (lists, stacks' `newest`, search, thread doc) may carry
+`dev` (`templates::devmail` on sender + subject + snippet: `{source: github|npm|crates, repo?, kind:
+pr|issue|ci|release|security|package|account|other, status: open|merged|closed|failed|passed|info,
+ref?, title, needs?, status_label?}`), `category` (sender category id), `warn` (link check, desktop
+"Double-check") and `invite` (`{kind: invite|update|cancelled|reply, when?, answer?: yes|maybe|no}`);
+each is omitted when absent. The app draws them with `mobile/src/ui/dev-core.ts` (sender
+"GitHub · owner/repo", ref before the title, chip line).
+
 `GET /widget?tzo=` (iOS widgets, plan `docs/plans/mobile4-widgets.md`): `{v:1, at, open, needs_you,
 needs_answer:{total,unread}, screener:{senders}, waiting:{total}, todos:{total},
 zero:{streak,best,done_today}, agenda (<= 3 events of today / tomorrow not ended yet),
