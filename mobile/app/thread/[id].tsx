@@ -178,7 +178,7 @@ export default function ThreadScreen() {
 
   return (
     <View style={{ flex: 1, backgroundColor: c.bg }}>
-      <Bar onBack={back} right={<IconButton icon="more" label="More actions" onPress={() => setSheet('actions')} />} />
+      <Bar onBack={back} right={<>{view === 'trash' ? null : <IconButton icon="trash" label="Delete" onPress={() => pick('trash')} />}<IconButton icon="more" label="More actions" onPress={() => setSheet('actions')} /></>} />
       {htmlMsg ? (
         <View style={{ flex: 1 }}>
           {title}

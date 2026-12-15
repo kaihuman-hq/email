@@ -8,7 +8,7 @@ import { font, gutter, lift, useTheme } from '../theme';
 import { rowTime } from '../time-core';
 import { Avatar } from './Avatar';
 import { tzo, useNow } from './clock';
-import { TILE, UnreadMark } from './Row';
+import { TILE, UnreadDot } from './Row';
 import { T } from './T';
 
 /** Horizontal margin of a list stack card (its text lines up with thread rows). */
@@ -36,13 +36,14 @@ function Body({ stack, lines }: { stack: Stack; lines: number }) {
   return (
     <View style={{ flex: 1, marginLeft: 14, gap: 2 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+        {u ? <UnreadDot /> : null}
         <T v="sender" c={u ? 'fg' : 'fg2'} numberOfLines={1} style={{ flexShrink: 1, fontFamily: u ? font.serifMedium : font.serif }}>
           {stack.title}
         </T>
         <View style={{ flex: 1 }} />
         <T v="time" c={u ? 'fg2' : 'mut'}>{rowTime(stack.at, now, tzo())}</T>
       </View>
-      <T v="subject" c={u ? 'fg' : 'fg2'} numberOfLines={lines}>{stack.newest.subject}</T>
+      <T v="subject" c={u ? 'fg' : 'fg2'} weight={u ? 'medium' : 'regular'} numberOfLines={lines}>{stack.newest.subject}</T>
       <T v="snippet" c="mut" numberOfLines={1}>
         {`${stack.n} conversations${u ? ` · ${stack.unread} unread` : ''}`}
       </T>
@@ -64,7 +65,6 @@ export const StackRow = memo(function StackRow({ stack, onPress, onLongPress, pa
       <Pressable onPress={onPress} onLongPress={onLongPress} accessibilityRole="button" accessibilityLabel={label}
         style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'flex-start', paddingVertical: 15, paddingHorizontal: pad,
           minHeight: 84 * Math.max(1, fontScale * 0.9), backgroundColor: pressed ? c.paper2 : (surface ?? 'transparent') })}>
-        {u ? <UnreadMark pad={pad} top={19} /> : null}
         <View style={{ paddingTop: 4, marginRight: -6 }}><Pile stack={stack} /></View>
         <Body stack={stack} lines={lines} />
       </Pressable>
@@ -84,7 +84,6 @@ export const StackRow = memo(function StackRow({ stack, onPress, onLongPress, pa
         style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'flex-start', borderRadius: 16, paddingVertical: 14,
           paddingHorizontal: inner, minHeight: 80 * Math.max(1, fontScale * 0.9), borderWidth: 1, borderColor: c.edge,
           backgroundColor: pressed ? c.paper2 : c.card, ...lift(c, 1) })}>
-        {u ? <View style={{ position: 'absolute', left: 6, top: 18, width: 3, height: 15, borderRadius: 2, backgroundColor: c.mark }} /> : null}
         <View style={{ paddingTop: 2 }}>
           <Avatar tile={stack.newest.from.tile} addr={stack.newest.from.addr} name={stack.newest.from.name} size={TILE} ring={false} />
         </View>

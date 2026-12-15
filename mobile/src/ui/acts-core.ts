@@ -18,3 +18,9 @@ export const canLater = (item: Item): boolean => item.t === 'thread';
 export function allOk(out: { results: { ok: boolean }[] } | null | undefined): boolean {
   return !!out && out.results.length > 0 && out.results.every((r) => r.ok);
 }
+
+/** Delete: a thread to Trash; a stack deletes all its threads from its own container. */
+export function trashOps(item: Item): Op[] {
+  if (item.t === 'stack') return [{ op: 'stack_trash', key: item.key, from: item.newest.container }];
+  return [{ op: 'trash', ids: [item.id] }];
+}

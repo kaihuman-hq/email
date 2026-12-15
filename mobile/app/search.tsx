@@ -12,9 +12,12 @@ import { font, space } from '../src/theme/tokens';
 import { rowTime } from '../src/time-core';
 import { Avatar } from '../src/ui/Avatar';
 import { tzo, useNow } from '../src/ui/clock';
-import { UnreadMark } from '../src/ui/Row';
+import { UnreadDot } from '../src/ui/Row';
 import { T } from '../src/ui/T';
 import { add } from '../src/search/recent-core.ts';
+import { SelectHead } from '../src/select/SelectHead';
+import { useSelection } from '../src/select/useSelection';
+import { Icon } from '../src/ui/Icon';
 import { parseMarks } from '../src/search/mark-core.ts';
 
 const KEY = 'search:recent';
@@ -80,13 +83,21 @@ export default function SearchScreen() {
     } finally { setGmailBusy(false); }
   };
 
+  const S = useSelection({ view: 'needs-answer', items: rows });
   const row = ({ item }: { item: Thread }) => (
-    <Pressable accessibilityRole="button" accessibilityLabel={`${item.from.name || item.from.addr}, ${item.subject}`} onPress={() => router.push(`/thread/${item.id}` as never)}
-      style={({ pressed }) => [st.row, { borderBottomColor: p.line, backgroundColor: pressed ? p.paper2 : 'transparent' }]}>
-      {item.unread ? <UnreadMark pad={gutter} top={18} /> : null}
-      <View style={{ paddingTop: 2 }}><Avatar tile={item.from.tile} addr={item.from.addr} name={item.from.name} size={36} /></View>
+    <Pressable accessibilityRole="button" accessibilityLabel={`${item.from.name || item.from.addr}, ${item.subject}`}
+      accessibilityState={S.selecting ? { selected: S.isSel(item.id) } : undefined}
+      onPress={() => (S.selecting ? S.pick(item.id) : router.push(`/thread/${item.id}` as never))}
+      onLongPress={() => S.pick(item.id)}
+      style={({ pressed }) => [st.row, { borderBottomColor: p.line, backgroundColor: pressed || S.isSel(item.id) ? p.paper2 : 'transparent' }]}>
+      <View style={{ paddingTop: 2 }}>
+        {S.isSel(item.id)
+          ? <View style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: p.acc, alignItems: 'center', justifyContent: 'center' }}><Icon name="check" color={p.onAcc} size={16} /></View>
+          : <Avatar tile={item.from.tile} addr={item.from.addr} name={item.from.name} size={36} />}
+      </View>
       <View style={{ flex: 1, gap: 2 }}>
         <View style={st.top}>
+          {item.unread ? <UnreadDot /> : null}
           <T v="sender" c={item.unread ? 'fg' : 'fg2'} numberOfLines={1}
             style={{ flex: 1, fontSize: 17, fontFamily: item.unread ? font.serifMedium : font.serif }}>{item.from.name || item.from.addr}</T>
           <T v="time" c="mut">{rowTime(item.at, now, tzo())}</T>
@@ -103,6 +114,7 @@ export default function SearchScreen() {
 
   const head = (
     <View>
+      <SelectHead show={!S.selecting && rows.length > 0} onPress={S.enter} />
       {notice ? <Text style={[st.note, { color: p.mut }]}>{notice}</Text> : null}
       {dym ? (
         <Pressable accessibilityRole="button" accessibilityLabel={`Search ${dym} instead`} onPress={() => setQ(dym)}>
@@ -134,8 +146,8 @@ export default function SearchScreen() {
         </View>
       ) : (
         <FlatList
-          data={rows} keyExtractor={(t) => t.id} renderItem={row} ListHeaderComponent={head} keyboardShouldPersistTaps="handled"
-          onEndReached={more} onEndReachedThreshold={0.6} contentContainerStyle={{ paddingBottom: ins.bottom + space.xl }}
+          data={rows} extraData={S.sel} keyExtractor={(t) => t.id} renderItem={row} ListHeaderComponent={head} keyboardShouldPersistTaps="handled"
+          onEndReached={more} onEndReachedThreshold={0.6} contentContainerStyle={{ paddingBottom: ins.bottom + space.xl + (S.selecting ? 120 : 0) }}
           ListEmptyComponent={done ? (
             <View>
               <Text style={[st.empty, { color: p.mut }]}>No mail matches.</Text>
@@ -147,6 +159,7 @@ export default function SearchScreen() {
           ) : undefined}
         />
       )}
+      {S.layer}
     </View>
   );
 }

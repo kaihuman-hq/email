@@ -1,6 +1,6 @@
 // Thread row, three calm lines on paper (grows with the font scale, never clips):
 // sender in the serif + time; subject; the muted snippet (or Today's italic note).
-// Unread = a short accent mark in the margin + a heavier serif and ink-dark subject; read = softer ink.
+// Unread = a solid accent dot before the sender + a heavier serif and ink-dark subject; read = softer ink.
 import { memo } from 'react';
 import { Pressable, View } from 'react-native';
 import type { Thread } from '../api/types';
@@ -14,10 +14,12 @@ import { T } from './T';
 export const TILE = 40;
 export const ROW_TEXT_INSET = gutter + TILE + 14;
 
-/** The unread mark: a short accent stroke in the left margin, level with the sender line. */
-export function UnreadMark({ pad, top }: { pad: number; top: number }) {
+export const DOT = 8;
+
+/** The unread mark: a solid accent dot, placed right before the sender name (and the header's "N unread"). */
+export function UnreadDot({ size = DOT }: { size?: number }) {
   const { c } = useTheme();
-  return <View style={{ position: 'absolute', left: Math.max(5, pad / 2 - 1.5), top, width: 3, height: 15, borderRadius: 2, backgroundColor: c.mark }} />;
+  return <View testID="unread-dot" style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: c.mark }} />;
 }
 
 /** Small state tag (To do, Set aside, until …): quiet paper chip, no accent. */
@@ -54,7 +56,7 @@ export const Row = memo(function Row({ thread, note, onPress, onLongPress, pad =
   return (
     <Pressable
       onPress={selecting ? onSelect : onPress}
-      onLongPress={onLongPress}
+      onLongPress={onLongPress ?? onSelect}
       accessibilityRole="button"
       accessibilityState={selecting || selected ? { selected: !!selected } : undefined}
       accessibilityLabel={`${u ? 'Unread. ' : ''}${sender}. ${thread.subject}. ${time}`}
@@ -64,7 +66,6 @@ export const Row = memo(function Row({ thread, note, onPress, onLongPress, pad =
         flexDirection: 'row', alignItems: 'flex-start', minHeight: 84 * Math.max(1, fontScale * 0.9),
         paddingVertical: padY, paddingHorizontal: pad, backgroundColor: pressed || selected ? c.paper2 : (surface ?? 'transparent'),
       })}>
-      {u ? <UnreadMark pad={pad} top={padY + 4} /> : null}
       {/* Not its own accessible element (no button in a button): screen readers select via the row's action. */}
       <Pressable
         accessible={false} testID={`select-${thread.id}`}
@@ -79,6 +80,7 @@ export const Row = memo(function Row({ thread, note, onPress, onLongPress, pad =
       </Pressable>
       <View style={{ flex: 1, marginLeft: 14, gap: 2 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          {u ? <UnreadDot /> : null}
           <T v="sender" c={u ? 'fg' : 'fg2'} numberOfLines={1}
             style={{ flexShrink: 1, fontFamily: u ? font.serifMedium : font.serif }}>
             {sender}

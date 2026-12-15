@@ -61,7 +61,7 @@ export function DeckCard({ sender, onAllow, onBlock, active, depth, ref }: DeckC
   const scale = useSharedValue(pose.scale);
   const lift = useSharedValue(pose.lift);
   const held = useSharedValue(0);
-  const last = useSharedValue<-1 | 0 | 1>(0);
+  const last = useSharedValue<-2 | -1 | 0 | 1>(0);
   const flying = useSharedValue(false);
   const prevDepth = useRef(depth);
 

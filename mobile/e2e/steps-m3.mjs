@@ -81,6 +81,18 @@ export async function m3({ page, check, seen, hidden, D }) {
   await page.getByRole('button', { name: 'Done', exact: true }).last().click();
   check('bulk Done: pill "3 done"', await seen(page.getByText('3 done', { exact: true })));
 
+  // Select button, then Delete in the bar removes the selected rows
+  await open('list');
+  await seen(avatars);
+  const picked = [await avatars.nth(0).getAttribute('data-testid'), await avatars.nth(1).getAttribute('data-testid')];
+  await btn('Select').first().click();
+  await avatars.nth(0).click();
+  await avatars.nth(1).click();
+  check('Select button: 2 selected', await seen(page.getByText('2 selected', { exact: true })));
+  await page.getByRole('button', { name: 'Delete', exact: true }).last().click();
+  check('bulk Delete: pill "2 deleted"', await seen(page.getByText('2 deleted', { exact: true })));
+  check('bulk Delete: rows gone', await page.waitForFunction((ids) => ids.every((id) => !document.querySelector(`[data-testid="${id}"]`)), picked, { timeout: 5000 }).then(() => true, () => false));
+
   // Rule from mail
   await open(`thread/${T}`);
   await actions();
