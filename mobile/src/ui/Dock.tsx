@@ -1,16 +1,16 @@
 // The one floating dock (dock-core.ts): a round Today / Mail toggle (it shows where it goes; on Search
-// it closes the search), a search field (typing opens Search with the query; on Search it is the live
-// input) and the round compose button. More and the Demo chip live in the top action space
+// it closes the search), a search field (a tap opens Search, typed text goes along; on Search it is the
+// live input) and the round compose button. More and the Demo chip live in the top action space
 // (TopActions.tsx). Remembers the last root tab for goBack(). iOS 26: GlassView when the API is there,
 // else blurred paper; web: plain paper. Hides while scrolling down (useDockHider), comes back on scroll
 // up; rides above the keyboard.
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, StyleSheet, TextInput, View, type ViewStyle } from 'react-native';
 import Animated, {
   useAnimatedKeyboard, useAnimatedScrollHandler, useAnimatedStyle, useSharedValue, withSpring, withTiming, type SharedValue,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { BlurView } from 'expo-blur';
 import { GlassView, isGlassEffectAPIAvailable } from 'expo-glass-effect';
 import { goBack } from '../nav/back';
@@ -117,12 +117,21 @@ export function Dock({ active, hidden, search }: { active: DockTab; hidden?: Sha
   const [own, setOwn] = useState('');
   const field = useRef<React.ComponentRef<typeof TextInput>>(null);
   useEffect(() => { setLastTab(tabOf(active)); }, [active]);
-  const open = (q: string) => {
-    const href = searchHref(q);
-    if (!href) return;
+  // Outside Search a tap on the field opens Search at once (its own field takes the focus), so no
+  // keystroke lands in this field while the screen changes; `gone` stops a second push until this
+  // screen is shown again.
+  const gone = useRef(false);
+  useFocusEffect(useCallback(() => { gone.current = false; }, []));
+  const go = (href: string) => {
+    if (gone.current) return;
+    gone.current = true;
     setOwn('');
     field.current?.blur();
     router.push(href as never);
+  };
+  const open = (q: string) => {
+    const href = searchHref(q);
+    if (href) go(href);
   };
   const round = { width: h, height: h, borderRadius: h, alignItems: 'center', justifyContent: 'center' } as const;
   return (
@@ -145,6 +154,7 @@ export function Dock({ active, hidden, search }: { active: DockTab; hidden?: Sha
             onChangeText={search ? search.onChange : (t) => { setOwn(t); open(t); }}
             onSubmitEditing={search ? undefined : (e) => open(e.nativeEvent.text)}
             autoFocus={search?.autoFocus}
+            onFocus={search ? undefined : () => go('/search')}
             placeholder="Search mail" accessibilityLabel="Search mail" placeholderTextColor={c.mut}
             autoCapitalize="none" autoCorrect={false} returnKeyType="search" clearButtonMode="while-editing"
             style={{ flex: 1, height: h, color: c.fg, fontFamily: font.sans, fontSize: 16 * k, outlineStyle: 'none' } as never} />

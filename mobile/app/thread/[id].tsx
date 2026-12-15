@@ -16,6 +16,7 @@ import { Chip, Letters, Notice, trackerText } from '../../src/clear/Letters';
 import { foldDate } from '../../src/time-core';
 import { enter, gutter, useTheme } from '../../src/theme';
 import { Bar, IconButton } from '../../src/ui/Bar';
+import { StatusScrim } from '../../src/ui/TopActions';
 import { Button } from '../../src/ui/Button';
 import { Empty } from '../../src/ui/Empty';
 import { Hairline } from '../../src/ui/Hairline';
@@ -214,6 +215,7 @@ export default function ThreadScreen() {
             onSender={(m) => { setSender(m.from); setSheet('sender'); }} />
         </ScrollView>
       )}
+      {htmlMsg ? null : <StatusScrim />}
 
       {failed ? (
         <View style={{ paddingHorizontal: gutter, paddingBottom: 8 }}><T v="meta" c="warn" accessibilityRole="alert">That did not go through. The mail stays here.</T></View>

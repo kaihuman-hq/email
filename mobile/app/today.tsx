@@ -24,7 +24,7 @@ import { ROW_TEXT_INSET, Row } from '../src/ui/Row';
 import { StackRow } from '../src/ui/StackRow';
 import { T } from '../src/ui/T';
 import { Tile } from '../src/ui/Tile';
-import { TopActions } from '../src/ui/TopActions';
+import { StatusScrim, TopActions } from '../src/ui/TopActions';
 import { done, later, trash } from '../src/ui/acts';
 import { tzo, useNow } from '../src/ui/clock';
 import { setQueue } from '../src/ui/queue';
@@ -244,6 +244,7 @@ export default function Today() {
           ))}
         </View>
       </Animated.ScrollView>
+      <StatusScrim />
       <Dock active="today" hidden={hidden} />
     </View>
   );

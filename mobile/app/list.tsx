@@ -19,7 +19,7 @@ import { Sheet, SheetItem } from '../src/ui/Sheet';
 import { UnreadDot } from '../src/ui/Row';
 import { ViewStrip } from '../src/ui/ViewStrip';
 import { T } from '../src/ui/T';
-import { TopActions } from '../src/ui/TopActions';
+import { StatusScrim, TopActions } from '../src/ui/TopActions';
 import { SHELF, VIEW_TITLE, isView } from '../src/ui/views';
 import { Bar } from '../src/ui/Bar';
 import { ViewList } from '../src/lists/ViewList';
@@ -108,6 +108,7 @@ function MailListScreen() {
   return (
     <View style={{ flex: 1, backgroundColor: c.bg }}>
       <MailList key={view} view={view} header={header} onScroll={onScroll} />
+      <StatusScrim />
       {stuck ? (
         <Animated.View entering={FadeIn.duration(120)} exiting={FadeOut.duration(120)}
           style={{ position: 'absolute', left: 0, right: 0, top: 0, paddingTop: insets.top + 6, paddingBottom: 8,

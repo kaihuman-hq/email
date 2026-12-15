@@ -6,7 +6,7 @@ import { gutter, useTheme } from '../src/theme';
 import { Dock, useDockHider } from '../src/ui/Dock';
 import { MailList } from '../src/ui/MailList';
 import { T } from '../src/ui/T';
-import { TopActions } from '../src/ui/TopActions';
+import { StatusScrim, TopActions } from '../src/ui/TopActions';
 import { VIEW_TITLE, isView } from '../src/ui/views';
 
 export default function StackScreen() {
@@ -28,6 +28,7 @@ export default function StackScreen() {
             </View>
           </View>
         )} />
+      <StatusScrim />
       <Dock active="mail" hidden={hidden} />
     </View>
   );

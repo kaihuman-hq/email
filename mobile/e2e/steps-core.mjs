@@ -29,9 +29,11 @@ export async function core({ page, check, seen, gone, D, demo }) {
   check('More on Today (top action space)', await seen(page.getByRole('button', { name: 'More', exact: true })));
   check('dock toggle on Today goes to Mail', await seen(page.getByTestId('dock-toggle').and(page.getByRole('button', { name: 'Mail', exact: true }))));
 
-  // 1a dock search field: typing opens Search with the query, the dock field stays the live input
-  await page.getByTestId('dock-search').first().fill('re');
-  check('dock field opens Search', await page.waitForURL(/\/search\?q=re/, { timeout: 8000 }).then(() => true, () => false));
+  // 1a dock search field: a tap opens Search, its dock field is the live input (no keystroke lost)
+  await page.getByTestId('dock-search').first().click();
+  check('dock field opens Search', await page.waitForURL(/\/search/, { timeout: 8000 }).then(() => true, () => false));
+  await page.waitForTimeout(400);
+  await page.keyboard.type('re', { delay: 40 });
   check('Search keeps the query in the dock field', await page.waitForFunction(() =>
     [...document.querySelectorAll('[data-testid=dock-search]')].some((e) => e.offsetParent && e.value === 're'), null, { timeout: 5000 }).then(() => true, () => false));
   await page.getByRole('button', { name: 'Close search' }).first().click();

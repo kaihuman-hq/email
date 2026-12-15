@@ -4,6 +4,7 @@
 import { useState } from 'react';
 import { Pressable, View } from 'react-native';
 import { router } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useSession } from '../data/session';
 import { MoreSheet } from '../sheets/More';
 import { useTheme } from '../theme';
@@ -39,4 +40,19 @@ export function MoreLeft() {
 /** Top action space of a main screen; `onBack` swaps More for a back chevron (stacks). */
 export function TopActions({ right, onBack, backLabel }: { right?: React.ReactNode; onBack?: () => void; backLabel?: string }) {
   return <Bar left={onBack ? undefined : <MoreLeft />} onBack={onBack} backLabel={backLabel} right={right} />;
+}
+
+/** Paper band over the status bar for screens whose top action space scrolls away, so content
+ * that scrolls up never runs under the clock. Absolute, never takes touches; put it after the
+ * scroller. A short fade under the band keeps the edge soft. */
+export function StatusScrim() {
+  const { c } = useTheme();
+  const insets = useSafeAreaInsets();
+  if (!insets.top) return null;
+  return (
+    <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, top: 0 }}>
+      <View style={{ height: insets.top, backgroundColor: c.bg }} />
+      {[0.7, 0.4, 0.15].map((o) => <View key={o} style={{ height: 3, backgroundColor: c.bg, opacity: o }} />)}
+    </View>
+  );
 }
