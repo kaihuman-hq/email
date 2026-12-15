@@ -1,4 +1,4 @@
-// More sheet (Dock `⋯`): every screen the Dock has no tab for, from src/nav/more-core.ts. Rows not
+// More sheet (top action space `⋯` on Today / Mail): every screen the dock has no button for, from src/nav/more-core.ts. Rows not
 // built yet stay visible but inert ("Coming soon"). A pick closes the sheet, then opens the route.
 import { Pressable, View } from 'react-native';
 import { router } from 'expo-router';

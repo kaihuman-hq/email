@@ -66,7 +66,8 @@ export default function Project() {
   return (
     <View style={{ flex: 1, backgroundColor: c.bg }}>
       <Bar onBack={() => goBack('/projects')} title={<T v="ui" weight="semi" numberOfLines={1} accessibilityRole="header">{p}</T>} />
-      {tab === 'mail' ? <ViewList key={p} view="project" p={p} header={header} /> : <People p={p} header={header} />}
+      {tab === 'mail' ? <ViewList key={p} view="project" p={p}
+        header={(sel) => <>{sel ? <View style={{ alignItems: 'flex-end', paddingHorizontal: 8 }}>{sel}</View> : null}{header}</>} /> : <People p={p} header={header} />}
     </View>
   );
 }

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { STRIP, stripItems, neighbour, badge } from './strip-core.ts';
+import { STRIP, VIEW_ICON, pillLabel, stripItems, neighbour, badge } from './strip-core.ts';
 
 test('strip order: screener first, containers, then pinned views', () => {
   assert.deepEqual(STRIP.slice(0, 6), ['screener', 'needs-answer', 'waiting', 'feed', 'paper-trail', 'done']);
@@ -37,4 +37,17 @@ test('neighbour skips the screener route and stops at the ends', () => {
   assert.equal(neighbour('needs-answer', 1), 'waiting');
   assert.equal(neighbour('done', 1), 'todos');
   assert.equal(neighbour(STRIP[STRIP.length - 1], 1), undefined);
+});
+
+test('every view has its own icon', () => {
+  const icons = STRIP.map((v) => VIEW_ICON[v]);
+  assert.equal(new Set(icons).size, STRIP.length);
+  assert.equal(stripItems({}, 'feed').find((i) => i.view === 'feed')!.icon, 'lines');
+});
+
+test('screen-reader label keeps the name and the count', () => {
+  const items = stripItems({ 'needs-answer': { total: 9, unread: 3 }, screener: { total: 2, unread: 0 } }, 'done');
+  assert.equal(pillLabel(items.find((i) => i.view === 'needs-answer')!), 'Needs answer, 3 unread');
+  assert.equal(pillLabel(items.find((i) => i.view === 'screener')!), 'Screener, 2 waiting');
+  assert.equal(pillLabel(items.find((i) => i.view === 'done')!), 'Done');
 });

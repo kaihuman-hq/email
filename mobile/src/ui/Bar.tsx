@@ -1,4 +1,6 @@
-// Top bar: back (chevron), a title (text or node), actions at the right. Paper, no box.
+// Top action space: back (chevron) or a custom left slot, a title (text or node), actions at the
+// right. Paper, no box. Main screens put it inside their scroll content (TopActions.tsx), so it
+// scrolls away with the content and is only there at the top.
 import { Pressable, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { gutter, useTheme } from '../theme';
@@ -16,14 +18,14 @@ export function IconButton({ icon, label, onPress, color }: { icon: Parameters<t
   );
 }
 
-export function Bar({ onBack, title, right, backLabel = 'Back' }: {
-  onBack?: () => void; title?: React.ReactNode; right?: React.ReactNode; backLabel?: string;
+export function Bar({ onBack, left, title, right, backLabel = 'Back' }: {
+  onBack?: () => void; left?: React.ReactNode; title?: React.ReactNode; right?: React.ReactNode; backLabel?: string;
 }) {
   const insets = useSafeAreaInsets();
   return (
     <View style={{ paddingTop: insets.top, paddingHorizontal: gutter - 12 }}>
       <View style={{ minHeight: 52, flexDirection: 'row', alignItems: 'center' }}>
-        {onBack ? <IconButton icon="back" label={backLabel} onPress={onBack} /> : <View style={{ width: 12 }} />}
+        {left ?? (onBack ? <IconButton icon="back" label={backLabel} onPress={onBack} /> : <View style={{ width: 12 }} />)}
         <View style={{ flex: 1, paddingHorizontal: 4 }}>
           {typeof title === 'string' ? <T v="ui" weight="semi" numberOfLines={1}>{title}</T> : title}
         </View>

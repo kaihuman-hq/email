@@ -9,7 +9,7 @@ import { useList } from '../data/queries';
 import { SwipeRow } from '../gestures/SwipeRow';
 import { listLayout, rowExit, useTheme } from '../theme';
 import { done, later, trash } from './acts';
-import { SelectHead } from '../select/SelectHead';
+import { SelectButton } from '../select/SelectButton';
 import { useSelection } from '../select/useSelection';
 import { useDockHider, useDockInset } from './Dock';
 import { Empty } from './Empty';
@@ -23,7 +23,9 @@ import { VIEW_EMPTY } from './views';
 const keyOf = (i: Item) => (i.t === 'stack' ? `s:${i.key}` : i.id);
 
 export function MailList({ view, stack, header, onScroll, emptyText }: {
-  view: MailView; stack?: string; header: (total: number | undefined) => React.ReactElement; emptyText?: string;
+  view: MailView; stack?: string; emptyText?: string;
+  /** `select` = the Select button for the top action space (null while selecting / empty). */
+  header: (total: number | undefined, select: React.ReactNode) => React.ReactElement;
   onScroll?: ReturnType<typeof useDockHider>['onScroll'];
 }) {
   const { c, reduceMotion } = useTheme();
@@ -76,7 +78,7 @@ export function MailList({ view, stack, header, onScroll, emptyText }: {
       keyExtractor={keyOf}
       renderItem={renderItem}
       itemLayoutAnimation={listLayout(reduceMotion)}
-      ListHeaderComponent={<>{header(total)}<SelectHead show={!selecting && items.length > 0} onPress={S.enter} /></>}
+      ListHeaderComponent={header(total, !selecting && items.length > 0 ? <SelectButton onPress={S.enter} /> : null)}
       ListEmptyComponent={q.isPending ? undefined : q.isError
         ? <Empty title="Mail is out of reach." lines={['Check the connection, then pull to try again.']} action="Try again" onAction={refresh} />
         : <Empty title={emptyText ?? VIEW_EMPTY[view]} lines={!stack && ['needs-answer', 'waiting', 'feed', 'paper-trail'].includes(view) ? ['New mail lands here on its own.'] : []} />}

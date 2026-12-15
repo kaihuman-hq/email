@@ -176,11 +176,15 @@ export default function ThreadScreen() {
     </Animated.View>
   );
 
+  // Top action space: back, Delete, More actions. In the text reader it scrolls away with the letters;
+  // over an HTML frame (which scrolls on its own) it stays.
+  const top = <Bar onBack={back} right={<>{view === 'trash' ? null : <IconButton icon="trash" label="Delete" onPress={() => pick('trash')} />}<IconButton icon="more" label="More actions" onPress={() => setSheet('actions')} /></>} />;
+
   return (
     <View style={{ flex: 1, backgroundColor: c.bg }}>
-      <Bar onBack={back} right={<>{view === 'trash' ? null : <IconButton icon="trash" label="Delete" onPress={() => pick('trash')} />}<IconButton icon="more" label="More actions" onPress={() => setSheet('actions')} /></>} />
       {htmlMsg ? (
         <View style={{ flex: 1 }}>
+          {top}
           {title}
           {doc.invite ? <View style={{ paddingBottom: 14, marginTop: -16 }}><Invite id={id} inv={doc.invite} /></View> : null}
           <View style={{ paddingHorizontal: gutter, paddingBottom: 14, gap: 12 }}>
@@ -202,6 +206,7 @@ export default function ThreadScreen() {
         </View>
       ) : (
         <ScrollView contentContainerStyle={{ paddingBottom: 24 }}>
+          {top}
           {title}
           <Hairline />
           {doc.invite ? <Invite id={id} inv={doc.invite} /> : null}

@@ -3,7 +3,6 @@
 import { useCallback, useState } from 'react';
 import { Pressable, RefreshControl, View } from 'react-native';
 import Animated from 'react-native-reanimated';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
 import type { AgendaEvent, Home, Item, Section, SectionKey, View as MailView } from '../src/api/types';
 import { invalidate, useHome, useSyncProblems } from '../src/data/queries';
@@ -13,7 +12,6 @@ import { showPill } from '../src/actions/pill';
 import { ERROR_MS } from '../src/actions/pill-core';
 import { problemLine } from '../src/outbox/outbox-core';
 import { Button } from '../src/ui/Button';
-import { useSession } from '../src/data/session';
 import { agendaTime, countLine, greeting, headline, summaryLine } from '../src/time-core';
 import { enter, gutter, listLayout, rowExit, useTheme } from '../src/theme';
 import { Card } from '../src/ui/Card';
@@ -21,12 +19,12 @@ import { Dock, useDockHider, useDockInset } from '../src/ui/Dock';
 import { Empty } from '../src/ui/Empty';
 import { Hairline } from '../src/ui/Hairline';
 import { Icon } from '../src/ui/Icon';
-import { IconButton } from '../src/ui/Bar';
 import { Ring } from '../src/ui/Ring';
 import { ROW_TEXT_INSET, Row } from '../src/ui/Row';
 import { StackRow } from '../src/ui/StackRow';
 import { T } from '../src/ui/T';
 import { Tile } from '../src/ui/Tile';
+import { TopActions } from '../src/ui/TopActions';
 import { done, later, trash } from '../src/ui/acts';
 import { tzo, useNow } from '../src/ui/clock';
 import { setQueue } from '../src/ui/queue';
@@ -55,7 +53,7 @@ function Header({ home }: { home: Home }) {
   const share = home.handled_today + home.open > 0 ? home.handled_today / (home.handled_today + home.open) : 1;
   const ring = 64 * Math.min(Math.max(fontScale, 1), 1.3);
   return (
-    <View style={{ paddingHorizontal: gutter + 2, paddingTop: 30, paddingBottom: 28 }}>
+    <View style={{ paddingHorizontal: gutter + 2, paddingTop: 8, paddingBottom: 28 }}>
       <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 16 }}>
         <View style={{ flex: 1, gap: 4 }}>
           <T v="eyebrow" c="mut">{`${h.month} · ${greeting(now, tzo())}`}</T>
@@ -203,8 +201,6 @@ function Calm({ home }: { home: Home }) {
 
 export default function Today() {
   const { c, reduceMotion } = useTheme();
-  const insets = useSafeAreaInsets();
-  const { mode } = useSession();
   const q = useHome();
   const { hidden, onScroll } = useDockHider();
   const space = useDockInset();
@@ -231,12 +227,10 @@ export default function Today() {
       <Animated.ScrollView
         onScroll={onScroll}
         scrollEventThrottle={16}
-        contentContainerStyle={{ paddingTop: insets.top, paddingBottom: space }}
+        contentContainerStyle={{ paddingBottom: space }}
         refreshControl={<RefreshControl refreshing={pulling} onRefresh={refresh} tintColor={c.mut} />}>
-        {/* Settings, also while home loads or fails (scrolls with the header). */}
-        <View style={{ position: 'absolute', top: insets.top + 4, right: gutter - 10, zIndex: 2 }}>
-          <IconButton icon="gear" label="Settings" color={c.mut} onPress={() => router.push('/settings')} />
-        </View>
+        {/* More (Settings inside) and the Demo chip, also while home loads or fails; scrolls away. */}
+        <TopActions />
         {home ? <Header home={home} /> : <View style={{ height: 180 }} />}
         {q.isError && !home ? (
           <Empty title="Mail is out of reach." lines={['Check the connection, then pull to try again.']} action="Try again" onAction={refresh} />
@@ -250,7 +244,7 @@ export default function Today() {
           ))}
         </View>
       </Animated.ScrollView>
-      <Dock active="today" hidden={hidden} demo={mode?.kind === 'demo'} />
+      <Dock active="today" hidden={hidden} />
     </View>
   );
 }
