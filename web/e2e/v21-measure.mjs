@@ -181,7 +181,8 @@ for (const net of [false, true]) {
   // v22 (inline reply, server drafts, view prefetch) adds ~4 KB: budget 280 KB, was 270.
   // Fix round (key remap + keymap.json, draft rev conflict / uploads, keyset tails) ~10 KB: 300 KB.
   // fix2: palette, compose parts and the send toast are chunks (243 KB): budget 250 KB.
-  assert.ok(sizes.app < 250_000, `app.js ${sizes.app} B under 250 KB`);
+  // Agent API merge onto main (main at 249,999 B): budget 255 KB.
+  assert.ok(sizes.app < 255_000, `app.js ${sizes.app} B under 255 KB`);
   assert.ok(sizes.perRow < 1500, `list HTML ${sizes.perRow} B per row under 1.5 KB`);
   // `g k` loads the calendar chunk once and the calendar mounts.
   const cal = [];
