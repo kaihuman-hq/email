@@ -18,7 +18,18 @@ export type View2 = View | 'spam' | 'trash' | 'needs-you' | 'label' | 'project';
 /** Merged into State. */
 export interface State2 { remind_at?: number; delete_on?: string }
 /** Merged into Thread; `projects` omitted when empty. */
-export interface Thread2 { projects?: string[] }
+export interface Thread2 {
+  projects?: string[];
+  /** Developer mail (GitHub / npm / crates.io): desktop's `.ref` and status chip. */
+  dev?: Dev; category?: string; warn?: string; invite?: RowInvite;
+}
+export interface Dev {
+  source: 'github' | 'npm' | 'crates'; repo?: string;
+  kind: 'pr' | 'issue' | 'ci' | 'release' | 'security' | 'package' | 'account' | 'other';
+  status: 'open' | 'merged' | 'closed' | 'failed' | 'passed' | 'info';
+  ref?: string; title: string; needs?: string; status_label?: string;
+}
+export interface RowInvite { kind: 'invite' | 'update' | 'cancelled' | 'reply'; when?: string; answer?: 'yes' | 'maybe' | 'no' }
 export interface Invite {
   title: string; start: number; end: number; all_day: boolean; where?: string;
   answer?: 'yes' | 'maybe' | 'no'; cancelled: boolean; can_answer: boolean;

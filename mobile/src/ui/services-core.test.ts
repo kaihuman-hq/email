@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { brandFor, brandBySlug, initials, hueOf } from './services-core.ts';
+import { BRANDS, brandFor, brandBySlug, initials, hueOf } from './services-core.ts';
 
 test('brand by sender domain, subdomains included', () => {
   assert.equal(brandFor('notifications@github.com')?.name, 'GitHub');
@@ -34,4 +34,12 @@ test('hue is stable per address and in range', () => {
   assert.equal(hueOf('maya@x.example'), hueOf('MAYA@x.example'));
   const h = hueOf('dana@x.example');
   assert.ok(h >= 0 && h < 360);
+});
+
+test('crates.io mail gets the Rust mark; every slug has a logo file', async () => {
+  assert.equal(brandFor('noreply@crates.io')?.slug, 'rust');
+  const { existsSync } = await import('node:fs');
+  for (const b of BRANDS) {
+    if (b.slug) assert.ok(existsSync(new URL(`../../../web/src/logos/${b.slug}.svg`, import.meta.url)), b.slug);
+  }
 });

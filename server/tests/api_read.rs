@@ -406,3 +406,95 @@ async fn upload_zero_tick_and_events_aliases() {
             .starts_with("text/event-stream")
     );
 }
+
+fn add_mail(state: &AppState, id: i64, from: &str, subject: &str, body: &str) {
+    state
+        .db
+        .with_conn(|conn| {
+            let m = NewMessage {
+                gm_msgid: id,
+                gm_thrid: id,
+                imap_uid: id as u32,
+                message_id_header: format!("<m{id}@x>"),
+                from_addr: from.into(),
+                from_name: "Bot".into(),
+                to_addrs: vec!["me@gmail.com".into()],
+                subject: subject.into(),
+                body_text: body.into(),
+                received_at: 1_700_000_000 + id,
+                ..Default::default()
+            };
+            upsert_message(conn, &m, Container::Feed)?;
+            Ok(())
+        })
+        .unwrap();
+}
+
+#[tokio::test]
+async fn rows_carry_dev_details_and_sender_category() {
+    let (app, st) = ctx();
+    add_mail(
+        &st,
+        1,
+        "notifications@github.com",
+        "[acme/api] Add retries (PR #482)",
+        "Pull request merged by bob",
+    );
+    add_mail(
+        &st,
+        2,
+        "support@npmjs.com",
+        "Successfully published @acme/ui@2.0.1",
+        "",
+    );
+    add_mail(
+        &st,
+        3,
+        "no-reply@crates.io",
+        "crates.io: Successfully published foo@0.3.0",
+        "",
+    );
+    add_mail(&st, 4, "ann@x.com", "Lunch?", "hi");
+    let p: ListPage = json(&app, "/api/v1/list/feed").await;
+    let by = |id: &str| -> email_server::web::api::model::Thread {
+        p.items
+            .iter()
+            .find_map(|i| match i {
+                Item::Thread(t) if t.id == id => Some(t.clone()),
+                _ => None,
+            })
+            .unwrap()
+    };
+    let gh = by("1").dev.expect("github dev");
+    assert_eq!(
+        (
+            gh.source.as_str(),
+            gh.repo.as_deref(),
+            gh.kind.as_str(),
+            gh.status.as_str()
+        ),
+        ("github", Some("acme/api"), "pr", "merged")
+    );
+    assert_eq!(
+        (gh.reference.as_deref(), gh.title.as_str()),
+        (Some("#482"), "Add retries")
+    );
+    assert_eq!(gh.status_label.as_deref(), Some("Merged"));
+    let npm = by("2").dev.expect("npm dev");
+    assert_eq!(
+        (
+            npm.source.as_str(),
+            npm.kind.as_str(),
+            npm.reference.as_deref(),
+            npm.title.as_str()
+        ),
+        ("npm", "package", Some("2.0.1"), "@acme/ui")
+    );
+    let cr = by("3").dev.expect("crates dev");
+    assert_eq!((cr.source.as_str(), cr.title.as_str()), ("crates", "foo"));
+    assert_eq!(by("1").category.as_deref(), Some("dev"));
+    assert!(by("4").dev.is_none());
+    // JSON: `ref`, absent fields omitted.
+    let (_, _, raw) = raw(&app, "/api/v1/list/feed").await;
+    assert!(raw.contains(r##""ref":"#482""##), "{raw}");
+}

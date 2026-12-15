@@ -2,7 +2,7 @@
 
 use maud::{DOCTYPE, Markup, PreEscaped, html};
 
-mod devmail;
+pub(crate) mod devmail;
 mod invite_chip;
 pub(crate) mod services;
 mod snippet;

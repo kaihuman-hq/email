@@ -11,6 +11,8 @@ import { gutter, useTheme } from '../src/theme';
 import { font, space } from '../src/theme/tokens';
 import { rowTime } from '../src/time-core';
 import { Avatar } from '../src/ui/Avatar';
+import { rowChips, rowHead } from '../src/ui/dev-core';
+import { Chips, Ref } from '../src/ui/RowBits';
 import { tzo, useNow } from '../src/ui/clock';
 import { UnreadDot } from '../src/ui/Row';
 import { T } from '../src/ui/T';
@@ -102,15 +104,16 @@ export default function SearchScreen() {
         <View style={st.top}>
           {item.unread ? <UnreadDot /> : null}
           <T v="sender" c={item.unread ? 'fg' : 'fg2'} numberOfLines={1}
-            style={{ flex: 1, fontSize: 17, fontFamily: item.unread ? font.serifMedium : font.serif }}>{item.from.name || item.from.addr}</T>
+            style={{ flex: 1, fontSize: 17, fontFamily: item.unread ? font.serifMedium : font.serif }}>{rowHead(item).sender}</T>
           <T v="time" c="mut">{rowTime(item.at, now, tzo())}</T>
         </View>
-        <T v="subject" c={item.unread ? 'fg' : 'fg2'} weight={item.unread ? 'medium' : 'regular'} numberOfLines={1}>{item.subject}</T>
+        <T v="subject" c={item.unread ? 'fg' : 'fg2'} weight={item.unread ? 'medium' : 'regular'} numberOfLines={1}><Ref text={rowHead(item).ref} />{rowHead(item).subject}</T>
         <Text style={[st.excerpt, { color: p.mut }]} numberOfLines={2}>
           {parseMarks(item.excerpt ?? item.snippet).map((x, i) => x.mark
             ? <Text key={i} style={{ color: p.fg, backgroundColor: p.accSub, fontFamily: font.sansSemi }}>{x.text}</Text>
             : x.text)}
         </Text>
+        <Chips chips={rowChips(item)} max={3} />
       </View>
     </Pressable>
   );

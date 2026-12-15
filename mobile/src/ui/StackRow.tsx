@@ -8,7 +8,9 @@ import { font, gutter, lift, useTheme } from '../theme';
 import { rowTime } from '../time-core';
 import { Avatar } from './Avatar';
 import { tzo, useNow } from './clock';
+import { rowChips, rowHead } from './dev-core';
 import { TILE, UnreadDot } from './Row';
+import { Chip, Ref } from './RowBits';
 import { T } from './T';
 
 /** Horizontal margin of a list stack card (its text lines up with thread rows). */
@@ -33,6 +35,9 @@ function Pile({ stack }: { stack: Stack }) {
 function Body({ stack, lines }: { stack: Stack; lines: number }) {
   const now = useNow();
   const u = stack.unread > 0;
+  const head = rowHead(stack.newest);
+  // The newest member's dev status / attention chip (Failed, Merged, Review requested).
+  const lead = stack.newest.dev ? rowChips({ ...stack.newest, labels: [], projects: [], invite: undefined, warn: undefined, category: undefined })[0] : undefined;
   return (
     <View style={{ flex: 1, marginLeft: 14, gap: 2 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
@@ -43,10 +48,15 @@ function Body({ stack, lines }: { stack: Stack; lines: number }) {
         <View style={{ flex: 1 }} />
         <T v="time" c={u ? 'fg2' : 'mut'}>{rowTime(stack.at, now, tzo())}</T>
       </View>
-      <T v="subject" c={u ? 'fg' : 'fg2'} weight={u ? 'medium' : 'regular'} numberOfLines={lines}>{stack.newest.subject}</T>
-      <T v="snippet" c="mut" numberOfLines={1}>
-        {`${stack.n} conversations${u ? ` · ${stack.unread} unread` : ''}`}
+      <T v="subject" c={u ? 'fg' : 'fg2'} weight={u ? 'medium' : 'regular'} numberOfLines={lines}>
+        <Ref text={head.ref} />{head.subject}
       </T>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+        {lead ? <Chip chip={lead} /> : null}
+        <T v="snippet" c="mut" numberOfLines={1} style={{ flexShrink: 1 }}>
+          {`${stack.n} conversations${u ? ` · ${stack.unread} unread` : ''}`}
+        </T>
+      </View>
     </View>
   );
 }
