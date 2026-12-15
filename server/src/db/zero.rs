@@ -67,13 +67,18 @@ pub struct Recorded {
 }
 
 /// Threads that keep the inbox from zero: Screener, Needs answer, and flagged mail elsewhere.
-pub fn open_count(c: &Connection) -> DbResult<i64> {
-    let held: i64 = c.query_row(
+/// App icon badge on paired phones: live threads in the Screener and Needs answer.
+pub fn badge_count(c: &Connection) -> DbResult<i64> {
+    Ok(c.query_row(
         "SELECT COUNT(*) FROM threads WHERE trashed_at IS NULL
          AND container IN ('screener','needs-answer')",
         [],
         |r| r.get(0),
-    )?;
+    )?)
+}
+
+pub fn open_count(c: &Connection) -> DbResult<i64> {
+    let held = badge_count(c)?;
     let flagged: i64 = c.query_row(
         "SELECT COUNT(*) FROM threads INDEXED BY idx_threads_needs_action
          WHERE trashed_at IS NULL AND needs_action = 1 AND container NOT IN ('done','screener','needs-answer')",

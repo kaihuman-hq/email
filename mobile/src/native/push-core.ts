@@ -27,6 +27,17 @@ export function badgeValue(open: unknown): number {
   return Number.isFinite(n) && n > 0 ? Math.min(Math.floor(n), 99999) : 0;
 }
 
+/**
+ * App icon badge from a Home (or actions) answer: threads in the Screener and Needs answer, the
+ * same number the server puts on pushes (`zero::badge_count`). Older answers without `counts`
+ * fall back to `open`; no answer yet = undefined (leave the badge alone).
+ */
+export function badgeFrom(h: { open?: unknown; counts?: { [view: string]: { total: number } } } | undefined): number | undefined {
+  if (!h) return undefined;
+  if (!h.counts) return h.open === undefined ? undefined : badgeValue(h.open);
+  return badgeValue((h.counts.screener?.total ?? 0) + (h.counts['needs-answer']?.total ?? 0));
+}
+
 /** `apns_env` for the build: dev builds / simulator use the sandbox gateway. */
 export function apnsEnv(isDev: boolean): 'sandbox' | 'production' {
   return isDev ? 'sandbox' : 'production';

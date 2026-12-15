@@ -26,7 +26,7 @@ export async function setHideContent(hide: boolean): Promise<void> {
   await currentApi().device.put({ hide_content: hide });
 }
 
-/** Badge = threads needing attention (`open` of the last actions / home answer). */
+/** Sets the app icon badge (a count from `badgeFrom`). */
 export async function setBadge(open: unknown): Promise<void> {
   if (!native) return;
   const N = require('expo-notifications') as typeof import('expo-notifications');
