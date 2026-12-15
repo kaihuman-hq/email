@@ -20,6 +20,7 @@ pub mod search;
 pub mod send;
 pub mod thread;
 pub mod triage;
+pub mod widget;
 
 use serde_json::{Value, json};
 
@@ -39,6 +40,7 @@ pub fn router() -> Router<AppState> {
 fn private_routes() -> Router<AppState> {
     Router::new()
         .route("/home", get(home::home))
+        .route("/widget", get(widget::widget))
         .route("/list/{view}", get(list::list))
         .route("/screener", get(screener::screener))
         .route("/threads/{id}", get(thread::thread))

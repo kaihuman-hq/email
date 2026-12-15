@@ -17,7 +17,7 @@ export async function viaMore(page, label, seen) {
   const row = page.getByRole('button', { name: new RegExp(`^${esc(label)}(,|$)`) });
   if (!(await seen(row.last()))) return false;
   await page.waitForTimeout(400); // sheet slides in
-  // "Settings" is also Today's gear (top right, under the backdrop): take the lowest match
+  // take the lowest match (the sheet's row, not something under the backdrop)
   let pick = row.last(), y = -1;
   for (const r of await row.all()) {
     const b = await r.boundingBox().catch(() => null);

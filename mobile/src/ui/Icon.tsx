@@ -1,7 +1,8 @@
 // Small glyphs drawn with plain views (no icon font, no svg): hairline strokes only.
 import { View, type ViewStyle } from 'react-native';
 
-export type IconName = 'clip' | 'check' | 'clock' | 'plus' | 'chevron' | 'more' | 'back' | 'reply' | 'close' | 'gear' | 'trash';
+export type IconName = 'clip' | 'check' | 'clock' | 'plus' | 'chevron' | 'more' | 'back' | 'reply' | 'close' | 'gear' | 'trash'
+  | 'mail' | 'today' | 'search' | 'person' | 'lines' | 'receipt' | 'checkbox' | 'flag' | 'moon';
 
 export function Icon({ name, color, size = 14, stroke = 1.5 }: { name: IconName; color: string; size?: number; stroke?: number }) {
   const box: ViewStyle = { width: size, height: size, alignItems: 'center', justifyContent: 'center' };
@@ -91,6 +92,86 @@ export function Icon({ name, color, size = 14, stroke = 1.5 }: { name: IconName;
             borderTopRightRadius: size * 0.4, borderColor: color, transform: [{ translateX: size * 0.08 }] }} />
           <View style={{ position: 'absolute', left: size * 0.12, top: size * 0.12, width: size * 0.3, height: size * 0.3,
             borderLeftWidth: stroke, borderBottomWidth: stroke, borderColor: color, transform: [{ rotate: '45deg' }] }} />
+        </View>
+      );
+    case 'mail':
+      // envelope: box + the flap's V
+      return (
+        <View style={box}>
+          <View style={{ width: size * 0.9, height: size * 0.66, borderRadius: size * 0.08, borderWidth: stroke, borderColor: color, overflow: 'hidden', alignItems: 'center' }}>
+            <View style={{ width: size * 0.56, height: size * 0.56, borderRightWidth: stroke, borderBottomWidth: stroke, borderColor: color,
+              transform: [{ translateY: -size * 0.34 }, { rotate: '45deg' }] }} />
+          </View>
+        </View>
+      );
+    case 'today':
+      // calendar leaf: box, a heavier top edge, one day dot
+      return (
+        <View style={box}>
+          <View style={{ width: size * 0.84, height: size * 0.8, borderRadius: size * 0.1, borderWidth: stroke, borderTopWidth: stroke * 2.4, borderColor: color,
+            alignItems: 'center', justifyContent: 'center' }}>
+            <View style={{ width: size * 0.18, height: size * 0.18, borderRadius: size, backgroundColor: color, marginTop: size * 0.04 }} />
+          </View>
+          <View style={{ position: 'absolute', top: size * 0.02, left: size * 0.3, width: stroke, height: size * 0.16, backgroundColor: color }} />
+          <View style={{ position: 'absolute', top: size * 0.02, right: size * 0.3, width: stroke, height: size * 0.16, backgroundColor: color }} />
+        </View>
+      );
+    case 'search':
+      return (
+        <View style={box}>
+          <View style={{ position: 'absolute', left: size * 0.08, top: size * 0.08, width: size * 0.62, height: size * 0.62, borderRadius: size, borderWidth: stroke, borderColor: color }} />
+          <View style={{ position: 'absolute', left: size * 0.62, top: size * 0.6, width: size * 0.34, height: stroke * 1.2, borderRadius: stroke, backgroundColor: color,
+            transform: [{ rotate: '45deg' }] }} />
+        </View>
+      );
+    case 'person':
+      return (
+        <View style={box}>
+          <View style={{ position: 'absolute', top: size * 0.06, width: size * 0.4, height: size * 0.4, borderRadius: size, borderWidth: stroke, borderColor: color }} />
+          <View style={{ position: 'absolute', bottom: size * 0.04, width: size * 0.8, height: size * 0.4, borderTopLeftRadius: size, borderTopRightRadius: size,
+            borderWidth: stroke, borderBottomWidth: 0, borderColor: color }} />
+        </View>
+      );
+    case 'lines':
+      return (
+        <View style={[box, { gap: size * 0.18 }]}>
+          {[0.86, 0.86, 0.56].map((w, i) => (
+            <View key={i} style={{ alignSelf: 'flex-start', marginLeft: size * 0.07, width: size * w, height: stroke, borderRadius: stroke, backgroundColor: color }} />
+          ))}
+        </View>
+      );
+    case 'receipt':
+      return (
+        <View style={box}>
+          <View style={{ width: size * 0.68, height: size * 0.9, borderRadius: size * 0.06, borderWidth: stroke, borderColor: color, paddingTop: size * 0.2, paddingLeft: size * 0.12, gap: size * 0.14 }}>
+            <View style={{ width: size * 0.36, height: stroke, backgroundColor: color }} />
+            <View style={{ width: size * 0.24, height: stroke, backgroundColor: color }} />
+          </View>
+        </View>
+      );
+    case 'checkbox':
+      return (
+        <View style={box}>
+          <View style={{ width: size * 0.82, height: size * 0.82, borderRadius: size * 0.16, borderWidth: stroke, borderColor: color, alignItems: 'center', justifyContent: 'center' }}>
+            <View style={{ width: size * 0.2, height: size * 0.38, borderRightWidth: stroke, borderBottomWidth: stroke, borderColor: color,
+              transform: [{ translateY: -size * 0.04 }, { rotate: '45deg' }] }} />
+          </View>
+        </View>
+      );
+    case 'flag':
+      return (
+        <View style={box}>
+          <View style={{ position: 'absolute', left: size * 0.18, top: size * 0.06, width: stroke, height: size * 0.88, backgroundColor: color }} />
+          <View style={{ position: 'absolute', left: size * 0.18, top: size * 0.08, width: size * 0.62, height: size * 0.42, borderWidth: stroke, borderLeftWidth: 0,
+            borderTopRightRadius: size * 0.06, borderBottomRightRadius: size * 0.06, borderColor: color }} />
+        </View>
+      );
+    case 'moon':
+      // crescent: a ring drawn on one side only
+      return (
+        <View style={box}>
+          <View style={{ width: size * 0.8, height: size * 0.8, borderRadius: size, borderLeftWidth: stroke * 2.2, borderBottomWidth: stroke * 1.2,
+            borderColor: color, transform: [{ rotate: '20deg' }] }} />
         </View>
       );
   }

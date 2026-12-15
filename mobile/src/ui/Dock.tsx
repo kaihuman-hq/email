@@ -1,24 +1,27 @@
-// The one floating dock: Today · Mail · Search · More (`⋯`, the More sheet) in a pill, and a separate
-// round compose button. The Demo chip opens Settings. Remembers the last root tab for goBack().
-// iOS 26: GlassView when the API is there, else a blurred paper pill; web: plain paper pill.
-// Hides while scrolling down (useDockHider), comes back on scroll up.
-import { useEffect, useState } from 'react';
-import { Platform, Pressable, StyleSheet, View, type ViewStyle } from 'react-native';
+// The one floating dock (dock-core.ts): a round Today / Mail toggle (it shows where it goes; on Search
+// it closes the search), a search field (a tap opens Search, typed text goes along; on Search it is the
+// live input) and the round compose button. More and the Demo chip live in the top action space
+// (TopActions.tsx). Remembers the last root tab for goBack(). iOS 26: GlassView when the API is there,
+// else blurred paper; web: plain paper. Hides while scrolling down (useDockHider), comes back on scroll
+// up; rides above the keyboard.
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Platform, Pressable, StyleSheet, TextInput, View, type ViewStyle } from 'react-native';
 import Animated, {
-  useAnimatedScrollHandler, useAnimatedStyle, useSharedValue, withSpring, withTiming, type SharedValue,
+  useAnimatedKeyboard, useAnimatedScrollHandler, useAnimatedStyle, useSharedValue, withSpring, withTiming, type SharedValue,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { BlurView } from 'expo-blur';
 import { GlassView, isGlassEffectAPIAvailable } from 'expo-glass-effect';
+import { goBack } from '../nav/back';
 import { tabOf } from '../nav/back-core.ts';
 import { setLastTab } from '../nav/last-tab';
-import { MoreSheet } from '../sheets/More';
-import { lift, spring, useTheme } from '../theme';
+import { gutter, lift, spring, useTheme } from '../theme';
+import { font } from '../theme/tokens';
+import { searchHref, toggleFor, type DockTab } from './dock-core.ts';
 import { Icon } from './Icon';
-import { T } from './T';
 
-export type DockTab = 'today' | 'mail' | 'search';
+export type { DockTab };
 
 export function useDockHider() {
   const hidden = useSharedValue(0);
@@ -94,64 +97,75 @@ function Surface({ style, children }: { style: ViewStyle; children: React.ReactN
   return <View style={[style, edge, lift(c, 2), { backgroundColor: c.dock }]}>{children}</View>;
 }
 
-const TABS: { key: DockTab; label: string; href: string }[] = [
-  { key: 'today', label: 'Today', href: '/today' },
-  { key: 'mail', label: 'Mail', href: '/list' },
-  { key: 'search', label: 'Search', href: '/search' },
-];
+/** The live search field on the Search screen; elsewhere the dock keeps its own text. */
+export interface DockSearch { value: string; onChange: (q: string) => void; autoFocus?: boolean }
 
-export function Dock({ active, hidden, demo }: { active: DockTab; hidden?: SharedValue<number>; demo?: boolean }) {
+export function Dock({ active, hidden, search }: { active: DockTab; hidden?: SharedValue<number>; search?: DockSearch }) {
   const { c, reduceMotion, fontScale } = useTheme();
   const insets = useSafeAreaInsets();
+  const kb = useAnimatedKeyboard();
+  const lifted = insets.bottom + DOCK_GAP;
   const anim = useAnimatedStyle(() => {
     const h = hidden ? hidden.value : 0;
-    if (reduceMotion) return { opacity: withTiming(h ? 0 : 1, { duration: 160 }) };
-    return { transform: [{ translateY: withSpring(h ? 140 : 0, spring) }], opacity: withTiming(h ? 0 : 1, { duration: 220 }) };
+    const up = kb.height.value > 0 ? -Math.max(0, kb.height.value - lifted + DOCK_GAP) : 0;
+    if (reduceMotion) return { opacity: withTiming(h && !up ? 0 : 1, { duration: 160 }), transform: [{ translateY: up }] };
+    return { transform: [{ translateY: up || withSpring(h ? 140 : 0, spring) }], opacity: withTiming(h && !up ? 0 : 1, { duration: 220 }) };
   });
   const k = Math.min(Math.max(fontScale, 1), 1.2);
   const h = dockHeight(fontScale);
-  const padX = fontScale > 1.1 ? 11 : 15;
-  const [more, setMore] = useState(false);
+  const toggle = toggleFor(active);
+  const [own, setOwn] = useState('');
+  const field = useRef<React.ComponentRef<typeof TextInput>>(null);
   useEffect(() => { setLastTab(tabOf(active)); }, [active]);
+  // Outside Search a tap on the field opens Search at once (its own field takes the focus), so no
+  // keystroke lands in this field while the screen changes; `gone` stops a second push until this
+  // screen is shown again.
+  const gone = useRef(false);
+  useFocusEffect(useCallback(() => { gone.current = false; }, []));
+  const go = (href: string) => {
+    if (gone.current) return;
+    gone.current = true;
+    setOwn('');
+    field.current?.blur();
+    router.push(href as never);
+  };
+  const open = (q: string) => {
+    const href = searchHref(q);
+    if (href) go(href);
+  };
+  const round = { width: h, height: h, borderRadius: h, alignItems: 'center', justifyContent: 'center' } as const;
   return (
     <>
     <DockScrim hidden={hidden} />
     <Animated.View pointerEvents="box-none"
-      style={[{ position: 'absolute', left: 0, right: 0, bottom: insets.bottom + DOCK_GAP, alignItems: 'center' }, anim]}>
+      style={[{ position: 'absolute', left: gutter - 4, right: gutter - 4, bottom: lifted }, anim]}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-        <Surface style={{ height: h, borderRadius: h, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 6 }}>
-          {demo ? (
-            <Pressable accessibilityRole="button" accessibilityLabel="Demo, open settings" hitSlop={8}
-              onPress={() => router.push('/settings' as never)}
-              style={({ pressed }) => ({ marginLeft: 8, marginRight: 2, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 99,
-                backgroundColor: c.accSub, opacity: pressed ? 0.6 : 1 })}>
-              <T v="eyebrow" c="accText" allowFontScaling={false} style={{ fontSize: 9.5, lineHeight: 12, letterSpacing: 1.2 }}>Demo</T>
-            </Pressable>
-          ) : null}
-          {TABS.map((tab) => {
-            const on = tab.key === active;
-            return (
-              <Pressable key={tab.key} accessibilityRole="tab" accessibilityState={{ selected: on }}
-                onPress={() => { if (!on) router.replace(tab.href as never); }}
-                style={({ pressed }) => ({ height: h, paddingHorizontal: padX, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.6 : 1 })}>
-                <T v="ui" c={on ? 'fg' : 'mut'} weight={on ? 'semi' : 'medium'} allowFontScaling={false} style={{ fontSize: 14 * k, lineHeight: 18 * k }}>{tab.label}</T>
-                <View style={{ position: 'absolute', bottom: h * 0.16, width: 4, height: 4, borderRadius: 4, backgroundColor: on ? c.acc : 'transparent' }} />
-              </Pressable>
-            );
-          })}
-          <Pressable accessibilityRole="button" accessibilityLabel="More" onPress={() => setMore(true)}
-            style={({ pressed }) => ({ width: Math.max(44, h - 10), height: h, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.6 : 1 })}>
-            <Icon name="more" color={c.mut} size={18 * k} />
+        <Surface style={round}>
+          <Pressable accessibilityRole="button" accessibilityLabel={toggle.label} testID="dock-toggle"
+            onPress={() => (toggle.href ? router.replace(toggle.href as never) : goBack())}
+            style={({ pressed }) => [round, { opacity: pressed ? 0.6 : 1 }]}>
+            <Icon name={toggle.icon} color={c.fg} size={19 * k} />
           </Pressable>
         </Surface>
+        <Surface style={{ flex: 1, height: h, borderRadius: h, flexDirection: 'row', alignItems: 'center', paddingLeft: 16, paddingRight: 6, gap: 8 }}>
+          <Icon name="search" color={c.mut} size={16 * k} />
+          <TextInput ref={field} testID="dock-search"
+            value={search ? search.value : own}
+            onChangeText={search ? search.onChange : (t) => { setOwn(t); open(t); }}
+            onSubmitEditing={search ? undefined : (e) => open(e.nativeEvent.text)}
+            autoFocus={search?.autoFocus}
+            onFocus={search ? undefined : () => go('/search')}
+            placeholder="Search mail" accessibilityLabel="Search mail" placeholderTextColor={c.mut}
+            autoCapitalize="none" autoCorrect={false} returnKeyType="search" clearButtonMode="while-editing"
+            style={{ flex: 1, height: h, color: c.fg, fontFamily: font.sans, fontSize: 16 * k, outlineStyle: 'none' } as never} />
+        </Surface>
         <Pressable accessibilityRole="button" accessibilityLabel="New mail" onPress={() => router.push('/compose' as never)}
-          style={({ pressed }) => ({ width: h, height: h, borderRadius: h, backgroundColor: c.fg, alignItems: 'center',
-            justifyContent: 'center', opacity: pressed ? 0.85 : 1, transform: [{ scale: pressed ? 0.96 : 1 }], ...lift(c, 2) })}>
+          style={({ pressed }) => ({ ...round, backgroundColor: c.fg,
+            opacity: pressed ? 0.85 : 1, transform: [{ scale: pressed ? 0.96 : 1 }], ...lift(c, 2) })}>
           <Icon name="plus" color={c.bg} size={18} stroke={1.6} />
         </Pressable>
       </View>
     </Animated.View>
-    <MoreSheet visible={more} onClose={() => setMore(false)} />
     </>
   );
 }

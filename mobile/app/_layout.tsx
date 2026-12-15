@@ -12,6 +12,7 @@ import { Frame } from '../src/ui/Frame';
 import { Overlays } from '../src/actions/Overlays';
 import { setBadge } from '../src/native/push';
 import { useThemePref } from '../src/data/prefs';
+import { shareCredentials, writeFromHome } from '../src/widgets/share';
 
 function Live() {
   useLive();
@@ -19,6 +20,10 @@ function Live() {
   const home = useHome();
   const open = home.data?.open;
   useEffect(() => { if (open !== undefined) void setBadge(open).catch(() => {}); }, [open]);
+  // iOS widgets: a fresh snapshot on every Home answer, the server + token for their own fetch.
+  useEffect(() => { if (home.data) writeFromHome(home.data); }, [home.data]);
+  const { mode } = useSession();
+  useEffect(() => { void shareCredentials(mode?.kind === 'server' ? { base: mode.base, token: mode.token } : null); }, [mode]);
   return null;
 }
 

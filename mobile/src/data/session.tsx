@@ -10,6 +10,7 @@ import type { Api, Meta } from '../api/types';
 import { clearCache } from './cache';
 import { normalizeBase } from './base-core';
 import { parseStored, startMode, stripStart } from './session-core.ts';
+import { clearShared } from '../widgets/share';
 
 // Module-level handle on the active Api, for code outside React (runOps, background refresh).
 let active: Api | null = null;
@@ -113,6 +114,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     await clearCache(cacheKey(m));
     await AsyncStorage.removeItem(MODE_KEY);
     await secret.del().catch(() => {});
+    await clearShared().catch(() => {});
     setCurrentApi(null);
     setMeta(null);
     setMode(null);

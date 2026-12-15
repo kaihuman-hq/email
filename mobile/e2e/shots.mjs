@@ -60,7 +60,7 @@ async function main(scheme) {
 
   if (!dark) {
     // 05 list with a stack row; 06 / 07 gestures; 08 shelf
-    await page.getByText('Mail', { exact: true }).first().click();
+    await page.getByTestId('dock-toggle').first().click();
     await settle(page, 1800);
     await snap(page, '05-list');
 

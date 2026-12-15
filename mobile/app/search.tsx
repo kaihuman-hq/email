@@ -1,13 +1,13 @@
-// Search: focused field, recent searches, debounced results with <mark> highlights, paging by cursor.
+// Search: the dock's field is the live input (focused); top action space = Close + Select; recent
+// searches, debounced results with <mark> highlights, paging by cursor.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { FlatList, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { goBack } from '../src/nav/back';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useApi } from '../src/api/client';
 import type { Thread } from '../src/api/types';
-import { gutter, lift, useTheme } from '../src/theme';
+import { gutter, useTheme } from '../src/theme';
 import { font, space } from '../src/theme/tokens';
 import { rowTime } from '../src/time-core';
 import { Avatar } from '../src/ui/Avatar';
@@ -15,7 +15,9 @@ import { tzo, useNow } from '../src/ui/clock';
 import { UnreadDot } from '../src/ui/Row';
 import { T } from '../src/ui/T';
 import { add } from '../src/search/recent-core.ts';
-import { SelectHead } from '../src/select/SelectHead';
+import { SelectButton } from '../src/select/SelectButton';
+import { Bar } from '../src/ui/Bar';
+import { Dock, useDockInset } from '../src/ui/Dock';
 import { useSelection } from '../src/select/useSelection';
 import { Icon } from '../src/ui/Icon';
 import { parseMarks } from '../src/search/mark-core.ts';
@@ -26,7 +28,7 @@ export default function SearchScreen() {
   const { c: p } = useTheme();
   const now = useNow();
   const api = useApi();
-  const ins = useSafeAreaInsets();
+  const dock = useDockInset();
   const init = useLocalSearchParams<{ q?: string }>();
   const [q, setQ] = useState(typeof init.q === 'string' ? init.q : '');
   const [gmailBusy, setGmailBusy] = useState(false);
@@ -114,7 +116,6 @@ export default function SearchScreen() {
 
   const head = (
     <View>
-      <SelectHead show={!S.selecting && rows.length > 0} onPress={S.enter} />
       {notice ? <Text style={[st.note, { color: p.mut }]}>{notice}</Text> : null}
       {dym ? (
         <Pressable accessibilityRole="button" accessibilityLabel={`Search ${dym} instead`} onPress={() => setQ(dym)}>
@@ -125,15 +126,8 @@ export default function SearchScreen() {
   );
 
   return (
-    <View style={[st.fill, { backgroundColor: p.bg, paddingTop: ins.top + space.s }]}>
-      <View style={st.bar}>
-        <TextInput value={q} onChangeText={setQ} autoFocus placeholder="Search mail" accessibilityLabel="Search mail" placeholderTextColor={p.mut}
-          autoCapitalize="none" autoCorrect={false} returnKeyType="search" clearButtonMode="while-editing"
-          style={[st.input, { color: p.fg, backgroundColor: p.card, borderColor: p.edge }, lift(p, 1)]} />
-        <Pressable accessibilityRole="button" accessibilityLabel="Close search" onPress={() => goBack()} style={st.close}>
-          <Text style={[st.closeText, { color: p.fg2 }]}>Close</Text>
-        </Pressable>
-      </View>
+    <View style={[st.fill, { backgroundColor: p.bg }]}>
+      <Bar onBack={() => goBack()} backLabel="Close search" right={!S.selecting && rows.length > 0 ? <SelectButton onPress={S.enter} /> : null} />
       {!q.trim() ? (
         <View>
           {recent.length ? <Text style={[st.cap, { color: p.mut }]}>Recent</Text>
@@ -147,7 +141,7 @@ export default function SearchScreen() {
       ) : (
         <FlatList
           data={rows} extraData={S.sel} keyExtractor={(t) => t.id} renderItem={row} ListHeaderComponent={head} keyboardShouldPersistTaps="handled"
-          onEndReached={more} onEndReachedThreshold={0.6} contentContainerStyle={{ paddingBottom: ins.bottom + space.xl + (S.selecting ? 120 : 0) }}
+          onEndReached={more} onEndReachedThreshold={0.6} contentContainerStyle={{ paddingBottom: dock + (S.selecting ? 120 : 0) }}
           ListEmptyComponent={done ? (
             <View>
               <Text style={[st.empty, { color: p.mut }]}>No mail matches.</Text>
@@ -159,6 +153,7 @@ export default function SearchScreen() {
           ) : undefined}
         />
       )}
+      <Dock active="search" search={{ value: q, onChange: setQ, autoFocus: true }} />
       {S.layer}
     </View>
   );
@@ -166,9 +161,6 @@ export default function SearchScreen() {
 
 const st = StyleSheet.create({
   fill: { flex: 1 },
-  bar: { flexDirection: 'row', alignItems: 'center', gap: space.s, paddingHorizontal: space.l, paddingBottom: space.s },
-  input: { flex: 1, minHeight: 48, borderRadius: 16, borderWidth: 1, paddingHorizontal: space.l, fontFamily: font.serif, fontSize: 19 },
-  close: { minHeight: 44, justifyContent: 'center', paddingHorizontal: space.xs },
   closeText: { fontFamily: font.sansMedium, fontSize: 16 },
   cap: { fontFamily: font.sansMedium, fontSize: 12, letterSpacing: 0.6, textTransform: 'uppercase', paddingHorizontal: space.l, paddingVertical: space.s },
   recent: { paddingHorizontal: space.l, minHeight: 48, justifyContent: 'center', borderBottomWidth: StyleSheet.hairlineWidth },

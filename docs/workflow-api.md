@@ -1425,6 +1425,13 @@ Shapes: `server/src/web/api/model.rs` (plan `docs/plans/mobile-plan.md`, section
 `/drafts*`, `/uploads*`, `/contacts/suggest`, `/prefs.json`, `/zero/tick` (form body), `/events`.
 `/meta` has `demo: true` only for the mock router.
 
+`GET /widget?tzo=` (iOS widgets, plan `docs/plans/mobile4-widgets.md`): `{v:1, at, open, needs_you,
+needs_answer:{total,unread}, screener:{senders}, waiting:{total}, todos:{total},
+zero:{streak,best,done_today}, agenda (<= 3 events of today / tomorrow not ended yet),
+top (<= 3 "Needs you" threads {id,from,subject,at,unread}, a stack once)}`. The app builds the same
+shape from `/home` (`mobile/src/widgets/snapshot-core.ts::fromHome`); the widget extension fetches it
+with the device Bearer token when its stored copy is older than 10 min.
+
 ### Actions and send (WP-S1 write side)
 
 `POST /api/v1/actions` `{ops: Op[]}` (at most 50, else 400 `too_many_ops`; at most 500 ids per op) ->
@@ -1453,6 +1460,7 @@ that container when the thread moved. No send-later, forward, project or separat
 B=http://127.0.0.1:8099/api/v1
 curl -s $B/meta                                   # {api, name, build, demo:true}
 curl -s "$B/home?tzo=0"
+curl -s "$B/widget?tzo=0"
 curl -s "$B/list/needs-answer?n=20"               # next -> &after=<next>&asof=<asof>
 curl -s $B/screener
 curl -s $B/threads/<id>

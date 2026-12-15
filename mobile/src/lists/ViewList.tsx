@@ -17,7 +17,7 @@ import { Hairline } from '../ui/Hairline';
 import { ROW_TEXT_INSET, Row } from '../ui/Row';
 import { T } from '../ui/T';
 import { setQueue } from '../ui/queue';
-import { SelectHead } from '../select/SelectHead';
+import { SelectButton } from '../select/SelectButton';
 import { useSelection } from '../select/useSelection';
 import { View } from 'react-native';
 
@@ -29,7 +29,7 @@ export const VIEW2_EMPTY: Partial<Record<View2, string>> = {
 };
 
 export function ViewList({ view, l, p, header }: {
-  view: 'spam' | 'trash' | 'label' | 'project'; l?: string; p?: string; header?: React.ReactElement;
+  view: 'spam' | 'trash' | 'label' | 'project'; l?: string; p?: string; header?: (select: React.ReactNode) => React.ReactElement;
 }) {
   const { c, reduceMotion } = useTheme();
   const q = useList2(view, { l, p });
@@ -80,7 +80,7 @@ export function ViewList({ view, l, p, header }: {
       keyExtractor={(i) => (i as { id: string }).id}
       renderItem={renderItem}
       itemLayoutAnimation={listLayout(reduceMotion)}
-      ListHeaderComponent={<>{header}<SelectHead show={!S.selecting && items.length > 0} onPress={S.enter} /></>}
+      ListHeaderComponent={header?.(!S.selecting && items.length > 0 ? <SelectButton onPress={S.enter} /> : null)}
       ListEmptyComponent={q.isPending ? undefined : q.isError
         ? <Empty title="Mail is out of reach." lines={['Check the connection, then pull to try again.']} action="Try again" onAction={refresh} />
         : <Empty title={VIEW2_EMPTY[view] ?? 'Nothing here.'} />}

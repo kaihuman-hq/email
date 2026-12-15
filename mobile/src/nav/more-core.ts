@@ -1,4 +1,4 @@
-// The More sheet (Dock `⋯`): one row per screen the Dock has no tab for. WP-M4 owns this file:
+// The More sheet (top action space `⋯`): one row per screen the dock has no button for, Settings too. WP-M4 owns this file:
 // it flips `ready` as its screens land and fills `badge` (failed sends) for Outbox & drafts.
 export interface MoreRow {
   key: string;

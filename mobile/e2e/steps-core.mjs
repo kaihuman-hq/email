@@ -26,7 +26,18 @@ export async function core({ page, check, seen, gone, D, demo }) {
   await start(page, demo);
   check('start lands on Today', /\/today/.test(page.url()));
   check('Today shows a card', await seen(page.getByText('Needs you', { exact: true })));
-  check('gear on Today', await seen(page.getByRole('button', { name: 'Settings', exact: true })));
+  check('More on Today (top action space)', await seen(page.getByRole('button', { name: 'More', exact: true })));
+  check('dock toggle on Today goes to Mail', await seen(page.getByTestId('dock-toggle').and(page.getByRole('button', { name: 'Mail', exact: true }))));
+
+  // 1a dock search field: a tap opens Search, its dock field is the live input (no keystroke lost)
+  await page.getByTestId('dock-search').first().click();
+  check('dock field opens Search', await page.waitForURL(/\/search/, { timeout: 8000 }).then(() => true, () => false));
+  await page.waitForTimeout(400);
+  await page.keyboard.type('re', { delay: 40 });
+  check('Search keeps the query in the dock field', await page.waitForFunction(() =>
+    [...document.querySelectorAll('[data-testid=dock-search]')].some((e) => e.offsetParent && e.value === 're'), null, { timeout: 5000 }).then(() => true, () => false));
+  await page.getByRole('button', { name: 'Close search' }).first().click();
+  await page.waitForURL(/\/today/, { timeout: 8000 }).catch(() => {});
 
   // 1b WP-0 B1: direct loads, Close -> Today
   check('direct /search, Close -> Today', await closesToToday(page, 'search', (p) => p.getByRole('button', { name: 'Close search' })));
@@ -37,16 +48,21 @@ export async function core({ page, check, seen, gone, D, demo }) {
   await seen(page.getByText('Needs you', { exact: true }));
 
   // 2 list, swipe Done, undo
-  await page.getByText('Mail', { exact: true }).first().click();
+  await page.getByTestId('dock-toggle').first().click();
   const row = page.getByText(D.swipe).first();
   check('list shows rows', await seen(row));
-  check('gear on List', await seen(page.getByRole('button', { name: 'Settings', exact: true })));
+  check('More and Select on List', await seen(page.getByRole('button', { name: 'More', exact: true }))
+    && await seen(page.getByRole('button', { name: 'Select', exact: true })));
+  check('dock toggle on Mail goes to Today', await seen(page.getByTestId('dock-toggle').and(page.getByRole('button', { name: 'Today', exact: true }))));
   // view strip (pills under the title): tap switches, the active pill is selected
   const pill = (v) => page.getByTestId(`view-pill-${v}`).first();
   check('view strip on Mail', await seen(pill('waiting')));
   await pill('waiting').click();
   check('pill switches to Waiting', await seen(page.getByLabel(/^Waiting, choose another view/)));
   check('active pill is selected', (await pill('waiting').getAttribute('aria-selected')) === 'true');
+  check('active pill shows its name, inactive pills an icon only',
+    (await pill('waiting').innerText()).includes('Waiting') && !(await pill('feed').innerText()).includes('Feed'));
+  check('icon pill keeps its name for screen readers', /^Feed/.test((await pill('feed').getAttribute('aria-label')) ?? ''));
   await pill('needs-answer').click();
   check('pill switches back', await seen(page.getByLabel(/^Needs answer, choose another view/)));
   const b = await row.boundingBox();
