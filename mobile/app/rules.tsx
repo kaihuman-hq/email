@@ -15,7 +15,6 @@ import { decode, sentence } from '../src/rules/rule-text-core';
 import { Bar } from '../src/ui/Bar';
 import { ScreenTitle } from '../src/ui/ScreenTitle';
 import { Empty } from '../src/ui/Empty';
-import { Hairline } from '../src/ui/Hairline';
 import { Sheet, SheetItem } from '../src/ui/Sheet';
 import { T } from '../src/ui/T';
 
@@ -76,7 +75,6 @@ function Smart({ top }: { top: React.ReactElement }) {
           </View>
         ) : null}</>}
         ListEmptyComponent={rules.isLoading ? undefined : <Empty title="No rules yet" lines={['Create a rule from an email, or on the web.']} />}
-        ItemSeparatorComponent={() => <Hairline inset={gutter} right={gutter} />}
         renderItem={({ item, index }) => (
           <View style={{ flexDirection: 'row', alignItems: 'center', minHeight: 64, paddingHorizontal: gutter }}>
             <Pressable disabled={reorder} onPress={() => setEdit(item)} accessibilityRole="button" accessibilityLabel={`Edit ${item.name}`}
@@ -145,7 +143,6 @@ function Senders({ top }: { top: React.ReactElement }) {
         refreshControl={<RefreshControl refreshing={res.isRefetching && !res.isFetchingNextPage} onRefresh={() => void res.refetch()} />}
         onEndReached={() => { if (res.hasNextPage && !res.isFetchingNextPage) void res.fetchNextPage(); }}
         ListEmptyComponent={res.isLoading ? undefined : <Empty title="No senders" lines={dq ? ['Nothing matches that search.'] : ['Decide on a sender in the Screener.']} />}
-        ItemSeparatorComponent={() => <Hairline inset={gutter} right={gutter} />}
         renderItem={({ item }) => (
           <Pressable onPress={() => setSel(item)} accessibilityRole="button"
             accessibilityLabel={`${item.addr}, ${item.decision === 'block' ? 'blocked' : `allowed to ${targetName(item.target)}`}, ${item.n} mails`}

@@ -1,5 +1,6 @@
-// Card: a lifted sheet of paper. 22 pt radius, warm soft shadow, a faint edge (stronger in dark).
-// Title in the serif with an optional count chip; an optional footer link.
+// Card: a soft grouped surface. 22 pt radius; light: white with a faint edge and a soft shadow, dark: a
+// lighter grey with no edge.
+// Title in the sans with an optional count chip; an optional footer link.
 import { Pressable, StyleSheet, View, type ViewStyle } from 'react-native';
 import { gutter, lift, useTheme } from '../theme';
 import { T } from './T';
@@ -12,8 +13,8 @@ export function Card({ title, aside, footer, onFooter, children, style, onPressT
   return (
     <View style={[{
       borderRadius: 22, backgroundColor: c.card,
-      borderWidth: scheme === 'dark' ? 1 : StyleSheet.hairlineWidth * 2, borderColor: c.edge,
-      ...lift(c, 1),
+      borderWidth: scheme === 'dark' ? 0 : StyleSheet.hairlineWidth * 2, borderColor: c.edge,
+      ...(scheme === 'dark' ? {} : lift(c, 1)),
     }, style]}>
       <View style={{ borderRadius: 21, overflow: 'hidden' }}>
         {title ? (

@@ -6,7 +6,7 @@ export function backTarget(canGoBack: boolean, fallback: string): BackStep {
   return canGoBack ? { kind: 'back' } : { kind: 'replace', href: fallback };
 }
 
-const ROOTS = ['/today', '/list'];
+const ROOTS = ['/today', '/list', '/projects', '/calendar'];
 
 /** The last root tab the Dock showed, `/today` when none (or anything else) is known. */
 export function rootTab(last: string | null | undefined): string {
@@ -14,6 +14,6 @@ export function rootTab(last: string | null | undefined): string {
 }
 
 /** Dock tab -> the root href it remembers; Search is not a root (it has no Dock). */
-export function tabOf(tab: 'today' | 'mail' | 'search'): string | null {
-  return tab === 'today' ? '/today' : tab === 'mail' ? '/list' : null;
+export function tabOf(tab: 'today' | 'mail' | 'projects' | 'calendar' | 'search'): string | null {
+  return tab === 'search' ? null : tab === 'mail' ? '/list' : `/${tab}`;
 }

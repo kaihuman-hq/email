@@ -14,8 +14,7 @@ import { listLayout, rowExit, useTheme } from '../theme';
 import { done, trash } from '../ui/acts';
 import { useDockInset } from '../ui/Dock';
 import { Empty } from '../ui/Empty';
-import { Hairline } from '../ui/Hairline';
-import { ROW_TEXT_INSET, Row } from '../ui/Row';
+import { Row } from '../ui/Row';
 import { T } from '../ui/T';
 import { setQueue } from '../ui/queue';
 import { SelectButton } from '../select/SelectButton';
@@ -63,7 +62,6 @@ export function ViewList({ view, l, p, header }: {
 
   const renderItem = useCallback(({ item, index }: { item: Item; index: number }) => (
     <Animated.View exiting={rowExit(reduceMotion)}>
-      {index > 0 ? <Hairline inset={ROW_TEXT_INSET} /> : null}
       {view === 'sent' && item.t === 'thread' && !S.selecting ? (
         <Row thread={item} onPress={() => open(item)} selected={S.isSel(item.id)} onSelect={() => S.pick(item.id)} />
       ) : S.selecting && item.t === 'thread' ? (

@@ -2,7 +2,8 @@
 import { View, type ViewStyle } from 'react-native';
 
 export type IconName = 'clip' | 'check' | 'clock' | 'plus' | 'chevron' | 'more' | 'back' | 'reply' | 'close' | 'gear' | 'trash'
-  | 'mail' | 'today' | 'search' | 'person' | 'lines' | 'receipt' | 'checkbox' | 'flag' | 'moon';
+  | 'mail' | 'today' | 'search' | 'person' | 'lines' | 'receipt' | 'checkbox' | 'flag' | 'moon'
+  | 'menu' | 'up' | 'sun' | 'folder';
 
 export function Icon({ name, color, size = 14, stroke = 1.5 }: { name: IconName; color: string; size?: number; stroke?: number }) {
   const box: ViewStyle = { width: size, height: size, alignItems: 'center', justifyContent: 'center' };
@@ -164,6 +165,46 @@ export function Icon({ name, color, size = 14, stroke = 1.5 }: { name: IconName;
           <View style={{ position: 'absolute', left: size * 0.18, top: size * 0.06, width: stroke, height: size * 0.88, backgroundColor: color }} />
           <View style={{ position: 'absolute', left: size * 0.18, top: size * 0.08, width: size * 0.62, height: size * 0.42, borderWidth: stroke, borderLeftWidth: 0,
             borderTopRightRadius: size * 0.06, borderBottomRightRadius: size * 0.06, borderColor: color }} />
+        </View>
+      );
+    case 'menu':
+      // two strokes, the lower one shorter (the reference's menu glyph)
+      return (
+        <View style={[box, { gap: size * 0.26 }]}>
+          <View style={{ width: size * 0.86, height: stroke, borderRadius: stroke, backgroundColor: color }} />
+          <View style={{ width: size * 0.5, height: stroke, borderRadius: stroke, backgroundColor: color }} />
+        </View>
+      );
+    case 'up':
+      // arrow up: a stem and a chevron head
+      return (
+        <View style={box}>
+          <View style={{ position: 'absolute', top: size * 0.12, width: stroke, height: size * 0.78, borderRadius: stroke, backgroundColor: color }} />
+          <View style={{ position: 'absolute', top: size * 0.14, width: size * 0.5, height: size * 0.5, borderLeftWidth: stroke, borderTopWidth: stroke,
+            borderColor: color, transform: [{ rotate: '45deg' }] }} />
+        </View>
+      );
+    case 'sun':
+      // a small ring with eight short rays
+      return (
+        <View style={box}>
+          <View style={{ width: size * 0.42, height: size * 0.42, borderRadius: size, borderWidth: stroke, borderColor: color }} />
+          {[0, 45, 90, 135].map((r) => (
+            <View key={r} style={{ position: 'absolute', width: stroke, height: size, transform: [{ rotate: `${r}deg` }], justifyContent: 'space-between' }}>
+              <View style={{ height: size * 0.16, backgroundColor: color, borderRadius: stroke }} />
+              <View style={{ height: size * 0.16, backgroundColor: color, borderRadius: stroke }} />
+            </View>
+          ))}
+        </View>
+      );
+    case 'folder':
+      // folder: a tab on the top left of a rounded box
+      return (
+        <View style={box}>
+          <View style={{ position: 'absolute', top: size * 0.12, left: size * 0.06, width: size * 0.4, height: size * 0.2, borderTopLeftRadius: size * 0.08,
+            borderTopRightRadius: size * 0.08, borderWidth: stroke, borderBottomWidth: 0, borderColor: color }} />
+          <View style={{ position: 'absolute', top: size * 0.28, left: size * 0.06, width: size * 0.88, height: size * 0.6, borderRadius: size * 0.1,
+            borderWidth: stroke, borderColor: color }} />
         </View>
       );
     case 'moon':

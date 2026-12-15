@@ -20,5 +20,7 @@ test('root tab: only Today and Mail, default Today', () => {
 test('dock tab -> root href', () => {
   assert.equal(tabOf('today'), '/today');
   assert.equal(tabOf('mail'), '/list');
+  assert.equal(tabOf('projects'), '/projects');
+  assert.equal(tabOf('calendar'), '/calendar');
   assert.equal(tabOf('search'), null);
 });

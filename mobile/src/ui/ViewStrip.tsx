@@ -35,14 +35,13 @@ export function ViewStrip({ counts, active, onSelect }: {
           style={({ pressed }) => ({
             flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, height: h, minWidth: h + 8,
             paddingHorizontal: it.active ? 14 : 0, borderRadius: 999,
-            backgroundColor: it.active ? c.fg : pressed ? c.paper2 : 'transparent',
-            borderWidth: 1, borderColor: it.active ? c.fg : c.line2,
+            backgroundColor: it.active ? c.fg : c.paper2, opacity: pressed ? 0.7 : 1,
           })}>
           <View>
             <Icon name={it.icon} color={it.active ? c.bg : c.fg2} size={16 * k} />
             {!it.active && it.badge ? (
               <View style={{ position: 'absolute', top: -3, right: -5, width: 7, height: 7, borderRadius: 7, backgroundColor: c.mark,
-                borderWidth: 1, borderColor: c.bg }} />
+                borderWidth: 1, borderColor: c.paper2 }} />
             ) : null}
           </View>
           {it.active ? (
