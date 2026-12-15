@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { apnsEnv, badgeValue, routeFromData, routeFromUrl } from './push-core.ts';
+import { apnsEnv, badgeFrom, badgeValue, routeFromData, routeFromUrl } from './push-core.ts';
 
 test('route from payload', () => {
   assert.equal(routeFromData({ thrid: '1844' }), '/thread/1844');
@@ -26,4 +26,11 @@ test('badge', () => {
 test('apns env', () => {
   assert.equal(apnsEnv(true), 'sandbox');
   assert.equal(apnsEnv(false), 'production');
+});
+test('badge counts Screener + Needs answer, like the server push', () => {
+  const counts = { screener: { total: 3, unread: 1 }, 'needs-answer': { total: 4, unread: 0 }, feed: { total: 9, unread: 9 } };
+  assert.equal(badgeFrom({ open: 12, counts }), 7);
+  assert.equal(badgeFrom({ open: 5, counts: {} }), 0);
+  assert.equal(badgeFrom({ open: 5 }), 5);
+  assert.equal(badgeFrom(undefined), undefined);
 });

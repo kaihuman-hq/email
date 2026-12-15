@@ -158,7 +158,7 @@ async fn request_shape_jwt_and_payload() {
 
     let p: serde_json::Value = serde_json::from_slice(body).unwrap();
     let badge =
-        s.db.call(|c| email_server::db::zero::open_count(c))
+        s.db.call(|c| email_server::db::zero::badge_count(c))
             .await
             .unwrap();
     assert_eq!(
@@ -257,4 +257,55 @@ async fn key_text_accepts_pem_and_base64_der() {
     assert_eq!(apns::parse_key(&b64).unwrap(), der);
     assert!(apns::parse_key("not a key!").is_none());
     assert!(Apns::new(b"junk", "K", "T", "x").is_none());
+}
+
+#[tokio::test]
+async fn badge_only_push_is_quiet_and_counts_screener_and_needs_answer() {
+    let (base, seen) = fake_apns().await;
+    let s = state();
+    let (der, _) = test_key();
+    add_device(&s, "h1", "ok-badge", "production", false).await;
+    s.db.call(|c| {
+        use email_server::db::threads::{Container, NewMessage, upsert_message};
+        for (i, cont) in [Container::Screener, Container::NeedsAnswer, Container::Feed]
+            .into_iter()
+            .enumerate()
+        {
+            let i = i as i64;
+            let m = NewMessage {
+                gm_msgid: i + 1,
+                gm_thrid: 100 + i,
+                imap_uid: i as u32 + 1,
+                message_id_header: format!("<{i}@t>"),
+                from_addr: "a@x.com".into(),
+                subject: "s".into(),
+                received_at: i,
+                ..Default::default()
+            };
+            upsert_message(c, &m, cont)?;
+        }
+        // Flagged elsewhere: counts for "needs you", not for the badge.
+        c.execute(
+            "UPDATE threads SET needs_action = 1 WHERE gm_thrid = 102",
+            [],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let n =
+        s.db.call(|c| email_server::db::zero::badge_count(c))
+            .await
+            .unwrap();
+    assert_eq!(n, 2);
+
+    let r = apns::push_badge(&s, &apns_with(&der), n, Some(&base)).await;
+    assert!(r[0].ok, "{r:?}");
+    let seen = seen.lock().unwrap();
+    let (_, path, h, body) = &seen[0];
+    assert_eq!(path, "/3/device/ok-badge");
+    assert_eq!(h["apns-push-type"], "alert");
+    assert_eq!(h["apns-priority"], "5");
+    let p: serde_json::Value = serde_json::from_slice(body).unwrap();
+    assert_eq!(p, serde_json::json!({"aps": {"badge": 2}}));
 }

@@ -159,7 +159,19 @@ enum Outcome {
     Failed(Option<u16>, String),
 }
 
-async fn send_one(apns: &Apns, base: &str, jwt: &str, token: &str, body: &[u8]) -> Outcome {
+/// Badge-only push: updates the app icon count, shows nothing.
+pub fn badge_payload(badge: i64) -> serde_json::Value {
+    serde_json::json!({"aps": {"badge": badge}})
+}
+
+async fn send_one(
+    apns: &Apns,
+    base: &str,
+    jwt: &str,
+    token: &str,
+    priority: &str,
+    body: &[u8],
+) -> Outcome {
     if token.is_empty()
         || !token
             .bytes()
@@ -173,7 +185,7 @@ async fn send_one(apns: &Apns, base: &str, jwt: &str, token: &str, body: &[u8]) 
         .header("authorization", format!("bearer {jwt}"))
         .header("apns-topic", &apns.topic)
         .header("apns-push-type", "alert")
-        .header("apns-priority", "10")
+        .header("apns-priority", priority)
         .header("content-type", "application/json")
         .body(body.to_vec())
         .send()
@@ -202,13 +214,43 @@ async fn send_one(apns: &Apns, base: &str, jwt: &str, token: &str, body: &[u8]) 
     }
 }
 
-/// Pushes `note` to every device with an APNs token. `base` overrides the APNs host (tests);
-/// `None` picks production / sandbox by the device's `apns_env`.
+/// Pushes `note` to every device with an APNs token, badge = [`zero::badge_count`]. `base`
+/// overrides the APNs host (tests); `None` picks production / sandbox by the device's `apns_env`.
+///
+/// [`zero::badge_count`]: crate::db::zero::badge_count
 pub async fn push_devices(
     s: &AppState,
     apns: &Apns,
     note: &Note,
     base: Option<&str>,
+) -> Vec<ApnsResult> {
+    let badge =
+        s.db.call(|c| crate::db::zero::badge_count(c))
+            .await
+            .unwrap_or(0);
+    deliver(s, apns, base, "10", |t| {
+        payload(note, badge, t.hide_content).to_string()
+    })
+    .await
+}
+
+/// Sets the app icon badge on every device to `badge` without an alert (priority 5).
+pub async fn push_badge(
+    s: &AppState,
+    apns: &Apns,
+    badge: i64,
+    base: Option<&str>,
+) -> Vec<ApnsResult> {
+    let body = badge_payload(badge).to_string();
+    deliver(s, apns, base, "5", |_| body.clone()).await
+}
+
+async fn deliver(
+    s: &AppState,
+    apns: &Apns,
+    base: Option<&str>,
+    priority: &str,
+    body_for: impl Fn(&PushTarget) -> String,
 ) -> Vec<ApnsResult> {
     let targets: Vec<PushTarget> = match s.db.call(|c| devices::push_targets(c)).await {
         Ok(t) => t,
@@ -220,10 +262,6 @@ pub async fn push_devices(
     if targets.is_empty() {
         return Vec::new();
     }
-    let badge =
-        s.db.call(|c| crate::db::zero::open_count(c))
-            .await
-            .unwrap_or(0);
     let now = now_unix();
     let Some(jwt) = apns.jwt(now) else {
         tracing::warn!("apns: cannot sign the provider token");
@@ -231,9 +269,9 @@ pub async fn push_devices(
     };
     let mut out = Vec::with_capacity(targets.len());
     for t in targets {
-        let body = payload(note, badge, t.hide_content).to_string();
+        let body = body_for(&t);
         let host = base.unwrap_or_else(|| base_for(&t.apns_env));
-        let outcome = send_one(apns, host, &jwt, &t.apns_token, body.as_bytes()).await;
+        let outcome = send_one(apns, host, &jwt, &t.apns_token, priority, body.as_bytes()).await;
         let id = t.id_hash.clone();
         let r = match outcome {
             Outcome::Ok(st) => {

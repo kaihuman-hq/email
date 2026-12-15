@@ -11,6 +11,7 @@ import { DataProvider, useHome, useLive, useOutbox } from '../src/data/queries';
 import { Frame } from '../src/ui/Frame';
 import { Overlays } from '../src/actions/Overlays';
 import { setBadge } from '../src/native/push';
+import { badgeFrom } from '../src/native/push-core';
 import { useThemePref } from '../src/data/prefs';
 import { shareCredentials, writeFromHome } from '../src/widgets/share';
 
@@ -18,8 +19,9 @@ function Live() {
   useLive();
   useOutbox();
   const home = useHome();
-  const open = home.data?.open;
-  useEffect(() => { if (open !== undefined) void setBadge(open).catch(() => {}); }, [open]);
+  // Badge = Screener + Needs answer (the server's push badge counts the same threads).
+  const badge = badgeFrom(home.data);
+  useEffect(() => { if (badge !== undefined) void setBadge(badge).catch(() => {}); }, [badge]);
   // iOS widgets: a fresh snapshot on every Home answer, the server + token for their own fetch.
   useEffect(() => { if (home.data) writeFromHome(home.data); }, [home.data]);
   const { mode } = useSession();
