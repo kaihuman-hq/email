@@ -47,7 +47,7 @@ export interface DrawerGroup { key: string; title: string; rows: MoreRow[] }
 /** Tool groups under the view tiles; Settings sits in the account header and at the foot. */
 export const DRAWER_GROUPS: readonly { key: string; title: string; keys: readonly string[] }[] = [
   { key: 'organize', title: 'Organize', keys: ['projects', 'labels', 'rules'] },
-  { key: 'review', title: 'Review', keys: ['activity', 'calendar', 'outbox'] },
+  { key: 'review', title: 'Review', keys: ['sent', 'outbox', 'activity', 'calendar'] },
   { key: 'cleanup', title: 'Clean up', keys: ['spam', 'trash'] },
 ];
 

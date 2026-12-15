@@ -20,12 +20,12 @@ const CLOSE_MS = 200; // the drawer's slide out, so a modal route is not present
 const PAD = 20;
 
 const ROW_ICON: Record<string, IconName> = {
-  projects: 'clip', labels: 'flag', rules: 'check', activity: 'lines', calendar: 'clock', outbox: 'mail',
+  projects: 'clip', labels: 'flag', rules: 'check', activity: 'lines', calendar: 'clock', outbox: 'mail', sent: 'reply',
   spam: 'close', trash: 'trash', settings: 'gear',
 };
 const ROW_HINT: Record<string, string> = {
   projects: 'Mail around one piece of work', labels: 'Your Gmail labels', rules: 'Smart rules and senders',
-  activity: 'Heat map, arrivals, rules at work', calendar: 'The next two weeks', outbox: 'Scheduled, failed, drafts',
+  activity: 'Heat map, arrivals, rules at work', calendar: 'The next two weeks', outbox: 'Scheduled, failed, drafts', sent: 'Mail you sent, newest first',
   spam: 'Caught by Gmail', trash: 'Deleted mail',
 };
 

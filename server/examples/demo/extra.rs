@@ -402,7 +402,7 @@ pub fn seed(db: &Db, cfg: &Config) -> anyhow::Result<()> {
                 message_id_header: format!("<launch{i}@demo.example>"),
                 from_addr: addr.into(),
                 from_name: name.into(),
-                to_addrs: vec!["Sam Example <me@example.com>".into()],
+                to_addrs: vec![if addr == "me@example.com" { "Dana Example <dana@acme.example>" } else { "Sam Example <me@example.com>" }.into()],
                 subject: "Launch plan: rollout order".into(),
                 body_html_clean: Some(email_server::imap::parse::sanitize_html(&format!("<p>{body}</p><p>Thanks,<br>{name}</p>"))),
                 body_text: body,

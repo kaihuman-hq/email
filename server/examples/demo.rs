@@ -928,6 +928,12 @@ fn seed(db: &Db) -> anyhow::Result<()> {
             };
             for (name, addr, text, html, ago) in msgs {
                 id += 1;
+                // my replies go to the thread's sender (so Sent names them), the rest to me
+                let to = if addr == "me@example.com" && x.from.1 != "me@example.com" {
+                    format!("{} <{}>", x.from.0, x.from.1)
+                } else {
+                    "Sam Example <me@example.com>".into()
+                };
                 let m = NewMessage {
                     gm_msgid: id,
                     gm_thrid: x.thrid,
@@ -935,7 +941,7 @@ fn seed(db: &Db) -> anyhow::Result<()> {
                     message_id_header: format!("<m{id}@demo.example>"),
                     from_addr: addr,
                     from_name: name,
-                    to_addrs: vec!["Sam Example <me@example.com>".into()],
+                    to_addrs: vec![to],
                     subject: x.subject.into(),
                     body_text: text,
                     body_html_clean: html.map(|h| email_server::imap::parse::sanitize_html(&h)),

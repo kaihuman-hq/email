@@ -45,6 +45,7 @@ test('drawer groups hold every More row but Settings, once', () => {
   const g = drawerGroups(moreRows(undefined, 2));
   assert.deepEqual(g.map((x) => x.title), ['Organize', 'Review', 'Clean up']);
   assert.equal(g[1].rows.find((r) => r.key === 'outbox')!.badge, 2);
+  assert.equal(g[1].rows[0].key, 'sent');
 });
 test('view tiles: screener route, counts, two big', () => {
   const t = viewTiles({ screener: { total: 4, unread: 0 }, 'needs-answer': { total: 10, unread: 3 }, feed: { total: 120, unread: 0 } });
