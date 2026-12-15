@@ -7,6 +7,7 @@ import { ViewList } from '../src/lists/ViewList';
 import { goBack } from '../src/nav/back';
 import { gutter, useTheme } from '../src/theme';
 import { Bar } from '../src/ui/Bar';
+import { ScreenTitle } from '../src/ui/ScreenTitle';
 import { Empty } from '../src/ui/Empty';
 import { Hairline } from '../src/ui/Hairline';
 import { T } from '../src/ui/T';
@@ -62,10 +63,10 @@ export default function Project() {
   const { c } = useTheme();
   const { p = '' } = useLocalSearchParams<{ p?: string }>();
   const [tab, setTab] = useState<Tab>('mail');
-  const header = <Tabs value={tab} onChange={setTab} />;
+  const header = <><ScreenTitle title={p} eyebrow="Project" /><Tabs value={tab} onChange={setTab} /></>;
   return (
     <View style={{ flex: 1, backgroundColor: c.bg }}>
-      <Bar onBack={() => goBack('/projects')} title={<T v="ui" weight="semi" numberOfLines={1} accessibilityRole="header">{p}</T>} />
+      <Bar onBack={() => goBack('/projects')} />
       {tab === 'mail' ? <ViewList key={p} view="project" p={p}
         header={(sel) => <>{sel ? <View style={{ alignItems: 'flex-end', paddingHorizontal: 8 }}>{sel}</View> : null}{header}</>} /> : <People p={p} header={header} />}
     </View>

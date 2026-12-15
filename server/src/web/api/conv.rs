@@ -5,14 +5,15 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 
 use super::model::{
-    Count, Counts, ErrorBody, ErrorDetail, Item, Stack, StackRef, State, Thread, Tile, Who,
+    Count, Counts, Dev, ErrorBody, ErrorDetail, Item, RowInvite, Stack, StackRef, State, Thread,
+    Tile, Who,
 };
 use crate::db::DbResult;
 use crate::db::threads::ThreadRow;
 use crate::db::{Container, thread_state, threads};
 use crate::web::error::AppError;
 use crate::web::routes::{fill_sender_counts, row_meta};
-use crate::web::templates::{self, RowMeta, services};
+use crate::web::templates::{self, RowMeta, devmail, services};
 use crate::workflow::stack_group::{Cand, Slot, group};
 
 /// Error answered as `{"error":{"code","message"}}`.
@@ -165,7 +166,63 @@ pub fn thread(
         }),
         excerpt,
         projects: m.projects.clone(),
+        to: Vec::new(),
+        dev: dev_of(t, m),
+        category: m.category.map(|c| c.category.id().to_string()),
+        warn: m.warn.clone(),
+        invite: m.invite.as_ref().map(invite_of),
     })
+}
+
+/// Desktop's dev row details (`templates::devmail`), for GitHub / npm / crates.io senders.
+pub fn dev_of(t: &ThreadRow, m: &RowMeta) -> Option<Dev> {
+    let d = devmail::parse(&m.from_addr, &t.subject, &t.snippet)?;
+    Some(Dev {
+        source: d.source.as_str().into(),
+        repo: d.repo,
+        kind: d.kind.as_str().into(),
+        status: d.status.as_str().into(),
+        reference: d.reference,
+        title: d.title,
+        needs: d.needs.map(Into::into),
+        status_label: d.status_label.map(Into::into),
+    })
+}
+
+fn invite_of(i: &templates::RowInvite) -> RowInvite {
+    use crate::ics::PartStat;
+    RowInvite {
+        kind: i.kind.as_str().into(),
+        when: (!i.when_text.is_empty()).then(|| i.when_text.clone()),
+        answer: i.reply.or(i.rsvp).map(|p| {
+            match p {
+                PartStat::Accepted => "yes",
+                PartStat::Tentative => "maybe",
+                PartStat::Declined => "no",
+            }
+            .into()
+        }),
+    }
+}
+
+/// Recipients of a sent message as [`Who`]s: parsed, deduplicated, my own addresses left out
+/// unless nobody else is on it (a note to self).
+pub fn recipients(raw: &[String], me: &[String]) -> Vec<Who> {
+    let mut seen = std::collections::HashSet::new();
+    let all: Vec<(String, String)> = raw
+        .iter()
+        .filter_map(|a| crate::db::contacts::parse_addr(a))
+        .filter(|(_, addr)| seen.insert(addr.clone()))
+        .collect();
+    let is_me = |a: &str| me.iter().any(|m| m.eq_ignore_ascii_case(a));
+    let others: Vec<_> = all.iter().filter(|(_, a)| !is_me(a)).cloned().collect();
+    let pick = if others.is_empty() { all } else { others };
+    pick.into_iter()
+        .map(|(name, addr)| {
+            let mine = is_me(&addr);
+            who(&name, &addr, mine, 0)
+        })
+        .collect()
 }
 
 /// Rows with their row metadata and sender counts (one batch).

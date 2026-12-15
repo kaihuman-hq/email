@@ -24,6 +24,7 @@ export type BarKey = 'delete' | 'done' | 'move' | 'label' | 'more';
 export function barActs(view: View2): BarKey[] {
   if (view === 'trash') return ['done', 'more'];
   if (view === 'spam') return ['delete', 'done', 'more'];
+  if (view === 'sent') return ['delete', 'more'];
   return ['delete', 'done', 'move', 'label', 'more'];
 }
 

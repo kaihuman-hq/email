@@ -1,10 +1,10 @@
-// WP-M4 steps: the More screens (Activity, Projects, Labels, Rules, Outbox, Calendar, Spam, Trash,
+// WP-M4 steps: the More screens (Activity, Projects, Labels, Rules, Sent, Outbox, Calendar, Spam, Trash,
 // Settings). Rules / Outbox / Settings change data (server mode keeps it).
 import { url } from './lib.mjs';
 
 export const MORE_ROWS = [
   ['Activity', /\/activity/], ['Projects', /\/projects/], ['Labels', /\/labels/], ['Rules', /\/rules/],
-  ['Outbox & drafts', /\/outbox/], ['Calendar', /\/calendar/], ['Spam', /view=spam/], ['Trash', /view=trash/],
+  ['Sent', /view=sent/], ['Outbox & drafts', /\/outbox/], ['Calendar', /\/calendar/], ['Spam', /view=spam/], ['Trash', /view=trash/],
   ['Settings', /\/settings/],
 ];
 const esc = (s) => s.replace(/[&.*+?^${}()|[\]\\]/g, '\\$&');
@@ -55,7 +55,8 @@ export async function m4({ page, check, seen, gone, D, demo }) {
 
   // Projects -> project -> Mail / People
   await more('Projects');
-  await page.getByText(D.project.name, { exact: true }).first().click();
+  // Project names are also row chips on screens kept mounted under this one: click the visible one.
+  await page.getByText(D.project.name, { exact: true }).filter({ visible: true }).first().click();
   await page.waitForURL(/\/project\?/, { timeout: 6000 }).catch(() => {});
   check(`Projects -> ${D.project.name}`, D.project.url.test(page.url()));
   await page.getByRole('tab', { name: 'People' }).first().click();
@@ -103,6 +104,10 @@ export async function m4({ page, check, seen, gone, D, demo }) {
   await more('Calendar');
   const days = page.getByRole('heading').filter({ hasText: /Today|Tomorrow|Mon|Tue|Wed|Thu|Fri|Sat|Sun/ });
   check('Calendar: day groups shown', await seen(demo ? days.or(page.getByText('Nothing in the next two weeks.')) : days, 10000));
+
+  // Sent: my threads, rows name the recipient ("To: …")
+  await more('Sent');
+  check('Sent rows show "To: …"', await seen(page.getByText(/^To: /).first(), 10000));
 
   // Spam: empty state or a row
   await more('Spam');

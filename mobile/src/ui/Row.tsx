@@ -1,5 +1,7 @@
 // Thread row, three calm lines on paper (grows with the font scale, never clips):
 // sender in the serif + time; subject; the muted snippet (or Today's italic note).
+// Developer mail (GitHub / npm / crates.io) reads like the desktop row: "GitHub · owner/repo" as sender,
+// the ref (#482, 2.0.1) before the title; a fourth line of quiet chips when the row has any (dev-core.ts).
 // Unread = a solid accent dot before the sender + a heavier serif and ink-dark subject; read = softer ink.
 import { memo } from 'react';
 import { Pressable, View } from 'react-native';
@@ -7,9 +9,12 @@ import type { Thread } from '../api/types';
 import { font, gutter, useTheme } from '../theme';
 import { rowTime, untilLabel } from '../time-core';
 import { Avatar } from './Avatar';
+import { rowChips, rowHead } from './dev-core';
+import { Chips, Ref } from './RowBits';
 import { tzo, useNow } from './clock';
 import { Icon } from './Icon';
 import { T } from './T';
+import { rowWho } from './who-core';
 
 export const TILE = 40;
 export const ROW_TEXT_INSET = gutter + TILE + 14;
@@ -45,7 +50,10 @@ export const Row = memo(function Row({ thread, note, onPress, onLongPress, pad =
   const now = useNow();
   const off = tzo();
   const u = thread.unread;
-  const sender = thread.from.mine ? 'You' : thread.from.name || thread.from.addr;
+  const head = rowHead(thread);
+  const who = rowWho(thread); // Sent rows: "To: …" and the first recipient's tile
+  const sender = thread.to?.length ? who.label : head.sender;
+  const chips = rowChips(thread);
   const lines = fontScale > 1.15 ? 2 : 1;
   const marks: string[] = [];
   if (thread.state.todo) marks.push('To do');
@@ -59,7 +67,7 @@ export const Row = memo(function Row({ thread, note, onPress, onLongPress, pad =
       onLongPress={onLongPress ?? onSelect}
       accessibilityRole="button"
       accessibilityState={selecting || selected ? { selected: !!selected } : undefined}
-      accessibilityLabel={`${u ? 'Unread. ' : ''}${sender}. ${thread.subject}. ${time}`}
+      accessibilityLabel={`${u ? 'Unread. ' : ''}${sender}. ${head.ref ? `${head.ref} ` : ''}${head.subject}. ${chips.map((x) => `${x.text}. `).join('')}${time}`}
       accessibilityActions={onSelect ? SELECT_ACTIONS : undefined}
       onAccessibilityAction={onSelect ? (e) => { if (e.nativeEvent.actionName === 'select') onSelect(); } : undefined}
       style={({ pressed }) => ({
@@ -75,7 +83,7 @@ export const Row = memo(function Row({ thread, note, onPress, onLongPress, pad =
             <Icon name="check" color={c.onAcc} size={18} />
           </View>
         ) : (
-          <Avatar tile={thread.from.tile} addr={thread.from.addr} name={thread.from.mine ? '' : thread.from.name} size={TILE} />
+          <Avatar tile={who.who.tile} addr={who.who.addr} name={who.avatarName} size={TILE} />
         )}
       </Pressable>
       <View style={{ flex: 1, marginLeft: 14, gap: 2 }}>
@@ -91,7 +99,7 @@ export const Row = memo(function Row({ thread, note, onPress, onLongPress, pad =
           <T v="time" c={u ? 'fg2' : 'mut'}>{time}</T>
         </View>
         <T v="subject" c={u ? 'fg' : 'fg2'} weight={u ? 'medium' : 'regular'} numberOfLines={lines}>
-          {thread.subject || '(no subject)'}
+          <Ref text={head.ref} />{head.subject}
         </T>
         {note ? (
           <T v="snippet" c="mut" numberOfLines={lines}
@@ -102,6 +110,7 @@ export const Row = memo(function Row({ thread, note, onPress, onLongPress, pad =
             <T v="snippet" c="mut" numberOfLines={lines} style={{ flex: 1 }}>{thread.snippet}</T>
           </View>
         ) : null}
+        <Chips chips={chips} />
       </View>
     </Pressable>
   );

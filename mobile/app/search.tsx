@@ -11,12 +11,15 @@ import { gutter, useTheme } from '../src/theme';
 import { font, space } from '../src/theme/tokens';
 import { rowTime } from '../src/time-core';
 import { Avatar } from '../src/ui/Avatar';
+import { rowChips, rowHead } from '../src/ui/dev-core';
+import { Chips, Ref } from '../src/ui/RowBits';
 import { tzo, useNow } from '../src/ui/clock';
 import { UnreadDot } from '../src/ui/Row';
 import { T } from '../src/ui/T';
 import { add } from '../src/search/recent-core.ts';
 import { SelectButton } from '../src/select/SelectButton';
 import { Bar } from '../src/ui/Bar';
+import { ScreenTitle } from '../src/ui/ScreenTitle';
 import { Dock, useDockInset } from '../src/ui/Dock';
 import { useSelection } from '../src/select/useSelection';
 import { Icon } from '../src/ui/Icon';
@@ -101,21 +104,23 @@ export default function SearchScreen() {
         <View style={st.top}>
           {item.unread ? <UnreadDot /> : null}
           <T v="sender" c={item.unread ? 'fg' : 'fg2'} numberOfLines={1}
-            style={{ flex: 1, fontSize: 17, fontFamily: item.unread ? font.serifMedium : font.serif }}>{item.from.name || item.from.addr}</T>
+            style={{ flex: 1, fontSize: 17, fontFamily: item.unread ? font.serifMedium : font.serif }}>{rowHead(item).sender}</T>
           <T v="time" c="mut">{rowTime(item.at, now, tzo())}</T>
         </View>
-        <T v="subject" c={item.unread ? 'fg' : 'fg2'} weight={item.unread ? 'medium' : 'regular'} numberOfLines={1}>{item.subject}</T>
+        <T v="subject" c={item.unread ? 'fg' : 'fg2'} weight={item.unread ? 'medium' : 'regular'} numberOfLines={1}><Ref text={rowHead(item).ref} />{rowHead(item).subject}</T>
         <Text style={[st.excerpt, { color: p.mut }]} numberOfLines={2}>
           {parseMarks(item.excerpt ?? item.snippet).map((x, i) => x.mark
             ? <Text key={i} style={{ color: p.fg, backgroundColor: p.accSub, fontFamily: font.sansSemi }}>{x.text}</Text>
             : x.text)}
         </Text>
+        <Chips chips={rowChips(item)} max={3} />
       </View>
     </Pressable>
   );
 
   const head = (
     <View>
+      <ScreenTitle title="Search" />
       {notice ? <Text style={[st.note, { color: p.mut }]}>{notice}</Text> : null}
       {dym ? (
         <Pressable accessibilityRole="button" accessibilityLabel={`Search ${dym} instead`} onPress={() => setQ(dym)}>
@@ -130,6 +135,7 @@ export default function SearchScreen() {
       <Bar onBack={() => goBack()} backLabel="Close search" right={!S.selecting && rows.length > 0 ? <SelectButton onPress={S.enter} /> : null} />
       {!q.trim() ? (
         <View>
+          <ScreenTitle title="Search" />
           {recent.length ? <Text style={[st.cap, { color: p.mut }]}>Recent</Text>
             : <Text style={[st.cap, { color: p.mut, textTransform: 'none', letterSpacing: 0 }]}>Search by sender, subject or words. Try from:maya or has:attachment.</Text>}
           {recent.map((r) => (

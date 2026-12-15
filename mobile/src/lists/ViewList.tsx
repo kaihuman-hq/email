@@ -1,5 +1,6 @@
 // Flat list for the View2 views (spam, trash, label, project): keyset paging, pull to refresh,
 // right swipe = Not spam / Restore (spam, trash) or Done (label, project). No left action: uncontrolled SwipeRow (no `parked`) springs a left commit back.
+// Sent: no swipes (a move does not take a thread out of Sent); rows read "To: …"; select for Delete.
 import { useCallback, useMemo, useState } from 'react';
 import { RefreshControl } from 'react-native';
 import Animated from 'react-native-reanimated';
@@ -24,12 +25,13 @@ import { View } from 'react-native';
 export const VIEW2_EMPTY: Partial<Record<View2, string>> = {
   spam: 'No spam. Gmail keeps it 30 days.',
   trash: 'Trash is empty.',
+  sent: 'Nothing sent yet.',
   label: 'Nothing under this label.',
   project: 'No conversations in this project yet.',
 };
 
 export function ViewList({ view, l, p, header }: {
-  view: 'spam' | 'trash' | 'label' | 'project'; l?: string; p?: string; header?: (select: React.ReactNode) => React.ReactElement;
+  view: 'spam' | 'trash' | 'sent' | 'label' | 'project'; l?: string; p?: string; header?: (select: React.ReactNode) => React.ReactElement;
 }) {
   const { c, reduceMotion } = useTheme();
   const q = useList2(view, { l, p });
@@ -62,7 +64,9 @@ export function ViewList({ view, l, p, header }: {
   const renderItem = useCallback(({ item, index }: { item: Item; index: number }) => (
     <Animated.View exiting={rowExit(reduceMotion)}>
       {index > 0 ? <Hairline inset={ROW_TEXT_INSET} /> : null}
-      {S.selecting && item.t === 'thread' ? (
+      {view === 'sent' && item.t === 'thread' && !S.selecting ? (
+        <Row thread={item} onPress={() => open(item)} selected={S.isSel(item.id)} onSelect={() => S.pick(item.id)} />
+      ) : S.selecting && item.t === 'thread' ? (
         <Row thread={item} selecting selected={S.isSel(item.id)} onSelect={() => S.pick(item.id)} />
       ) : (
         <SwipeRow item={item} doneLabel={doneLabel} onDone={() => commit(item)} onLater={() => {}} onDelete={mover ? undefined : () => trash(item)}>
@@ -70,7 +74,7 @@ export function ViewList({ view, l, p, header }: {
         </SwipeRow>
       )}
     </Animated.View>
-  ), [commit, doneLabel, mover, open, reduceMotion, S.selecting, S.sel, S.pick]);
+  ), [commit, doneLabel, mover, open, reduceMotion, view, S.selecting, S.sel, S.pick]);
 
   return (
     <View style={{ flex: 1 }}>

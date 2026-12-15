@@ -63,3 +63,28 @@ test('float time is reported', () => {
 test('non-object is reported', () => {
   assert.deepEqual(checkHome(null), ['home: expected object']);
 });
+
+test('row dev / invite / category / warn: valid shapes pass, bad ones are reported', () => {
+  const t = okThread();
+  t.dev = { source: 'github', repo: 'a/b', kind: 'pr', status: 'merged', ref: '#1', title: 'T', status_label: 'Merged' };
+  t.invite = { kind: 'invite', when: 'Thu 10 Dec 14:00', answer: 'yes' };
+  t.category = 'dev';
+  t.warn = 'Links go elsewhere';
+  assert.deepEqual(checkListPage({ items: [t], next: null, asof: '1', total: 1 }), []);
+  t.dev = { source: 'gitlab', kind: 'pr', status: 'merged', title: 1 };
+  t.invite = { kind: 'party', answer: 'sure' };
+  const p = checkListPage({ items: [t], next: null, asof: '1', total: 1 });
+  for (const k of ['items[0].dev.source', 'items[0].dev.title', 'items[0].invite.kind', 'items[0].invite.answer']) {
+    assert.ok(p.some((x) => x.includes(k)), `${k}: ${p.join('\n')}`);
+  }
+});
+
+test('sent rows: `to` must be a non-empty Who array when present', () => {
+  const t = okThread();
+  t.to = [{ name: 'Bob', addr: 'bob@x.example', mine: false }];
+  assert.deepEqual(checkListPage({ items: [t], next: null, asof: '0', total: 1 }), []);
+  t.to = [];
+  assert.ok(checkListPage({ items: [t], next: null, asof: '0', total: 1 }).some((x) => x.includes('items[0].to')));
+  t.to = [{ name: 'Bob' }];
+  assert.ok(checkListPage({ items: [t], next: null, asof: '0', total: 1 }).some((x) => x.includes('items[0].to[0].addr')));
+});

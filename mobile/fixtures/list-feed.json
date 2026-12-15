@@ -223,9 +223,122 @@
         "aside": false,
         "muted": false
       }
+    },
+    {
+      "t": "thread",
+      "id": "2009",
+      "subject": "[kaihuman/mail] Add retries to the outbox (PR #482)",
+      "snippet": "Pull request merged by dana into main.",
+      "at": 1797040800,
+      "unread": false,
+      "n": 1,
+      "container": "feed",
+      "from": {
+        "name": "GitHub",
+        "addr": "notifications@github.com",
+        "mine": false,
+        "tile": {
+          "text": "gh",
+          "ring": "hi",
+          "svc": "github"
+        }
+      },
+      "att": false,
+      "needs": false,
+      "labels": [
+        "dev"
+      ],
+      "state": {
+        "todo": false,
+        "aside": false,
+        "muted": false
+      },
+      "category": "dev",
+      "dev": {
+        "source": "github",
+        "repo": "kaihuman/mail",
+        "kind": "pr",
+        "status": "merged",
+        "ref": "#482",
+        "title": "Add retries to the outbox",
+        "status_label": "Merged"
+      }
+    },
+    {
+      "t": "thread",
+      "id": "2010",
+      "subject": "Successfully published @kaihuman/ui@2.0.1",
+      "snippet": "Hi! A new version of the package @kaihuman/ui (2.0.1) was published.",
+      "at": 1797037200,
+      "unread": false,
+      "n": 1,
+      "container": "feed",
+      "from": {
+        "name": "npm",
+        "addr": "support@npmjs.com",
+        "mine": false,
+        "tile": {
+          "text": "npm",
+          "ring": "hi",
+          "svc": "npm"
+        }
+      },
+      "att": false,
+      "needs": false,
+      "labels": [],
+      "state": {
+        "todo": false,
+        "aside": false,
+        "muted": false
+      },
+      "category": "dev",
+      "dev": {
+        "source": "npm",
+        "kind": "package",
+        "status": "passed",
+        "ref": "2.0.1",
+        "title": "@kaihuman/ui",
+        "status_label": "Published"
+      }
+    },
+    {
+      "t": "thread",
+      "id": "2011",
+      "subject": "crates.io: Successfully published mailfold@0.3.0",
+      "snippet": "mailfold 0.3.0 is now on crates.io.",
+      "at": 1797033600,
+      "unread": false,
+      "n": 1,
+      "container": "feed",
+      "from": {
+        "name": "crates.io",
+        "addr": "noreply@crates.io",
+        "mine": false,
+        "tile": {
+          "text": "rs",
+          "ring": "hi"
+        }
+      },
+      "att": false,
+      "needs": false,
+      "labels": [],
+      "state": {
+        "todo": false,
+        "aside": false,
+        "muted": false
+      },
+      "category": "dev",
+      "dev": {
+        "source": "crates",
+        "kind": "package",
+        "status": "passed",
+        "ref": "0.3.0",
+        "title": "mailfold",
+        "status_label": "Published"
+      }
     }
   ],
   "next": null,
   "asof": "90412",
-  "total": 8
+  "total": 11
 }

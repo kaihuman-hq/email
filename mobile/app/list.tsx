@@ -5,7 +5,7 @@ import { useState } from 'react';
 import Animated, { FadeIn, FadeOut, useAnimatedReaction } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 import type { View as MailViewName } from '../src/api/types';
-import { Pressable, View } from 'react-native';
+import { View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect } from 'react';
@@ -19,24 +19,25 @@ import { Sheet, SheetItem } from '../src/ui/Sheet';
 import { UnreadDot } from '../src/ui/Row';
 import { ViewStrip } from '../src/ui/ViewStrip';
 import { T } from '../src/ui/T';
+import { ScreenTitle } from '../src/ui/ScreenTitle';
 import { StatusScrim, TopActions } from '../src/ui/TopActions';
 import { SHELF, VIEW_TITLE, isView } from '../src/ui/views';
 import { Bar } from '../src/ui/Bar';
 import { ViewList } from '../src/lists/ViewList';
 import { goBack } from '../src/nav/back';
 
-const EXTRA = ['spam', 'trash', 'label', 'project'] as const;
+const EXTRA = ['spam', 'trash', 'sent', 'label', 'project'] as const;
 type Extra = (typeof EXTRA)[number];
 
-/** Spam / Trash / label / project: flat list with a title bar and back, no dock, no last-view pref. */
+/** Spam / Trash / Sent / label / project: flat list with a title bar and back, no dock, no last-view pref. */
 function ExtraList({ view, l, p }: { view: Extra; l?: string; p?: string }) {
   const { c } = useTheme();
-  const title = view === 'spam' ? 'Spam' : view === 'trash' ? 'Trash' : view === 'label' ? (l ?? 'Label') : (p ?? 'Project');
+  const title = view === 'spam' ? 'Spam' : view === 'trash' ? 'Trash' : view === 'sent' ? 'Sent' : view === 'label' ? (l ?? 'Label') : (p ?? 'Project');
   return (
     <View style={{ flex: 1, backgroundColor: c.bg }}>
       <ViewList key={`${view}:${l ?? p ?? ''}`} view={view} l={l} p={p}
-        header={(select) => <Bar onBack={() => goBack('/today')} right={select}
-          title={<T v="ui" weight="semi" numberOfLines={1} accessibilityRole="header">{title}</T>} />} />
+        header={(select) => <><Bar onBack={() => goBack('/today')} right={select} />
+          <ScreenTitle title={title} eyebrow={view === 'label' ? 'Label' : view === 'project' ? 'Project' : undefined} /></>} />
     </View>
   );
 }
@@ -79,14 +80,9 @@ function MailListScreen() {
     return (
       <View style={{ paddingBottom: 14 }}>
         <TopActions right={selBtn} />
-      <View style={{ paddingHorizontal: gutter, paddingTop: 6, paddingBottom: 14, gap: 2 }}>
-        <T v="eyebrow" c="mut">Mail</T>
-        <Pressable onPress={() => setShelf(true)} accessibilityRole="button" accessibilityLabel={`${VIEW_TITLE[view]}, choose another view`}
-          style={({ pressed }) => ({ alignSelf: 'flex-start', opacity: pressed ? 0.6 : 1 })}>
-          <T v="display" style={{ fontSize: 38, lineHeight: 44, letterSpacing: -0.7 }}>{VIEW_TITLE[view]}</T>
-        </Pressable>
-        {typeof n === 'number' ? (
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 4 }}>
+      <ScreenTitle eyebrow="Mail" title={VIEW_TITLE[view]} onPress={() => setShelf(true)} pressLabel={`${VIEW_TITLE[view]}, choose another view`}
+        sub={typeof n === 'number' ? (
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
             <T v="meta" c="mut">{`${n.toLocaleString('en-US')} ${n === 1 ? 'conversation' : 'conversations'}`}</T>
             {unread ? (
               <>
@@ -95,8 +91,7 @@ function MailListScreen() {
               </>
             ) : null}
           </View>
-        ) : null}
-      </View>
+        ) : undefined} />
       <View onLayout={(e) => setStripAt(e.nativeEvent.layout.y)}
         accessibilityElementsHidden={stuck} importantForAccessibility={stuck ? 'no-hide-descendants' : 'auto'}>
         <ViewStrip counts={counts} active={view} onSelect={select} />

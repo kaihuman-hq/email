@@ -5,6 +5,7 @@ import { useConfig } from '../src/data/queries-triage';
 import { goBack } from '../src/nav/back';
 import { gutter, useTheme } from '../src/theme';
 import { Bar } from '../src/ui/Bar';
+import { ScreenTitle } from '../src/ui/ScreenTitle';
 import { Empty } from '../src/ui/Empty';
 import { Hairline } from '../src/ui/Hairline';
 import { T } from '../src/ui/T';
@@ -15,9 +16,10 @@ export default function Labels() {
   const labels = q.data?.labels ?? [];
   return (
     <View style={{ flex: 1, backgroundColor: c.bg }}>
-      <Bar onBack={() => goBack('/today')} title={<T v="ui" weight="semi" accessibilityRole="header">Labels</T>} />
+      <Bar onBack={() => goBack('/today')} />
       <FlatList
         data={labels}
+        ListHeaderComponent={<ScreenTitle title="Labels" />}
         keyExtractor={(l) => l.name}
         ItemSeparatorComponent={() => <Hairline inset={gutter + 26} right={gutter} />}
         refreshControl={<RefreshControl refreshing={q.isRefetching} onRefresh={() => { void q.refetch(); }} tintColor={c.mut} />}

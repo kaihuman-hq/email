@@ -1,6 +1,7 @@
 // Well-known senders for the avatar: a compact port of server/src/web/templates/services.rs
-// (name, short glyph, brand bg / fg, registrable domains; subdomains match). No logos: the app has
-// no svg renderer, so every brand is a brand-coloured monogram tile. Pure, node-tested.
+// (name, logo slug, short glyph, brand bg / fg, registrable domains; subdomains match). Brands with a
+// slug draw the Simple Icons mark (assets/logos, made by scripts/logos.mjs from web/src/logos); banks
+// without one keep a brand-coloured monogram tile. Pure, node-tested.
 
 export interface Brand { name: string; slug: string; glyph: string; bg: string; fg: string; domains: string[] }
 
@@ -16,6 +17,8 @@ export const BRANDS: Brand[] = [
   b('Microsoft', 'microsoft', 'M', '#0078d4', '#fff', ['microsoft.com', 'office.com', 'microsoftonline.com', 'azure.com']),
   b('GitHub', 'github', 'gh', '#24292f', '#fff', ['github.com']),
   b('npm', 'npm', 'npm', '#cb3837', '#fff', ['npmjs.com']),
+  // App only (desktop draws crates.io rows with the dev status icon): the Rust mark.
+  b('crates.io', 'rust', 'rs', '#2d2a26', '#f4ede4', ['crates.io']),
   b('Netflix', 'netflix', 'N', '#e50914', '#fff', ['netflix.com']),
   b('Spotify', 'spotify', 'S', '#1db954', '#111', ['spotify.com']),
   b('Stripe', 'stripe', 'S', '#635bff', '#fff', ['stripe.com']),

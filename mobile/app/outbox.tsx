@@ -11,6 +11,7 @@ import { goBack } from '../src/nav/back';
 import { draftRoute, resendRoute, sections, toLine } from '../src/outbox/outbox-core';
 import { gutter, useTheme } from '../src/theme';
 import { Bar } from '../src/ui/Bar';
+import { ScreenTitle } from '../src/ui/ScreenTitle';
 import { Button } from '../src/ui/Button';
 import { Empty } from '../src/ui/Empty';
 import { Hairline } from '../src/ui/Hairline';
@@ -59,8 +60,9 @@ export default function Outbox() {
 
   return (
     <View style={{ flex: 1, backgroundColor: c.bg }}>
-      <Bar onBack={() => goBack('/today')} title={<T v="ui" weight="semi" accessibilityRole="header">Outbox</T>} />
+      <Bar onBack={() => goBack('/today')} />
       <ScrollView refreshControl={<RefreshControl refreshing={ob.isRefetching} onRefresh={refresh} />} contentContainerStyle={{ paddingBottom: 40 }}>
+        <ScreenTitle title="Outbox" />
         {empty ? <Empty title="Nothing waiting to go out." /> : null}
         {secs.map((s) => (
           <View key={s.key}>

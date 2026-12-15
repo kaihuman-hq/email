@@ -8,6 +8,16 @@ pub enum Source {
     Crates,
 }
 
+impl Source {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Source::GitHub => "github",
+            Source::Npm => "npm",
+            Source::Crates => "crates",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     Pr,
@@ -18,6 +28,21 @@ pub enum Kind {
     Package,
     Account,
     Other,
+}
+
+impl Kind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Kind::Pr => "pr",
+            Kind::Issue => "issue",
+            Kind::Ci => "ci",
+            Kind::Release => "release",
+            Kind::Security => "security",
+            Kind::Package => "package",
+            Kind::Account => "account",
+            Kind::Other => "other",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -14,6 +14,7 @@ import { setHideContent } from '../src/native/push';
 import { AFTER_SEND, SCOPE, START, UNDO_SECONDS, readPrefs, valueLabel, type Option } from '../src/settings/settings-core';
 import { gutter, useTheme, type ThemePref } from '../src/theme';
 import { Bar } from '../src/ui/Bar';
+import { ScreenTitle } from '../src/ui/ScreenTitle';
 import { Button } from '../src/ui/Button';
 import { Hairline } from '../src/ui/Hairline';
 import { Sheet, SheetItem } from '../src/ui/Sheet';
@@ -125,8 +126,9 @@ export default function Settings() {
 
   return (
     <View style={{ flex: 1, backgroundColor: c.bg }}>
-      <Bar onBack={() => goBack('/today')} title={<T v="ui" weight="semi" accessibilityRole="header">Settings</T>} />
+      <Bar onBack={() => goBack('/today')} />
       <ScrollView contentContainerStyle={{ paddingBottom: 48 }}>
+        <ScreenTitle title="Settings" />
         <Group title="Account">
           <Item label={demo ? 'Demo mail' : session.meta?.name || server} sub={demo ? 'Sample data on this phone. Actions reset on restart.' : server} />
           <Item label="This phone" value={demo ? 'Demo' : 'Paired'} last />

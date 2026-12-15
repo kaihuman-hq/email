@@ -11,6 +11,7 @@ import { goBack } from '../src/nav/back';
 import { rowTime } from '../src/time-core';
 import { gutter, useTheme } from '../src/theme';
 import { Bar } from '../src/ui/Bar';
+import { ScreenTitle } from '../src/ui/ScreenTitle';
 import { Card } from '../src/ui/Card';
 import { Empty } from '../src/ui/Empty';
 import { Hairline } from '../src/ui/Hairline';
@@ -48,9 +49,10 @@ export default function Activity() {
   const a = q.data;
   return (
     <View style={{ flex: 1, backgroundColor: c.bg }}>
-      <Bar onBack={() => goBack('/today')} title={<T v="ui" weight="semi" accessibilityRole="header">Activity</T>} />
-      <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + 40, gap: 18, paddingTop: 8 }}
+      <Bar onBack={() => goBack('/today')} />
+      <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + 40, gap: 18 }}
         refreshControl={<RefreshControl refreshing={q.isRefetching} onRefresh={() => { void q.refetch(); }} tintColor={c.mut} />}>
+        <View style={{ marginBottom: -18 }}><ScreenTitle title="Activity" /></View>
         <Chips value={range} onChange={setRange} />
         {q.isError && !a ? <Empty title="Activity is out of reach." lines={['Pull to try again.']} action="Try again" onAction={() => q.refetch()} /> : null}
         {a ? (

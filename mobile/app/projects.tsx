@@ -11,6 +11,7 @@ import { goBack } from '../src/nav/back';
 import { rowTime } from '../src/time-core';
 import { gutter, useTheme } from '../src/theme';
 import { Bar } from '../src/ui/Bar';
+import { ScreenTitle } from '../src/ui/ScreenTitle';
 import { Button } from '../src/ui/Button';
 import { Empty } from '../src/ui/Empty';
 import { Hairline } from '../src/ui/Hairline';
@@ -71,10 +72,11 @@ export default function Projects() {
 
   return (
     <View style={{ flex: 1, backgroundColor: c.bg }}>
-      <Bar onBack={() => goBack('/today')} title={<T v="ui" weight="semi" accessibilityRole="header">Projects</T>}
+      <Bar onBack={() => goBack('/today')}
         right={<Button label="New project" kind="plain" onPress={() => setCreating(true)} />} />
       <Animated.FlatList
         data={items}
+        ListHeaderComponent={<ScreenTitle title="Projects" />}
         keyExtractor={(p) => p.name}
         ItemSeparatorComponent={() => <Hairline inset={gutter + 26} right={gutter} />}
         refreshControl={<RefreshControl refreshing={q.isRefetching} onRefresh={() => { void q.refetch(); }} tintColor={c.mut} />}

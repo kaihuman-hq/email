@@ -70,6 +70,59 @@ pub struct Thread {
     /// Project names (v2); omitted when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub projects: Vec<String>,
+    /// Sent view only: recipients (To, then Cc) of my newest message in the thread; omitted
+    /// elsewhere.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub to: Vec<Who>,
+    /// Developer notification details (GitHub, npm, crates.io; desktop `.ref` + status chip).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dev: Option<Dev>,
+    /// Sender category id (`dev`, `finance`, ...), manual or automatic.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub category: Option<String>,
+    /// Link check: why this sender deserves a second look ("Double-check").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warn: Option<String>,
+    /// Calendar invite in the newest message (row chip).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub invite: Option<RowInvite>,
+}
+
+/// A developer notification, parsed from sender, subject and snippet (`templates::devmail`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Dev {
+    /// `github` / `npm` / `crates`.
+    pub source: String,
+    /// `owner/repo` (GitHub).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo: Option<String>,
+    /// `pr` / `issue` / `ci` / `release` / `security` / `package` / `account` / `other`.
+    pub kind: String,
+    /// `open` / `merged` / `closed` / `failed` / `passed` / `info`.
+    pub status: String,
+    /// `#482`, a commit, `v1.2.0`, a package version.
+    #[serde(rename = "ref", default, skip_serializing_if = "Option::is_none")]
+    pub reference: Option<String>,
+    /// Subject without the repo / ref decoration.
+    pub title: String,
+    /// Attention wording ("Review requested", "CI failed").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub needs: Option<String>,
+    /// Status chip text ("Merged", "Published").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status_label: Option<String>,
+}
+
+/// Row chip of an invite: `kind` = `invite` / `update` / `cancelled` / `reply`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RowInvite {
+    pub kind: String,
+    /// Server-formatted start ("Thu 10 Dec 14:00"); absent when unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub when: Option<String>,
+    /// My answer, or the attendee's in a reply: `yes` / `maybe` / `no`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
