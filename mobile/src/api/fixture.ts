@@ -12,7 +12,7 @@ import identities from '../../fixtures/identities.json';
 import threadInvite from '../../fixtures/thread-invite.json';
 import config from '../../fixtures/config.json';
 import { createStore, type FixtureData } from './fixture-core.ts';
-import { demoHidden } from './fixture-triage-core.ts';
+import { demoHidden, demoSent } from './fixture-triage-core.ts';
 
 export function fixtureData(): FixtureData {
   const clone = <T,>(v: unknown) => JSON.parse(JSON.stringify(v)) as T;
@@ -29,6 +29,7 @@ export function fixtureData(): FixtureData {
     identities: clone<{ identities: Identity[] }>(identities),
     config: clone<Config>(config),
     hidden: demoHidden(Math.floor(Date.now() / 1000)),
+    sent: demoSent(Math.floor(Date.now() / 1000)),
   };
 }
 

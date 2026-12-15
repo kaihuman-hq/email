@@ -149,7 +149,7 @@ export async function leaveDemo({ check, seen }) {
     await page.waitForURL(/today/, { timeout: 10000 });
     check('demo chip opens settings', await seen(page.getByRole('button', { name: 'Demo, open settings' })));
     await page.getByRole('button', { name: 'More', exact: true }).click();
-    check('More lists nine rows', await seen(page.getByText('Outbox & drafts', { exact: true })));
+    check('More lists its rows', await seen(page.getByText('Outbox & drafts', { exact: true })));
     await page.getByRole('button', { name: 'Settings', exact: true }).last().click();
     const leave = page.getByText('Leave the demo', { exact: true });
     check('More -> Settings', await seen(leave));

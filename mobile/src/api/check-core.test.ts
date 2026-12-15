@@ -78,3 +78,13 @@ test('row dev / invite / category / warn: valid shapes pass, bad ones are report
     assert.ok(p.some((x) => x.includes(k)), `${k}: ${p.join('\n')}`);
   }
 });
+
+test('sent rows: `to` must be a non-empty Who array when present', () => {
+  const t = okThread();
+  t.to = [{ name: 'Bob', addr: 'bob@x.example', mine: false }];
+  assert.deepEqual(checkListPage({ items: [t], next: null, asof: '0', total: 1 }), []);
+  t.to = [];
+  assert.ok(checkListPage({ items: [t], next: null, asof: '0', total: 1 }).some((x) => x.includes('items[0].to')));
+  t.to = [{ name: 'Bob' }];
+  assert.ok(checkListPage({ items: [t], next: null, asof: '0', total: 1 }).some((x) => x.includes('items[0].to[0].addr')));
+});

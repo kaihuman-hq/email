@@ -166,6 +166,7 @@ pub fn thread(
         }),
         excerpt,
         projects: m.projects.clone(),
+        to: Vec::new(),
         dev: dev_of(t, m),
         category: m.category.map(|c| c.category.id().to_string()),
         warn: m.warn.clone(),
@@ -202,6 +203,26 @@ fn invite_of(i: &templates::RowInvite) -> RowInvite {
             .into()
         }),
     }
+}
+
+/// Recipients of a sent message as [`Who`]s: parsed, deduplicated, my own addresses left out
+/// unless nobody else is on it (a note to self).
+pub fn recipients(raw: &[String], me: &[String]) -> Vec<Who> {
+    let mut seen = std::collections::HashSet::new();
+    let all: Vec<(String, String)> = raw
+        .iter()
+        .filter_map(|a| crate::db::contacts::parse_addr(a))
+        .filter(|(_, addr)| seen.insert(addr.clone()))
+        .collect();
+    let is_me = |a: &str| me.iter().any(|m| m.eq_ignore_ascii_case(a));
+    let others: Vec<_> = all.iter().filter(|(_, a)| !is_me(a)).cloned().collect();
+    let pick = if others.is_empty() { all } else { others };
+    pick.into_iter()
+        .map(|(name, addr)| {
+            let mine = is_me(&addr);
+            who(&name, &addr, mine, 0)
+        })
+        .collect()
 }
 
 /// Rows with their row metadata and sender counts (one batch).

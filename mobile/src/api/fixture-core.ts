@@ -18,6 +18,8 @@ export interface FixtureData {
   config?: Config;
   /** Threads that start in Spam / Trash (no list holds them; `demoHidden` in fixture-triage-core.ts). */
   hidden?: { spam?: Thread[]; trash?: Thread[] };
+  /** Threads only the Sent view lists (mine, with `to`; `demoSent` in fixture-triage-core.ts). */
+  sent?: Thread[];
 }
 
 export type Reason = 'trash' | 'snooze' | 'blocked' | 'screener' | 'spam';
@@ -82,6 +84,7 @@ export function createStore(data: FixtureData, opts: { now?: () => number } = {}
     }
   }
   for (const d of data.threads) if (!reg.has(d.thread.id)) reg.set(d.thread.id, d.thread);
+  for (const t of data.sent ?? []) if (!reg.has(t.id)) reg.set(t.id, t);
   for (const reason of ['spam', 'trash'] as const) {
     for (const t of data.hidden?.[reason] ?? []) if (!reg.has(t.id)) { reg.set(t.id, t); hidden.set(t.id, reason); }
   }
@@ -254,10 +257,10 @@ export function createStore(data: FixtureData, opts: { now?: () => number } = {}
     return {
       thread: t,
       messages: [{
-        id: `m${id}`, from: t.from, to: [me?.addr ?? ''], cc: [], at: t.at, read: !t.unread, text: t.snippet,
+        id: `m${id}`, from: t.from, to: t.to?.length ? t.to.map((w) => w.addr) : [me?.addr ?? ''], cc: [], at: t.at, read: !t.unread, text: t.snippet,
         has_html: false, show_html: false, blocked_images: false, trackers: [], attachments: [],
       }],
-      reply: { from: me?.addr ?? '', to: [t.from.addr], cc: [], subject: /^re:/i.test(t.subject) ? t.subject : `Re: ${t.subject}` },
+      reply: { from: me?.addr ?? '', to: t.to?.length ? t.to.map((w) => w.addr) : [t.from.addr], cc: [], subject: /^re:/i.test(t.subject) ? t.subject : `Re: ${t.subject}` },
       unsub: false,
     };
   };

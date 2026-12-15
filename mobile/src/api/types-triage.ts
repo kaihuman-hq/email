@@ -2,7 +2,7 @@
 // WP-M3 owns this file. `ApiTriage` grows the triage methods; types.ts merges it into `Api`.
 // Routes WP-S4 serves but M3 calls (unsubscribe, rule from mail, rule create / preview / apply,
 // sender category) are declared here; WP-M4 imports these shapes, never redeclares them.
-import type { Container, Id, SearchOut, View } from './types';
+import type { Container, Id, SearchOut, View, Who } from './types';
 
 export type Op2 =
   | { op: 'mute' | 'needs'; ids: Id[]; on: boolean }
@@ -13,13 +13,15 @@ export type Op2 =
   | { op: 'stack_move'; key: string; from: Container; to: Container; always?: boolean };
 
 /** label: `?l=<label>`, project: `?p=<name>`; flat, keyset. */
-export type View2 = View | 'spam' | 'trash' | 'needs-you' | 'label' | 'project';
+export type View2 = View | 'spam' | 'trash' | 'needs-you' | 'sent' | 'label' | 'project';
 
 /** Merged into State. */
 export interface State2 { remind_at?: number; delete_on?: string }
 /** Merged into Thread; `projects` omitted when empty. */
 export interface Thread2 {
   projects?: string[];
+  /** Sent view only: recipients of my newest message in the thread. */
+  to?: Who[];
   /** Developer mail (GitHub / npm / crates.io): desktop's `.ref` and status chip. */
   dev?: Dev; category?: string; warn?: string; invite?: RowInvite;
 }

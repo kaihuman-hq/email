@@ -14,6 +14,7 @@ import { Chips, Ref } from './RowBits';
 import { tzo, useNow } from './clock';
 import { Icon } from './Icon';
 import { T } from './T';
+import { rowWho } from './who-core';
 
 export const TILE = 40;
 export const ROW_TEXT_INSET = gutter + TILE + 14;
@@ -50,7 +51,8 @@ export const Row = memo(function Row({ thread, note, onPress, onLongPress, pad =
   const off = tzo();
   const u = thread.unread;
   const head = rowHead(thread);
-  const sender = head.sender;
+  const who = rowWho(thread); // Sent rows: "To: …" and the first recipient's tile
+  const sender = thread.to?.length ? who.label : head.sender;
   const chips = rowChips(thread);
   const lines = fontScale > 1.15 ? 2 : 1;
   const marks: string[] = [];
@@ -81,7 +83,7 @@ export const Row = memo(function Row({ thread, note, onPress, onLongPress, pad =
             <Icon name="check" color={c.onAcc} size={18} />
           </View>
         ) : (
-          <Avatar tile={thread.from.tile} addr={thread.from.addr} name={thread.from.mine ? '' : thread.from.name} size={TILE} />
+          <Avatar tile={who.who.tile} addr={who.who.addr} name={who.avatarName} size={TILE} />
         )}
       </Pressable>
       <View style={{ flex: 1, marginLeft: 14, gap: 2 }}>

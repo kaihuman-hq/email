@@ -110,6 +110,10 @@ function thread(v: unknown, path: string, p: P): void {
     }
   }
   optStr(o, 'excerpt', path, p);
+  if (o.to !== undefined) {
+    if (!Array.isArray(o.to) || !o.to.length) p.push(`${path}.to: expected non-empty array or absent`);
+    else o.to.forEach((w, i) => who(w, `${path}.to[${i}]`, p));
+  }
   if (o.dev !== undefined) dev(o.dev, `${path}.dev`, p);
   if (o.invite !== undefined) rowInvite(o.invite, `${path}.invite`, p);
   optStr(o, 'category', path, p);

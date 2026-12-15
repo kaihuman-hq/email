@@ -303,6 +303,7 @@ export function listTriage(ctx: FixtureCtx, view: View2, q: { after?: string; l?
     spam: (t) => ctx.hiddenReason(t.id) === 'spam',
     trash: (t) => ctx.hiddenReason(t.id) === 'trash',
     'needs-you': (t) => !ctx.hiddenReason(t.id) && t.needs && t.container !== 'screener',
+    sent: (t) => !ctx.hiddenReason(t.id) && t.from.mine && !!t.to?.length,
     label: (t) => !ctx.hiddenReason(t.id) && !!q.l && t.labels.includes(q.l),
     project: (t) => !ctx.hiddenReason(t.id) && !!q.p && (t.projects ?? []).includes(q.p),
   };
@@ -311,6 +312,22 @@ export function listTriage(ctx: FixtureCtx, view: View2, q: { after?: string; l?
   const items = ctx.threads().filter(f).sort((a, b) => b.at - a.at);
   if (q.after) return { items: [], next: null, asof: '0', total: items.length };
   return clone({ items, next: null, asof: '0', total: items.length });
+}
+
+/** Demo Sent content ("Try the demo"): my own threads, in Done, that only the Sent view lists. */
+export function demoSent(now: number): Thread[] {
+  const me = { name: 'You', addr: 'me@kaihuman.example', mine: true, tile: { text: 'Y', ring: 'me' as const } };
+  const who = (name: string, addr: string) => ({ name, addr, mine: false, tile: { text: name.charAt(0), hue: hueOf(addr), ring: 'mid' as const } });
+  const t = (id: string, to: ReturnType<typeof who>[], subject: string, snippet: string, ago: number, n = 1): Thread => ({
+    t: 'thread', id, subject, snippet, at: now - ago, unread: false, n, container: 'done', from: me, to,
+    att: false, needs: false, labels: [], state: { todo: false, aside: false, muted: false },
+  });
+  return [
+    t('9301', [who('Mara Lindqvist', 'mara@lindqvist.example')], 'Re: Dinner on Friday?', '7:30 works. I will bring dessert.', 40 * 60, 3),
+    t('9302', [who('Jonas Hartmann', 'jonas@hartmann.example'), who('Priya Nair', 'priya@nair.example'), who('Leo Brandt', 'leo@brandt.example')],
+      'Q1 planning notes', 'Attached the notes from today. Two open points at the end.', 20 * 3600),
+    t('9303', [who('Landlord', 'office@hausverwaltung.example')], 'Heating in flat 4', 'The radiator in the kitchen stays cold since Monday.', 3 * 86400, 2),
+  ];
 }
 
 /** Demo Spam / Trash content ("Try the demo"): threads no list holds, hidden with that reason. */

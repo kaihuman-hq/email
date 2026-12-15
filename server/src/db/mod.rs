@@ -33,6 +33,7 @@ pub mod search_query;
 pub mod search_snap;
 pub mod search_suggest;
 pub mod sender_counts;
+pub mod sent;
 pub mod signatures;
 pub mod size_labels;
 pub mod smart_rules;

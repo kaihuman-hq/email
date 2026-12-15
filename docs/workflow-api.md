@@ -1497,6 +1497,7 @@ Shapes: `docs/plans/mobile2-plan.md`, section 3 (`api` stays 1, all additive). C
   `spam` reports the thread (hidden, moved to Gmail Spam by the sweeper after the undo window; a thread in Trash = `deleted`);
   `not_spam` accepts a stored thread id or a Gmail spam-snapshot id (message or thread); snapshot-only mail gets no undo.
 - `GET /list/{spam|trash|needs-you|label?l=|project?p=}`: flat `ListPage`, keyset `after=<at>.<id>`. Spam items use `gm_thrid`.
+- `GET /list/sent`: flat `ListPage` of live threads holding a message from one of my addresses (same test as search `in:sent` / `from:me`), newest sent first. Items: `at` = time of my newest message in the thread (the cursor `after=<at>.<id>` pages on it), `to: [Who]` = its recipients (To, then Cc; my own addresses left out unless nobody else is on it). `to` is omitted in every other view.
 - `GET /threads/{id}`: `unsub`, `invite?` (`can_answer` only for the newest message), `thread.state.remind_at?`,
   `thread.state.delete_on?`, `thread.projects?` (also on list / search / home items).
 - `POST /threads/{id}/rsvp` `{"answer":"yes|maybe|no"}` -> `{"answer","via":"calendar|mail","moved":{from,to}|null}`.
@@ -1512,7 +1513,7 @@ ID=$(curl -s $B/list/feed | jq -r '.items[0].id // .items[0].newest.id')
 curl -s -X POST $B/actions -H 'content-type: application/json' \
   -d '{"ops":[{"op":"label","ids":["'$ID'"],"add":["Receipts"],"remove":[]}]}' | jq '.results[0].undo'
 curl -s "$B/list/label?l=Receipts" ; curl -s $B/list/spam ; curl -s $B/list/trash
-curl -s $B/list/needs-you ; curl -s "$B/list/project?p=Acme"
+curl -s $B/list/needs-you ; curl -s $B/list/sent ; curl -s "$B/list/project?p=Acme"
 curl -s $B/threads/390 | jq '.invite,.unsub'
 curl -s -X POST $B/threads/390/rsvp -H 'content-type: application/json' -d '{"answer":"yes"}'
 curl -s $B/config ; curl -s "$B/agenda?tzo=-60&days=14"

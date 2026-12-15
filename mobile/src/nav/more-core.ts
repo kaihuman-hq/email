@@ -15,6 +15,7 @@ export const MORE_ROWS: readonly MoreRow[] = [
   { key: 'projects', label: 'Projects', icon: 'projects', route: '/projects', ready: true },
   { key: 'labels', label: 'Labels', icon: 'labels', route: '/labels', ready: true },
   { key: 'rules', label: 'Rules', icon: 'rules', route: '/rules', ready: true },
+  { key: 'sent', label: 'Sent', icon: 'sent', route: '/list?view=sent', ready: true },
   { key: 'outbox', label: 'Outbox & drafts', icon: 'outbox', route: '/outbox', ready: true },
   { key: 'calendar', label: 'Calendar', icon: 'calendar', route: '/calendar', ready: true },
   { key: 'spam', label: 'Spam', icon: 'spam', route: '/list?view=spam', ready: true },
