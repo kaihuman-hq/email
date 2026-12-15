@@ -20,7 +20,16 @@
       },
       "config": {
         "usesNonExemptEncryption": false
-      }
+      },
+      "entitlements": {
+        "com.apple.security.application-groups": [
+          "group.com.kaihuman.mail"
+        ],
+        "keychain-access-groups": [
+          "$(AppIdentifierPrefix)com.kaihuman.mail.shared"
+        ]
+      },
+      "appleTeamId": "5893T4Z373"
     },
     "web": {
       "bundler": "metro",
@@ -55,7 +64,8 @@
         {
           "faceIDPermission": "Face ID unlocks the app when you open it."
         }
-      ]
+      ],
+      "@bacons/apple-targets"
     ],
     "experiments": {
       "baseUrl": "/m",

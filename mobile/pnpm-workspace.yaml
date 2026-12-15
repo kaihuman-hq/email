@@ -1,0 +1,5 @@
+overrides:
+  # @bacons/apple-targets 5.0.0 (and its @bacons/xcode) pin old @expo/* that pull @xmldom/xmldom 0.7
+  # (high advisories); use the versions expo 58 itself uses.
+  "@bacons/apple-targets>@expo/prebuild-config": 58.0.21
+  "@bacons/xcode>@expo/plist": 0.10.2

@@ -139,33 +139,43 @@ pub async fn home(State(s): State<AppState>, Query(q): Query<HomeQuery>) -> ApiR
         })
         .await?;
     if let Ok(l) = store::events(&s, from, to, false).await {
-        let today = crate::calendar::rfc3339_utc(from + 3600 - tzo * 60)[..10].to_string();
-        let mut ev: Vec<AgendaItem> = l
-            .events
-            .iter()
-            .filter(|e| e.status != "cancelled" && e.my_status != "declined")
-            .filter(|e| {
-                if e.all_day {
-                    e.start_date.as_deref().is_some_and(|d| d <= today.as_str())
-                        && e.end_date.as_deref().is_none_or(|d| d > today.as_str())
-                } else {
-                    e.start_ts < to && e.end_ts.max(e.start_ts + 1) > from
-                }
-            })
-            .map(|e| AgendaItem {
-                start: if e.all_day { from } else { e.start_ts },
-                end: if e.all_day { to } else { e.end_ts },
-                all_day: e.all_day,
-                title: if e.summary.trim().is_empty() {
-                    "(no title)".into()
-                } else {
-                    e.summary.clone()
-                },
-                r#where: (!e.location.trim().is_empty()).then(|| e.location.clone()),
-            })
-            .collect();
-        ev.sort_by_key(|e| (!e.all_day, e.start));
-        h.agenda = ev;
+        h.agenda = agenda_day(&l.events, from, to, tzo);
     }
     Ok(Json(h))
+}
+
+/// The agenda entries of the local day `[from, to)` (cancelled / declined dropped; all-day ones
+/// only on their days), all-day first, then by start. Shared with the widget.
+pub(super) fn agenda_day(
+    events: &[crate::calendar::model::Event],
+    from: i64,
+    to: i64,
+    tzo: i64,
+) -> Vec<AgendaItem> {
+    let today = crate::calendar::rfc3339_utc(from + 3600 - tzo * 60)[..10].to_string();
+    let mut ev: Vec<AgendaItem> = events
+        .iter()
+        .filter(|e| e.status != "cancelled" && e.my_status != "declined")
+        .filter(|e| {
+            if e.all_day {
+                e.start_date.as_deref().is_some_and(|d| d <= today.as_str())
+                    && e.end_date.as_deref().is_none_or(|d| d > today.as_str())
+            } else {
+                e.start_ts < to && e.end_ts.max(e.start_ts + 1) > from
+            }
+        })
+        .map(|e| AgendaItem {
+            start: if e.all_day { from } else { e.start_ts },
+            end: if e.all_day { to } else { e.end_ts },
+            all_day: e.all_day,
+            title: if e.summary.trim().is_empty() {
+                "(no title)".into()
+            } else {
+                e.summary.clone()
+            },
+            r#where: (!e.location.trim().is_empty()).then(|| e.location.clone()),
+        })
+        .collect();
+    ev.sort_by_key(|e| (!e.all_day, e.start));
+    ev
 }
