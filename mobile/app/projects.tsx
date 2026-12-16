@@ -7,14 +7,14 @@ import type { Project } from '../src/api/types-manage';
 import { haptics } from '../src/actions/haptics';
 import { invalidate, useProjects } from '../src/data/queries';
 import { currentApi } from '../src/data/session';
-import { goBack } from '../src/nav/back';
 import { rowTime } from '../src/time-core';
 import { gutter, useTheme } from '../src/theme';
-import { Bar } from '../src/ui/Bar';
+import { IconButton } from '../src/ui/Bar';
+import { Dock, useDockInset } from '../src/ui/Dock';
+import { StatusScrim, TopActions } from '../src/ui/TopActions';
 import { ScreenTitle } from '../src/ui/ScreenTitle';
 import { Button } from '../src/ui/Button';
 import { Empty } from '../src/ui/Empty';
-import { Hairline } from '../src/ui/Hairline';
 import { Sheet } from '../src/ui/Sheet';
 import { T } from '../src/ui/T';
 import { tzo, useNow } from '../src/ui/clock';
@@ -68,22 +68,21 @@ export default function Projects() {
     if (!renaming) return null;
     try { await currentApi().projects.rename(renaming.name, to); invalidate('projects', 'list'); haptics.commit(); return null; } catch (e) { haptics.warning(); return fail(e); }
   };
+  const inset = useDockInset();
   const open = (p: Project) => router.push({ pathname: '/project', params: { p: p.name } } as never);
 
   return (
     <View style={{ flex: 1, backgroundColor: c.bg }}>
-      <Bar onBack={() => goBack('/today')}
-        right={<Button label="New project" kind="plain" onPress={() => setCreating(true)} />} />
       <Animated.FlatList
         data={items}
-        ListHeaderComponent={<ScreenTitle title="Projects" />}
+        ListHeaderComponent={<><TopActions right={<IconButton icon="plus" label="New project" onPress={() => setCreating(true)} />} />
+          <ScreenTitle title="Projects" /></>}
         keyExtractor={(p) => p.name}
-        ItemSeparatorComponent={() => <Hairline inset={gutter + 26} right={gutter} />}
         refreshControl={<RefreshControl refreshing={q.isRefetching} onRefresh={() => { void q.refetch(); }} tintColor={c.mut} />}
         ListEmptyComponent={q.isPending ? undefined : q.isError
           ? <Empty title="Projects are out of reach." lines={['Pull to try again.']} action="Try again" onAction={() => q.refetch()} />
           : <Empty title="No projects yet." lines={['A project groups mail around one piece of work.']} action="New project" onAction={() => setCreating(true)} />}
-        contentContainerStyle={{ paddingBottom: 60 }}
+        contentContainerStyle={{ paddingBottom: inset }}
         renderItem={({ item: p }) => (
           <Pressable onPress={() => open(p)} onLongPress={p.editable ? () => setRenaming(p) : undefined}
             accessibilityRole="button"
@@ -101,6 +100,8 @@ export default function Projects() {
           </Pressable>
         )}
       />
+      <StatusScrim />
+      <Dock active="projects" />
       {creating ? <NameSheet title="New project" initial="" action="Create" visible onClose={() => setCreating(false)} onSubmit={create} /> : null}
       {renaming ? <NameSheet title="Rename project" initial={renaming.name} action="Rename" visible onClose={() => setRenaming(null)} onSubmit={rename} /> : null}
     </View>

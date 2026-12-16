@@ -1,4 +1,4 @@
-// "Ink & paper": the web's tokens (web/src/app.css :root, dark) as sRGB hex for React Native.
+// Graphite / white palette after the iOS reference look: soft neutral greys, one blue accent.
 
 export interface Palette {
   bg: string; pane: string; card: string; fg: string; fg2: string; mut: string;
@@ -13,31 +13,36 @@ export interface Palette {
   paper2: string;
   /** Warm shadow colour for paper layers (used by `lift`). */
   shade: string;
-  /** Unread mark (the one accent in a row). */
+  /** Unread mark (the one accent in a row): brand lime. */
   mark: string;
+  /** Ring around the lime mark so it reads on light paper (transparent in dark). */
+  markEdge: string;
 }
 
 export const light: Palette = {
-  bg: '#f8f6f1', pane: '#f3f0e9', card: '#fffefb', fg: '#16181d', fg2: '#3b3d44', mut: '#6c6f76',
-  line: '#ebe9e5', line2: '#d3d1cd', acc: '#3552bc', accSub: '#eef2fe', accText: '#2941a3', onAcc: '#ffffff',
-  ok: '#137d41', bad: '#ba1d27', warn: '#8d4400', warnBg: '#ffe8b6',
-  ringHi: '#3b3d44', ringMid: '#8a8c93', ringLo: '#d3d1cd', scrim: 'rgba(22,24,29,0.22)',
-  edge: '#ebe7df', dock: 'rgb(255,254,251)',
-  paper2: '#f1eee7', shade: 'rgba(84,62,30,', mark: '#3552bc',
+  bg: '#f7f7f6', pane: '#f0f0ef', card: '#ffffff', fg: '#191919', fg2: '#3d3d3d', mut: '#8a8a88',
+  line: '#ececea', line2: '#dcdcda', acc: '#2f6fd6', accSub: '#e9f0fc', accText: '#2459b3', onAcc: '#ffffff',
+  ok: '#137d41', bad: '#c62a2a', warn: '#8d4400', warnBg: '#ffe8b6',
+  ringHi: '#3d3d3d', ringMid: '#8a8a88', ringLo: '#d6d6d4', scrim: 'rgba(0,0,0,0.22)',
+  edge: '#e6e6e4', dock: 'rgb(255,255,255)',
+  paper2: '#efefed', shade: 'rgba(0,0,0,', mark: '#E6FF4A', markEdge: 'rgba(12,13,12,0.55)',
 };
 
 export const dark: Palette = {
-  bg: '#0e0f12', pane: '#121317', card: '#18191d', fg: '#edebe7', fg2: '#c6c4be', mut: '#8d8f95',
-  line: '#222328', line2: '#313338', acc: '#7fa0fc', accSub: '#1c2338', accText: '#a8c2ff', onAcc: '#0a111f',
+  bg: '#191919', pane: '#1f1f1f', card: '#232323', fg: '#f4f4f4', fg2: '#cfcfcf', mut: '#8f8f8f',
+  line: '#262626', line2: '#373737', acc: '#4f8ff0', accSub: '#1d2a40', accText: '#9cc0ff', onAcc: '#0a111f',
   ok: '#63ca84', bad: '#fd736d', warn: '#f2b966', warnBg: '#523709',
-  ringHi: '#a9abb0', ringMid: '#63656b', ringLo: '#3a3c41', scrim: 'rgba(0,0,0,0.55)',
-  edge: '#26272d', dock: 'rgb(26,27,31)',
-  paper2: '#141519', shade: 'rgba(0,0,0,', mark: '#7fa0fc',
+  ringHi: '#b0b0b0', ringMid: '#666666', ringLo: '#3a3a3a', scrim: 'rgba(0,0,0,0.55)',
+  edge: '#2e2e2e', dock: 'rgb(44,44,44)',
+  paper2: '#2a2a2a', shade: 'rgba(0,0,0,', mark: '#E6FF4A', markEdge: 'transparent',
 };
+
+/** kaihuman brand (the app icon): Lime on Ink. Only for unread marks and calls to action (new mail, Reply, Send). */
+export const brand = { lime: '#E6FF4A', ink: '#0C0D0C' } as const;
 
 /** Paper depth: a soft, warm drop shadow (level 1 = card, 2 = floating dock / button). */
 export function lift(c: Palette, level: 1 | 2 = 1): { boxShadow: string } {
-  const dark = c.shade === 'rgba(0,0,0,';
+  const dark = c.bg === '#191919';
   const a = dark ? (level === 1 ? 0.35 : 0.55) : (level === 1 ? 0.07 : 0.12);
   const b = dark ? 0.4 : (level === 1 ? 0.05 : 0.06);
   return level === 1
@@ -45,11 +50,13 @@ export function lift(c: Palette, level: 1 | 2 = 1): { boxShadow: string } {
     : { boxShadow: `0px 2px 6px ${c.shade}${b}), 0px 12px 32px ${c.shade}${a})` };
 }
 
+// One calm sans family (the iOS reference look): the old serif keys point at Inter, so every screen
+// follows without a second family.
 export const font = {
-  serif: 'Newsreader_400Regular',
-  serifItalic: 'Newsreader_400Regular_Italic',
-  serifMedium: 'Newsreader_500Medium',
-  serifLight: 'Newsreader_300Light',
+  serif: 'Inter_500Medium',
+  serifItalic: 'Inter_400Regular',
+  serifMedium: 'Inter_600SemiBold',
+  serifLight: 'Inter_400Regular',
   sans: 'Inter_400Regular',
   sansMedium: 'Inter_500Medium',
   sansSemi: 'Inter_600SemiBold',

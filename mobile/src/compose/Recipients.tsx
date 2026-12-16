@@ -69,7 +69,7 @@ export function Recipients({ label, value, onChange, autoFocus }: Props) {
 
 const st = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'flex-start', paddingHorizontal: space.l, paddingVertical: space.s, borderBottomWidth: StyleSheet.hairlineWidth, minHeight: 44 },
-  label: { fontFamily: font.sans, fontSize: 14, width: 44, paddingTop: 8 },
+  label: { fontFamily: font.sans, fontSize: 14, width: 58, paddingTop: 8 },
   chips: { flex: 1, flexDirection: 'row', flexWrap: 'wrap', gap: 6, alignItems: 'center' },
   chip: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999, maxWidth: '100%' },
   chipText: { fontFamily: font.sansMedium, fontSize: 14 },

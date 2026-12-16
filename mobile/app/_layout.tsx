@@ -54,6 +54,7 @@ function Nav() {
           <Stack.Screen name="list" options={{ animation: 'fade' }} />
           <Stack.Screen name="stack" />
           <Stack.Screen name="thread/[id]" />
+          <Stack.Screen name="attachment" />
           <Stack.Screen name="search" options={{ animation: 'fade' }} />
           <Stack.Screen name="settings" />
           <Stack.Screen name="compose" options={{ presentation: 'modal' }} />

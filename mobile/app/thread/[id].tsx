@@ -14,7 +14,7 @@ import { useApi, useMode } from '../../src/api/client';
 import { useMarkRead, useThread } from '../../src/data/queries';
 import { Chip, Letters, Notice, trackerText } from '../../src/clear/Letters';
 import { foldDate } from '../../src/time-core';
-import { enter, gutter, useTheme } from '../../src/theme';
+import { enter, gutter, useTheme, brand } from '../../src/theme';
 import { Bar, IconButton } from '../../src/ui/Bar';
 import { StatusScrim } from '../../src/ui/TopActions';
 import { Button } from '../../src/ui/Button';
@@ -227,7 +227,7 @@ export default function ThreadScreen() {
         <Button label="Later" left={<Icon name="clock" color={c.fg} size={14} />} onPress={() => pick('later')}
           style={{ flex: 1, paddingHorizontal: 8 }} />
         <Button label="Forward" accessibilityLabel="Forward" onPress={() => reply('forward')} style={{ flex: 1, paddingHorizontal: 8 }} />
-        <Button kind="accent" label="Reply" left={<Icon name="reply" color={c.onAcc} size={14} />} onPress={() => reply('reply')} style={{ flex: 1.2, paddingHorizontal: 8 }} />
+        <Button kind="accent" label="Reply" left={<Icon name="reply" color={brand.ink} size={14} />} onPress={() => reply('reply')} style={{ flex: 1.2, paddingHorizontal: 8 }} />
       </View>
 
       <ThreadActions open={sheet === 'actions'} onClose={() => setSheet(null)} doc={doc} cfg={cfg ?? {}} view={view} onPick={pick} />

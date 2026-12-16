@@ -4,12 +4,11 @@ import { RefreshControl, SectionList, View } from 'react-native';
 import type { AgendaItem2 } from '../src/api/types-triage';
 import { groupByDay } from '../src/calendar/agenda-core';
 import { useAgenda } from '../src/data/queries';
-import { goBack } from '../src/nav/back';
 import { gutter, useTheme } from '../src/theme';
-import { Bar } from '../src/ui/Bar';
+import { Dock, useDockInset } from '../src/ui/Dock';
+import { StatusScrim, TopActions } from '../src/ui/TopActions';
 import { ScreenTitle } from '../src/ui/ScreenTitle';
 import { Empty } from '../src/ui/Empty';
-import { Hairline } from '../src/ui/Hairline';
 import { T } from '../src/ui/T';
 import { useNow } from '../src/ui/clock';
 
@@ -20,6 +19,7 @@ const ANSWER: Record<string, string> = { yes: 'Going', maybe: 'Maybe', no: 'Decl
 export default function Calendar() {
   const { c } = useTheme();
   const q = useAgenda(14);
+  const inset = useDockInset();
   const now = useNow();
   const groups = useMemo(
     () => groupByDay(q.data?.items ?? [], new Date().getTimezoneOffset(), now, 14, (t) => new Date(t * 1000).getTimezoneOffset()),
@@ -27,23 +27,21 @@ export default function Calendar() {
   );
   return (
     <View style={{ flex: 1, backgroundColor: c.bg }}>
-      <Bar onBack={() => goBack('/today')} />
       <SectionList
         sections={groups.map((g) => ({ title: g.label, data: g.items }))}
         keyExtractor={(e, i) => `${e.id}:${i}`}
         stickySectionHeadersEnabled={false}
-        ListHeaderComponent={<ScreenTitle title="Calendar" sub="The next two weeks" />}
+        ListHeaderComponent={<><TopActions /><ScreenTitle title="Calendar" sub="The next two weeks" /></>}
         refreshControl={<RefreshControl refreshing={q.isRefetching} onRefresh={() => { void q.refetch(); }} tintColor={c.mut} />}
         ListEmptyComponent={q.isPending ? undefined : q.isError
           ? <Empty title="The calendar is out of reach." lines={['Pull to try again.']} action="Try again" onAction={() => q.refetch()} />
           : <Empty title="Nothing in the next two weeks." lines={['A free calendar.']} />}
-        contentContainerStyle={{ paddingBottom: 60 }}
+        contentContainerStyle={{ paddingBottom: inset }}
         renderSectionHeader={({ section }) => (
           <View style={{ paddingHorizontal: gutter, paddingTop: 22, paddingBottom: 6 }}>
             <T v="eyebrow" c="mut" accessibilityRole="header">{section.title}</T>
           </View>
         )}
-        ItemSeparatorComponent={() => <Hairline inset={gutter} right={gutter} />}
         renderItem={({ item: e }) => (
           <View accessible accessibilityLabel={`${when(e)}. ${e.title}${e.where ? `. ${e.where}` : ''}${e.answer ? `. ${ANSWER[e.answer] ?? e.answer}` : ''}`}
             style={{ minHeight: 60, paddingHorizontal: gutter, paddingVertical: 10, flexDirection: 'row', gap: 14, alignItems: 'flex-start' }}>
@@ -60,6 +58,8 @@ export default function Calendar() {
           </View>
         )}
       />
+      <StatusScrim />
+      <Dock active="calendar" />
     </View>
   );
 }
