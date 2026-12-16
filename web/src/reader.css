@@ -50,10 +50,12 @@ dialog.confirm-all .btn-primary.btn-danger { height: 40px; padding: 0 20px; bord
 
 /* ---------- reader sheet ---------- */
 
-#pane:has(> .thread) { background: var(--bg); }
+/* The sheet floats on the sidebar surface: sidebar, top edge, gutters and rail read as one frame
+   around it, with the same gap on every side (also next to the sidebar). */
+#pane:has(> .thread), #pane:has(> #compose:not(.inline)) { background: var(--pane); }
 .thread {
   --gut: max(40px, calc((100% - 720px) / 2));
-  margin: 12px 12px 12px 0; height: calc(100% - 24px);
+  margin: 12px; height: calc(100% - 24px);
   background: var(--card); border: 1px solid var(--rd-edge); border-radius: var(--rd-card);
   box-shadow: var(--rd-lift-1); overflow: hidden;
 }
@@ -141,7 +143,7 @@ dialog.confirm-all .btn-primary.btn-danger { height: 40px; padding: 0 20px; bord
 
 /* Full compose sits in the reader sheet: card, `title` heading, boxless field rows. */
 #compose:not(.inline) {
-  max-width: none; margin: 12px 12px 12px 0; min-height: calc(100% - 24px); padding: 28px var(--gut-c, max(40px, calc((100% - 720px) / 2))) 0;
+  max-width: none; margin: 12px; min-height: calc(100% - 24px); padding: 28px var(--gut-c, max(40px, calc((100% - 720px) / 2))) 0;
   background: var(--card); border: 1px solid var(--rd-edge); border-radius: var(--rd-card); box-shadow: var(--rd-lift-1);
   display: flex; flex-direction: column;
 }
@@ -225,6 +227,7 @@ dialog.confirm-all :is(input, select, textarea) { border-radius: var(--rd-field)
 
 /* Phones keep their own layout (v21-d tab bar): no floating sheet, toolbar stays on top, no indent. */
 @media (max-width: 720px) {
+  #pane:has(> .thread), #pane:has(> #compose:not(.inline)) { background: var(--bg); }
   .thread { --gut: 16px; margin: 0; height: 100%; border: 0; border-radius: 0; box-shadow: none; }
   .thread > .toolbar { order: 1; padding: 0 var(--gut) 12px; background: transparent; }
   .thread > .toolbar::before { display: none; }
