@@ -1,0 +1,244 @@
+/* Brand desktop chrome (kaihuman-hq/brand desktop/README.md: Layout grid, Window chrome, Navigation, menus).
+   Loaded after app.css and overrides it; the token branch (desk-tokens) defines the shared vars, the
+   `var(--x, fallback)` values below are the brand tokens.css values until then.
+   No app top bar above 720px: #bar = search pill + lime Compose at the sidebar top, #sidebar = views,
+   #side-foot = tool buttons + app menu under the server-rendered account block.
+   Breakpoints: >=1280 sidebar 248, 721-1279 72px icon rail, <=720 phone (tab bar, sheet; v21-d.css).
+   Agenda rail: >=1600 280 open / 48 strip, 1280-1599 48 strip that opens as an overlay, hidden below. */
+:root {
+  --ch-lime: var(--lime, #e6ff4a);
+  --ch-ink: var(--ink, #0c0d0c);
+  --ch-mark: var(--mark, #e6ff4a);
+  --ch-mark-edge: var(--mark-edge, rgba(12, 13, 12, .55));
+  --ch-dock: var(--dock, #fff);
+  --ch-edge: var(--edge, #e6e6e4);
+  --ch-paper2: var(--paper2, #efefed);
+  --ch-scrim: var(--scrim, rgba(0, 0, 0, .22));
+  --ch-lift-1: var(--lift-1, 0 1px 2px rgba(0, 0, 0, .05), 0 6px 18px rgba(0, 0, 0, .07));
+  --ch-lift-2: var(--lift-2, 0 2px 6px rgba(0, 0, 0, .06), 0 12px 32px rgba(0, 0, 0, .12));
+  --ch-side: var(--pane);
+  --side-w: 248px;
+}
+:root[data-theme=dark] {
+  --ch-mark-edge: var(--mark-edge, transparent);
+  --ch-dock: var(--dock, #2c2c2c);
+  --ch-edge: var(--edge, #2e2e2e);
+  --ch-paper2: var(--paper2, #2a2a2a);
+  --ch-scrim: var(--scrim, rgba(0, 0, 0, .55));
+  --ch-lift-1: var(--lift-1, 0 1px 2px rgba(0, 0, 0, .4), 0 6px 18px rgba(0, 0, 0, .35));
+  --ch-lift-2: var(--lift-2, 0 2px 6px rgba(0, 0, 0, .4), 0 12px 32px rgba(0, 0, 0, .55));
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme=light]) {
+    --ch-mark-edge: var(--mark-edge, transparent);
+    --ch-dock: var(--dock, #2c2c2c);
+    --ch-edge: var(--edge, #2e2e2e);
+    --ch-paper2: var(--paper2, #2a2a2a);
+    --ch-scrim: var(--scrim, rgba(0, 0, 0, .55));
+    --ch-lift-1: var(--lift-1, 0 1px 2px rgba(0, 0, 0, .4), 0 6px 18px rgba(0, 0, 0, .35));
+    --ch-lift-2: var(--lift-2, 0 2px 6px rgba(0, 0, 0, .4), 0 12px 32px rgba(0, 0, 0, .55));
+  }
+}
+
+/* ── Shared pieces (all widths) ─────────────────────── */
+/* Key caps. */
+:is(#hints, .palette, #side-foot, .bar-menu, #help) kbd {
+  display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 20px; padding: 0 5px;
+  border-radius: 6px; background: var(--ch-side); border: 1px solid var(--ch-edge); box-shadow: none;
+  font: 500 11.5px/16px var(--font); letter-spacing: .2px; color: var(--fg2);
+}
+/* Lime unread marks: a 6px dot before a sidebar count (8px on pills), never for focus or selection. */
+.count.count-unread, .count.count-needs, .vp .vp-n { display: inline-flex; align-items: center; gap: 8px; }
+.count.count-unread::before {
+  content: ''; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--ch-mark); box-shadow: 0 0 0 1px var(--ch-mark-edge);
+}
+/* The one progress line: across the top of the window (there is no top bar to sit under). */
+#progress-bar { position: fixed; inset: 0 0 auto 0; bottom: auto; z-index: 60; }
+/* Account block: the sidebar's last item (server `templates::side_account`). */
+.side-account { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 8px 4px 0 8px; }
+.acct-av { flex: none; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: hsl(var(--h) 55% 90%); color: hsl(var(--h) 45% 32%); font: 600 11.5px/1 var(--font); }
+:root[data-theme=dark] .acct-av { background: hsl(var(--h) 30% 28%); color: hsl(var(--h) 60% 85%); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme=light]) .acct-av { background: hsl(var(--h) 30% 28%); color: hsl(var(--h) 60% 85%); } }
+.acct-who { display: grid; min-width: 0; }
+.acct-name { font-size: 14px; font-weight: 500; line-height: 18px; color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.acct-addr { font-size: 12.5px; line-height: 16px; color: var(--mut); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Menus / popovers: card, radius 14, lift 2, items 34px radius 10, no rules between items. */
+.bar-menu, .notify-pop { border: 1px solid var(--ch-edge); border-radius: var(--r-menu, 14px); background: var(--card); box-shadow: var(--ch-lift-2); }
+.bar-menu { padding: 6px; min-width: 220px; }
+.bar-menu .side-link { justify-content: flex-start; height: 34px; gap: 10px; padding: 0 10px; border-radius: 10px; color: var(--fg); font: 500 14px/20px var(--font); }
+.bar-menu .side-link .icon { width: 16px; height: 16px; color: var(--fg2); }
+.bar-menu .side-link:hover, .bar-menu .side-link:focus-visible { background: var(--ch-paper2); }
+.bar-menu > :is(.security-link) { margin-bottom: 8px; }
+
+/* Command palette: card 640, radius 20, lift 2, at 18% from the top over the scrim. */
+.palette-backdrop { padding-top: 18vh; background: var(--ch-scrim); }
+.palette { width: min(640px, 100%); border: 1px solid var(--ch-edge); border-radius: var(--r-card, 20px); background: var(--card); box-shadow: var(--ch-lift-2); }
+.palette-input { gap: 12px; height: 56px; padding: 0 20px; border-bottom: 0; }
+.palette-input .icon { width: 20px; height: 20px; }
+.palette input { height: 56px; font-size: 17px; line-height: 23px; }
+.palette ul { padding: 4px 8px 8px; max-height: min(440px, 58vh); }
+.palette .group { padding: 14px 12px 6px; font-size: 13px; font-weight: 400; line-height: 18px; color: var(--mut); }
+.palette li.item { gap: 12px; height: 40px; padding: 0 12px; border-radius: 12px; font-size: 14px; font-weight: 500; color: var(--fg); }
+.palette li.item .desc { font-weight: 400; font-size: 13px; }
+.palette li.active { background: var(--ch-paper2); color: var(--fg); }
+.palette-foot { align-items: center; gap: 12px; min-height: 36px; padding: 6px 20px; border-top: 1px solid var(--line); background: none; font-size: 13px; color: var(--mut); }
+.palette-foot > span { display: inline-flex; align-items: center; gap: 4px; }
+
+/* ── Desktop and tablet (>= 721px) ─────────────────── */
+@media (min-width: 721px) {
+  #app, #app:has(#rail > #agenda:not(:empty)), :root[data-rail=open] #app:has(#rail > #agenda:not(:empty)) {
+    grid-template-columns: var(--side-w) minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    grid-template-areas: 'bar main' 'side main' 'foot main';
+    background: var(--bg);
+  }
+  /* Sidebar top: search pill + round lime Compose. */
+  #bar { grid-area: bar; position: relative; gap: 8px; height: auto; padding: 16px 12px 12px; background: var(--ch-side); border: 0; }
+  #bar .brand { display: none; }
+  #bar .search { flex: 1; min-width: 0; max-width: none; }
+  #bar .search .icon { left: 14px; width: 16px; height: 16px; }
+  #bar .search kbd { right: 10px; }
+  #q { height: 40px; padding: 0 36px 0 38px; border: 1px solid var(--ch-edge); border-radius: 999px; background: var(--ch-dock); box-shadow: var(--ch-lift-1); font-size: 14px; }
+  #q::placeholder { color: var(--mut); }
+  #q:focus { background: var(--card); border-color: var(--acc); box-shadow: 0 0 0 2px var(--acc); }
+  .bar-compose { flex: none; width: 40px; height: 40px; margin: 0; padding: 0; border: 0; border-radius: 50%; background: var(--ch-lime); color: var(--ch-ink); box-shadow: var(--ch-lift-2); }
+  .bar-compose:hover { background: color-mix(in oklab, var(--ch-lime) 88%, var(--ch-ink)); }
+  .bar-compose .icon { width: 19px; height: 19px; stroke-width: 2; }
+  .bar-compose :is(.label, kbd) { display: none; }
+  .bar-compose:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+
+  /* Sidebar body: views, groups, labels; the account block sits at its foot. */
+  #sidebar { gap: 2px; padding: 0 12px; background: var(--ch-side); border: 0; }
+  #sidebar > .labels { min-height: 72px; }
+  .container-link { gap: 10px; height: 36px; padding: 0 12px; border: 1px solid transparent; border-radius: 12px; color: var(--fg2); font: 500 14px/20px var(--font); }
+  .container-link .icon { width: 18px; height: 18px; color: var(--fg2); }
+  .container-link:hover { background: var(--ch-paper2); color: var(--fg); }
+  .container-link[aria-current=true], .container-link[aria-current=page] { background: var(--card); border-color: var(--ch-edge); box-shadow: var(--ch-lift-1); color: var(--fg); font-weight: 600; }
+  .container-link[aria-current=true]::before { display: none; }
+  .container-link[aria-current=true] .icon { color: var(--fg); }
+  #sidebar .count, #sidebar .container-link[aria-current=true] .count:not(.count-unread) { font-size: 13px; font-weight: 400; color: var(--mut); }
+  #sidebar .count.count-unread { color: var(--mut); font-weight: 400; }
+  #sidebar .count.count-needs { color: var(--warn); font-weight: 500; }
+  .side-section, .parked { margin-top: 24px; padding-top: 0; border-top: 0; }
+  .parked { display: flex; flex-direction: column; gap: 2px; }
+  .side-section.projects-nav { margin-top: 8px; }
+  .side-h, .side-section[aria-label=Views]::before {
+    display: block; margin: 0 0 4px; padding: 0 12px; font: 400 13px/18px var(--font); letter-spacing: 0; text-transform: none; color: var(--mut);
+  }
+  .side-section[aria-label=Views]::before { content: 'Views'; }
+  .label-dot { width: 8px; height: 8px; margin: 0 5px; border-radius: 50%; }
+  #sidebar > .side-account { position: sticky; bottom: 0; z-index: 1; margin-top: auto; padding: 12px 4px 4px 8px; background: var(--ch-side); }
+
+  /* Sidebar foot: tool buttons (preview, notifications, keys, palette) and the app menu, ghost round buttons. */
+  #side-foot { grid-area: foot; display: flex; align-items: center; padding: 6px 12px 12px; background: var(--ch-side); }
+  #side-foot .bar-tools { flex: 1; margin: 0; gap: 2px; }
+  #side-foot .btn-icon { width: 36px; height: 36px; padding: 0; border-radius: 50%; color: var(--fg2); }
+  #side-foot .btn-icon:hover { background: var(--ch-paper2); color: var(--fg); }
+  #side-foot [aria-pressed='true'] { background: var(--card); color: var(--fg); box-shadow: var(--ch-lift-1); }
+  #side-foot .palette-btn .label { display: none; }
+  #side-foot .palette-btn { height: 36px; padding: 0 8px 0 10px; border-radius: 999px; color: var(--mut); font: 500 13px/1 var(--font); }
+  #side-foot .palette-btn:hover { background: var(--ch-paper2); color: var(--fg); }
+  #side-foot .bar-menu-btn { margin-left: auto; }
+  .bar-menu { inset: auto auto 56px 12px; }
+  .notify-pop { inset: auto auto 56px 12px; margin: 0; }
+
+  /* List head: big display title; the view pills (view-pills.ts) follow it. */
+  .list-head { padding: 40px 24px 0; background: color-mix(in oklab, var(--bg) 92%, transparent); }
+  .list-head h1 { font-size: 34px; line-height: 40px; font-weight: 600; letter-spacing: -.6px; gap: 10px; }
+  .list-head p { font-size: 14px; color: var(--mut); }
+  .list-n { font-size: 14px; font-weight: 400; letter-spacing: 0; }
+  .view-pills { display: flex; flex-wrap: wrap; gap: 6px; padding: 16px 24px 12px; }
+  .vp { position: relative; display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 8px; min-width: 36px; height: 36px; padding: 0 10px;
+    border: 0; border-radius: 999px; background: var(--ch-side); color: var(--fg2); font: 500 14px/20px var(--font); cursor: pointer; }
+  .vp .icon { width: 18px; height: 18px; }
+  .vp:hover { background: var(--ch-paper2); color: var(--fg); }
+  .vp .vp-label, .vp .vp-n { display: none; }
+  .vp-dot { position: absolute; top: -1px; right: -1px; width: 8px; height: 8px; border-radius: 50%; background: var(--ch-mark); box-shadow: 0 0 0 1px var(--ch-mark-edge); }
+  .vp.on { padding: 0 14px 0 12px; background: var(--fg); color: var(--bg); }
+  .vp.on .vp-label { display: inline; }
+  .vp.on .vp-n { display: inline; color: var(--bg); opacity: .6; font-variant-numeric: tabular-nums; }
+  .vp.on .vp-dot { display: none; }
+  .vp:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+
+  /* Floating glass key-hint bar: 16px above the list foot, centred. */
+  #main { grid-template-rows: minmax(0, 1fr); grid-template-areas: 'list'; }
+  #app.preview-on #main { grid-template-rows: minmax(0, 1fr); grid-template-areas: 'list preview'; }
+  #hints { position: absolute; left: 50%; bottom: 16px; z-index: 5; transform: translateX(-50%); gap: 14px; height: 36px; max-width: calc(100% - 32px); padding: 0 14px;
+    border: 1px solid var(--ch-edge); border-radius: 999px; background: var(--ch-dock); box-shadow: var(--ch-lift-2); color: var(--mut); font-size: 12.5px; pointer-events: none; }
+  #hints { container-type: normal; width: max-content; }
+  /* Five hints: open, done, move, undo, all keys (the rest stay in ? and the palette). */
+  #hints > :is(span:nth-child(1), span:nth-child(4), span:nth-child(5), span:nth-child(8), .spacer, .spacer + span) { display: none; }
+  #hints span { gap: 6px; }
+  #hints .mock-badge { pointer-events: auto; }
+  #app.preview-on #hints { left: 25%; }
+  #app.has-pane #hints, #app.zen #hints { display: none; }
+  /* The last rows clear the floating bar. */
+  #list::after { content: ''; display: block; height: 64px; }
+
+  /* Agenda rail: hidden until 1280px. */
+  #rail { display: none !important; }
+}
+
+/* Sidebar rail of icons (721-1279px): 72px, labels and groups hidden, counts become lime dots. */
+@media (min-width: 721px) and (max-width: 1279px) {
+  :root { --side-w: 72px; }
+  #bar { flex-direction: column; gap: 10px; padding: 16px 0 12px; }
+  #bar .search { flex: none; width: 40px; }
+  #bar .search .icon { left: 12px; z-index: 1; }
+  #bar .search kbd { display: none; }
+  #q { width: 40px; padding: 0; color: transparent; cursor: pointer; }
+  #q::placeholder { color: transparent; }
+  /* Focused, the pill grows over the list so the query can be typed. */
+  #bar .search:focus-within { z-index: 30; width: 320px; align-self: flex-start; margin-left: 16px; }
+  #bar .search:focus-within #q { width: 320px; padding: 0 14px 0 38px; color: var(--fg); cursor: text; }
+  #bar .search:focus-within #q::placeholder { color: var(--mut); }
+  #sidebar { padding: 0 12px; }
+  #sidebar .label, #sidebar .count:not(.count-unread), #sidebar kbd, .side-h, .side-section[aria-label=Views]::before, .labels, .acct-who { display: none; }
+  .side-section, .parked { margin-top: 12px; }
+  .container-link { justify-content: center; padding: 0; height: 40px; }
+  #sidebar .count.count-unread { position: absolute; top: 6px; right: 8px; min-width: 0; height: auto; padding: 0; background: none; font-size: 0; }
+  #sidebar > .side-account { justify-content: center; padding: 12px 0 4px; }
+  #side-foot { flex-direction: column; gap: 2px; padding: 4px 0 12px; }
+  #side-foot .bar-tools { flex-direction: column; align-items: center; }
+  #side-foot .palette-btn { display: none; }
+  #side-foot .bar-menu-btn { margin: 0; }
+  .bar-menu, .notify-pop { inset: auto auto 16px 80px; }
+  .list-head { padding-top: 32px; }
+  .list-head h1 { font-size: 28px; line-height: 34px; }
+}
+/* Below 1024px the hint bar goes (brand: hidden under 1024). */
+@media (min-width: 721px) and (max-width: 1023px) { #hints { display: none; } }
+
+/* Agenda rail: 48px strip with the calendar button + today count; open = 280px. */
+@media (min-width: 1280px) {
+  #app:has(#rail > #agenda:not(:empty)) { grid-template-columns: var(--side-w) minmax(0, 1fr) 48px; grid-template-areas: 'bar main rail' 'side main rail' 'foot main rail'; }
+  #app:has(#rail > #agenda:not(:empty)) #rail { display: block !important; grid-row: 1 / -1; background: var(--ch-side); border: 0; }
+  .rail-toggle { width: 36px; height: 36px; margin: 16px auto 0; border: 1px solid var(--ch-edge); border-radius: 50%; background: var(--ch-dock); color: var(--fg); box-shadow: var(--ch-lift-1); }
+  .rail-toggle:hover { background: var(--ch-paper2); }
+  .rail-toggle .icon { width: 18px; height: 18px; }
+  /* Count under the button, not a badge (lime is for unread only). */
+  .rail-n { position: absolute; top: 44px; left: 50%; right: auto; transform: translateX(-50%); min-width: 0; height: auto; padding: 0; background: none; color: var(--fg2); font-size: 12px; font-weight: 600; line-height: 16px; }
+  :root[data-rail=open] .rail-toggle { margin: 12px 12px 0 0; }
+  #agenda { padding: 16px 16px 24px; font-size: 13px; }
+  .agenda-title { background: var(--ch-side); font-size: 13px; font-weight: 400; color: var(--mut); letter-spacing: 0; }
+}
+@media (min-width: 1600px) {
+  :root[data-rail=open] #app:has(#rail > #agenda:not(:empty)) { grid-template-columns: var(--side-w) minmax(0, 1fr) 280px; }
+}
+/* 1280-1599: the open rail floats over the list (a 280px card at the right edge) and keeps its 48px column. */
+@media (min-width: 1280px) and (max-width: 1599px) {
+  :root[data-rail=open] #app:has(#rail > #agenda:not(:empty)) #rail { position: fixed; inset: 0 0 0 auto; z-index: 20; width: 280px; box-shadow: var(--ch-lift-2); }
+}
+
+/* ── Phone (<= 720px): tab bar + sheet stay (v21-d.css); the tool buttons sit at the right of the top bar. ── */
+@media (max-width: 720px) {
+  #bar { padding-right: 96px; background: var(--bg); }
+  #side-foot { grid-area: bar; z-index: 2; display: flex; align-self: center; justify-self: end; padding: env(safe-area-inset-top) max(8px, env(safe-area-inset-right)) 0 0; }
+  #side-foot .bar-tools { gap: 0; }
+  #sidebar > .side-account { display: none; }
+  #sidebar.sheet > .side-account { display: flex; padding: 8px 8px 0; }
+  #q { border-radius: 999px; }
+  #side-foot .palette-btn kbd { display: none; }
+  .vp, .view-pills { display: none; }
+}

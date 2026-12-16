@@ -372,6 +372,32 @@ pub fn sidebar(
     }
 }
 
+/// Account block at the sidebar foot (brand desktop chrome): initials, name and address of the
+/// default identity. A missing name shows the address part before `@`.
+pub fn side_account(name: &str, email: &str) -> Markup {
+    let local = email.split('@').next().unwrap_or(email);
+    let shown = if name.trim().is_empty() {
+        local
+    } else {
+        name.trim()
+    };
+    let initials: String = shown
+        .split_whitespace()
+        .filter_map(|w| w.chars().next())
+        .take(2)
+        .flat_map(char::to_uppercase)
+        .collect();
+    html! {
+        div.side-account {
+            span.acct-av style={"--h:" (hue(email))} aria-hidden="true" { (initials) }
+            span.acct-who {
+                span.acct-name { (shown) }
+                span.acct-addr { (email) }
+            }
+        }
+    }
+}
+
 /// Sidebar group under To do: Set aside, Snoozed, Scheduled; "Send failed" and "Sync problems"
 /// only when non-zero.
 fn parked_group(p: &crate::db::thread_state::Parked) -> Markup {

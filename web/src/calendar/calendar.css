@@ -16,6 +16,9 @@
 .cal-bar { display: flex; align-items: center; gap: 8px; padding: 10px 16px; border-bottom: 1px solid var(--line); flex: none; flex-wrap: nowrap; }
 .cal-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 30px; padding: 0 12px; font: 500 var(--fs-13)/1 var(--font); color: var(--fg); background: var(--card); border: 1px solid var(--line2); border-radius: var(--r); cursor: pointer; white-space: nowrap; text-decoration: none; }
 .cal-btn:hover { background: color-mix(in oklab, var(--card) 94%, var(--fg)); }
+/* New event: the calendar's one call to action (brand lime). */
+.cal-btn.cal-new { background: var(--lime); color: var(--ink); font-weight: 600; border-color: transparent; border-radius: 999px; }
+.cal-btn.cal-new:hover { background: color-mix(in oklab, var(--lime) 90%, var(--ink)); }
 .cal-btn:disabled { color: var(--mut); cursor: default; background: transparent; }
 .cal-btn.icon { width: 30px; padding: 0; font-size: var(--fs-18); border-color: transparent; background: transparent; }
 .cal-btn.icon:hover { background: var(--hover); }
@@ -38,8 +41,6 @@
 .cal-segb[hidden] + .cal-segb { border-left: 0; }
 .cal-segb:hover { background: var(--hover); }
 .cal-segb[aria-pressed='true'] { background: var(--fg); color: var(--bg); }
-.cal-new { background: var(--acc); color: var(--on-acc); border-color: transparent; }
-.cal-new:hover { background: var(--acc-hover); }
 #calendar [hidden] { display: none !important; }
 @container list (max-width: 1100px) { .cal-quick { width: 150px; } .cal-sync { display: none; } }
 @container list (max-width: 860px) { .cal-quick { display: none; } }

@@ -10,6 +10,8 @@
   try {
     var z = localStorage.getItem('pref:zoom');
     if (z && z !== 'auto') document.documentElement.setAttribute('data-zoom', z);
+    // List density (brand rows): `pref:density` = compact keeps the 62px two-line rows; default comfortable.
+    if (localStorage.getItem('pref:density') === 'compact') document.documentElement.setAttribute('data-density', 'compact');
     var k = localStorage.getItem('pref:keys');
     if (k === 'off') document.documentElement.setAttribute('data-keys', 'off');
     // Agenda rail: collapsed unless `rail-open` is "1" (twin of rail-core.ts::railOpen).
