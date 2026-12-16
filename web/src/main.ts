@@ -26,6 +26,7 @@ import './v21-b.css';
 import './home.css';
 import './v21-d.css';
 import './v21-a.css';
+import './reader.css';
 import './forced-colors.css';
 import htmx from 'htmx.org';
 document.addEventListener('click', (e) => {

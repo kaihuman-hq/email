@@ -1,0 +1,227 @@
+/* Brand desktop: reader, compose, dialogs, toasts, pages (kaihuman-hq/brand desktop/README.md,
+   "Reader and reply" onward). Loaded after app.css. Brand tokens come from app.css :root (desk-tokens);
+   the fallbacks are the brand tokens.css values until that lands. No markup changes: the thread toolbar
+   becomes the sticky reply dock at the sheet foot (flex `order`), the status line above the subject
+   becomes the eyebrow (`column-reverse`). */
+
+:root {
+  --rd-lime: var(--lime, #E6FF4A);
+  --rd-ink: var(--ink, #0C0D0C);
+  --rd-edge: var(--edge, #e6e6e4);
+  --rd-dock: var(--dock, #ffffff);
+  --rd-paper2: var(--paper2, #efefed);
+  --rd-scrim: var(--scrim, rgba(0, 0, 0, .22));
+  --rd-lift-1: var(--lift-1, 0 1px 2px rgba(0, 0, 0, .05), 0 6px 18px rgba(0, 0, 0, .07));
+  --rd-lift-2: var(--lift-2, 0 2px 6px rgba(0, 0, 0, .06), 0 12px 32px rgba(0, 0, 0, .12));
+  --rd-card: var(--r-card, 20px);
+  --rd-menu: var(--r-menu, 14px);
+  --rd-row: var(--r-row, 14px);
+  --rd-field: var(--r-field, 12px);
+  --rd-display: var(--t-display, 600 34px/40px var(--font));
+  --rd-title: var(--t-title, 600 24px/30px var(--font));
+  --rd-headline: var(--t-headline, 600 17px/23px var(--font));
+  --rd-body: var(--t-body, 400 15px/24px var(--font));
+  --rd-ui: var(--t-ui, 500 14px/20px var(--font));
+  --rd-meta: var(--t-meta, 400 13px/18px var(--font));
+}
+:root[data-theme='dark'] {
+  --rd-edge: var(--edge, #2e2e2e);
+  --rd-dock: var(--dock, #2c2c2c);
+  --rd-paper2: var(--paper2, #2a2a2a);
+  --rd-scrim: var(--scrim, rgba(0, 0, 0, .55));
+  --rd-lift-1: var(--lift-1, 0 1px 2px rgba(0, 0, 0, .4), 0 6px 18px rgba(0, 0, 0, .35));
+  --rd-lift-2: var(--lift-2, 0 2px 6px rgba(0, 0, 0, .4), 0 12px 32px rgba(0, 0, 0, .55));
+}
+
+/* ---------- shared pieces ---------- */
+
+/* The one CTA per surface: lime pill, ink text. Danger confirm stays red (app.css .btn-danger). */
+:is(.thread > .toolbar [data-action=reply], #compose .sheet-foot > .btn-primary[type=submit], dialog.confirm-all .btn-primary:not(.btn-danger)) {
+  height: 44px; padding: 0 20px; border-radius: 999px; border: 0;
+  background: var(--rd-lime); color: var(--rd-ink); font-weight: 600;
+  box-shadow: var(--rd-lift-2);
+}
+:is(.thread > .toolbar [data-action=reply], #compose .sheet-foot > .btn-primary[type=submit], dialog.confirm-all .btn-primary:not(.btn-danger)):hover {
+  background: color-mix(in oklab, var(--rd-lime) 88%, var(--rd-ink)); color: var(--rd-ink);
+}
+:is(.thread > .toolbar [data-action=reply], #compose .sheet-foot > .btn-primary[type=submit]) kbd { color: var(--rd-ink); border-color: color-mix(in oklab, var(--rd-ink) 30%, transparent); }
+dialog.confirm-all .btn-primary { height: 40px; }
+dialog.confirm-all .btn-primary.btn-danger { height: 40px; padding: 0 20px; border-radius: 999px; }
+
+/* ---------- reader sheet ---------- */
+
+#pane:has(> .thread) { background: var(--bg); }
+.thread {
+  --gut: max(40px, calc((100% - 720px) / 2));
+  margin: 12px 12px 12px 0; height: calc(100% - 24px);
+  background: var(--card); border: 1px solid var(--rd-edge); border-radius: var(--rd-card);
+  box-shadow: var(--rd-lift-1); overflow: hidden;
+}
+:root[data-theme='dark'] .thread { box-shadow: none; }
+.thread > .pane-head {
+  order: 0; padding: 28px var(--gut) 20px; background: transparent; backdrop-filter: none;
+  border-bottom: 1px solid var(--line);
+}
+.thread > .thread-body { order: 1; padding: 8px var(--gut) 32px; }
+/* Eyebrow (container chip + count) above the subject; subject is `title`. */
+.thread .pane-title { display: flex; flex-direction: column-reverse; gap: 6px; min-width: 0; }
+.thread .pane-title h1 { font: var(--rd-title); letter-spacing: -0.3px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.thread .pane-title > p { margin: 0; gap: 4px 8px; font: var(--rd-meta); color: var(--mut); }
+.thread .pane-title > p > * + *::before { content: '·'; margin-right: 8px; color: var(--mut); }
+.thread .pane-title > p .chip { padding: 0; height: auto; background: none; border: 0; color: var(--mut); font: inherit; gap: 4px; }
+.thread .pane-title > p .chip .icon { width: 13px; height: 13px; }
+/* Back is a round glass button. */
+.thread > .pane-head > .back, #compose > .pane-head > .back {
+  width: 40px; height: 40px; border-radius: 50%; background: var(--rd-dock); border: 1px solid var(--rd-edge); box-shadow: var(--rd-lift-2); color: var(--fg);
+}
+.thread > .pane-head > .back:hover { background: var(--rd-paper2); }
+
+/* Toolbar = sticky reply dock at the sheet foot: outline pills, lime Reply last, round More. */
+.thread > .toolbar {
+  order: 2; position: relative; gap: 10px; padding: 16px var(--gut) 20px; margin: 0; border: 0;
+  background: linear-gradient(to bottom, transparent, var(--card) 30%);
+}
+.thread > .toolbar::before { content: ''; position: absolute; left: 0; right: 0; top: -24px; height: 24px; background: linear-gradient(to bottom, transparent, var(--card)); pointer-events: none; }
+.thread > .toolbar .tb-main { gap: 10px; flex: 1 1 auto; }
+.thread > .toolbar .tb-main [data-action=reply] { order: 9; margin-left: auto; }
+.thread > .toolbar .btn:not(.btn-primary) {
+  height: 44px; padding: 0 16px; border-radius: 999px; border: 1px solid var(--line2); background: transparent; color: var(--fg); font: var(--rd-ui);
+}
+.thread > .toolbar .btn:not(.btn-primary):hover { background: var(--rd-paper2); }
+.thread > .toolbar .btn kbd { margin-left: 6px; }
+.thread > .toolbar .tb-sep { display: none; }
+.thread > .toolbar .tb-extra { order: -1; gap: 2px; padding: 2px; border-radius: 999px; background: var(--rd-dock); border: 1px solid var(--rd-edge); }
+.thread > .toolbar .tb-extra .btn { width: 40px; height: 40px; padding: 0; border: 0; color: var(--fg2); }
+.thread > .toolbar .tb-extra .btn .label { display: none; }
+.thread > .toolbar .more { order: -2; width: 44px; padding: 0; background: var(--rd-dock) !important; border-color: var(--rd-edge) !important; }
+.thread > .toolbar .more .label { display: none; }
+.thread > .toolbar .btn .icon { width: 18px; height: 18px; }
+@container tb (max-width: 950px) { .thread > .toolbar .tb-main .btn:not(.btn-primary) { padding: 0 14px; } }
+@container tb (max-width: 620px) { .thread > .toolbar .tb-extra { display: none; } }
+@container tb (max-width: 500px) { .thread > .toolbar .tb-main .btn:not(.btn-primary) { width: 44px; padding: 0; } }
+
+/* Messages: author row (avatar 36, name `sender`, address meta, time right), body `body`. No rules. */
+.thread .message { padding: 0; margin-top: 28px; }
+.thread .message + .message { border-top: 0; padding-top: 0; }
+.thread .message > .meta { gap: 12px; padding: 0 0 12px; }
+.thread .message > .meta .avatar { width: 36px; height: 36px; font-size: 14px; }
+.thread .message .who strong { font: 500 15px/20px var(--font); letter-spacing: -0.1px; color: var(--fg); }
+.thread .message .who :is(.addr, .to) { font: var(--rd-meta); color: var(--mut); }
+.thread .message .when { font: var(--rd-meta); color: var(--mut); font-variant-numeric: tabular-nums; }
+.thread .message .msg-frame { margin-left: 48px; }
+.thread .message iframe { border: 0; border-radius: var(--rd-row); }
+.thread .message .preview-body, .thread .message .body { font: var(--rd-body); color: var(--fg2); }
+/* Folded: avatar 24 + name + time, snippet line under the name. */
+.thread li.message.folded { margin-top: 6px; padding: 8px 10px 0; margin-inline: -10px; border-radius: var(--rd-row); }
+.thread li.message.folded:hover { background: var(--rd-paper2); }
+.thread li.message.folded > .meta { gap: 10px; padding: 0; }
+.thread li.message.folded > .meta .avatar { width: 24px; height: 24px; font-size: 11px; }
+.thread li.message.folded > .meta .who strong { font-size: 14px; color: var(--fg2); }
+.thread li.message.folded .fold-line { padding: 2px 0 10px 34px; font: var(--rd-meta); color: var(--mut); }
+.thread li.message.folded + li.message:not(.folded) { margin-top: 24px; }
+
+/* Attachments: cards 220 x 56, radius 14, pane fill. */
+.attachments a.att { width: 220px; min-height: 56px; padding: 0 14px; gap: 12px; border: 0; border-radius: var(--rd-row); background: var(--pane); }
+.attachments a.att:hover { background: var(--rd-paper2); }
+.thread .attachments { margin-left: 48px; }
+
+/* ---------- reply: inline card and full compose ---------- */
+
+#reply-slot { margin: 28px 0 24px 48px; }
+#compose.inline .sheet { border: 1px solid var(--rd-edge); border-radius: 16px; background: var(--bg); box-shadow: none; }
+#compose.inline .reply-bar { background: transparent; border-bottom: 1px solid var(--line); border-radius: 16px 16px 0 0; }
+#compose .sheet .row { border-bottom: 1px solid var(--line); padding: 0 4px; grid-template-columns: 92px minmax(0, 1fr); }
+#compose .sheet .row > span { font: var(--rd-meta); color: var(--mut); }
+#compose .sheet .from-hint { padding-left: 96px; border-bottom: 1px solid var(--line); }
+#compose .sheet textarea[name=body] { font: var(--rd-body); color: var(--fg); background: transparent; border: 0; padding: 16px 4px; }
+#compose .sheet-foot { background: transparent; border-top: 0; gap: 12px; }
+#compose .seg { border-radius: 999px; border-color: var(--line2); background: transparent; }
+#compose .seg-opt span { border-radius: 999px; }
+#compose .seg-opt input:checked + span { background: var(--fg); color: var(--bg); }
+
+/* Full compose sits in the reader sheet: card, `title` heading, boxless field rows. */
+#compose:not(.inline) {
+  max-width: none; margin: 12px 12px 12px 0; min-height: calc(100% - 24px); padding: 28px var(--gut-c, max(40px, calc((100% - 720px) / 2))) 0;
+  background: var(--card); border: 1px solid var(--rd-edge); border-radius: var(--rd-card); box-shadow: var(--rd-lift-1);
+  display: flex; flex-direction: column;
+}
+:root[data-theme='dark'] #compose:not(.inline) { box-shadow: none; }
+#compose:not(.inline) > .pane-head { background: transparent; backdrop-filter: none; padding: 0 0 16px; }
+#compose:not(.inline) .pane-title h1 { font: var(--rd-title); letter-spacing: -0.3px; }
+#compose:not(.inline) .sheet { flex: 1; display: flex; flex-direction: column; background: transparent; border: 0; border-radius: 0; box-shadow: none; }
+#compose:not(.inline) .sheet textarea[name=body] { flex: 1; min-height: 320px; }
+#compose:not(.inline) .sheet-foot { position: sticky; bottom: 0; padding: 16px 0 20px; background: linear-gradient(to bottom, transparent, var(--card) 30%); }
+#compose:not(.inline) .reply-bar { background: transparent; padding-left: 4px; padding-right: 4px; }
+
+/* ---------- quick preview ---------- */
+
+.preview { padding: 24px 28px 0; }
+.preview-head { border-bottom: 1px solid var(--line); padding-bottom: 14px; }
+.preview-head h2 { font: var(--rd-headline); letter-spacing: -0.1px; }
+.preview-body { font: var(--rd-body); color: var(--fg2); }
+.preview-foot { background: transparent; border-top: 0; padding: 12px 0 16px; gap: 8px; }
+.preview-foot .btn { height: 36px; padding: 0 14px; border-radius: 999px; }
+.preview iframe[data-compact] { border: 0; border-radius: var(--rd-row); }
+
+/* ---------- dialogs, toasts ---------- */
+
+dialog.confirm-all {
+  width: min(440px, calc(100vw - 32px)); max-width: none; padding: 28px; border: 1px solid var(--rd-edge);
+  border-radius: var(--rd-card); background: var(--card); box-shadow: var(--rd-lift-2); font: var(--rd-body); color: var(--fg2);
+}
+dialog.confirm-all::backdrop { background: var(--rd-scrim); }
+dialog.confirm-all p:first-child, dialog.confirm-all h2 { color: var(--fg); }
+dialog.confirm-all .confirm-foot { gap: 10px; }
+dialog.confirm-all .btn:not(.btn-primary) { height: 40px; padding: 0 18px; border-radius: 999px; background: var(--card); border-color: var(--line2); }
+dialog.confirm-all :is(input, select, textarea) { border-radius: var(--rd-field); }
+
+#toast-root { bottom: max(64px, env(safe-area-inset-bottom)); }
+.toast { min-height: 44px; padding: 4px 6px 4px 20px; border-radius: 999px; box-shadow: var(--rd-lift-2); font: var(--rd-ui); }
+.toast button { height: 36px; padding: 0 12px; border: 0; border-radius: 999px; font-weight: 600; }
+.toast button:hover { background: color-mix(in oklab, var(--bg) 16%, transparent); }
+
+/* ---------- pages (Settings, Security, Signatures, Sending addresses, rules ...) ---------- */
+
+.pane-page:not(#compose) { max-width: 1040px; padding: 0 40px 48px; }
+.pane-page:not(#compose) > .pane-head { padding: 40px 0 24px; background: var(--bg); backdrop-filter: none; align-items: center; }
+.pane-page:not(#compose) > .pane-head .pane-title { display: flex; flex-direction: column-reverse; gap: 2px; }
+.pane-page:not(#compose) > .pane-head .pane-title h1 { font: var(--rd-display); letter-spacing: -0.6px; }
+.pane-page:not(#compose) > .pane-head .pane-title > p { margin: 0; font: var(--rd-meta); color: var(--mut); }
+.pane-page > .pane-head > .back { width: 40px; height: 40px; border-radius: 50%; background: var(--rd-dock); border: 1px solid var(--rd-edge); box-shadow: var(--rd-lift-2); }
+.pane-page h2 { font: var(--rd-headline); }
+.pane-page :is(input[type=text], input[type=email], input[type=password], input[type=search], select, textarea):not(.sheet *) { border-radius: var(--rd-field); }
+
+/* Cards: Settings groups, Security, Home, Signatures, Sending addresses. */
+:is(.sec-card, .home-card, .settings-form > fieldset, .sig-form, .idlist > li) {
+  background: var(--card); border: 1px solid var(--rd-edge); border-radius: var(--rd-card); box-shadow: var(--rd-lift-1);
+}
+:root[data-theme='dark'] :is(.sec-card, .home-card, .settings-form > fieldset, .sig-form, .idlist > li) { box-shadow: none; }
+
+/* ---------- empty states ---------- */
+
+.empty-rich .empty-art { width: 72px; height: 72px; margin-bottom: 22px; background: var(--pane); }
+.empty-rich .empty-art::before, .empty-rich .empty-art::after { display: none; }
+.empty-rich .empty-icon { width: 72px; height: 72px; border-radius: 50%; background: transparent; box-shadow: none; color: var(--fg2); }
+.empty-rich .empty-icon .icon { width: 32px; height: 32px; }
+.empty-rich .empty-title { font: 600 28px/34px var(--font); letter-spacing: -0.4px; }
+.empty-rich .muted { font: 400 15px/22px var(--font); }
+.empty-facts .fact, .empty-facts > * { border-radius: 999px; background: var(--pane); border-color: transparent; }
+.quad-empty .empty-icon { border-radius: 50%; background: var(--pane); }
+
+/* Inline reply open: Send is the one lime CTA, the dock's Reply turns into an outline pill. */
+#compose.inline .sheet-foot { background: var(--bg); border-top: 1px solid var(--line); border-radius: 0 0 16px 16px; padding: 10px 12px; }
+.thread:has(#reply-slot > form) > .toolbar [data-action=reply] { background: transparent; color: var(--fg); border: 1px solid var(--line2); box-shadow: none; font-weight: 500; }
+#compose:not(.inline) { margin-bottom: 24px; }
+
+/* Phones keep their own layout (v21-d tab bar): no floating sheet, toolbar stays on top, no indent. */
+@media (max-width: 720px) {
+  .thread { --gut: 16px; margin: 0; height: 100%; border: 0; border-radius: 0; box-shadow: none; }
+  .thread > .toolbar { order: 1; padding: 0 var(--gut) 12px; background: transparent; }
+  .thread > .toolbar::before { display: none; }
+  .thread > .thread-body { order: 2; }
+  .thread > .pane-head { padding: 12px var(--gut); }
+  .thread .message .msg-frame, .thread .attachments, #reply-slot { margin-left: 0; }
+  #compose:not(.inline) { margin: 0; min-height: 100%; padding: 12px 16px 0; border: 0; border-radius: 0; box-shadow: none; }
+  .pane-page:not(#compose) { padding: 0 16px 32px; }
+  .pane-page:not(#compose) > .pane-head { padding: 16px 0; }
+}
