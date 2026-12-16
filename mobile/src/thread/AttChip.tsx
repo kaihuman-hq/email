@@ -1,8 +1,9 @@
-// One attachment chip: name, kind, size. Tap: web opens the download URL in a new tab; native
-// downloads into the cache (Bearer header on a real server), then the share sheet (QuickLook
-// preview on iOS). Long-press shares as well.
+// One attachment chip: name, kind, size. Tap: the in-app viewer (app/attachment.tsx: images, PDF,
+// text / Markdown; other files get Share / Download there). Long-press on native: download into the
+// cache (Bearer header on a real server), then the share sheet (QuickLook preview on iOS).
 import { useState } from 'react';
 import { Platform, Pressable, View } from 'react-native';
+import { router } from 'expo-router';
 import { Directory, File, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 import type { Att } from '../api/types';
@@ -21,13 +22,12 @@ export function AttChip({ msgId, a }: { msgId: string; a: Att }) {
   const mode = useMode();
   const [busy, setBusy] = useState(false);
 
+  const view = () => router.push({ pathname: '/attachment',
+    params: { msg: msgId, n: String(a.n), name: a.name, type: a.type, size: a.size ? String(a.size) : '' } } as never);
   const open = async () => {
     if (busy) return;
     const url = api.attachmentUrl(msgId, a.n);
-    if (Platform.OS === 'web') {
-      if (typeof window !== 'undefined') window.open(url, '_blank');
-      return;
-    }
+    if (Platform.OS === 'web') return view();
     haptics.armed();
     setBusy(true);
     try {
@@ -48,7 +48,7 @@ export function AttChip({ msgId, a }: { msgId: string; a: Att }) {
 
   const size = sizeText(a.size);
   return (
-    <Pressable onPress={open} onLongPress={open} accessibilityRole="button" accessibilityLabel={attLabel(a)}
+    <Pressable onPress={view} onLongPress={open} accessibilityRole="button" accessibilityLabel={attLabel(a)}
       accessibilityState={{ busy }}
       style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44, borderRadius: 999, borderWidth: 1,
         borderColor: c.line, paddingHorizontal: 14, paddingVertical: 8, maxWidth: '100%', backgroundColor: pressed ? c.pane : 'transparent' })}>

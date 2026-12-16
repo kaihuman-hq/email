@@ -35,6 +35,9 @@ export const dark: Palette = {
   paper2: '#2a2a2a', shade: 'rgba(0,0,0,', mark: '#407bd8',
 };
 
+/** kaihuman brand (the app icon): Lime on Ink. Used sparingly: the active tab, the compose button. */
+export const brand = { lime: '#E6FF4A', ink: '#0C0D0C' } as const;
+
 /** Paper depth: a soft, warm drop shadow (level 1 = card, 2 = floating dock / button). */
 export function lift(c: Palette, level: 1 | 2 = 1): { boxShadow: string } {
   const dark = c.bg === '#191919';

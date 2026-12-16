@@ -1,7 +1,7 @@
 // Top action space of the main screens (Today, Mail, Projects, Calendar, stacks): floating glass controls
 // inside the scroll content, so they are only there at the top. Left: the round menu button (the drawer,
-// Settings included) and the Demo chip; right: a glass pill with Search and the screen's own action
-// (Select on lists).
+// Settings included) and the Demo chip; right: a glass pill with the screen's own action (Select on
+// lists). Search lives in the dock.
 import { useState } from 'react';
 import { Pressable, View } from 'react-native';
 import { router } from 'expo-router';
@@ -9,7 +9,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useSession } from '../data/session';
 import { MoreSheet } from '../sheets/More';
 import { useTheme } from '../theme';
-import { Bar, IconButton } from './Bar';
+import { Bar } from './Bar';
 import { GlassButton } from './Glass';
 import { T } from './T';
 
@@ -40,8 +40,7 @@ export function MoreLeft() {
 
 /** Top action space of a main screen; `onBack` swaps More for a back chevron (stacks). */
 export function TopActions({ right, onBack, backLabel }: { right?: React.ReactNode; onBack?: () => void; backLabel?: string }) {
-  const search = <IconButton icon="search" label="Search" testID="top-search" onPress={() => router.push('/search' as never)} />;
-  return <Bar left={onBack ? undefined : <MoreLeft />} onBack={onBack} backLabel={backLabel} right={<>{search}{right}</>} />;
+  return <Bar left={onBack ? undefined : <MoreLeft />} onBack={onBack} backLabel={backLabel} right={right} />;
 }
 
 /** Paper band over the status bar for screens whose top action space scrolls away, so content

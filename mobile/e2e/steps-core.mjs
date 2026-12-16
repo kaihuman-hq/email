@@ -30,9 +30,9 @@ export async function core({ page, check, seen, gone, D, demo }) {
   check('tab bar has Mail, Today is selected', await seen(page.getByTestId('tab-mail'))
     && await page.getByTestId('tab-today').first().getAttribute('aria-selected') === 'true');
 
-  // 1a top Search button opens Search, its dock field is the live input
-  await page.getByTestId('top-search').first().click();
-  check('top Search opens Search', await page.waitForURL(/\/search/, { timeout: 8000 }).then(() => true, () => false));
+  // 1a dock search field: a tap opens Search, its dock field is the live input
+  await page.getByTestId('dock-search').first().click();
+  check('dock field opens Search', await page.waitForURL(/\/search/, { timeout: 8000 }).then(() => true, () => false));
   await page.waitForTimeout(400);
   await page.keyboard.type('re', { delay: 40 });
   check('Search keeps the query in the dock field', await page.waitForFunction(() =>

@@ -1,24 +1,24 @@
-// The floating dock (the iOS reference look): a glass pill over a tab bar of the root screens
-// (dock-core.ts TABS: Today, Mail, Projects, Calendar; the active tab sits on a soft filled shape).
-// The pill is the compose launcher (+, "New email", send arrow; a tap opens Compose); on Search it is the
-// live search field and the tab bar steps aside. Remembers the last root tab for goBack(). Hides while
+// The floating dock (the iOS reference look): a glass search pill over a tab bar of the root screens
+// (dock-core.ts TABS: Today, Mail, Projects, Calendar; the active tab sits on a lime brand shape).
+// The pill: search field + the round lime compose button. Outside Search a tap on the field opens Search
+// (its own field takes the focus, typed text goes along); on Search it is the live field and the tab bar
+// steps aside. Remembers the last root tab for goBack(). Hides while
 // scrolling down (useDockHider), comes back on scroll up; rides above the keyboard.
-import { useEffect } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, TextInput, View } from 'react-native';
 import Animated, {
   useAnimatedKeyboard, useAnimatedScrollHandler, useAnimatedStyle, useSharedValue, withSpring, withTiming, type SharedValue,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { goBack } from '../nav/back';
 import { tabOf } from '../nav/back-core.ts';
 import { setLastTab } from '../nav/last-tab';
-import { gutter, spring, useTheme } from '../theme';
+import { brand, gutter, spring, useTheme } from '../theme';
 import { font } from '../theme/tokens';
-import { TABS, type DockTab } from './dock-core.ts';
+import { TABS, searchHref, type DockTab } from './dock-core.ts';
 import { GlassSurface } from './Glass';
 import { Icon } from './Icon';
-import { T } from './T';
 
 export type { DockTab };
 
@@ -81,7 +81,7 @@ export function DockScrim({ hidden, height }: { hidden?: SharedValue<number>; he
   );
 }
 
-/** The live search field on the Search screen; elsewhere the pill opens Compose. */
+/** The live search field on the Search screen; elsewhere the field opens Search. */
 export interface DockSearch { value: string; onChange: (q: string) => void; autoFocus?: boolean }
 
 function Round({ children, fill, label, onPress }: { children: React.ReactNode; fill: string; label?: string; onPress?: () => void }) {
@@ -97,8 +97,7 @@ function Round({ children, fill, label, onPress }: { children: React.ReactNode; 
 }
 
 function TabBar({ active }: { active: DockTab }) {
-  const { c, scheme } = useTheme();
-  const on = scheme === 'dark' ? '#323232' : '#e8e8e6';
+  const { c } = useTheme();
   return (
     <View accessibilityRole="tablist" style={{ height: TAB_H, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-around', marginTop: 10 }}>
       {TABS.map((t) => {
@@ -108,8 +107,8 @@ function TabBar({ active }: { active: DockTab }) {
             accessibilityState={{ selected: sel }} aria-selected={sel}
             onPress={() => { if (!sel) router.replace(t.href as never); }}
             style={({ pressed }) => ({ width: 76, height: TAB_H, borderRadius: 18, alignItems: 'center', justifyContent: 'center',
-              backgroundColor: sel ? on : 'transparent', opacity: pressed ? 0.6 : 1 })}>
-            <Icon name={t.icon} color={sel ? c.fg : c.mut} size={22} stroke={1.6} />
+              backgroundColor: sel ? brand.lime : 'transparent', opacity: pressed ? 0.6 : 1 })}>
+            <Icon name={t.icon} color={sel ? brand.ink : c.mut} size={22} stroke={sel ? 1.8 : 1.6} />
           </Pressable>
         );
       })}
@@ -132,31 +131,42 @@ export function Dock({ active, hidden, search }: { active: DockTab; hidden?: Sha
   const h = dockHeight(fontScale);
   useEffect(() => { setLastTab(tabOf(active)); }, [active]);
   const chip = scheme === 'dark' ? '#3a3a3a' : '#efefed';
-  const compose = () => router.push('/compose' as never);
+  const [own, setOwn] = useState('');
+  const field = useRef<React.ComponentRef<typeof TextInput>>(null);
+  // Outside Search a tap on the field opens Search at once (its own field takes the focus), so no
+  // keystroke lands here while the screen changes; `gone` stops a second push until this screen shows again.
+  const gone = useRef(false);
+  useFocusEffect(useCallback(() => { gone.current = false; }, []));
+  const go = (href: string) => {
+    if (gone.current) return;
+    gone.current = true;
+    setOwn('');
+    field.current?.blur();
+    router.push(href as never);
+  };
+  const open = (q: string) => { const href = searchHref(q); if (href) go(href); };
   return (
     <>
     <DockScrim hidden={hidden} />
     <Animated.View pointerEvents="box-none"
       style={[{ position: 'absolute', left: gutter - 6, right: gutter - 6, bottom: lifted }, anim]}>
       <GlassSurface style={{ height: h, borderRadius: h, flexDirection: 'row', alignItems: 'center', paddingHorizontal: (h - 42) / 2, gap: 10 }}>
+        <Round fill={chip}><Icon name="search" color={c.fg} size={17 * k} stroke={1.6} /></Round>
+        <TextInput ref={field} testID="dock-search"
+          value={search ? search.value : own}
+          onChangeText={search ? search.onChange : (t) => { setOwn(t); open(t); }}
+          onSubmitEditing={search ? undefined : (e) => open(e.nativeEvent.text)}
+          autoFocus={search?.autoFocus}
+          onFocus={search ? undefined : () => go('/search')}
+          placeholder="Search mail" accessibilityLabel="Search mail" placeholderTextColor={c.mut}
+          autoCapitalize="none" autoCorrect={false} returnKeyType="search" clearButtonMode="while-editing"
+          style={{ flex: 1, minWidth: 0, width: 0, height: h, color: c.fg, fontFamily: font.sans, fontSize: 17 * k, outlineStyle: 'none' } as never} />
         {search ? (
-          <>
-            <Round fill={chip}><Icon name="search" color={c.fg} size={17 * k} stroke={1.6} /></Round>
-            <TextInput testID="dock-search" value={search.value} onChangeText={search.onChange} autoFocus={search.autoFocus}
-              placeholder="Search mail" accessibilityLabel="Search mail" placeholderTextColor={c.mut}
-              autoCapitalize="none" autoCorrect={false} returnKeyType="search" clearButtonMode="while-editing"
-              style={{ flex: 1, minWidth: 0, width: 0, height: h, color: c.fg, fontFamily: font.sans, fontSize: 17 * k, outlineStyle: 'none' } as never} />
-            <Round fill={chip} label="Close search" onPress={() => goBack()}><Icon name="close" color={c.fg} size={15} stroke={1.6} /></Round>
-          </>
+          <Round fill={chip} label="Close search" onPress={() => goBack()}><Icon name="close" color={c.fg} size={15} stroke={1.6} /></Round>
         ) : (
-          <>
-            <Round fill={chip} label="New mail" onPress={compose}><Icon name="plus" color={c.fg} size={18} stroke={1.6} /></Round>
-            <Pressable testID="dock-compose" onPress={compose} accessibilityRole="button" accessibilityLabel="Write an email"
-              style={{ flex: 1, height: h, justifyContent: 'center' }}>
-              <T v="body" c="mut" numberOfLines={1} style={{ fontSize: 17 * k }}>Write an email</T>
-            </Pressable>
-            <Round fill={chip}><Icon name="up" color={c.mut} size={17} stroke={1.6} /></Round>
-          </>
+          <Round fill={brand.lime} label="New mail" onPress={() => router.push('/compose' as never)}>
+            <Icon name="plus" color={brand.ink} size={18} stroke={1.9} />
+          </Round>
         )}
       </GlassSurface>
       {search ? null : <TabBar active={active} />}

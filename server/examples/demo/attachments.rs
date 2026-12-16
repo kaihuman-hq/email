@@ -11,19 +11,14 @@ use email_server::db::{Container, Db, now_unix};
 use email_server::imap::parse;
 use mail_builder::MessageBuilder;
 
-/// Smallest valid 1x1 PNG.
-const PNG: &[u8] = &[
-    0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
-    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4,
-    0x89, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0xF8, 0xCF, 0xC0, 0xF0,
-    0x1F, 0x00, 0x05, 0x00, 0x01, 0xFF, 0x89, 0x99, 0x3D, 0x1D, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45,
-    0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
-];
+/// A small "screenshot" of a layout bug (480x300).
+const PNG: &[u8] = include_bytes!("files/layout-bug.png");
 
-const PDF: &[u8] = b"%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n\
-2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n\
-3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 100]>>endobj\n\
-trailer<</Root 1 0 R>>\n%%EOF\n";
+/// A one-page invoice with text (Helvetica, no embedded fonts).
+const PDF: &[u8] = include_bytes!("files/invoice.pdf");
+
+/// Kick-off notes in Markdown.
+const MD: &[u8] = include_bytes!("files/notes.md");
 
 struct Demo {
     id: i64,
@@ -48,6 +43,7 @@ const DEMOS: &[Demo] = &[
                 "Kosten Übersicht.xlsx",
                 b"PK\x03\x04 demo spreadsheet",
             ),
+            ("text/markdown", "Kick-off notes.md", MD),
         ],
     },
     Demo {

@@ -37,6 +37,14 @@ async function run(scheme) {
   await page.getByText('Add retry budget to HTTP client').filter({ visible: true }).first().click();
   await settle(page, 2200);
   await snap(page, `i-thread${sfx}`);
+  // attachments: the thread with chips, then the in-app viewer for a PDF, a Markdown note and an image
+  for (const [id, chip, name] of [['380', 'Invoice 2026-114.pdf', 'k-att-pdf'], ['380', 'Kick-off notes.md', 'l-att-md'], ['381', 'layout-bug.png', 'm-att-image']]) {
+    await page.goto(url(`thread/${id}`)); await settle(page, 2000);
+    if (name === 'k-att-pdf') await snap(page, `j-att-thread${sfx}`);
+    await page.locator(`[aria-label^="${chip}"]`).first().click();
+    await settle(page, 2500);
+    await snap(page, `${name}${sfx}`);
+  }
   await browser.close();
 }
 
