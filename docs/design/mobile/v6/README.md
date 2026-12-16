@@ -8,4 +8,4 @@ graphite / white palette. 390x844 at deviceScaleFactor 2, light + dark (`-dark`)
 - `a-today`, `b-mail` (Needs answer), `c-feed`, `d-projects`, `e-calendar`, `f-settings`, `g-drawer`, `h-search` (dock pill = live field), `i-thread`.
 - Attachments (in-app viewer): `j-att-thread` (chips), `k-att-pdf`, `l-att-md` (Markdown reading view), `m-att-image`.
 
-Round 2: the dock pill is search again with a lime compose button; the active tab is lime on ink (brand colours of the app icon). Run headed for the PDF shot: `HEADED=1 xvfb-run -a node mobile/e2e/shots-v6.mjs <base>/m/` (headless Chromium has no PDF viewer).
+Round 2-3: the dock pill is search again; brand lime (#E6FF4A on ink, the app icon) only for unread dots and calls to action (compose +, Reply, Send, accent buttons). `n-compose` = reply form with the lime Send. Run headed for the PDF shot: `HEADED=1 xvfb-run -a node mobile/e2e/shots-v6.mjs <base>/m/` (headless Chromium has no PDF viewer).

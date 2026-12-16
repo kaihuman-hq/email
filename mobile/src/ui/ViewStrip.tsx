@@ -41,7 +41,7 @@ export function ViewStrip({ counts, active, onSelect }: {
             <Icon name={it.icon} color={it.active ? c.bg : c.fg2} size={16 * k} />
             {!it.active && it.badge ? (
               <View style={{ position: 'absolute', top: -3, right: -5, width: 7, height: 7, borderRadius: 7, backgroundColor: c.mark,
-                borderWidth: 1, borderColor: c.paper2 }} />
+                borderWidth: 1, borderColor: c.markEdge === 'transparent' ? c.paper2 : c.markEdge }} />
             ) : null}
           </View>
           {it.active ? (

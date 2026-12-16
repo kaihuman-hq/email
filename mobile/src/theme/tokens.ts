@@ -13,8 +13,10 @@ export interface Palette {
   paper2: string;
   /** Warm shadow colour for paper layers (used by `lift`). */
   shade: string;
-  /** Unread mark (the one accent in a row). */
+  /** Unread mark (the one accent in a row): brand lime. */
   mark: string;
+  /** Ring around the lime mark so it reads on light paper (transparent in dark). */
+  markEdge: string;
 }
 
 export const light: Palette = {
@@ -23,7 +25,7 @@ export const light: Palette = {
   ok: '#137d41', bad: '#c62a2a', warn: '#8d4400', warnBg: '#ffe8b6',
   ringHi: '#3d3d3d', ringMid: '#8a8a88', ringLo: '#d6d6d4', scrim: 'rgba(0,0,0,0.22)',
   edge: '#e6e6e4', dock: 'rgb(255,255,255)',
-  paper2: '#efefed', shade: 'rgba(0,0,0,', mark: '#2f6fd6',
+  paper2: '#efefed', shade: 'rgba(0,0,0,', mark: '#E6FF4A', markEdge: 'rgba(12,13,12,0.55)',
 };
 
 export const dark: Palette = {
@@ -32,10 +34,10 @@ export const dark: Palette = {
   ok: '#63ca84', bad: '#fd736d', warn: '#f2b966', warnBg: '#523709',
   ringHi: '#b0b0b0', ringMid: '#666666', ringLo: '#3a3a3a', scrim: 'rgba(0,0,0,0.55)',
   edge: '#2e2e2e', dock: 'rgb(44,44,44)',
-  paper2: '#2a2a2a', shade: 'rgba(0,0,0,', mark: '#407bd8',
+  paper2: '#2a2a2a', shade: 'rgba(0,0,0,', mark: '#E6FF4A', markEdge: 'transparent',
 };
 
-/** kaihuman brand (the app icon): Lime on Ink. Used sparingly: the active tab, the compose button. */
+/** kaihuman brand (the app icon): Lime on Ink. Only for unread marks and calls to action (new mail, Reply, Send). */
 export const brand = { lime: '#E6FF4A', ink: '#0C0D0C' } as const;
 
 /** Paper depth: a soft, warm drop shadow (level 1 = card, 2 = floating dock / button). */

@@ -27,6 +27,10 @@ async function run(scheme) {
     await page.goto(url(path)); await settle(page, 1800);
     await snap(page, `${name}${sfx}`);
   }
+  await page.goto(url('thread/380')); await settle(page, 1800);
+  await page.getByRole('button', { name: 'Reply', exact: true }).first().click(); await settle(page, 1800);
+  await page.keyboard.type('Thanks Lena, looks good.'); await settle(page, 600);
+  await snap(page, `n-compose${sfx}`);
   await page.goto(url('list?view=needs-answer')); await settle(page, 1800);
   await page.getByRole('button', { name: 'More', exact: true }).first().click();
   await settle(page, 900);

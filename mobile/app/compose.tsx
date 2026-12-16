@@ -12,7 +12,7 @@ import { usePalette } from '../src/actions/palette';
 import { showPill } from '../src/actions/pill';
 import { sentPill } from '../src/actions/run';
 import { haptics } from '../src/actions/haptics';
-import { font, space } from '../src/theme/tokens';
+import { brand, font, space } from '../src/theme/tokens';
 import { Recipients } from '../src/compose/Recipients';
 import { Photo } from '../src/compose/Photo';
 import { SendMenu, type SendChoice } from '../src/sheets/SendMenu';
@@ -260,12 +260,12 @@ export default function ComposeScreen() {
         <View style={st.sendWrap}>
           <Pressable accessibilityRole="button" accessibilityLabel="Send" accessibilityState={{ disabled: !valid || busy }} disabled={!valid || busy}
             onPress={() => void send()} onLongPress={() => setMenu(true)}
-            style={[st.send, { backgroundColor: valid && !busy ? p.acc : p.line }]}>
-            <Text style={[st.sendText, { color: valid && !busy ? p.onAcc : p.mut }]}>{waiting ?? (busy ? 'Sending…' : 'Send')}</Text>
+            style={[st.send, { backgroundColor: valid && !busy ? brand.lime : p.line }]}>
+            <Text style={[st.sendText, { color: valid && !busy ? brand.ink : p.mut }]}>{waiting ?? (busy ? 'Sending…' : 'Send')}</Text>
           </Pressable>
           <Pressable accessibilityRole="button" accessibilityLabel="Delivery options" disabled={!valid || busy} onPress={() => setMenu(true)}
-            style={[st.opts, { backgroundColor: valid && !busy ? p.acc : p.line }]}>
-            <Text style={[st.sendText, { color: valid && !busy ? p.onAcc : p.mut }]}>⌄</Text>
+            style={[st.opts, { backgroundColor: valid && !busy ? brand.lime : p.line }]}>
+            <Text style={[st.sendText, { color: valid && !busy ? brand.ink : p.mut }]}>⌄</Text>
           </Pressable>
         </View>
       </View>
@@ -346,7 +346,7 @@ const st = StyleSheet.create({
   fromList: { flex: 1, flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   fromChip: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 999, borderWidth: 1 },
   fromText: { fontFamily: font.sans, fontSize: 13 },
-  label: { fontFamily: font.sans, fontSize: 14, width: 44, paddingTop: 8 },
+  label: { fontFamily: font.sans, fontSize: 14, width: 58, paddingTop: 8 },
   ccBtn: { paddingHorizontal: space.l, minHeight: 36, justifyContent: 'center' },
   subject: { fontFamily: font.sansMedium, fontSize: 17, paddingHorizontal: space.l, paddingVertical: space.m, borderBottomWidth: StyleSheet.hairlineWidth },
   body: { fontFamily: font.sans, fontSize: 17, lineHeight: 24, paddingHorizontal: space.l, paddingTop: space.m, minHeight: 200 },

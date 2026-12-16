@@ -1,5 +1,5 @@
 // The floating dock (the iOS reference look): a glass search pill over a tab bar of the root screens
-// (dock-core.ts TABS: Today, Mail, Projects, Calendar; the active tab sits on a lime brand shape).
+// (dock-core.ts TABS: Today, Mail, Projects, Calendar; the active tab sits on a soft grey shape).
 // The pill: search field + the round lime compose button. Outside Search a tap on the field opens Search
 // (its own field takes the focus, typed text goes along); on Search it is the live field and the tab bar
 // steps aside. Remembers the last root tab for goBack(). Hides while
@@ -97,7 +97,8 @@ function Round({ children, fill, label, onPress }: { children: React.ReactNode; 
 }
 
 function TabBar({ active }: { active: DockTab }) {
-  const { c } = useTheme();
+  const { c, scheme } = useTheme();
+  const on = scheme === 'dark' ? '#323232' : '#e8e8e6';
   return (
     <View accessibilityRole="tablist" style={{ height: TAB_H, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-around', marginTop: 10 }}>
       {TABS.map((t) => {
@@ -107,8 +108,8 @@ function TabBar({ active }: { active: DockTab }) {
             accessibilityState={{ selected: sel }} aria-selected={sel}
             onPress={() => { if (!sel) router.replace(t.href as never); }}
             style={({ pressed }) => ({ width: 76, height: TAB_H, borderRadius: 18, alignItems: 'center', justifyContent: 'center',
-              backgroundColor: sel ? brand.lime : 'transparent', opacity: pressed ? 0.6 : 1 })}>
-            <Icon name={t.icon} color={sel ? brand.ink : c.mut} size={22} stroke={sel ? 1.8 : 1.6} />
+              backgroundColor: sel ? on : 'transparent', opacity: pressed ? 0.6 : 1 })}>
+            <Icon name={t.icon} color={sel ? c.fg : c.mut} size={22} stroke={1.6} />
           </Pressable>
         );
       })}

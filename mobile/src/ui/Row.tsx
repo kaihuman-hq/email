@@ -2,7 +2,7 @@
 // sender in the serif + time; subject; the muted snippet (or Today's italic note).
 // Developer mail (GitHub / npm / crates.io) reads like the desktop row: "GitHub · owner/repo" as sender,
 // the ref (#482, 2.0.1) before the title; a fourth line of quiet chips when the row has any (dev-core.ts).
-// Unread = a solid accent dot before the sender + a heavier serif and ink-dark subject; read = softer ink.
+// Unread = a solid lime dot before the sender + a heavier serif and ink-dark subject; read = softer ink.
 import { memo } from 'react';
 import { Pressable, View } from 'react-native';
 import type { Thread } from '../api/types';
@@ -24,7 +24,7 @@ export const DOT = 8;
 /** The unread mark: a solid accent dot, placed right before the sender name (and the header's "N unread"). */
 export function UnreadDot({ size = DOT }: { size?: number }) {
   const { c } = useTheme();
-  return <View testID="unread-dot" style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: c.mark }} />;
+  return <View testID="unread-dot" style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: c.mark, borderWidth: 1, borderColor: c.markEdge }} />;
 }
 
 /** Small state tag (To do, Set aside, until …): quiet paper chip, no accent. */

@@ -76,7 +76,7 @@ function Tile({ t, onPick }: { t: ViewTile; onPick: (route: string, replace: boo
         ...(t.big ? lift(c, 1) : null), opacity: pressed ? 0.7 : 1, transform: [{ scale: pressed ? 0.98 : 1 }],
       })}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-        {hot && !t.big ? <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: c.mark }} /> : null}
+        {hot && !t.big ? <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: c.mark, borderWidth: 1, borderColor: c.markEdge }} /> : null}
         <T v={t.big ? 'numeral' : 'headline'} c={t.big && hot ? 'accText' : hot ? 'fg' : 'mut'}>{tileFigure(t)}</T>
       </View>
       <T v={t.big ? 'ui' : 'small'} weight="medium" c={t.big ? 'fg' : 'fg2'} numberOfLines={1}>{t.label}</T>
