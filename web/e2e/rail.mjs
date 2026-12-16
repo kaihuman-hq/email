@@ -1,7 +1,7 @@
 // Agenda rail collapse against a fresh mock demo:
 //   DEMO_MOCK=1 DEMO_ADDR=127.0.0.1:8097 cargo run -p email-server --example demo
 //   node web/e2e/rail.mjs [base] [--shots]
-// Widths are CSS px (--ui-zoom 1 by default). Default collapsed (40px strip, agenda hidden), expand by the button, reload keeps it open (no
+// Widths are CSS px (--ui-zoom 1 by default). Default collapsed (48px strip; open 280, brand desktop chrome, agenda hidden), expand by the button, reload keeps it open (no
 // flash: data-rail is set before paint), collapse again, palette "Toggle agenda sidebar".
 // --shots writes docs/design/layout/rail-{collapsed,expanded,expanded-dark}.png.
 import { chromium } from 'playwright';
@@ -36,13 +36,13 @@ const state = () => p.evaluate(() => {
 await p.goto(`${base}/#needs-answer`);
 await ready();
 let s = await state();
-check('default collapsed strip', s.width >= 32 && s.width <= 44 && s.agenda === 'none', JSON.stringify(s));
+check('default collapsed strip', s.width >= 44 && s.width <= 52 && s.agenda === 'none', JSON.stringify(s));
 check('button a11y collapsed', s.expanded === 'false' && s.controls === 'agenda' && s.title === 'Show next 7 days', JSON.stringify(s));
 if (shots) await p.screenshot({ path: 'docs/design/layout/rail-collapsed.png' });
 
 await p.click('#rail-toggle');
 s = await state();
-check('expand by button', s.width >= 248 && s.width <= 262 && s.agenda !== 'none' && s.expanded === 'true' && s.title === 'Hide next 7 days', JSON.stringify(s));
+check('expand by button', s.width >= 280 && s.width <= 290 && s.agenda !== 'none' && s.expanded === 'true' && s.title === 'Hide next 7 days', JSON.stringify(s));
 if (shots) await p.screenshot({ path: 'docs/design/layout/rail-expanded.png' });
 
 await p.reload();
@@ -50,7 +50,7 @@ const early = await p.evaluate(() => document.documentElement.getAttribute('data
 check('open before first paint', early === 'open', String(early));
 await ready();
 s = await state();
-check('reload keeps it open', s.width >= 248 && s.width <= 262 && s.expanded === 'true', JSON.stringify(s));
+check('reload keeps it open', s.width >= 280 && s.width <= 290 && s.expanded === 'true', JSON.stringify(s));
 if (shots) {
   await p.evaluate(() => { document.documentElement.setAttribute('data-theme', 'dark'); });
   await p.waitForTimeout(200);
@@ -60,7 +60,7 @@ if (shots) {
 
 await p.click('#rail-toggle');
 s = await state();
-check('collapse by button', s.width <= 44 && s.agenda === 'none' && s.expanded === 'false', JSON.stringify(s));
+check('collapse by button', s.width <= 52 && s.agenda === 'none' && s.expanded === 'false', JSON.stringify(s));
 
 await p.keyboard.press('Control+k');
 await p.keyboard.type('Toggle agenda sidebar');
@@ -68,10 +68,10 @@ await p.waitForTimeout(300);
 await p.keyboard.press('Enter');
 await p.waitForTimeout(300);
 s = await state();
-check('palette toggles', s.width >= 248 && s.width <= 262 && s.expanded === 'true', JSON.stringify(s));
+check('palette toggles', s.width >= 280 && s.width <= 290 && s.expanded === 'true', JSON.stringify(s));
 await p.reload();
 await ready();
-check('palette choice persists', (await state()).width >= 248);
+check('palette choice persists', (await state()).width >= 280);
 
 const phone = await b.newPage({ viewport: { width: 390, height: 844 } });
 await phone.goto(`${base}/#needs-answer`);

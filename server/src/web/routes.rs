@@ -9,7 +9,7 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use futures::{Stream, StreamExt};
-use maud::Markup;
+use maud::{Markup, html};
 use rusqlite::OptionalExtension;
 use serde::Deserialize;
 use tokio::sync::broadcast::error::RecvError;
@@ -189,9 +189,14 @@ pub async fn sidebar(State(s): State<AppState>) -> AppResult<Markup> {
             ))
         })
         .await?;
-    Ok(templates::sidebar(
-        &counts, None, needs, &labels, dev, todo, &parked, projects,
-    ))
+    let me = s.cfg.default_identity();
+    let (name, email) = me.map_or(("", s.cfg.gmail.username.as_str()), |i| {
+        (i.name.as_str(), i.email.as_str())
+    });
+    Ok(html! {
+        (templates::sidebar(&counts, None, needs, &labels, dev, todo, &parked, projects))
+        (templates::side_account(name, email))
+    })
 }
 
 /// List-row extras: stack, flag and labels from the workflow tables; the latest sender who is not one of my identities (else

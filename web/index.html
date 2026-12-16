@@ -19,10 +19,15 @@
         <span class="brand"><img class="brand-mark" src="/favicon.svg" alt="" width="24" height="24" /><span class="label">mail</span></span>
         <label class="search">
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
-          <input id="q" name="q" type="search" placeholder="Search mail · from: in: is: has: …" aria-label="Search mail" autocomplete="off"
+          <input id="q" name="q" type="search" placeholder="Search" aria-label="Search mail" autocomplete="off"
             hx-get="/search" hx-trigger="input changed delay:150ms" hx-target="#list" />
           <kbd aria-hidden="true">/</kbd>
         </label>
+        <button type="button" class="btn btn-primary bar-compose" aria-label="Compose" hx-get="/compose" hx-target="#pane" title="Compose (c)"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M14 6l4 4"/></svg><span class="label">Compose</span><kbd>c</kbd></button>
+      </header>
+      <!-- Brand desktop chrome: no top bar above 720px. #bar holds the search pill and Compose at the sidebar top; #side-foot
+           (under the sidebar, whose last item is the server-rendered account) holds the tool buttons and the app menu. -->
+      <div id="side-foot">
         <div class="bar-tools">
           <button type="button" class="btn btn-ghost btn-icon" data-preview-toggle aria-pressed="false" title="Preview pane (v)" aria-label="Preview pane">
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M14 4v16"/></svg>
@@ -44,7 +49,6 @@
           <button type="button" class="btn btn-ghost palette-btn" data-palette title="Command palette">
             <span class="label">Commands</span> <kbd>Ctrl/⌘ K</kbd>
           </button>
-          <button type="button" class="btn btn-primary bar-compose" hx-get="/compose" hx-target="#pane" title="Compose (c)"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M14 6l4 4"/></svg><span class="label">Compose</span><kbd>c</kbd></button>
           <button type="button" class="btn btn-ghost btn-icon bar-menu-btn" popovertarget="bar-menu" aria-haspopup="menu" title="Menu" aria-label="Menu"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
           <div id="bar-menu" class="bar-menu" popover aria-label="Menu">
             <a class="side-link" href="#spam" hx-get="/spam" hx-target="#list" hx-push-url="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3h8l5 5v8l-5 5H8l-5-5V8z"/><path d="M12 8v5M12 16v.5"/></svg><span class="label">Spam</span></a>
@@ -55,7 +59,7 @@
             <form method="post" action="/logout"><button class="side-link" type="submit" title="Log out"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17L17 7M9 7h8v8"/></svg><span class="label">Log out</span></button></form>
           </div>
         </div>
-      </header>
+      </div>
       <aside id="sidebar" hx-get="/sidebar" hx-trigger="load, mail-changed from:body" hx-swap="morph" hx-disinherit="hx-swap"></aside>
       <aside id="rail" aria-label="Next 7 days"><button id="rail-toggle" class="rail-toggle" type="button" data-rail-toggle aria-controls="agenda" aria-expanded="false" title="Show next 7 days" aria-label="Show next 7 days"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg><span class="rail-n" hidden></span></button><div id="agenda" hx-preserve="true" hx-get="/agenda" hx-trigger="load"></div></aside>
       <div id="main">
