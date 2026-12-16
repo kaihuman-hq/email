@@ -88,7 +88,7 @@ const toastText = (p) => p.evaluate(() => document.getElementById('toast-root')?
 const keyCount = {};
 const press = async (p, k, tag) => { keyCount[tag] = (keyCount[tag] ?? 0) + 1; await p.keyboard.press(k); };
 
-// Screener: 4 senders, 4 keys; `e` moves nothing.
+// Screener: one key per sender (the demo has 4 or more), y / b alternating; `e` moves nothing.
 if (!only || only === 'screener') {
   const { ctx, p } = await open2x('#screener');
   const n0 = await p.locator('#list .screener-row').count();
@@ -96,10 +96,10 @@ if (!only || only === 'screener') {
   await settle(p, 300);
   check('screener e moves nothing', (await p.locator('#list .screener-row').count()) === n0 && /Decide first/.test(await toastText(p)));
   await shot(p, 'screener-keys');
-  for (const k of ['y', 'b', 'y', 'b'].slice(0, n0)) { await press(p, k, 'screener'); await settle(p, 400); }
+  for (let i = 0; i < n0; i++) { const k = i % 2 ? 'b' : 'y'; await press(p, k, 'screener'); await settle(p, 400); }
   await settle(p, 1500);
   const left = await p.locator('#list .screener-row').count();
-  check('screener decided with keys', n0 >= 4 && left === 0 && keyCount.screener === 4, `n0=${n0} left=${left}`);
+  check('screener decided with keys', n0 >= 4 && left === 0 && keyCount.screener === n0, `n0=${n0} left=${left}`);
   results['screener keys'] = keyCount.screener;
   await ctx.close();
 }

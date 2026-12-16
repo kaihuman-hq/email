@@ -203,6 +203,8 @@ dialog.confirm-all :is(input, select, textarea) { border-radius: var(--rd-field)
 .empty-rich .empty-art::before, .empty-rich .empty-art::after { display: none; }
 .empty-rich .empty-icon { width: 72px; height: 72px; border-radius: 50%; background: transparent; box-shadow: none; color: var(--fg2); }
 .empty-rich .empty-icon .icon { width: 32px; height: 32px; }
+/* Inbox zero (Needs answer empty): the one lime ring of the brand empty states. */
+.empty-rich[data-view=needs-answer] .empty-icon { box-shadow: inset 0 0 0 2px var(--lime), 0 0 0 1px var(--mark-edge, transparent); color: var(--fg); }
 .empty-rich .empty-title { font: 600 28px/34px var(--font); letter-spacing: -0.4px; }
 .empty-rich .muted { font: 400 15px/22px var(--font); }
 .empty-facts .fact, .empty-facts > * { border-radius: 999px; background: var(--pane); border-color: transparent; }
@@ -210,6 +212,14 @@ dialog.confirm-all :is(input, select, textarea) { border-radius: var(--rd-field)
 
 /* Inline reply open: Send is the one lime CTA, the dock's Reply turns into an outline pill. */
 #compose.inline .sheet-foot { background: var(--bg); border-top: 1px solid var(--line); border-radius: 0 0 16px 16px; padding: 10px 12px; }
+/* The foot sticks above the body's 32px bottom padding: paint that strip so rows do not show under it.
+   One line: Send, when, summary (ellipsis), after-note, Full editor; key hints live in the help. */
+#compose.inline .sheet-foot { box-shadow: 0 32px 0 0 var(--card); flex-wrap: nowrap; }
+#compose.inline .sheet-foot > .send-summary { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#compose.inline .sheet-foot > span.muted.small { display: none; }
+/* Header chips (tracker, warnings) keep their own width in the stacked sender block. */
+.thread .message .who > .chip { width: fit-content; align-self: flex-start; }
+.thread .message .who > .chip-tracker { color: var(--fg2); background: var(--paper2); }
 .thread:has(#reply-slot > form) > .toolbar [data-action=reply] { background: transparent; color: var(--fg); border: 1px solid var(--line2); box-shadow: none; font-weight: 500; }
 #compose:not(.inline) { margin-bottom: 24px; }
 

@@ -8,7 +8,7 @@
    Surfaces: --bg window/list, --pane sidebar/rail/chips, --card cursor row/sheets/menus, --paper2 hover/pressed/stack
    layers, --dock glass buttons and pills, --edge card/glass hairline, --line/--line2 field borders and rules.
    Text: --fg / --fg2 / --mut. Accent (blue) --acc*: focus ring, selection tint, links, status chips; never lime.
-   --lime on --ink: only the one call to action per surface (.btn-primary: Compose, Reply, Send, confirm); --mark
+   --lime on --ink: only the one call to action per surface (Compose, Reply, Send, a confirm; .btn-primary is ink elsewhere); --mark
    (+ --mark-edge ring): unread dot. --lift-1 card, --lift-2 floating. --ring-hi/mid/lo avatar activity ring.
    Radius --r-card 20, --r-menu 14, --r-row 14, --r-field 12, --r-pill. Space --sp-xs..--sp-xxl (4 8 12 16 24 32).
    Type (desktop README "Type"; `font` shorthands, tracking in --t-*-ls): --t-display 34/40 600, --t-title 24/30
@@ -233,10 +233,14 @@ code { font: var(--fs-12_5) var(--mono); }
 .btn:hover { border-color: var(--line2); background: var(--paper2); }
 .btn:disabled, .btn[aria-disabled=true] { opacity: .4; cursor: not-allowed; }
 .btn kbd { margin-left: 4px; background: transparent; }
-/* The one call to action per surface (Compose, Reply, Send, a confirm): brand lime fill, ink text, 600. */
-.btn-primary { background: var(--lime); color: var(--ink); font-weight: 600; border-color: transparent; box-shadow: var(--lift-1); }
-.btn-primary:hover { background: color-mix(in oklab, var(--lime) 90%, var(--ink)); border-color: transparent; }
-.btn-primary kbd { color: inherit; background: transparent; border-color: color-mix(in oklab, var(--ink) 35%, transparent); opacity: .85; }
+/* Primary = neutral ink pill (Save, Create, Apply...). Lime is only for the one call to action per
+   surface (brand): Compose, Reply, Send, a confirm, the sign-in step, the passkey step-up, New event. */
+.btn-primary { background: var(--fg); color: var(--bg); font-weight: 600; border-color: transparent; }
+.btn-primary:hover { background: color-mix(in oklab, var(--fg) 85%, var(--bg)); border-color: transparent; }
+.btn-primary kbd { color: inherit; background: transparent; border-color: color-mix(in oklab, currentColor 35%, transparent); opacity: .85; }
+:is(.compose-link, #fab, [data-action=reply], #compose button[type=submit], dialog.confirm-all .btn-primary, .login-card .btn-primary, [data-auth=stepup]).btn-primary:not(.btn-danger) { background: var(--lime); color: var(--ink); border-color: transparent; box-shadow: var(--lift-1); }
+:is(.compose-link, #fab, [data-action=reply], #compose button[type=submit], dialog.confirm-all .btn-primary, .login-card .btn-primary, [data-auth=stepup]).btn-primary:not(.btn-danger):hover { background: color-mix(in oklab, var(--lime) 90%, var(--ink)); }
+:is([data-action=reply], #compose button[type=submit]).btn-primary kbd { border-color: color-mix(in oklab, var(--ink) 35%, transparent); }
 .btn-ghost { background: transparent; border-color: transparent; color: var(--fg2); }
 .btn-ghost:hover { background: var(--paper2); border-color: transparent; color: var(--fg); }
 .btn-danger { color: var(--danger); }
@@ -435,7 +439,7 @@ input[type=checkbox] { width: 15px; height: 15px; accent-color: var(--acc); marg
 .stack-items .thread-row::after { content: ''; position: absolute; left: 31px; top: 0; bottom: 0; border-left: 1px solid var(--line2); }
 .stack.open { background: color-mix(in oklab, var(--fg) 2.5%, var(--bg)); }
 .stack.open .stack-head { box-shadow: inset 0 -1px var(--line); }
-.stack.open .stack-head.selected { box-shadow: inset 2px 0 var(--acc), inset 0 -1px var(--line); }
+.stack.open .stack-head.selected { box-shadow: 0 0 0 1px var(--edge), var(--lift-1); }
 .stack:not(.open) .stack-items .thread-row { height: 32px; }
 
 /* ── Quick filters (chip row under the list header; `f` arms the chord) ── */
@@ -484,10 +488,10 @@ button.fact:hover .icon, button.fact:hover strong { color: inherit; }
 .ov-default[aria-pressed=true] .ov-check { background: var(--acc); border-color: var(--acc); color: var(--on-acc); }
 .overview { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 2px 16px 20px; }
 .quad { display: flex; flex-direction: column; min-width: 0; min-height: 0; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); overflow: hidden; transition: border-color .12s, box-shadow .12s; }
-.quad.focus { border-color: color-mix(in oklab, var(--acc) 60%, var(--line)); }
+.quad.focus { border-color: var(--edge); box-shadow: var(--lift-1); }
 .quad-head { flex: none; display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 8px 0 14px; border-bottom: 1px solid var(--line); background: transparent; }
 .quad-head > .icon { width: 16px; height: 16px; color: var(--mut); }
-.quad.focus .quad-head > .icon { color: var(--acc-text); }
+.quad.focus .quad-head > .icon { color: var(--fg); }
 .quad-head h2 { flex: 1; display: flex; align-items: baseline; gap: 7px; margin: 0; font-size: var(--fs-13_5); font-weight: 650; }
 .quad-open { color: var(--mut); }
 .quad-list { list-style: none; margin: 0; padding: 0; }
@@ -531,10 +535,10 @@ button.fact:hover .icon, button.fact:hover strong { color: inherit; }
 .decide-label { color: var(--mut); font-size: var(--fs-12_5); }
 .bulk { padding: 8px 20px; background: var(--side); border-top: 1px solid var(--line); }
 #threads.screener > li { border: 0; }
-.screener-row { display: grid; grid-template-columns: minmax(200px, 280px) minmax(0, 1fr) auto; align-items: center; gap: 4px 16px; padding: 8px 20px; border-top: 1px solid var(--line) !important; }
+.screener-row { display: grid; grid-template-columns: minmax(200px, 280px) minmax(0, 1fr) auto; align-items: center; gap: 4px 16px; margin: 0 8px 2px; padding: 8px 12px; border-radius: var(--r-row); }
 /* Narrow list column (preview pane, zen peek): stack who / message / actions. */
 @container list (max-width: 1050px) { .screener-row { grid-template-columns: minmax(0, 1fr); gap: 8px; } }
-.screener-row:has(.thread-row.selected) { background: var(--acc-sub); box-shadow: inset 2px 0 var(--acc); }
+.screener-row:has(.thread-row.selected) { background: var(--card); box-shadow: 0 0 0 1px var(--edge), var(--lift-1); }
 .screener-who { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; }
 .who { display: flex; flex-direction: column; flex: 1; }
 .who strong { font-weight: 620; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
