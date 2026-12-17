@@ -117,7 +117,7 @@ export function suggestLabel(a: SuggestAction, first: boolean): string {
     case 'delete': return 'Delete';
     case 'delete_after': return `${a.days ?? 7} days`;
     case 'archive': return 'Skip inbox';
-    case 'move': return a.to === 'paper-trail' ? 'Records' : a.to === 'feed' ? 'Feed' : 'Move';
+    case 'move': return a.to === 'paper-trail' || (a.to as string) === 'records' ? 'Records' : a.to === 'feed' ? 'Feed' : 'Move';
   }
 }
 

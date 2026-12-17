@@ -14,9 +14,11 @@ const BUTTONS: { d: Decision; label: string }[] = [
 /** `primary`: the suggested let-in (F5) is the filled button; default Let in. */
 export function DeckActions({ onDecide, disabled, primary = 'allow' }: { onDecide: (d: Decision) => void; disabled?: boolean; primary?: Decision }) {
   const pal = usePalette();
+  // F5: a sender suggested to Done gets a Done button (the filled one) in place of Records
+  const buttons = primary === 'done' ? BUTTONS.map((b) => (b.d === 'records' ? { d: 'done' as const, label: 'Done' } : b)) : BUTTONS;
   return (
     <View style={s.row}>
-      {BUTTONS.map(({ d, label }) => {
+      {buttons.map(({ d, label }) => {
         const isPrimary = d === primary;
         const color = isPrimary ? pal.onAcc : d === 'block' ? pal.bad : pal.fg;
         return (
@@ -25,7 +27,7 @@ export function DeckActions({ onDecide, disabled, primary = 'allow' }: { onDecid
             disabled={disabled}
             onPress={() => onDecide(d)}
             accessibilityRole="button"
-            accessibilityLabel={d === 'feed' ? 'Let in to Feed' : d === 'records' ? 'Let in to Records' : label}
+            accessibilityLabel={d === 'feed' ? 'Let in to Feed' : d === 'records' ? 'Let in to Records' : d === 'done' ? 'Let in to Done' : label}
             style={({ pressed }) => [
               s.btn,
               isPrimary ? { backgroundColor: pal.acc, flex: 1.4 } : { borderColor: pal.line2, borderWidth: 1 },

@@ -46,7 +46,8 @@ export function opFor(b: SweepBatch, c: SweepChoice, rule: boolean, now: number)
   if (c.days !== undefined) op.days = c.days;
   if (c.to !== undefined) op.to = c.to;
   if (c.action === 'snooze') op.until = c.until ?? now + WEEK;
-  if (rule && c.action !== 'keep' && b.rule) op.rule = true;
+  // the rule belongs to the suggested action: an alternative never saves it
+  if (rule && b.rule && choiceKey(c) === choiceKey(b.suggest)) op.rule = true;
   return op;
 }
 

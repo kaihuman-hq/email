@@ -39,7 +39,7 @@ test('actionLabel names every action', () => {
 });
 
 test('opFor: batch op with the choice fields and rule flag; snooze gets a week', () => {
-  const x = b('notice:from:s', ['1', '2'], { rule: { key: 'from:s', text: 'Always', action: { type: 'archive' } } });
+  const x = b('notice:from:s', ['1', '2'], { suggest: { action: 'move', to: 'feed' }, rule: { key: 'from:s', text: 'Always', action: { type: 'archive' } } });
   assert.deepEqual(opFor(x, { action: 'move', to: 'feed' }, true, 1000),
     { op: 'sweep', batch: 'notice:from:s', ids: ['1', '2'], action: 'move', to: 'feed', rule: true });
   assert.deepEqual(opFor(x, { action: 'delete_after', days: 7 }, false, 1000),
@@ -47,6 +47,9 @@ test('opFor: batch op with the choice fields and rule flag; snooze gets a week',
   assert.deepEqual(opFor(b('t', ['9']), { action: 'snooze' }, true, 1000),
     { op: 'sweep', batch: 't', ids: ['9'], action: 'snooze', until: 1000 + 7 * 86400 });
   assert.equal(opFor(x, { action: 'keep' }, true, 0).rule, undefined, 'keep never saves a rule');
+  const y = b('n', ['1'], { suggest: { action: 'move', to: 'feed' }, rule: { key: 'from:s', text: 'Always', action: { type: 'archive' } } });
+  assert.equal(opFor(y, { action: 'delete' }, true, 0).rule, undefined, 'an alternative never saves the rule');
+  assert.equal(opFor(y, { action: 'move', to: 'feed' }, true, 0).rule, true);
 });
 
 test('pillText', () => {

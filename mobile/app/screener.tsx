@@ -52,8 +52,7 @@ export default function ScreenerScreen() {
     const s = senders[i];
     busy.current = false;
     if (!s) return;
-    // F5: "let in" follows the sender's suggested destination (machine mail to Feed / Records / Done)
-    const { label, op } = decisionOp(d === 'allow' ? allowTarget(s.suggest) : d, s.addr);
+    const { label, op } = decisionOp(d, s.addr);
     runOps([op], label, { hide: s.thread_ids }).catch(() => {});
     const next = i + 1;
     setI(next);
@@ -62,9 +61,7 @@ export default function ScreenerScreen() {
 
   const press = (d: Decision) => {
     if (busy.current || !top.current) return;
-    // the filled button is the suggestion: it does what a right swipe does
-    const go: Decision = senders && d === allowTarget(senders[i]?.suggest) ? 'allow' : d;
-    busy.current = top.current.fling(d === 'block' ? 'left' : 'right', () => apply(go));
+    busy.current = top.current.fling(d === 'block' ? 'left' : 'right', () => apply(d));
   };
 
   const total = senders?.length ?? 0;
@@ -103,7 +100,7 @@ export default function ScreenerScreen() {
                 sender={snd}
                 depth={depth}
                 active={depth === 0}
-                onAllow={() => apply('allow')}
+                onAllow={() => apply(allowTarget(snd.suggest))}
                 onBlock={() => apply('block')}
               />
             );
@@ -113,7 +110,7 @@ export default function ScreenerScreen() {
 
       <View style={s.foot}>
         <DeckActions onDecide={press} disabled={!senders || ended || i >= total}
-          primary={senders?.[i]?.suggest === 'done' ? 'records' : allowTarget(senders?.[i]?.suggest) as Decision} />
+          primary={allowTarget(senders?.[i]?.suggest)} />
       </View>
     </View>
   );

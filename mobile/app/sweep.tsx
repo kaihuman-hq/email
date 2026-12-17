@@ -161,7 +161,7 @@ export default function SweepScreen() {
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={[s.ruleText, { color: pal.fg }]}>+ rule</Text>
-                  <Text style={[s.why, { color: pal.mut, paddingHorizontal: 0, paddingBottom: 0 }]}>{sheet.rule.text}</Text>
+                  <Text style={[s.why, { color: pal.mut, paddingHorizontal: 0, paddingBottom: 0 }]}>{`${sheet.rule.text} · with the suggested action only`}</Text>
                 </View>
               </Pressable>
             ) : null}
