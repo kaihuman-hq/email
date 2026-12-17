@@ -66,6 +66,9 @@ export async function core({ page, check, seen, gone, D, demo }) {
   check('icon pill keeps its name for screen readers', /^Feed/.test((await pill('feed').getAttribute('aria-label')) ?? ''));
   await pill('needs-answer').click();
   check('pill switches back', await seen(page.getByLabel(/^Needs answer, choose another view/)));
+  // The To do card sits above the rows: bring the row into view (clear of the dock) first.
+  await row.evaluate((e) => e.scrollIntoView({ block: 'center' }));
+  await page.waitForTimeout(300);
   const b = await row.boundingBox();
   await drag(page, 40, b.y + 10, 360);
   check('swipe right takes the row away', await gone(page.getByText(D.swipe)));

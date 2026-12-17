@@ -107,7 +107,7 @@
       "needs": false,
       "labels": [],
       "state": {
-        "todo": false,
+        "todo": true,
         "aside": false,
         "muted": false
       }
@@ -135,7 +135,7 @@
       "needs": false,
       "labels": [],
       "state": {
-        "todo": false,
+        "todo": true,
         "aside": false,
         "muted": false
       }

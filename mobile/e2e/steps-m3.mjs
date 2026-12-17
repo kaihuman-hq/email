@@ -74,6 +74,7 @@ export async function m3({ page, check, seen, hidden, D }) {
   await open('list');
   const avatars = page.locator('[data-testid^="select-"]');
   await seen(avatars);
+  await avatars.nth(2).evaluate((e) => e.scrollIntoView({ block: 'center' })); // below the To do card
   await avatars.nth(0).click({ delay: 900 });
   await avatars.nth(1).click();
   await avatars.nth(2).click();

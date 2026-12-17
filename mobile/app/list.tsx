@@ -1,6 +1,6 @@
 // Mail list: large title + a strip of view pills (ViewStrip; the strip pins under the status bar once
 // the title scrolls away). The title still opens the shelf with counts. The choice is remembered.
-// Rows, stack rows (-> /stack), keyset paging, empty state.
+// To do card on top (TodoSection), then rows, stack rows (-> /stack), keyset paging, empty state.
 import { useState } from 'react';
 import Animated, { FadeIn, FadeOut, useAnimatedReaction } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
@@ -24,6 +24,7 @@ import { StatusScrim, TopActions } from '../src/ui/TopActions';
 import { SHELF, VIEW_TITLE, isView } from '../src/ui/views';
 import { Bar } from '../src/ui/Bar';
 import { ViewList } from '../src/lists/ViewList';
+import { TodoSection } from '../src/lists/TodoSection';
 import { goBack } from '../src/nav/back';
 
 const EXTRA = ['spam', 'trash', 'sent', 'label', 'project'] as const;
@@ -96,6 +97,7 @@ function MailListScreen() {
         accessibilityElementsHidden={stuck} importantForAccessibility={stuck ? 'no-hide-descendants' : 'auto'}>
         <ViewStrip counts={counts} active={view} onSelect={select} />
       </View>
+      <TodoSection view={view} onAll={() => select('todos')} />
       </View>
     );
   };
