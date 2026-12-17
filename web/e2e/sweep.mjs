@@ -46,6 +46,11 @@ if (shots) {
     await shot(p, 'batch-open', scheme);
     if (await p.$('#sweep .sweep-setup')) { await p.$eval('#sweep .sweep-setup', (x) => x.scrollIntoView()); await shot(p, 'setup', scheme); }
     await ctx.close();
+    const o = await fresh('#overview', scheme);
+    await o.p.waitForSelector('.sweep-link', { timeout: 8000 }).catch(() => {});
+    await settle(o.p, 500);
+    await shot(o.p, 'overview', scheme);
+    await o.ctx.close();
   }
 }
 

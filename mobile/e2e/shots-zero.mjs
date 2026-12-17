@@ -2,7 +2,7 @@
 // Today with the Sweep card, the setup card, the deck, the options sheet, the undo pill with a rule
 // suggestion, the end card, suggested rules on Rules, Settings rows, the Screener suggestion.
 //
-//   node mobile/e2e/shots-zero.mjs <base>/m/ [--demo]   # --demo = fixture back end, else a FRESH mock demo
+//   node mobile/e2e/shots-zero.mjs <base>/m/ [--demo] [--scheme=light|dark]   # --demo = fixture back end, else a FRESH mock demo per scheme
 //
 // Changes the data it runs on (acts on batches): restart the mock demo afterwards.
 import { mkdirSync } from 'node:fs';
@@ -46,8 +46,9 @@ async function run(scheme) {
   }
   await page.getByTestId('sweep-end').first().waitFor({ timeout: 8000 }).catch(() => {}); await settle(page, 2400);
   await snap(page, `f-end${sfx}`);
-  if (demo) {
-    await page.goto(url('thread/2001', '&view=feed')); await settle(page);
+  { // server back end: demo thread 9941 (zero_sweep.rs) crosses the Records bar on Done
+    const [id, view] = demo ? ['2001', 'feed'] : ['9941', 'needs-answer'];
+    await page.goto(url(`thread/${id}`, `&view=${view}`)); await settle(page);
     await page.getByRole('button', { name: 'Done', exact: true }).last().click();
     await page.getByTestId('pill-suggest').first().waitFor({ timeout: 6000 }).catch(() => {}); await settle(page, 500);
     await snap(page, `g-pill-suggest${sfx}`);
@@ -64,5 +65,6 @@ async function run(scheme) {
   await browser.close();
 }
 
-await run('light');
-await run('dark');
+// The server back end changes with each run: give one scheme per fresh demo (--scheme=dark).
+const only = process.argv.find((a) => a.startsWith('--scheme='))?.slice(9);
+for (const scheme of ['light', 'dark']) if (!only || only === scheme) await run(scheme);
