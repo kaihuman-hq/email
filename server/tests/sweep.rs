@@ -479,3 +479,99 @@ async fn setup_writes_notice_rules_and_expiry_prefs() {
     .await;
     assert_eq!(code, StatusCode::BAD_REQUEST);
 }
+
+#[tokio::test]
+async fn moved_threads_do_not_come_back_as_a_feed_batch() {
+    let (app, st) = ctx();
+    scene(&st);
+    let out = ops(
+        &app,
+        serde_json::json!([{"op":"sweep","batch":"notice:from:noreply@stripe.com",
+            "ids":["30","31","32"],"action":"move","to":"feed"}]),
+    )
+    .await;
+    assert!(out.results[0].ok, "{:?}", out.results[0]);
+    assert_eq!(container(&st, 30), "feed");
+    let via: Vec<String> = st
+        .db
+        .with_conn(|c| {
+            let mut s = c.prepare("SELECT via FROM triage_log WHERE action = 'move:feed'")?;
+            let v = s
+                .query_map([], |r| r.get(0))?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(v)
+        })
+        .unwrap();
+    assert_eq!(via, vec!["sweep", "sweep", "sweep"]);
+    let sw = sweep(&st);
+    for b in &sw.batches {
+        for id in ["30", "31", "32"] {
+            assert!(!b.ids.iter().any(|i| i == id), "{id} back in {}", b.id);
+        }
+    }
+    // Undo moves them back and they are a notice batch again.
+    let undo = out.results[0].undo.clone().unwrap();
+    ops(&app, serde_json::to_value(&undo).unwrap()).await;
+    let sw = sweep(&st);
+    assert!(
+        sw.batches
+            .iter()
+            .any(|b| b.id == "notice:from:noreply@stripe.com"),
+        "{sw:#?}"
+    );
+}
+
+#[tokio::test]
+async fn failed_unsubscribe_deletes_nothing() {
+    let (app, st) = ctx();
+    let from = "promo@shop.example";
+    for (id, ago) in [(70, 3600), (71, 2 * DAY)] {
+        put(
+            &st,
+            M {
+                id,
+                c: Container::Feed,
+                from,
+                subject: "Sale",
+                ago,
+                read: false,
+                list: true,
+                kind: None,
+            },
+        );
+    }
+    // One-click to a host the unsubscribe refuses (`.localhost`): it fails without a request.
+    st.db
+        .with_conn(|c| {
+            c.execute(
+                "UPDATE messages SET headers_json = ?1 WHERE gm_thrid IN (70, 71)",
+                [serde_json::json!({
+                    "list-id": "<promo.shop.example>",
+                    "list-unsubscribe": "<https://u.localhost/x>",
+                    "list-unsubscribe-post": "List-Unsubscribe=One-Click",
+                })
+                .to_string()],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    let batch = format!("feed:from:{from}");
+    assert!(sweep(&st).batches.iter().any(|b| b.id == batch));
+    let (code, body) = call(
+        &app,
+        "POST",
+        "/api/v1/actions",
+        &serde_json::json!({ "ops": [{"op":"sweep","batch":batch,
+            "ids":["70","71"],"action":"unsub_delete"}] })
+        .to_string(),
+    )
+    .await;
+    assert_eq!(code, StatusCode::OK, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    let r = &v["results"][0];
+    assert_eq!(r["unsub_failed"], true, "{body}");
+    assert_eq!(r["done"], serde_json::json!([]), "{body}");
+    assert!(!trashed(&st, 70) && !trashed(&st, 71));
+    // The batch stays.
+    assert!(sweep(&st).batches.iter().any(|b| b.id == batch));
+}

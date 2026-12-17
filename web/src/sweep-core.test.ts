@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { actBody, actionLabel, doneText, estimateText, headText, keyAction, nextFocus, UndoStack } from './sweep-core.ts';
+import { actBody, actionLabel, doneText, estimateText, headText, keyAction, nextFocus, sweepHints, HINT_IDS, UndoStack } from './sweep-core.ts';
+import keymap from './keymap.json' with { type: 'json' };
 
 test('estimate text', () => {
   assert.equal(estimateText(0), 'under a minute');
@@ -66,4 +67,15 @@ test('labels and done text', () => {
   assert.equal(doneText('Stripe', 1, { action: 'delete' }), 'Stripe: 1 deleted');
   assert.equal(doneText('Stripe', 3, { action: 'keep' }), 'Stripe: kept for today');
   assert.equal(doneText('Stripe', 3, { action: 'move', to: 'feed' }), 'Stripe: 3 moved to Feed');
+});
+
+test('sweep hints come from the key table rows of the Sweep view', () => {
+  const rows = keymap as { id: string; keys: string; when: string }[];
+  const hints = sweepHints(rows, (r) => r.keys);
+  assert.equal(hints.length, HINT_IDS.length, 'every hint id is a sweep row of keymap.json');
+  assert.deepEqual(hints[0], { keys: 'Enter / e', label: 'suggested' });
+  assert.ok(hints.every((h) => keyAction(h.keys.split(' / ')[0] === 'Space' ? ' ' : h.keys.split(' / ')[0]!)));
+  // Rows of other views are never taken, and the remap goes through keysOf.
+  assert.deepEqual(sweepHints([{ id: 'sweep:#', when: 'list', keys: '#' }], (r) => r.keys), []);
+  assert.deepEqual(sweepHints(rows, (r) => (r.id === 'sweep:d' ? 'q' : r.keys))[2], { keys: 'q', label: 'done' });
 });

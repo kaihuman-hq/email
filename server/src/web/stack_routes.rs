@@ -117,14 +117,19 @@ pub async fn group_move(
     let to: Container = f.to.parse().map_err(AppError::bad)?;
     let from = scope(&f.from)?;
     let out = group_move_core(&s, f.key, to, from).await?;
-    Ok(changed(&h, &out, |o| {
+    let ids = out.moved.iter().map(|p| p.gm_thrid).collect();
+    let mut r = changed(&h, &out, |o| {
         templates::note(&format!(
             "Stack {} ({}) moved to {}",
             o.title,
             o.threads,
             templates::label(o.to)
         ))
-    }))
+    });
+    // Zero plan F2: a move that crossed a learning bar also carries the rule suggestion.
+    let t = super::suggest_routes::trigger_many(&s, ids).await;
+    r.headers_mut().insert("hx-trigger", t);
+    Ok(r)
 }
 
 /// Every thread of the stack (optionally only those in `from`) to `to`; sorting containers
@@ -242,9 +247,13 @@ pub async fn group_trash(
 ) -> AppResult<Response> {
     let from = scope(&f.from)?;
     let out = group_trash_core(&s, f.key, from).await?;
-    Ok(changed(&h, &out, |o| {
+    let ids = out.ids.clone();
+    let mut r = changed(&h, &out, |o| {
         templates::note(&format!("Stack {} ({}) deleted", o.title, o.threads))
-    }))
+    });
+    let t = super::suggest_routes::trigger_many(&s, ids).await;
+    r.headers_mut().insert("hx-trigger", t);
+    Ok(r)
 }
 
 /// Delete every thread of the stack (optionally only those in `from`).

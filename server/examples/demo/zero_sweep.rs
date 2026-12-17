@@ -4,7 +4,8 @@
 //! GitHub CI fail then ok of one repo stack, an old login code); Feed holds stacks (DEV digest,
 //! Substack, Printful) and old unread singles (the "rest"); three stale to-dos from people; one
 //! human mail in Needs answer that Sweep must never batch. `triage_log` puts two senders over
-//! a suggestion bar: Stripe (8 deletes, 7 unopened; Finance needs double counts) and DEV digest (6 Done unopened).
+//! a suggestion bar: Stripe (8 deletes, 7 unopened; Finance needs double counts) and DEV digest (6 Done unopened);
+//! the coworking desk (9941) sits one Done below the "Send to Records" bar.
 
 use email_server::db::threads::{NewMessage, upsert_message};
 use email_server::db::workflow as wf;
@@ -72,6 +73,10 @@ const THREADS: &[T] = &[
     T { id: 9930, c: Container::Done, from: ("Mia Example", "mia@friends.example"), subject: "Photos from the trip", ago_h: 20 * 24, read: true, list: None, kind: None },
     T { id: 9931, c: Container::Done, from: ("Tom Example", "tom@work.example"), subject: "Review the Q1 budget draft", ago_h: 25 * 24, read: true, list: None, kind: None },
     T { id: 9932, c: Container::Done, from: ("Ana Example", "ana@club.example"), subject: "Membership form", ago_h: 31 * 24, read: true, list: None, kind: None },
+    // A person whose read mail I always mark Done (4 logged): one more Done crosses the
+    // "Send … to Records?" bar (mobile e2e `steps-zero.mjs`, `data.mjs` `zero.suggest`). Read, so
+    // the Done counts as opened; 3 days old, so it is below the rows other steps act on.
+    T { id: 9941, c: Container::NeedsAnswer, from: ("Coworking Desk", "desk@coworking.example"), subject: "Meeting room booked: Thursday 10:00", ago_h: 72, read: true, list: None, kind: None },
     // A person in Needs answer: never batched.
     T { id: 9940, c: Container::NeedsAnswer, from: ("Jonas Example", "jonas@friends.example"), subject: "Dinner on Friday?", ago_h: 4, read: false, list: None, kind: None },
 ];
@@ -127,6 +132,8 @@ const LOG: &[Log] = &[
     // Stripe is Finance (double bar): 8 deletes, 7 unopened.
     ("noreply@stripe.com", None, None, "delete", "needs-answer", 7, 1, 30),
     ("digest@dev.example", None, Some("<digest.dev.example>"), "done", "feed", 6, 0, 20),
+    // One below the Done-from-Needs-answer bar (5): thread 9941 crosses it.
+    ("desk@coworking.example", None, None, "done", "needs-answer", 0, 4, 48),
     // Below every bar: one Done of Printful.
     ("news@printful.example", None, Some("<news.printful.example>"), "done", "feed", 1, 0, 10),
 ];

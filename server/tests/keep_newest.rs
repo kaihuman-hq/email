@@ -169,6 +169,15 @@ fn ci_ok_after_a_fail_moves_the_fail_to_done() {
         );
         assert_eq!(container(conn, 1), "done");
         assert_ne!(container(conn, 2), "done");
+        // The move is logged as automation (never learned from).
+        let rows: Vec<(String, String, String)> = conn
+            .prepare("SELECT action, container, via FROM triage_log WHERE gm_thrid = 1")?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<Result<_, _>>()?;
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert_eq!(rows[0].0, "done");
+        assert_ne!(rows[0].1, "done");
+        assert_eq!(rows[0].2, "rule");
         assert!(
             out.ops.iter().any(|o| matches!(
                 o,

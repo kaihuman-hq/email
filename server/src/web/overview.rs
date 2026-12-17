@@ -109,7 +109,7 @@ fn quad(q: &Quad, now: i64, tab: Option<[i64; 2]>) -> Markup {
     }
 }
 
-pub fn page(quads: &[Quad], screener: i64) -> Markup {
+pub fn page(quads: &[Quad], screener: i64, sweep: i64) -> Markup {
     let now = crate::db::now_unix();
     html! {
         header.list-head.ov-head {
@@ -121,6 +121,7 @@ pub fn page(quads: &[Quad], screener: i64) -> Markup {
                 button.btn.btn-sm.sweep-link type="button" hx-get="/sweep" hx-target="#list" hx-push-url="false"
                     title="Sweep: clear open mail in batches (g q)" {
                     (icon("sweep")) span { "Sweep" }
+                    @if sweep > 0 { " " span.count aria-label={(sweep) " batches"} { (sweep) } }
                 }
                 @if screener > 0 {
                     button.fact type="button" hx-get="/containers/screener" hx-target="#list" title="Go to Screener (g s)" {
@@ -191,6 +192,12 @@ fn load(c: &rusqlite::Connection, me: &[String]) -> DbResult<(Vec<Quad>, i64)> {
 
 async fn overview(State(s): State<AppState>) -> AppResult<Markup> {
     let me = my_addrs(&s);
-    let (quads, screener) = s.db.call(move |c| load(c, &me)).await?;
-    Ok(page(&quads, screener))
+    let (quads, screener, sweep) =
+        s.db.call(move |c| {
+            let (q, n) = load(c, &me)?;
+            let sweep = super::sweep_count::open_batches(c, crate::db::now_unix(), &me)?;
+            Ok((q, n, sweep))
+        })
+        .await?;
+    Ok(page(&quads, screener, sweep))
 }

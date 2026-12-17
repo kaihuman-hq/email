@@ -8,6 +8,7 @@
 //! within [`UNDO_WINDOW`] to where a row found it drops that row (an undo is not a decision);
 //! `trash::untrash` drops the delete row the same way ([`forget_delete`]).
 
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicI64, Ordering};
 
 use rusqlite::{Connection, OptionalExtension, params};
@@ -228,6 +229,19 @@ pub fn forget_delete(conn: &Connection, gm_thrid: i64, since: i64) -> DbResult<u
         "DELETE FROM triage_log WHERE gm_thrid = ?1 AND action = 'delete' AND at >= ?2 - 60",
         params![gm_thrid, since],
     )?)
+}
+
+/// Threads a Sweep act moved within the last day (`via = 'sweep'`, `move:*`): Sweep leaves
+/// them out, so a notice batch moved to Feed does not come back as a feed batch.
+pub fn swept(conn: &Connection, now: i64) -> DbResult<HashSet<i64>> {
+    let mut st = conn.prepare_cached(
+        "SELECT DISTINCT gm_thrid FROM triage_log
+         WHERE via = 'sweep' AND action LIKE 'move:%' AND at >= ?1",
+    )?;
+    let ids = st
+        .query_map([now - 86_400], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(ids)
 }
 
 /// Drop rows older than [`KEEP_DAYS`] and beyond [`MAX_ROWS`].

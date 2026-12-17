@@ -16,7 +16,7 @@ pub async fn accept(s: &AppState, a: &AcceptIn) -> Result<AcceptOut, AppError> {
     let name =
         s.db.call(move |c| {
             Ok(
-                triage_log::collect(c, now_unix(), &me, Some(std::slice::from_ref(&k)), None)?
+                triage_log::collect(c, now_unix(), &me, Some(std::slice::from_ref(&k)), &[])?
                     .into_iter()
                     .next()
                     .map(|(st, _)| st.name)
@@ -63,5 +63,13 @@ pub async fn after(s: &AppState, gm_thrid: i64) -> Result<Option<Suggestion>, Ap
     let me = web_routes::my_addrs(s);
     Ok(s.db
         .call(move |c| super::after_action(c, gm_thrid, now_unix(), &me))
+        .await?)
+}
+
+/// [`after`] for one act over several threads (stack / whole-view bulk).
+pub async fn after_many(s: &AppState, ids: Vec<i64>) -> Result<Option<Suggestion>, AppError> {
+    let me = web_routes::my_addrs(s);
+    Ok(s.db
+        .call(move |c| super::after_actions(c, &ids, now_unix(), &me))
         .await?)
 }

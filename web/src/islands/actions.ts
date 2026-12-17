@@ -149,7 +149,12 @@ export async function send(url: string, values: Record<string, string>): Promise
     failed(url, body, r);
     throw new Error(`POST ${url} failed`);
   }
-  // Rule suggestion (zero plan F2): htmx does this for its own requests; suggest-toast.ts shows it.
+  suggestFrom(r);
+}
+
+/** Rule suggestion (zero plan F2) of a fetch answer: htmx does this for its own requests;
+ * suggest-toast.ts shows it. */
+export function suggestFrom(r: Response): void {
   const ht = r.headers.get('HX-Trigger');
   if (ht?.includes('"suggest"')) {
     try { htmx.trigger(document.body, 'suggest', (JSON.parse(ht) as { suggest: unknown }).suggest); } catch { /* not JSON */ }
@@ -200,6 +205,7 @@ async function sendJson<T>(url: string, values: Record<string, string>): Promise
     failed(url, body, r);
     throw new Error(`POST ${url} failed`);
   }
+  suggestFrom(r);
   return (await r.json()) as T;
 }
 

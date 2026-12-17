@@ -117,7 +117,7 @@ fn mail_changed(mut r: Response) -> Response {
     r
 }
 
-/// `POST /sweep/act`: JSON `{ok, done, rule_id?, undo}` (`undo` goes back to `/sweep/undo` as is).
+/// `POST /sweep/act`: JSON `{ok, done, rule_id?, unsub_failed?, undo}` (`undo` goes back to `/sweep/undo` as is).
 async fn act(State(s): State<AppState>, Form(f): Form<ActForm>) -> AppResult<Response> {
     let a = parse_act(&f)?;
     let me = my_addrs(&s);
@@ -125,6 +125,9 @@ async fn act(State(s): State<AppState>, Form(f): Form<ActForm>) -> AppResult<Res
     let mut out = json!({ "ok": true, "done": done.done, "undo": undo });
     if let Some(id) = done.rule_id {
         out["rule_id"] = json!(id);
+    }
+    if done.unsub_failed {
+        out["unsub_failed"] = json!(true);
     }
     Ok(mail_changed(Json(out).into_response()))
 }

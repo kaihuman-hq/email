@@ -128,12 +128,17 @@ pub async fn act(
         .await?;
     }
     if a.action == Action::UnsubDelete {
-        // Once per sender, on the newest thread; the delete goes on when it fails.
+        // Once per sender, on the newest thread; when it fails nothing is deleted.
         let newest = batch.ids.iter().find(|i| ids.contains(i)).cloned();
         if let Some(id) = newest.and_then(|i| i.parse().ok())
             && let Err(e) = crate::web::compose_extra::unsub_send(s, id).await
         {
             tracing::warn!(error = %e.1, thread = id, "sweep unsubscribe failed");
+            let failed = SweepDone {
+                unsub_failed: true,
+                ..SweepDone::default()
+            };
+            return Ok((failed, Value::Null));
         }
     }
     let undo_ops = run_all(s, &ops).await?;
@@ -146,7 +151,12 @@ pub async fn act(
         rule_id = Some(r.id);
     }
     let undo = json!({ "ops": undo_ops, "rule_id": rule_id });
-    Ok((SweepDone { done: ids, rule_id }, undo))
+    let done = SweepDone {
+        done: ids,
+        rule_id,
+        ..SweepDone::default()
+    };
+    Ok((done, undo))
 }
 
 /// Undo a sweep act: containers back, untrash, the saved rule (if any) deleted, a keep

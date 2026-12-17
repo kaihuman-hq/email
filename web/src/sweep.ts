@@ -2,9 +2,10 @@
 // Chunk (loaded by `late.ts`). Markup: server/src/web/sweep_templates.rs. Pure parts: sweep-core.ts.
 import htmx from 'htmx.org';
 import { toast, runUndo } from './toast';
-import { KEYMAP, remap } from './keymap';
+import { KEYMAP, displayKeys, remap } from './keymap';
+import { keyHint } from './help';
 import { translateKey } from './keymap-core';
-import { type Act, type Action, actBody, doneText, headText, keyAction, nextFocus } from './sweep-core';
+import { type Act, type Action, actBody, doneText, headText, keyAction, nextFocus, sweepHints } from './sweep-core';
 
 const page = (): HTMLElement | null => document.querySelector<HTMLElement>('#list #sweep');
 const batches = (): HTMLElement[] => [...document.querySelectorAll<HTMLElement>('#sweep-batches > li.sweep-batch:not(.leaving)')];
@@ -50,7 +51,7 @@ async function post<T>(url: string, body: Record<string, string>): Promise<T> {
   return (await r.json()) as T;
 }
 
-interface ActResult { ok: boolean; done: number[]; rule_id?: number; undo?: unknown; suggest?: unknown }
+interface ActResult { ok: boolean; done: number[]; rule_id?: number; unsub_failed?: boolean; undo?: unknown; suggest?: unknown }
 
 function reload(): void {
   void htmx.ajax('get', '/sweep', '#list').catch(() => undefined);
@@ -80,6 +81,7 @@ async function act(b: HTMLElement, action: Action | 'suggest', extra?: Act): Pro
   let res: ActResult;
   try { res = await post<ActResult>('/sweep/act', body); }
   catch { toast('That change could not be saved.'); reload(); return; }
+  if (res.unsub_failed) { toast('Unsubscribe failed, nothing deleted'); reload(); return; }
   window.setTimeout(() => b.remove(), 260);
   htmx.trigger(document.body, 'mail-changed');
   const n = shown.action === 'keep' ? ids.length : res.done.length;
@@ -150,12 +152,28 @@ function onClick(e: MouseEvent): void {
   if (!el.closest('a, input, label')) paint(false);
 }
 
+/** Hint bar: the Sweep keys while `#list #sweep` is shown (list hints hidden by CSS), else as before. */
+function syncHints(): void {
+  const bar = document.getElementById('hints');
+  if (!bar) return;
+  const on = !!page();
+  bar.classList.toggle('sweep-mode', on);
+  bar.querySelector('.hint-sweep')?.remove();
+  if (!on) return;
+  const map = remap();
+  const html = sweepHints(KEYMAP, (r) => displayKeys(r, map, KEYMAP)).map((h) => keyHint(h.keys, h.label)).join('');
+  bar.insertAdjacentHTML('afterbegin', `<span class="hint-sweep">${html}</span>`);
+}
+
 export function initSweep(): void {
   document.addEventListener('keydown', onKey, true);
   document.addEventListener('click', onClick);
-  const start = () => { if (page()) { idx = 0; paint(false); document.getElementById('sweep-batches')?.focus({ preventScroll: true }); } };
+  const start = () => { syncHints(); if (page()) { idx = 0; paint(false); document.getElementById('sweep-batches')?.focus({ preventScroll: true }); } };
   document.body.addEventListener('htmx:afterSwap', (e) => {
     if ((e as CustomEvent).detail?.target?.id === 'list') start();
   });
+  // Cached paints (list-cache) replace #list without an htmx swap: follow its children too.
+  const list = document.getElementById('list');
+  if (list) new MutationObserver(() => { if (!!page() !== document.getElementById('hints')?.classList.contains('sweep-mode')) syncHints(); }).observe(list, { childList: true });
   start();
 }

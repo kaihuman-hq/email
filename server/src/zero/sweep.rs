@@ -153,6 +153,9 @@ pub struct SweepDone {
     pub done: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rule_id: Option<i64>,
+    /// `unsub_delete` whose unsubscribe failed: nothing was deleted (`done` is empty).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unsub_failed: bool,
 }
 
 /// `POST /api/v1/sweep/setup` body.

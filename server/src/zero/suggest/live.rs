@@ -32,7 +32,7 @@ fn rank(key: &str) -> usize {
 pub fn list(conn: &Connection, now: i64, me: &[String]) -> DbResult<Suggestions> {
     let mut cands: Vec<(Suggestion, HashSet<i64>)> = Vec::new();
     let mut settled: HashSet<i64> = HashSet::new();
-    for (st, threads) in triage_log::collect(conn, now, me, None, None)? {
+    for (st, threads) in triage_log::collect(conn, now, me, None, &[])? {
         if st.has_rule || triage_log::silenced(conn, &st.key, now)? {
             settled.extend(threads);
         } else if let Some(s) = score(&st, now) {
@@ -73,19 +73,44 @@ pub fn after_action(
     now: i64,
     me: &[String],
 ) -> DbResult<Option<Suggestion>> {
-    let row: Option<(i64, String, i64)> = conn
-        .query_row(
-            "SELECT id, via, at FROM triage_log WHERE gm_thrid = ?1
-             ORDER BY at DESC, id DESC LIMIT 1",
-            [gm_thrid],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        )
-        .optional()?;
-    let Some((id, via, at)) = row else {
-        return Ok(None);
-    };
-    // Only the action just taken (an old row is not "this action").
-    if now - at > FRESH_SECS || triage_log::AUTOMATED_VIA.contains(&via.as_str()) {
+    after_actions(conn, &[gm_thrid], now, me)
+}
+
+/// [`after_action`] for one act over several threads (stack / whole-view bulk): the newest
+/// fresh row of each thread counts as the act, and a key must be over a bar with all of them
+/// and not without them.
+pub fn after_actions(
+    conn: &Connection,
+    gm_thrids: &[i64],
+    now: i64,
+    me: &[String],
+) -> DbResult<Option<Suggestion>> {
+    let mut rows: Vec<i64> = Vec::new();
+    let mut row_keys_of: Vec<Vec<String>> = Vec::new();
+    let mut keys: Vec<String> = Vec::new();
+    let mut st = conn.prepare_cached(
+        "SELECT id, via, at FROM triage_log WHERE gm_thrid = ?1
+         ORDER BY at DESC, id DESC LIMIT 1",
+    )?;
+    for &t in gm_thrids {
+        let row: Option<(i64, String, i64)> = st
+            .query_row([t], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .optional()?;
+        let Some((id, via, at)) = row else { continue };
+        // Only the action just taken (an old row is not "this action").
+        if now - at > FRESH_SECS || triage_log::AUTOMATED_VIA.contains(&via.as_str()) {
+            continue;
+        }
+        rows.push(id);
+        let ks = row_keys(conn, id)?;
+        for k in &ks {
+            if !keys.contains(k) {
+                keys.push(k.clone());
+            }
+        }
+        row_keys_of.push(ks);
+    }
+    if rows.is_empty() {
         return Ok(None);
     }
     let day = now.div_euclid(86_400);
@@ -93,18 +118,27 @@ pub fn after_action(
     if used >= TOASTS_PER_DAY {
         return Ok(None);
     }
-    let keys = row_keys(conn, id)?;
-    let with = triage_log::collect(conn, now, me, Some(&keys), None)?;
-    // A key of this row already has a rule or was dismissed: the owner has answered.
+    let with = triage_log::collect(conn, now, me, Some(&keys), &[])?;
+    // A key of a row already has a rule or was dismissed: the owner has answered that row, so
+    // none of its keys is suggested.
+    let mut answered: HashSet<&str> = HashSet::new();
     for (st, _) in &with {
         if st.has_rule || triage_log::silenced(conn, &st.key, now)? {
-            return Ok(None);
+            answered.insert(st.key.as_str());
         }
     }
-    let without = triage_log::collect(conn, now, me, Some(&keys), Some(id))?;
+    let open: HashSet<&String> = row_keys_of
+        .iter()
+        .filter(|ks| !ks.iter().any(|k| answered.contains(k.as_str())))
+        .flatten()
+        .collect();
+    let without = triage_log::collect(conn, now, me, Some(&keys), &rows)?;
     let mut hits: Vec<Suggestion> = Vec::new();
-    for (st, _) in with {
-        let Some(s) = score(&st, now) else { continue };
+    for (st, _) in &with {
+        if !open.contains(&st.key) {
+            continue;
+        }
+        let Some(s) = score(st, now) else { continue };
         let before = without
             .iter()
             .find(|(b, _)| b.key == st.key)

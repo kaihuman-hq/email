@@ -67,20 +67,20 @@ struct Agg {
 
 /// Stats for every key with rows in the window (no order).
 pub fn stats(conn: &Connection, now: i64, me: &[String]) -> DbResult<Vec<Stats>> {
-    Ok(collect(conn, now, me, None, None)?
+    Ok(collect(conn, now, me, None, &[])?
         .into_iter()
         .map(|(s, _)| s)
         .collect())
 }
 
-/// Stats with the thread ids behind each key. `only` limits the keys, `exclude` leaves one
-/// row out (the "without the last action" view of `zero::suggest::after_action`).
+/// Stats with the thread ids behind each key. `only` limits the keys, `exclude` leaves rows
+/// out (the "without the last action" view of `zero::suggest::after_actions`).
 pub fn collect(
     conn: &Connection,
     now: i64,
     me: &[String],
     only: Option<&[String]>,
-    exclude: Option<i64>,
+    exclude: &[i64],
 ) -> DbResult<Vec<(Stats, HashSet<i64>)>> {
     let marks = vec!["?"; AUTOMATED_VIA.len()].join(",");
     let mut stmt = conn.prepare_cached(&format!(
@@ -110,7 +110,7 @@ pub fn collect(
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let mut aggs: HashMap<String, Agg> = HashMap::new();
-    for row in rows.iter().filter(|r| Some(r.id) != exclude) {
+    for row in rows.iter().filter(|r| !exclude.contains(&r.id)) {
         for k in row.keys() {
             if only.is_some_and(|o| !o.contains(&k)) {
                 continue;

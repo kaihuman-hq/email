@@ -199,7 +199,7 @@ fn rule_hint(conn: &Connection, b: &Batch, now: i64, me: &[String]) -> DbResult<
     if triage_log::silenced(conn, &key, now)? {
         return Ok(None);
     }
-    let stats = triage_log::collect(conn, now, me, Some(std::slice::from_ref(&key)), None)?;
+    let stats = triage_log::collect(conn, now, me, Some(std::slice::from_ref(&key)), &[])?;
     if let Some(s) = stats.iter().find_map(|(st, _)| suggest::score(st, now))
         && let Some(action) = s.actions.first().and_then(rule_act)
     {
@@ -239,6 +239,7 @@ pub fn all(conn: &Connection, now: i64, me: &[String], hidden: bool) -> DbResult
             .into_keys()
             .collect(),
         newest: newest(conn, &ths)?,
+        swept: triage_log::swept(conn, now)?,
     };
     let mut out = Vec::new();
     for mut b in pure::assemble(&ths, &cx) {

@@ -116,3 +116,25 @@ export function doneText(title: string, n: number, a: Act): string {
     default: return `${title}: ${n} done`;
   }
 }
+
+/** Hint bar while the Sweep view is open: keymap row id (`when: sweep`) and its short label. */
+export const HINT_IDS: [string, string][] = [
+  ['sweep:Enter / e', 'suggested'],
+  ['sweep:#', 'delete'],
+  ['sweep:d', 'done'],
+  ['sweep:m', 'to Feed'],
+  ['sweep:s / →', 'skip'],
+  ['sweep:r', '+ rule'],
+  ['sweep:Space', 'show mail'],
+  ['sweep:z', 'undo'],
+];
+
+/** Sweep hints from the key table: rows of `when: sweep` named in `HINT_IDS`, keys via `keysOf` (remap). */
+export function sweepHints<R extends { id: string; when: string }>(rows: R[], keysOf: (r: R) => string): { keys: string; label: string }[] {
+  const out: { keys: string; label: string }[] = [];
+  for (const [id, label] of HINT_IDS) {
+    const r = rows.find((x) => x.id === id && x.when === 'sweep');
+    if (r) out.push({ keys: keysOf(r), label });
+  }
+  return out;
+}

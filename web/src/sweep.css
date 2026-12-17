@@ -88,3 +88,7 @@
 .suggest-item .suggest-acts { margin-left: auto; display: flex; gap: 6px; flex-wrap: wrap; }
 .suggest-item .sg-yes { background: var(--lime); color: var(--ink); border-color: transparent; }
 .sb-acts .sb-primary kbd { color: var(--ink); background: transparent; border-color: color-mix(in oklab, var(--ink) 30%, transparent); opacity: .75; }
+
+/* Hint bar while Sweep is open (sweep.ts::syncHints): Sweep keys replace the list keys left of the spacer. */
+#hints.sweep-mode > span:not(.hint-sweep):has(~ .spacer) { display: none; }
+#hints > .hint-sweep { gap: 16px; overflow: hidden; }

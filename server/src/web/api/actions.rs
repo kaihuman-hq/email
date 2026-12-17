@@ -34,12 +34,13 @@ pub async fn actions(
     let mut results = Vec::with_capacity(input.ops.len());
     for op in &input.ops {
         let mut undo = Vec::new();
-        let (mut done, mut rule_id) = (None, None);
+        let (mut done, mut rule_id, mut unsub_failed) = (None, None, false);
         let r = match op {
             Op::Sweep(a) => match sweep_op(&s, a, &mut undo).await {
                 Ok(d) => {
                     done = Some(d.done);
                     rule_id = d.rule_id;
+                    unsub_failed = d.unsub_failed;
                     Ok(())
                 }
                 Err(e) => Err(e),
@@ -59,6 +60,7 @@ pub async fn actions(
                 suggest,
                 done: done.clone(),
                 rule_id,
+                unsub_failed,
             },
             Err(e) => OpResult {
                 ok: false,
@@ -67,6 +69,7 @@ pub async fn actions(
                 suggest,
                 done: done.clone(),
                 rule_id,
+                unsub_failed,
             },
         });
     }

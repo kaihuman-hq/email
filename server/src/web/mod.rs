@@ -54,6 +54,7 @@ pub mod stack_routes;
 pub mod state_routes;
 pub mod state_templates;
 pub mod suggest_routes;
+pub mod sweep_count;
 pub mod sweep_routes;
 pub mod sweep_templates;
 pub mod sync_routes;

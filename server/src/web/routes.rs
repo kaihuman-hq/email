@@ -159,7 +159,8 @@ fn parse_container(s: &str) -> AppResult<Container> {
 pub async fn sidebar(State(s): State<AppState>) -> AppResult<Markup> {
     let dev_on = s.cfg.dev.enabled;
     let dev_label = s.cfg.dev.label.clone();
-    let (counts, needs, labels, dev, todo, parked, projects) =
+    let me_addrs = my_addrs(&s);
+    let (counts, needs, labels, dev, todo, parked, projects, sweep) =
         s.db.call(move |c| {
             let mut out = Vec::new();
             for (container, total, unread) in threads::container_counts_unread(c)? {
@@ -186,6 +187,7 @@ pub async fn sidebar(State(s): State<AppState>) -> AppResult<Markup> {
                 crate::db::thread_state::todo_counts(c)?,
                 crate::db::thread_state::parked_counts(c, crate::db::now_unix())?,
                 crate::db::projects::names(c)?.len(),
+                super::sweep_count::open_batches(c, crate::db::now_unix(), &me_addrs)?,
             ))
         })
         .await?;
@@ -194,7 +196,7 @@ pub async fn sidebar(State(s): State<AppState>) -> AppResult<Markup> {
         (i.name.as_str(), i.email.as_str())
     });
     Ok(html! {
-        (templates::sidebar(&counts, None, needs, &labels, dev, todo, &parked, projects))
+        (templates::sidebar(&counts, None, needs, &labels, dev, todo, &parked, projects, sweep))
         (templates::side_account(name, email))
     })
 }

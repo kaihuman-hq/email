@@ -104,7 +104,8 @@ pub fn backfill(conn: &Connection, me: &[String], batch: i64) -> DbResult<bool> 
 
 /// `keep_newest` for `gm_thrid`: older live threads of its stack outside Done move to Done.
 /// A `ci` thread acts only when its newest message is an ok run, and then only on older `ci`
-/// threads. Returns the Gmail ops that mirror the moves.
+/// threads. Each move is logged in `triage_log` (via `rule`). Returns the Gmail ops that
+/// mirror the moves.
 pub fn keep_newest(conn: &Connection, gm_thrid: i64) -> DbResult<Vec<GmailOp>> {
     let row: Option<(Option<String>, Option<String>, i64)> = conn
         .query_row(
@@ -140,8 +141,12 @@ pub fn keep_newest(conn: &Connection, gm_thrid: i64) -> DbResult<Vec<GmailOp>> {
         })?
         .collect::<Result<_, _>>()?;
     let mut ops = Vec::new();
+    let me = super::stats::stored_me(conn)?.unwrap_or_default();
+    let now = super::now_unix();
     for (id, prev) in older {
         let prev: Container = prev.parse().unwrap_or(Container::Screener);
+        // Logged before the move, as automation (`rule`: never learned from).
+        super::triage_log::record_move(conn, id, Container::Done, "rule", &me, now)?;
         threads::set_container(conn, id, Container::Done)?;
         let (add, remove) = crate::imap::sync::thread_move_delta(Some(prev), Container::Done);
         ops.push(GmailOp::Labels {

@@ -57,6 +57,9 @@ pub struct Ctx {
     pub proposed: HashSet<i64>,
     /// Newest thread per stack key.
     pub newest: HashMap<String, Newest>,
+    /// Threads a Sweep act moved recently: in no batch (else a notice moved to Feed comes
+    /// back as a feed batch on the next load).
+    pub swept: HashSet<i64>,
 }
 
 /// Life of a notice kind (code 1 day, shipping / order 30 days, others none).
@@ -226,7 +229,7 @@ pub fn assemble(ths: &[Th], cx: &Ctx) -> Vec<Batch> {
     };
     let free = |taken: &HashSet<i64>, p: &dyn Fn(&Th) -> bool| -> Vec<&Th> {
         ths.iter()
-            .filter(|t| !taken.contains(&t.id) && p(t))
+            .filter(|t| !taken.contains(&t.id) && !cx.swept.contains(&t.id) && p(t))
             .collect()
     };
 

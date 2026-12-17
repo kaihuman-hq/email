@@ -131,3 +131,18 @@ fn shipping_superseded_by_delivered_and_counts_order_desc() {
         ]
     );
 }
+
+#[test]
+fn swept_threads_are_in_no_batch() {
+    // 1, 2 were moved to Feed by a Sweep act: they must not come back as a feed batch or rest.
+    let ts = vec![
+        th(1, "feed", "n@x.example", 5 * DAY),
+        th(2, "feed", "n@x.example", 6 * DAY),
+        th(3, "needs-answer", "a@y.example", 60),
+    ];
+    let mut c = cx();
+    c.swept.extend([1, 2]);
+    let b = assemble(&ts, &c);
+    let ids: Vec<&str> = b.iter().map(|b| b.id.as_str()).collect();
+    assert_eq!(ids, vec!["notice:from:a@y.example"]);
+}

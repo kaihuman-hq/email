@@ -133,7 +133,8 @@ fn samples() -> Vec<Sample> {
             ("The Weekly Byte", "news@weeklybyte.example"),
             "Issue #212: Rust in the browser, again",
             "This week: WASM component model lands, a new HTMX release and five tools we liked.",
-            180,
+            // Newest Screener entry: the first card carries a suggested destination (Feed, F5).
+            10,
             false,
             false,
         ),

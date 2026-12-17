@@ -31,6 +31,12 @@ pub(crate) async fn trigger(s: &AppState, gm_thrid: i64) -> HeaderValue {
     trigger_value(sug.as_ref())
 }
 
+/// [`trigger`] for one act over several threads (stack move / delete, whole-view bulk).
+pub(crate) async fn trigger_many(s: &AppState, ids: Vec<i64>) -> HeaderValue {
+    let sug = suggest::after_many(s, ids).await.ok().flatten();
+    trigger_value(sug.as_ref())
+}
+
 pub(crate) fn trigger_value(sug: Option<&Suggestion>) -> HeaderValue {
     match sug {
         None => HeaderValue::from_static("mail-changed"),

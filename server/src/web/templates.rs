@@ -259,6 +259,8 @@ pub fn sidebar(
     parked: &crate::db::thread_state::Parked,
     // Number of projects (the "Projects" entry).
     projects: usize,
+    // Open Sweep batches (`web::sweep_count`).
+    sweep: i64,
 ) -> Markup {
     html! {
         nav.containers aria-label="Containers" {
@@ -316,6 +318,7 @@ pub fn sidebar(
                 title="Sweep: open mail in batches, one key each (g q)." {
                 (icon("sweep"))
                 span.label { "Sweep" }
+                @if sweep > 0 { span.count aria-label={(sweep) " batches"} { (sweep) } }
             }
             (parked_group(parked))
             a.container-link href="#categories" hx-get="/categories" hx-target="#list"
@@ -3070,7 +3073,7 @@ mod tests {
 
     #[test]
     fn sidebar_links_security_with_its_go_key() {
-        let s = sidebar(&[], None, 0, &[], None, (0, 0), &Default::default(), 0).into_string();
+        let s = sidebar(&[], None, 0, &[], None, (0, 0), &Default::default(), 0, 0).into_string();
         assert!(
             s.contains(r#"<a class="side-link security-link" href="/security""#),
             "{s}"

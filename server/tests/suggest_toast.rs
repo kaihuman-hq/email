@@ -231,3 +231,57 @@ async fn desktop_container_route_logs_the_move() {
         )]
     );
 }
+
+/// Cookie POST of a desktop form; returns the status and the `HX-Trigger` header.
+async fn form(app: &Router, st: &AppState, uri: &str, body: &str) -> (StatusCode, String) {
+    let req = Request::post(uri)
+        .header(header::COOKIE, common::cookie_for(&st.cfg.server.base_url))
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from(body.to_string()))
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    let t = res
+        .headers()
+        .get("hx-trigger")
+        .map(|v| v.to_str().unwrap().to_string())
+        .unwrap_or_default();
+    (res.status(), t)
+}
+
+#[tokio::test]
+async fn stack_move_that_crosses_a_bar_carries_the_suggestion() {
+    let (app, st) = ctx();
+    for id in 1..=6 {
+        notice(&st, id, "noreply@shop.example");
+    }
+    st.db
+        .with_conn(|c| {
+            let g = email_server::workflow::Group {
+                kind: "sender".into(),
+                key: "shop:orders".into(),
+                title: "Shop orders".into(),
+            };
+            for id in 1..=6 {
+                email_server::db::workflow::set_group(c, id, Some(&g))?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    let (code, t) = form(&app, &st, "/groups/move", "key=shop%3Aorders&to=done").await;
+    assert!(code.is_success(), "{code}");
+    let v: serde_json::Value = serde_json::from_str(&t).unwrap_or_default();
+    assert!(v.get("mail-changed").is_some(), "{t}");
+    assert!(v.get("suggest").is_some(), "{t}");
+}
+
+#[tokio::test]
+async fn whole_view_bulk_that_crosses_a_bar_carries_the_suggestion() {
+    let (app, st) = ctx();
+    for id in 1..=6 {
+        notice(&st, id, "noreply@shop.example");
+    }
+    let (code, t) = form(&app, &st, "/view/needs-answer/bulk", "action=trash").await;
+    assert!(code.is_success(), "{code}");
+    let v: serde_json::Value = serde_json::from_str(&t).unwrap_or_default();
+    assert_eq!(v["suggest"]["key"], "from:noreply@shop.example", "{t}");
+}

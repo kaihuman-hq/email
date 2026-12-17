@@ -433,6 +433,9 @@ pub struct OpResult {
     /// Op `sweep`: the smart rule saved with the act.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rule_id: Option<i64>,
+    /// Op `sweep` `unsub_delete`: the unsubscribe failed, nothing was deleted.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unsub_failed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

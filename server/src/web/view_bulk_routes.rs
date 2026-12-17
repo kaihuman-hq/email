@@ -147,7 +147,16 @@ pub async fn run(
         out.threads = done.len();
         out.ids = done;
     }
-    Ok(changed(&h, &out, |o| {
+    let ids = if out.ids.is_empty() {
+        out.moved.iter().map(|p| p.gm_thrid).collect()
+    } else {
+        out.ids.clone()
+    };
+    let mut r = changed(&h, &out, |o| {
         templates::note(&format!("{} conversations {}", o.threads, o.action))
-    }))
+    });
+    // Zero plan F2: a bulk act that crossed a learning bar also carries the rule suggestion.
+    let t = super::suggest_routes::trigger_many(&s, ids).await;
+    r.headers_mut().insert("hx-trigger", t);
+    Ok(r)
 }
