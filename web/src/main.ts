@@ -24,6 +24,7 @@ import './v20-c.css';
 import './v21-e.css';
 import './v21-b.css';
 import './home.css';
+import './sweep.css';
 import './v21-d.css';
 import './v21-a.css';
 // Brand desktop chrome (sidebar, list head, palette, rail, hint bar): after app.css, overrides it.

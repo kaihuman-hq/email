@@ -85,6 +85,7 @@ const FIELDS: &[Field] = &[
             ("overview", "Overview"),
             ("home", "Home"),
             ("today", "Today"),
+            ("sweep", "Sweep"),
             ("zen", "Zen"),
         ],
     ),
@@ -182,6 +183,7 @@ fn keyboard(p: &Prefs) -> Markup {
                         @else if keymap::ns(r) == "reader" { " " span.muted.small { "(reading a thread)" } }
                         @else if keymap::ns(r) == "categories" { " " span.muted.small { "(sender categories)" } }
                         @else if keymap::ns(r) == "cal-dialog" { " " span.muted.small { "(calendar dialogs)" } }
+                        @else if keymap::ns(r) == "sweep" { " " span.muted.small { "(Sweep)" } }
                         @else if r.when == "compose" { " " span.muted.small { "(composer, Ctrl/⌘ Shift)" } }
                         @else if r.keys.starts_with("f ") { " " span.muted.small { "(f then …)" } }
                     }

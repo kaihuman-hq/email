@@ -18,7 +18,7 @@ pub const SPEC: &[(&str, &[&str])] = &[
     ("zoom", &["auto", "1", "1.15", "1.34", "1.66"]),
     (
         "start",
-        &["needs-answer", "overview", "home", "today", "zen"],
+        &["needs-answer", "overview", "home", "today", "zen", "sweep"],
     ),
     ("keys", &["on", "off"]),
     ("preview", &["off", "on"]),

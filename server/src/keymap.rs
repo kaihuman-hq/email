@@ -60,6 +60,7 @@ pub fn ns(r: &Row) -> &'static str {
     match r.ns.as_deref() {
         Some("reader") => return "reader",
         Some("categories") => return "categories",
+        Some("sweep") => return "sweep",
         Some("cal-dialog") => return "cal-dialog",
         _ => {}
     }
