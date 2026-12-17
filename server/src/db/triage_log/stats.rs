@@ -182,7 +182,7 @@ fn add(a: &mut Agg, r: &Row) {
 }
 
 /// A sender / stack rule or a smart rule with the key's own condition exists.
-fn has_rule(
+pub(crate) fn has_rule(
     conn: &Connection,
     key: &str,
     smart: &[super::super::smart_rules::SmartRule],

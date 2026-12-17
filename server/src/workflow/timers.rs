@@ -14,6 +14,9 @@ const INTERVAL: Duration = Duration::from_secs(30);
 /// UTC epoch day of the last `delete_due` run (in memory: runs at start, then once a day).
 static LAST_DELETE_DAY: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(i64::MIN);
 
+/// UTC epoch day of the last `expire_due` run (same rhythm as `LAST_DELETE_DAY`).
+static LAST_EXPIRE_DAY: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(i64::MIN);
+
 /// Run [`tick`] forever (spawned next to the outbox worker).
 pub async fn run_worker(state: AppState) {
     loop {
@@ -24,6 +27,11 @@ pub async fn run_worker(state: AppState) {
             && delete_due(&state, now).await.is_ok()
         {
             LAST_DELETE_DAY.store(day, std::sync::atomic::Ordering::Relaxed);
+        }
+        if LAST_EXPIRE_DAY.load(std::sync::atomic::Ordering::Relaxed) != day
+            && expire_due(&state, now).await.is_ok()
+        {
+            LAST_EXPIRE_DAY.store(day, std::sync::atomic::Ordering::Relaxed);
         }
         tokio::time::sleep(INTERVAL).await;
     }
@@ -136,6 +144,40 @@ pub async fn delete_due(state: &AppState, now: i64) -> Result<Vec<i64>, crate::d
         }
         Err(e) => {
             tracing::warn!(error = %e, "scheduled deletion failed");
+            Err(e)
+        }
+    }
+}
+
+/// Zero plan F4: unread Feed / Records threads past their prefs' age go to Done (`via = expire`),
+/// Gmail rows queued in the same transaction. Returns the moved thread ids.
+pub async fn expire_due(state: &AppState, now: i64) -> Result<Vec<i64>, crate::db::DbError> {
+    let me = crate::web::routes::my_addrs(state);
+    let res = state
+        .db
+        .call(move |c| {
+            let p = crate::db::prefs::load(c)?;
+            let days = |s: &str| s.parse::<i64>().unwrap_or(0);
+            let (feed, records) = (days(&p.feed_expire_days), days(&p.records_expire_days));
+            if feed <= 0 && records <= 0 {
+                return Ok(Vec::new());
+            }
+            let tx = c.transaction()?;
+            let ids = crate::db::expire::expire_feed(&tx, now, feed, records, &me)?;
+            tx.commit()?;
+            Ok(ids)
+        })
+        .await;
+    match res {
+        Ok(ids) => {
+            if !ids.is_empty() {
+                let _ = state.imap_tx.try_send(crate::imap::ImapCommand::Wake);
+                notify(state, &ids);
+            }
+            Ok(ids)
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "feed expiry failed");
             Err(e)
         }
     }

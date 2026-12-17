@@ -4,7 +4,7 @@
 //! GitHub CI fail then ok of one repo stack, an old login code); Feed holds stacks (DEV digest,
 //! Substack, Printful) and old unread singles (the "rest"); three stale to-dos from people; one
 //! human mail in Needs answer that Sweep must never batch. `triage_log` puts two senders over
-//! a suggestion bar: Stripe (5 deletes, 4 unopened) and DEV digest (6 Done unopened).
+//! a suggestion bar: Stripe (8 deletes, 7 unopened; Finance needs double counts) and DEV digest (6 Done unopened).
 
 use email_server::db::threads::{NewMessage, upsert_message};
 use email_server::db::workflow as wf;
@@ -124,7 +124,8 @@ type Log = (
 
 #[rustfmt::skip]
 const LOG: &[Log] = &[
-    ("noreply@stripe.com", None, None, "delete", "needs-answer", 4, 1, 30),
+    // Stripe is Finance (double bar): 8 deletes, 7 unopened.
+    ("noreply@stripe.com", None, None, "delete", "needs-answer", 7, 1, 30),
     ("digest@dev.example", None, Some("<digest.dev.example>"), "done", "feed", 6, 0, 20),
     // Below every bar: one Done of Printful.
     ("news@printful.example", None, Some("<news.printful.example>"), "done", "feed", 1, 0, 10),

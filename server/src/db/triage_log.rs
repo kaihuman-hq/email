@@ -21,6 +21,7 @@ mod stats;
 mod tests;
 
 pub use stats::{WINDOW_DAYS, collect, keys_of, stats};
+pub(crate) use stats::{has_rule, pretty_domain};
 
 /// History cap: rows older than this go.
 pub const KEEP_DAYS: i64 = 365;
