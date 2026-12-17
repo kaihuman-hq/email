@@ -18,6 +18,7 @@ pub mod home;
 pub mod imap_jobs;
 pub mod imap_queue;
 pub mod keyset;
+pub mod notice;
 pub mod outbox;
 pub mod outbox_attachments;
 pub mod prefs;

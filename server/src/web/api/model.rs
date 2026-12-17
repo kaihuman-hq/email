@@ -245,6 +245,9 @@ pub struct Sender {
     pub warn: Option<String>,
     pub tile: Tile,
     pub thread_ids: Vec<Id>,
+    /// Suggested destination of the newest thread (zero plan F5): a container string.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suggest: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

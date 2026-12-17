@@ -188,6 +188,7 @@ pub fn facts(
         headers: &headers,
         group_key: f.group_key.as_deref(),
         labels: &labels,
+        kind: None,
     };
     use crate::workflow::smart::Action;
     f.smart_needs_action = super::smart_rules::load_enabled(conn)?

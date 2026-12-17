@@ -32,6 +32,8 @@ pub enum Field {
     GroupKey,
     /// Any user label on the thread.
     HasLabel,
+    /// Notice kind of the thread (`threads.notice_kind`: `code`, `ci`, `receipt`, ...).
+    Kind,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -110,6 +112,9 @@ pub enum Action {
     DeleteAfter {
         days: u32,
     },
+    /// Keep only the newest thread of the stack open: older live threads of the same
+    /// `group_key` outside Done move to Done (`ci`: only after an ok run, only ci threads).
+    KeepNewest,
 }
 
 /// Accumulated result of every matching rule, applied by `db::workflow::apply_effects`.
@@ -128,6 +133,8 @@ pub struct Effects {
     pub delete: bool,
     /// Archive and schedule deletion in this many days.
     pub delete_after: Option<u32>,
+    /// Move older threads of the stack to Done (`db::notice::keep_newest`).
+    pub keep_newest: bool,
 }
 
 impl Effects {
@@ -163,6 +170,7 @@ impl Effects {
             Action::MoveToDev => self.dev = true,
             Action::Delete => self.delete = true,
             Action::DeleteAfter { days } => self.delete_after = Some(*days),
+            Action::KeepNewest => self.keep_newest = true,
         }
     }
 }
@@ -179,6 +187,8 @@ pub struct RuleInput<'a> {
     pub group_key: Option<&'a str>,
     /// User labels of the thread (and of the message being ingested).
     pub labels: &'a [String],
+    /// Notice kind of the thread (`threads.notice_kind`).
+    pub kind: Option<&'a str>,
 }
 
 #[derive(Debug, Clone)]
@@ -321,6 +331,7 @@ impl CompiledRule {
                     .matcher
                     .test(&one(m.headers.get(&c.header).map(String::as_str))),
                 Field::GroupKey => c.matcher.test(&one(m.group_key)),
+                Field::Kind => c.matcher.test(&one(m.kind)),
                 Field::HasLabel => {
                     let t: Vec<&str> = m.labels.iter().map(String::as_str).collect();
                     c.matcher.test(&t)
@@ -546,6 +557,7 @@ mod tests {
             headers,
             group_key: Some("domain:letter.com"),
             labels,
+            kind: None,
         }
     }
 
