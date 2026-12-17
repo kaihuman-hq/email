@@ -15,3 +15,6 @@ CREATE INDEX idx_triage_log_list ON triage_log(list_id, at);
 CREATE TABLE suggestion_verdict (key TEXT PRIMARY KEY, dismissals INTEGER NOT NULL, until INTEGER NOT NULL);
 ALTER TABLE threads ADD COLUMN notice_kind TEXT;
 CREATE INDEX idx_threads_notice ON threads(notice_kind) WHERE notice_kind IS NOT NULL;
+-- `triage_log.human`: the sender was a person (not automated / bulk) when logged. Deleted mail is
+-- purged soon after, so the guard cannot be read from `messages` later.
+ALTER TABLE triage_log ADD COLUMN human INTEGER NOT NULL DEFAULT 0;

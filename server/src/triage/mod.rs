@@ -1,5 +1,8 @@
 //! Triage: deterministic rules first, optional AI fallback.
 
 pub mod ai;
+pub mod dest;
 pub mod repair;
 pub mod rules;
+
+pub use dest::suggest_dest;

@@ -683,6 +683,9 @@ pub fn apply_effects(conn: &Connection, gm_thrid: i64, e: &Effects) -> DbResult<
     if let Some(on) = e.needs_action {
         set_needs_action(conn, gm_thrid, on)?;
     }
+    if e.keep_newest {
+        out.ops.extend(super::notice::keep_newest(conn, gm_thrid)?);
+    }
     Ok(Some(out))
 }
 
