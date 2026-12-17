@@ -1,0 +1,90 @@
+/* Sweep view (`/sweep`, zero plan F1; markup web/sweep_templates.rs, logic sweep.ts). Brand tokens
+   only: cards on paper, lime only on the suggested action. Also the rule suggestion line (F2). */
+#list:has(> #sweep) { display: block; overflow: auto; }
+.sweep { max-width: 860px; margin: 0 auto; padding: 8px 20px 48px; display: grid; gap: 16px; align-content: start; }
+.sweep-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 16px; padding: 8px 4px 0; }
+.sweep-head h1 { margin: 0; font: var(--t-title); letter-spacing: var(--t-title-ls); color: var(--fg); }
+.sweep-sum { margin: 0; font: var(--t-meta); color: var(--mut); font-variant-numeric: tabular-nums; }
+.sweep-head .sweep-hint { margin-left: auto; font: var(--t-time); color: var(--mut); }
+
+.sweep-card, .sweep-batch {
+  background: var(--card); border: 1px solid var(--line); border-radius: var(--r-card, 20px);
+  box-shadow: var(--lift-1, var(--shadow)); padding: 16px 18px;
+}
+#sweep-batches { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; outline: none; }
+.sweep-batch { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 4px 14px; transition: opacity .2s, transform .2s, box-shadow .15s; }
+.sweep-batch.cursor { box-shadow: 0 0 0 1px var(--edge, var(--line2)), var(--lift-2, var(--shadow)); }
+.sweep-batch.leaving { opacity: 0; transform: translateX(24px); pointer-events: none; }
+.sweep-batch .avatar { grid-row: 1 / 3; width: 44px; height: 44px; border-radius: 14px; }
+.sb-top { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+.sb-title { margin: 0; font: var(--t-headline); color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sb-n { font: var(--t-meta); color: var(--mut); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.sb-src { margin-left: auto; font: var(--t-time); color: var(--mut); text-transform: uppercase; letter-spacing: .04em; white-space: nowrap; }
+.sb-why { margin: 0; font: var(--t-meta); color: var(--fg2); }
+.sb-sample { grid-column: 2; list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 2px; }
+.sb-sample li, .sb-rows li { display: flex; gap: 10px; font: var(--t-snippet); color: var(--fg2); min-width: 0; }
+.sb-sample .sb-subj, .sb-rows .sb-subj { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sb-sample time, .sb-rows time { flex: none; font: var(--t-time); color: var(--mut); }
+.sb-rows { grid-column: 2; list-style: none; margin: 6px 0 0; padding: 8px 0 0; border-top: 1px solid var(--line); display: none; gap: 2px; }
+.sweep-batch.open .sb-rows { display: grid; }
+.sweep-batch.open .sb-sample { display: none; }
+.sb-rows a { color: inherit; text-decoration: none; }
+.sb-rows a:hover .sb-subj { color: var(--fg); text-decoration: underline; }
+.sb-acts { grid-column: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; }
+.sb-acts .btn { gap: 6px; }
+.sb-acts .btn kbd { font: var(--t-kbd); opacity: .7; }
+.sb-acts .sb-primary { background: var(--lime); color: var(--ink); border-color: transparent; }
+.sb-acts .sb-primary:hover { background: color-mix(in oklab, var(--lime) 88%, var(--ink)); }
+.sb-acts .sb-skip { margin-left: auto; }
+.sb-more { font: var(--t-time); color: var(--mut); background: none; border: 0; padding: 4px 6px; cursor: pointer; }
+.sb-rule { grid-column: 2; display: flex; align-items: center; gap: 8px; margin-top: 8px; font: var(--t-meta); color: var(--fg2); cursor: pointer; }
+.sb-rule input { accent-color: var(--fg); }
+.sb-rule kbd { font: var(--t-kbd); color: var(--mut); }
+.sweep-batch:not(.cursor) .sb-acts kbd, .sweep-batch:not(.cursor) .sb-rule kbd { display: none; }
+.sweep-setup input[type=checkbox] { accent-color: var(--fg); }
+
+.sweep-setup h2, .sweep-end h2 { margin: 0 0 4px; font: var(--t-headline); color: var(--fg); }
+.sweep-setup p { margin: 0 0 12px; font: var(--t-meta); color: var(--fg2); }
+.sweep-setup fieldset { border: 0; margin: 0 0 12px; padding: 0; display: grid; gap: 6px; }
+.sweep-setup label { display: flex; align-items: center; gap: 8px; font: var(--t-ui); color: var(--fg); }
+.sweep-setup label .muted { font: var(--t-meta); }
+.sweep-setup .sweep-setup-acts { display: flex; gap: 8px; }
+.sweep-setup .btn-primary { background: var(--lime); color: var(--ink); }
+
+.sweep-end { text-align: center; padding: 40px 24px; outline: none; }
+.sweep-end .sweep-ring { width: 72px; height: 72px; margin: 0 auto 12px; border-radius: 50%; display: grid; place-items: center; background: var(--lime); color: var(--ink); }
+.sweep-end .sweep-ring .icon { width: 30px; height: 30px; stroke-width: 2.2; }
+.sweep-end p { margin: 0 0 16px; font: var(--t-meta); color: var(--fg2); }
+.sweep-end .sweep-end-acts { display: flex; justify-content: center; gap: 8px; }
+
+/* Overview head button and Screener suggestion (F5). */
+.sweep-link { display: inline-flex; align-items: center; gap: 6px; }
+.sweep-link .count { font-variant-numeric: tabular-nums; }
+
+/* Rule suggestion line, above the toast. */
+#suggest-root { position: fixed; left: 50%; bottom: 140px; transform: translateX(-50%); z-index: 60; }
+.suggest-toast {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px; max-width: min(640px, 92vw);
+  padding: 8px 8px 8px 16px; border-radius: var(--r-pill, 999px); background: var(--card); color: var(--fg);
+  border: 1px solid var(--line); box-shadow: var(--lift-2, var(--shadow)); font: var(--t-ui);
+}
+.suggest-toast .suggest-text { margin-right: 4px; }
+.suggest-toast .sg-yes { background: var(--lime); color: var(--ink); border-color: transparent; }
+
+@media (max-width: 720px) {
+  .sweep { padding: 4px 12px 32px; gap: 12px; }
+  .sweep-batch { grid-template-columns: 36px minmax(0, 1fr); padding: 14px; }
+  .sweep-batch .avatar { width: 36px; height: 36px; border-radius: 12px; }
+  .sb-acts .sb-skip { margin-left: 0; }
+  #suggest-root { bottom: 190px; }
+}
+
+/* Suggested rules at the head of the Rules page (`GET /suggestions`). */
+.suggest-list { margin: 0 0 16px; padding: 14px 16px; background: var(--card); border: 1px solid var(--line); border-radius: var(--r-card, 20px); box-shadow: var(--lift-1, var(--shadow)); }
+.suggest-list h2 { margin: 0 0 8px; font: var(--t-headline); color: var(--fg); }
+.suggest-list ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.suggest-item { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.suggest-item .suggest-text { font: var(--t-ui); color: var(--fg); }
+.suggest-item .suggest-acts { margin-left: auto; display: flex; gap: 6px; flex-wrap: wrap; }
+.suggest-item .sg-yes { background: var(--lime); color: var(--ink); border-color: transparent; }
+.sb-acts .sb-primary kbd { color: var(--ink); background: transparent; border-color: color-mix(in oklab, var(--ink) 30%, transparent); opacity: .75; }

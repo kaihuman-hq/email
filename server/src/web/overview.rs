@@ -118,6 +118,10 @@ pub fn page(quads: &[Quad], screener: i64) -> Markup {
                 p.muted { "Your lists at once. " kbd { "[" } " " kbd { "]" } " or " kbd { "Tab" } " switch list, " kbd { "j" } " " kbd { "k" } " move inside it." }
             }
             span.ov-tools {
+                button.btn.btn-sm.sweep-link type="button" hx-get="/sweep" hx-target="#list" hx-push-url="false"
+                    title="Sweep: clear open mail in batches (g q)" {
+                    (icon("sweep")) span { "Sweep" }
+                }
                 @if screener > 0 {
                     button.fact type="button" hx-get="/containers/screener" hx-target="#list" title="Go to Screener (g s)" {
                         (icon("screener")) span { strong { (screener) } " new in Screener" }

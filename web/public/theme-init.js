@@ -23,7 +23,7 @@
 function __bootUrl(hash, ls, ss, width) {
   var named = { overview: '/overview', home: '/home', today: '/today', zen: '/zen', 'needs-you': '/view/needs-action', label: '/view/label', search: '/search',
     spam: '/spam', 'set-aside': '/view/set-aside', snoozed: '/view/snoozed', dev: '/dev', categories: '/categories',
-    todos: '/view/todos', proposed: '/view/proposed', calendar: '/calendar', settings: '/settings', projects: '/projects' };
+    todos: '/view/todos', proposed: '/view/proposed', calendar: '/calendar', settings: '/settings', projects: '/projects', sweep: '/sweep' };
   var h = hash, url = null;
   if (!h) {
     var s = ls.getItem('pref:start');

@@ -480,10 +480,24 @@ pub async fn container(
                         .copied()
                         .unwrap_or(0);
                 }
-                Ok(rows)
+                // Zero plan F5: destination by notice kind / bulk.
+                let mut dest = std::collections::HashMap::new();
+                for r in &rows {
+                    let kind: Option<String> = c0.query_row(
+                        "SELECT notice_kind FROM threads WHERE gm_thrid = ?1",
+                        [r.thread.gm_thrid],
+                        |x| x.get(0),
+                    )?;
+                    if let Some(d) =
+                        crate::triage::suggest_dest(kind.as_deref(), r.thread.suggest_feed)
+                    {
+                        dest.insert(r.thread.gm_thrid, d);
+                    }
+                }
+                Ok((rows, dest))
             })
             .await?;
-        return Ok(templates::screener_list(&rows, total));
+        return Ok(templates::screener_list_with(&rows.0, total, &rows.1));
     }
     let me = my_addrs(&s);
     let fparam = fq.f.clone();

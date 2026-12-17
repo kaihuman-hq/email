@@ -331,6 +331,7 @@ pub fn smart_rules(list: &[SmartRule], from_mail: Option<&str>) -> Markup {
                 a.btn.btn-ghost href="#rules-runs" hx-get="/rules/runs" hx-target="#pane" { "Rule log" }
                 button.btn.btn-primary type="button" data-rule-new { "New rule" }
             }
+            div.suggest-slot hx-get="/suggestions" hx-trigger="load" hx-swap="innerHTML" {}
             nav.tabs {
                 a.tab aria-current="page" { "Smart rules" }
                 a.tab href="#sender-rules" hx-get="/rules" hx-target="#pane" { "Sender rules" }
