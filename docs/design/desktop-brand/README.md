@@ -15,6 +15,8 @@ fresh mock demo (`DEMO_MOCK=1`) and, for `zero`, a second one with `DEMO_EMPTY=1
 | Command palette | [palette-light](palette-light.png) | [palette-dark](palette-dark.png) | `palette.html` |
 | Settings | [settings-light](settings-light.png) | [settings-dark](settings-dark.png) | `settings.html` |
 | Home | [home-light](home-light.png) | [home-dark](home-dark.png) | (no mockup) |
+| Overview (Feed tab) | [overview-light](overview-light.png) | [overview-dark](overview-dark.png) | (no mockup) |
+| Overview (Records tab) | [overview-records-light](overview-records-light.png) | [overview-records-dark](overview-records-dark.png) | (no mockup) |
 | Today | [today-light](today-light.png) | [today-dark](today-dark.png) | `zero.html` (Today card) |
 | Inbox zero | [zero-light](zero-light.png) | [zero-dark](zero-dark.png) | `zero.html` |
 | Calendar (week) | [calendar-light](calendar-light.png) | [calendar-dark](calendar-dark.png) | (no mockup) |

@@ -1,7 +1,7 @@
 // Brand desktop screenshots for the owner (kaihuman-hq/brand desktop guide), light + dark, 1440x900 at 2x.
 //   DEMO_MOCK=1 cargo run -p email-server --example demo                                  # base, :8099
 //   DEMO_MOCK=1 DEMO_EMPTY=1 DEMO_ADDR=127.0.0.1:8097 cargo run -p email-server --example demo   # inbox zero
-//   node web/e2e/brand-shots.mjs [base] [zeroBase] [--out=docs/design/desktop-brand]
+//   node web/e2e/brand-shots.mjs [base] [zeroBase] [--out=docs/design/desktop-brand] [--only=overview,overview-records]
 // Writes <name>-light.png / <name>-dark.png; list in docs/design/desktop-brand/README.md.
 import { createRequire } from 'module';
 import { mkdirSync } from 'fs';
@@ -35,15 +35,21 @@ const shots = [
   ['palette', '/', async (p) => { await p.keyboard.press('Control+k'); }],
   ['settings', '/#settings', async () => {}],
   ['home', '/#home', async () => {}],
+  // Overview: Needs answer, Waiting, Feed | Records card, To do; `\\` shows the Records tab.
+  ['overview', '/#overview', async () => {}],
+  ['overview-records', '/#overview', async (p) => { await p.keyboard.press('Backslash'); }],
   ['today', '/#today', async () => {}],
   ['zero', '/', async () => {}, { zero: true }],
   ['calendar', '/#calendar', async () => {}],
   ['phone-list', '/', async () => {}, { phone: true }],
 ];
 
+const only = process.argv.find((a) => a.startsWith('--only='))?.slice(7).split(',');
+
 const b = await chromium.launch();
 let n = 0;
 for (const [name, path, steps, opt = {}] of shots) {
+  if (only && !only.includes(name)) continue;
   for (const theme of ['light', 'dark']) {
     const ctx = await b.newContext({
       viewport: opt.phone ? { width: 390, height: 844 } : { width: 1440, height: 900 },

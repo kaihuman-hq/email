@@ -486,6 +486,12 @@ button.fact:hover .icon, button.fact:hover strong { color: inherit; }
 .quad.focus .quad-head > .icon { color: var(--fg); }
 .quad-head h2 { flex: 1; display: flex; align-items: baseline; gap: 7px; margin: 0; font-size: var(--fs-13_5); font-weight: 650; }
 .quad-open { color: var(--mut); }
+/* Feed | Records: two sections in one cell, one shown (`list.ts::switchTab`); the tabs replace the title. */
+.quad[hidden] { display: none; }
+.quad-tabs { flex: 1; display: flex; align-items: center; gap: 2px; min-width: 0; }
+.quad-tab { display: inline-flex; align-items: baseline; gap: 6px; height: 28px; padding: 0 10px; border: 0; border-radius: var(--r-pill, 999px); background: transparent; color: var(--mut); font: 600 var(--fs-13_5) var(--font); cursor: pointer; }
+.quad-tab:hover { color: var(--fg); background: var(--hover); }
+.quad-tab[aria-selected=true] { color: var(--fg); background: var(--chip, var(--hover)); }
 .quad-list { list-style: none; margin: 0; padding: 0; }
 .quad-list:empty { display: none; }
 .quad-list li.leaving, .quad-list li.entering { overflow: hidden; }

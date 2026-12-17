@@ -73,7 +73,6 @@ import { initZen, zenFromHash, zenHash } from './zen';
 import { initSearch } from './search';
 import { initCategories } from './categories';
 import { initProjects, openProjectPicker } from './projects-entry';
-import { initProposals } from './proposals';
 import { initFold } from './fold';
 import { initRowActions } from './row-actions';
 import { initTouch } from './touch';
@@ -117,7 +116,6 @@ initProjects();
 // (app.js stays under its 250 KB budget); a tab open across a deploy keeps working without them.
 afterFirstList(() => {
   void import('./late').then((m) => m.initLate(), () => undefined);
-  initProposals();
   setTimeout(() => void loadBulk().catch(() => undefined), 1500);
 });
 

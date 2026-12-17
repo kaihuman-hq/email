@@ -2,6 +2,7 @@
 import { leave } from './motion';
 import { afterRemoval, restoredCursor } from './cursor-core';
 import { rowShown } from './rows-core';
+import { otherTab, pickTab } from './overview-tab-core';
 
 const list = () => document.getElementById('list');
 
@@ -14,7 +15,7 @@ export const rows = (): HTMLElement[] =>
 // each quadrant remembers its own row.
 let quadKey = '';
 const quadCursor: Record<string, string> = {};
-export const quads = (): HTMLElement[] => [...document.querySelectorAll<HTMLElement>('#list .quad')];
+export const quads = (): HTMLElement[] => [...document.querySelectorAll<HTMLElement>('#list .quad:not([hidden])')];
 export const focusedQuad = (): HTMLElement | null => document.querySelector<HTMLElement>('#list .quad.focus');
 function markQuad(q: HTMLElement): void {
   for (const x of quads()) x.classList.toggle('focus', x === q);
@@ -30,6 +31,33 @@ export function focusQuad(q: HTMLElement | null | undefined): boolean {
   setCursor(r.find((x) => keyOf(x) === quadCursor[quadKey]) ?? r[0] ?? null);
   q.scrollIntoView({ block: 'nearest' });
   return true;
+}
+// Feed | Records card: two `.quad[data-tab]` sections in one grid cell, one shown. The shown tab
+// is remembered per browser and re-applied after every swap or morph (the server sends Feed).
+const TAB_KEY = 'overview-tab';
+const tabCards = (): HTMLElement[] => [...document.querySelectorAll<HTMLElement>('#list .quad[data-tab]')];
+function applyTab(): HTMLElement | null {
+  const cards = tabCards();
+  let stored: string | null = null;
+  try { stored = localStorage.getItem(TAB_KEY); } catch { /* private mode */ }
+  const want = pickTab(cards.map((c) => c.dataset.quad ?? ''), stored);
+  let shown: HTMLElement | null = null;
+  for (const c of cards) {
+    const on = c.dataset.quad === want;
+    c.hidden = !on;
+    if (on) shown = c;
+    else c.classList.remove('focus');
+  }
+  return shown;
+}
+/** Show the other tab (or `to`) of the Feed | Records card and focus it (key `\\`, tab click). */
+export function switchTab(to?: string): boolean {
+  const cards = tabCards();
+  if (cards.length < 2) return false;
+  const cur = cards.find((c) => !c.hidden) ?? cards[0]!;
+  const next = to ?? otherTab(cards.map((c) => c.dataset.quad ?? ''), cur.dataset.quad ?? '');
+  try { localStorage.setItem(TAB_KEY, next); } catch { /* not remembered */ }
+  return focusQuad(applyTab());
 }
 /** Step through the quadrants in reading order (wraps). */
 export function stepQuad(d: number): boolean {
@@ -299,6 +327,7 @@ export function restore(fresh: boolean): void {
   }
   topSet = false;
   // Overview: back in the quadrant that had the cursor, else the first one with mail.
+  applyTab();
   const q = quads();
   if (q.length && !focusedQuad()) {
     const first = q.find((x) => x.dataset.quad === quadKey) ?? q.find((x) => x.querySelector('.thread-row')) ?? q[0]!;

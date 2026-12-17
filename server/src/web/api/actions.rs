@@ -121,9 +121,16 @@ async fn run(s: &AppState, op: &Op, undo: &mut Vec<Op>) -> AppResult<()> {
     match op {
         Op::Done { ids } => {
             for id in parse_ids(ids)? {
-                let (c, _) = prior(s, id).await?;
+                let (c, st) = prior(s, id).await?;
                 routes::apply_container(s, id, Container::Done).await?;
-                if c != Container::Done {
+                if st.todo {
+                    // Done completes a to-do (the thread stays in Done); undo makes it one again.
+                    undo.push(Op::Todo {
+                        ids: vec![id.to_string()],
+                        on: true,
+                        prev: st.todo_prev,
+                    });
+                } else if c != Container::Done {
                     move_back(undo, &[(id, c)]);
                 }
             }
