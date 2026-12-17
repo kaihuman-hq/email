@@ -4,13 +4,12 @@ import { escStep } from '../reply-slot-core';
 /** Open reply form under the thread (v22 WP-B); Esc closes it before the reader, draft kept. */
 const inlineReply = () => document.querySelector<HTMLElement>('#reply-slot > #compose.inline');
 import { GOTO, archive, armAdvance, closeReader, compose, disarmAdvance, goDev, goList, kaihuman, markStackRead, openCursor, pref, reply, toggleNeeds, trash, undo, waiting } from './actions';
-import { clearPicks, cursor, extendPick, isHead, move, moveQuad, pickAll, pickRead, quads, rows, setCursor, stackOf, stepQuad, toggleStack, togglePick } from '../list';
+import { clearPicks, cursor, extendPick, isHead, move, moveQuad, pickAll, pickRead, quads, rows, setCursor, stackOf, stepQuad, switchTab, toggleStack, togglePick } from '../list';
 import { remindPicker, snoozePicker, toggleMute, togglePin, toggleTodo } from './state';
 import { bulkAll, markRead, reportSpam } from './bulk-lazy';
 import { loadVisibleImages } from '../images';
 import { toggleHelp, togglePreview } from '../view';
 import { enterZen, exitZen, peeking, toggleZen, togglePeek, zenOn } from '../zen';
-import { deleteAllProposed, keepCursor } from '../proposals';
 import { answerCursor, toggleSet } from './rsvp-rows';
 import { keyAnswer } from '../rsvp-core';
 import { decide, inScreener } from '../screener';
@@ -160,6 +159,8 @@ export function keys(): void {
           else archive();
         } else if (stepQuad(e.key === ']' ? 1 : -1)) e.preventDefault();
         break;
+      // Overview: switch the Feed | Records tab.
+      case '\\': if (!reading() && switchTab()) e.preventDefault(); break;
       // Overview: Tab / Shift+Tab also switch lists (fields keep their native Tab: `typing` returned above).
       case 'Tab': if (!reading() && quads().length && stepQuad(e.shiftKey ? -1 : 1)) e.preventDefault(); break;
       // Arrow keys scroll an open thread; j/k still step to the next one.
@@ -215,8 +216,8 @@ export function keys(): void {
       case 'Z': if (!e.shiftKey) return; toggleZen(); break;
       case 'c': compose(); break;
       case 'O': if (!e.shiftKey) return; void import('./compose-extra').then((m) => m.unsubscribe()); break;
-      case 'D': if (!e.shiftKey || reading()) return; e.preventDefault(); void deleteAllProposed(); break;
-      case 'y': if (reading()) return; keepCursor(); break;
+      case 'D': if (!e.shiftKey || reading()) return; e.preventDefault(); void import('../proposals').then((m) => m.deleteAllProposed()); break;
+      case 'y': if (reading()) return; void import('../proposals').then((m) => m.keepCursor()); break;
       // v18: answer the calendar invite of the cursor row.
       case 'Y': case 'T': case 'N': { const a = keyAnswer(e.key, e.shiftKey); if (!a || !answerCursor(a)) return; e.preventDefault(); break; }
       case 'C': if (!e.shiftKey || !toggleSet(cursor())) return; e.preventDefault(); break;

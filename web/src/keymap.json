@@ -6,6 +6,7 @@
   {"id":"list:→ / ←","keys":"→ / ←","label":"Expand / collapse stack","group":"Move around","when":"list"},
   {"id":"list:1…6","keys":"1…6","label":"Switch container","group":"Move around","when":"list"},
   {"id":"list:[ / ]","keys":"[ / ]","label":"Overview: previous / next list (Projects: previous / next project)","group":"Move around","when":"list"},
+  {"id":"list:\\","keys":"\\","label":"Overview: switch the Feed / Records tab","group":"Move around","when":"list"},
   {"id":"list:Tab / Shift Tab","keys":"Tab / Shift Tab","label":"Overview: next / previous list","group":"Move around","when":"list"},
   {"id":"list:Ctrl/⌘ ←↑↓→","keys":"Ctrl/⌘ ←↑↓→","label":"Overview: move between lists","group":"Move around","when":"list"},
   {"id":"list:Shift R","keys":"Shift R","label":"Projects view: rename the project (delete only with its button)","group":"Move around","when":"list"},

@@ -83,7 +83,12 @@ async fn overview_shows_four_quadrants() {
             "open link {c}"
         );
     }
-    assert_eq!(h.matches("<section class=\"quad\"").count(), 4);
+    // Feed and Records share one tabbed card: Records is the hidden tab until picked.
+    assert_eq!(h.matches("<section class=\"quad").count(), 5);
+    assert!(
+        h.contains(r#"<section class="quad" data-quad="paper-trail" data-tab="fr" hidden"#),
+        "{h}"
+    );
     // Rows land in their own quadrant, with the usual row markup (actions work on them).
     let feed = h.split(r#"data-quad="feed""#).nth(1).unwrap();
     let feed = feed.split("</section>").next().unwrap();
@@ -227,4 +232,57 @@ async fn overview_quad_shows_12_items() {
     // Newest first; "All N" still counts every thread.
     assert!(q.contains("zebra subject 30") && !q.contains("zebra subject 18<"));
     assert!(q.contains("All 30 in"), "total stays");
+}
+
+#[tokio::test]
+async fn overview_has_a_todo_quad_and_feed_records_tabs() {
+    let (app, state) = ctx();
+    add(&state, 3, Container::Feed);
+    add(&state, 4, Container::PaperTrail);
+    add(&state, 7, Container::NeedsAnswer);
+    state
+        .db
+        .with_conn(|c| thread_state::set_todo(c, 7, true, None).map(|_| ()))
+        .unwrap();
+    let (_, h) = get(&app, "/overview").await;
+    // Reading order: Needs answer, Waiting, Feed | Records (one card), To do.
+    let pos = |k: &str| {
+        h.find(&format!(r#"data-quad="{k}""#))
+            .unwrap_or_else(|| panic!("{k}: {h}"))
+    };
+    assert!(pos("needs-answer") < pos("waiting") && pos("waiting") < pos("feed"));
+    assert!(pos("feed") < pos("paper-trail") && pos("paper-trail") < pos("todo"));
+    // To do rows act like the To do view (Done completes, Waiting / Move leave).
+    let todo = h.split(r#"data-quad="todo""#).nth(1).unwrap();
+    let todo = todo.split("</section>").next().unwrap();
+    assert!(
+        todo.contains("zebra subject 7") && todo.contains(r#"data-container="todo""#),
+        "{todo}"
+    );
+    assert!(todo.contains(r#"hx-get="/view/todos""#));
+    // Both tabs render their rows; each card head has the same tab control.
+    let feed = h
+        .split(r#"data-quad="feed""#)
+        .nth(1)
+        .unwrap()
+        .split("</section>")
+        .next()
+        .unwrap();
+    let rec = h
+        .split(r#"data-quad="paper-trail""#)
+        .nth(1)
+        .unwrap()
+        .split("</section>")
+        .next()
+        .unwrap();
+    assert!(feed.contains("zebra subject 3") && rec.contains("zebra subject 4"));
+    for q in [feed, rec] {
+        assert!(
+            q.contains(r#"role="tablist""#)
+                && q.contains(r#"data-quad-tab="feed""#)
+                && q.contains(r#"data-quad-tab="paper-trail""#)
+        );
+    }
+    assert!(feed.contains(r#"data-quad-tab="feed" aria-selected="true""#));
+    assert!(rec.contains(r#"data-quad-tab="paper-trail" aria-selected="true""#));
 }

@@ -1,5 +1,5 @@
-//! Overview grid for big screens (`GET /overview`): Needs answer, Waiting, Feed and Records at
-//! once. Each quadrant is a compact list of ordinary thread rows, so the row actions and keys of
+//! Overview grid for big screens (`GET /overview`): Needs answer, Waiting, one card with Feed
+//! and Records as tabs, and To do at once. Each quadrant is a compact list of ordinary thread rows, so the row actions and keys of
 //! the single lists work unchanged; the browser side (`web/src/overview.ts`) moves between
 //! quadrants and remembers the wide-screen default.
 
@@ -13,9 +13,10 @@ use super::routes::{fill_sender_counts, my_addrs, row_meta};
 use super::templates::{self, RowMeta, icon, label};
 use super::{AppState, empty, help};
 use crate::db::threads::{self, ThreadRow};
-use crate::db::{Container, DbResult};
+use crate::db::{Container, DbResult, thread_state};
 
-/// Reading order: top-left, top-right, bottom-left, bottom-right.
+/// Container quads in reading order: top-left, top-right, then the Feed | Records tab card
+/// (bottom-left); To do (bottom-right) follows them.
 pub const QUADS: [Container; 4] = [
     Container::NeedsAnswer,
     Container::Waiting,
@@ -26,42 +27,83 @@ pub const QUADS: [Container; 4] = [
 const ITEMS: usize = 12;
 /// Threads read per quadrant so stacks fill up before the item cap (v22: 60, was 200).
 const FETCH: i64 = 60;
+/// The two tabs of the bottom-left card; the browser (`overview.ts`) shows the remembered one.
+const TABS: [(&str, &str); 2] = [("feed", "Feed"), ("paper-trail", "Records")];
 
 pub fn router() -> Router<AppState> {
     Router::new().route("/overview", get(overview))
 }
 
 pub struct Quad {
-    pub container: Container,
+    /// `data-quad` / `data-container`: a container name or `todo`.
+    pub key: &'static str,
+    pub title: &'static str,
+    pub icon: &'static str,
+    pub open: String,
+    pub go: &'static str,
+    pub empty: (String, String),
     pub total: i64,
     pub rows: Vec<(ThreadRow, RowMeta)>,
+    /// Stack rows like the container view (To do rows stay flat, as in `/view/todos`).
+    pub stacked: bool,
 }
 
-fn quad(q: &Quad, now: i64) -> Markup {
-    let c = q.container;
-    let h = help::container(c);
-    let open = format!("/containers/{}", c.as_str());
-    let shown = q.rows.len() as i64; // threads, stacks expanded
+impl Quad {
+    fn of(c: Container, total: i64, rows: Vec<(ThreadRow, RowMeta)>) -> Self {
+        Quad {
+            key: c.as_str(),
+            title: label(c),
+            icon: c.as_str(),
+            open: format!("/containers/{}", c.as_str()),
+            go: empty::go_key(c),
+            empty: help::container(c).empty,
+            total,
+            rows,
+            stacked: true,
+        }
+    }
+}
+
+/// Feed / Records tab control; `totals` in `TABS` order.
+fn tabs(active: &str, totals: [i64; 2]) -> Markup {
     html! {
-        section.quad data-quad=(c.as_str()) aria-label=(label(c)) {
+        div.quad-tabs role="tablist" aria-label="Feed or Records" {
+            @for ((k, name), n) in TABS.iter().zip(totals) {
+                button.quad-tab type="button" role="tab" data-quad-tab=(k) aria-selected=(*k == active)
+                    title={"Show " (name) " (\\)"} {
+                    (name) @if n > 0 { " " span.list-n { (n) } }
+                }
+            }
+        }
+    }
+}
+
+fn quad(q: &Quad, now: i64, tab: Option<[i64; 2]>) -> Markup {
+    let shown = q.rows.len() as i64; // threads, stacks expanded
+    // The second tab starts hidden; the browser swaps them by the remembered choice.
+    let hidden = tab.is_some() && q.key == TABS[1].0;
+    html! {
+        section.quad data-quad=(q.key) data-tab=[tab.map(|_| "fr")] hidden[hidden] aria-label=(q.title) {
             header.quad-head {
-                (icon(c.as_str()))
-                h2 { (label(c)) @if q.total > 0 { " " span.list-n { (q.total) } } }
-                button.btn.btn-ghost.btn-sm.quad-open type="button" hx-get=(open) hx-target="#list"
-                    title={"Open " (label(c)) " (" (empty::go_key(c)) ")"} { "Open" kbd { (empty::go_key(c)) } }
+                (icon(q.icon))
+                @if let Some(t) = tab { (tabs(q.key, t)) } @else {
+                    h2 { (q.title) @if q.total > 0 { " " span.list-n { (q.total) } } }
+                }
+                button.btn.btn-ghost.btn-sm.quad-open type="button" hx-get=(q.open) hx-target="#list"
+                    title={"Open " (q.title) " (" (q.go) ")"} { "Open" kbd { (q.go) } }
             }
             @if q.rows.is_empty() {
                 div.quad-empty {
-                    span.empty-icon aria-hidden="true" { (icon(c.as_str())) }
-                    p.empty-title { (h.empty.0) }
-                    p.muted { (h.empty.1) }
+                    span.empty-icon aria-hidden="true" { (icon(q.icon)) }
+                    p.empty-title { (q.empty.0) }
+                    p.muted { (q.empty.1) }
                 }
             }
-            ul.quad-list data-container=(c.as_str()) {
-                (templates::list_items(&q.rows, c.as_str(), true, now))
+            ul.quad-list data-container=(q.key) {
+                (templates::list_items(&q.rows, q.key, q.stacked, now))
             }
             @if q.total > shown && shown > 0 {
-                button.quad-more type="button" hx-get=(open) hx-target="#list" { "All " (q.total) " in " (label(c)) }
+                button.quad-more type="button" hx-get=(q.open) hx-target="#list" { "All " (q.total) " in " (q.title) }
             }
         }
     }
@@ -73,7 +115,7 @@ pub fn page(quads: &[Quad], screener: i64) -> Markup {
         header.list-head.ov-head {
             div {
                 h1 { "Overview" }
-                p.muted { "Four lists at once. " kbd { "[" } " " kbd { "]" } " or " kbd { "Tab" } " switch list, " kbd { "j" } " " kbd { "k" } " move inside it." }
+                p.muted { "Your lists at once. " kbd { "[" } " " kbd { "]" } " or " kbd { "Tab" } " switch list, " kbd { "j" } " " kbd { "k" } " move inside it." }
             }
             span.ov-tools {
                 @if screener > 0 {
@@ -88,9 +130,16 @@ pub fn page(quads: &[Quad], screener: i64) -> Markup {
             }
         }
         div.overview {
-            @for q in quads { (quad(q, now)) }
+            @for q in quads {
+                @let tab = TABS.iter().any(|(k, _)| *k == q.key).then(|| tab_totals(quads));
+                (quad(q, now, tab))
+            }
         }
     }
+}
+
+fn tab_totals(quads: &[Quad]) -> [i64; 2] {
+    TABS.map(|(k, _)| quads.iter().find(|q| q.key == k).map_or(0, |q| q.total))
 }
 
 fn load(c: &rusqlite::Connection, me: &[String]) -> DbResult<(Vec<Quad>, i64)> {
@@ -107,12 +156,32 @@ fn load(c: &rusqlite::Connection, me: &[String]) -> DbResult<(Vec<Quad>, i64)> {
             .collect::<DbResult<Vec<_>>>()?;
         fill_sender_counts(c, me, &mut rows)?;
         let rows = templates::take_items(rows, ITEMS);
-        quads.push(Quad {
-            container,
-            total: n(container),
-            rows,
-        });
+        quads.push(Quad::of(container, n(container), rows));
     }
+    // To do: the rows of `/view/todos` (`data-container="todo"`, so row actions behave as there).
+    let mut rows = thread_state::todo_threads(c, FETCH)?
+        .into_iter()
+        .map(|mut t| {
+            t.container = "todo".into();
+            let m = row_meta(c, me, t.gm_thrid)?;
+            Ok((t, m))
+        })
+        .collect::<DbResult<Vec<_>>>()?;
+    fill_sender_counts(c, me, &mut rows)?;
+    quads.push(Quad {
+        key: "todo",
+        title: "To do",
+        icon: "todo",
+        open: "/view/todos".into(),
+        go: "g t",
+        empty: (
+            "Nothing to do".into(),
+            "Press t on a conversation to keep it as a to-do.".into(),
+        ),
+        total: thread_state::todo_counts(c)?.0,
+        rows: templates::take_items(rows, ITEMS),
+        stacked: false,
+    });
     Ok((quads, n(Container::Screener)))
 }
 
