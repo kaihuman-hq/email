@@ -21,6 +21,7 @@ pub mod send;
 pub mod thread;
 pub mod triage;
 pub mod widget;
+pub mod zero;
 
 use serde_json::{Value, json};
 
@@ -68,6 +69,7 @@ fn private_routes() -> Router<AppState> {
         // Mobile v2 (`docs/plans/mobile2-plan.md`): WP-S3 owns `triage/**`, WP-S4 `manage/**`.
         .merge(triage::routes())
         .merge(manage::routes())
+        .merge(zero::routes())
 }
 
 /// Routes without a session.

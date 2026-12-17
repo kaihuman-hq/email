@@ -116,6 +116,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (40, include_str!("../../migrations/040_action_hours.sql")),
     (41, include_str!("../../migrations/041_devices.sql")),
     (42, include_str!("../../migrations/042_size_labels.sql")),
+    (43, include_str!("../../migrations/043_zero.sql")),
 ];
 
 #[derive(Debug, thiserror::Error)]
