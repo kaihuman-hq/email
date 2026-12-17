@@ -38,6 +38,8 @@ mod sync;
 mod today;
 #[path = "demo/zero.rs"]
 mod zero;
+#[path = "demo/zero_sweep.rs"]
+mod zero_sweep;
 
 use email_server::config::Config;
 use email_server::db::smart_rules::{self, RuleInput};
@@ -1048,6 +1050,7 @@ async fn main() -> anyhow::Result<()> {
     today::seed(&db)?;
     projects::seed(&db)?;
     bulk::seed(&db)?;
+    zero_sweep::seed(&db)?;
     if mock_mode() {
         home::seed(&db)?;
     }
