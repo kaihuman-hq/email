@@ -418,6 +418,9 @@ pub struct OpResult {
     pub error: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub undo: Option<Vec<Op>>,
+    /// Rule suggestion this op earned (ops done / trash / move; zero plan F2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suggest: Option<crate::zero::suggest::Suggestion>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

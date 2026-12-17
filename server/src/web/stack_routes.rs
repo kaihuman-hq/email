@@ -17,7 +17,7 @@ use super::workflow_routes::{apply_bulk, changed};
 use super::{AppState, UiEvent, templates};
 use crate::db::smart_rules::{self, RuleError};
 use crate::db::workflow as wf;
-use crate::db::{Container, DbResult, threads, trash};
+use crate::db::{Container, DbResult, threads};
 use crate::workflow::smart::Effects;
 
 pub fn router() -> Router<AppState> {
@@ -254,12 +254,13 @@ pub(crate) async fn group_trash_core(
     from: Option<Container>,
 ) -> AppResult<StackTrashed> {
     let key0 = key.clone();
+    let me = super::routes::my_addrs(s);
     let (title, ids, known) =
         s.db.call(move |c| {
             let ids = wf::group_thread_ids(c, &key, from)?;
             let mut done = Vec::new();
             for id in ids {
-                if trash::trash(c, id)? {
+                if crate::db::triage_log::trash(c, id, "bulk", &me)? {
                     done.push(id);
                 }
             }
