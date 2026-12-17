@@ -245,6 +245,23 @@ pub async fn push_badge(
     deliver(s, apns, base, "5", |_| body.clone()).await
 }
 
+/// Alert without a thread (Sweep nudge): `{aps:{alert:{title,body}}, url}`, the app opens `url`.
+pub async fn push_alert(
+    s: &AppState,
+    apns: &Apns,
+    title: &str,
+    body: &str,
+    url: &str,
+    base: Option<&str>,
+) -> Vec<ApnsResult> {
+    let payload = serde_json::json!({
+        "aps": {"alert": {"title": title, "body": body}},
+        "url": url,
+    })
+    .to_string();
+    deliver(s, apns, base, "5", |_| payload.clone()).await
+}
+
 async fn deliver(
     s: &AppState,
     apns: &Apns,

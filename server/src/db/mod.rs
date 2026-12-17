@@ -12,6 +12,7 @@ pub mod contacts;
 pub mod delete_log;
 pub mod devices;
 pub mod drafts;
+pub mod expire;
 pub mod filters;
 pub mod gmail_drafts;
 pub mod home;

@@ -23,6 +23,8 @@ pub struct Note {
     pub thrid: Option<i64>,
     pub title: String,
     pub body: String,
+    /// In-app target of a tap (`#sweep`) for notes without a thread.
+    pub url: Option<&'static str>,
 }
 
 pub fn kv_get(c: &Connection, key: &str) -> DbResult<Option<String>> {
@@ -114,11 +116,14 @@ pub fn pending_notes(c: &Connection, since: i64, now: i64) -> DbResult<Vec<Note>
          WHERE created_at > ?1 ORDER BY created_at DESC, id DESC LIMIT 5",
     )?;
     let rows = st.query_map([min], |r| {
+        let title: String = r.get(3)?;
+        let thrid: Option<i64> = r.get(2)?;
         Ok(Note {
             id: r.get(0)?,
             created_at: r.get(1)?,
-            thrid: r.get(2)?,
-            title: r.get(3)?,
+            url: (thrid.is_none() && title.starts_with("Sweep:")).then_some("#sweep"),
+            thrid,
+            title,
             body: r.get(4)?,
         })
     })?;
