@@ -1449,7 +1449,7 @@ cores (`routes::apply_container`, `move_routes::move_thread_core`, `stack_routes
 `thread_state::set_todo` / `set_pinned`, `trash`); each thread is one transaction that also stores
 its Gmail rows in `imap_queue`. A failing op (unknown id, bad container, 409 for `untrash` after the
 undo window) answers `ok: false` + `error` and does not stop the next; ids of that op before the
-failure stay applied and no `undo` is returned. `undo` is the inverse op list (`done` / `move` / `screen` /
+failure stay applied and no `undo` is returned. `done` on a to-do completes it (label `To do` removed, the thread stays in Done, like desktop); its `undo` is `{op:"todo", on:true, prev}` (the mobile Mail list's To do card uses this). `undo` is the inverse op list (`done` / `move` / `screen` /
 `stack_done` -> `move` back per previous container with `always: false`; `trash` / `stack_trash` ->
 `untrash`; `read` / `unread` -> the other, only when `\Seen` changed; `snooze` / `unsnooze` -> `snooze`
 with the old time or `unsnooze`; `todo` / `aside` -> same op with the old `on`). `move` saves a stack /

@@ -401,3 +401,28 @@ async fn snooze_wakes_the_worker_once() {
     }
     assert_eq!(wakes, 1);
 }
+
+#[tokio::test]
+async fn done_completes_a_todo_and_undo_makes_it_a_todo_again() {
+    let c = ctx();
+    ok(&c, json!({"op":"todo","ids":["1"],"on":true})).await;
+    let todo = |c: &Ctx| {
+        num(
+            &c.state,
+            "SELECT count(*) FROM thread_labels WHERE gm_thrid = ?1 AND label = 'To do'",
+            1,
+        )
+    };
+    assert_eq!(todo(&c), 1);
+    let (undo, _) = ok(&c, json!({"op":"done","ids":["1"]})).await;
+    assert_eq!(todo(&c), 0);
+    assert_eq!(container(&c.state, 1), "done");
+    assert_eq!(undo[0]["op"], "todo", "{undo}");
+    assert_eq!(undo[0]["on"], true);
+    assert_eq!(undo[0]["prev"], "needs-answer");
+    let (st, v) = actions(&c.app, undo).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(v["results"][0]["ok"], true, "{v}");
+    assert_eq!(todo(&c), 1);
+    assert_eq!(container(&c.state, 1), "done");
+}

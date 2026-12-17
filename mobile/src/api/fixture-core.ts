@@ -326,7 +326,13 @@ export function createStore(data: FixtureData, opts: { now?: () => number } = {}
     switch (op1.op) {
       case 'done': {
         const undo = grouped((t) => t.container, (c, ids) => ({ op: 'move', ids, to: c as Container }));
-        for (const t of ts) { moveTo(t.id, 'done'); if (undo.length) doneToday.add(t.id); }
+        // Done completes a to-do (desktop: To do complete = Done); undo makes it a to-do again.
+        const todos = ts.filter((t) => t.state.todo).map((t) => t.id);
+        if (todos.length) undo.push({ op: 'todo', ids: todos, on: true });
+        for (const t of ts) {
+          if (t.state.todo) { t.state.todo = false; count('todos', -1, 0); }
+          moveTo(t.id, 'done'); if (undo.length) doneToday.add(t.id);
+        }
         home.handled_today += ts.length;
         return { ok: true, undo };
       }

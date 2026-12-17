@@ -174,3 +174,18 @@ test('views the fixture has no data for answer an empty page', async () => {
   const page = await api.list('spam');
   assert.deepEqual(page.items, []);
 });
+
+test('done completes a to-do (like desktop), undo makes it a to-do again', async () => {
+  const api = mk();
+  assert.deepEqual((await ids(api, 'todos')).length, 4);
+  const out = await api.actions([{ op: 'done', ids: ['1006'] }]);
+  assert.equal(out.results[0].ok, true);
+  assert.equal((await ids(api, 'todos')).includes('1006'), false);
+  assert.equal(out.counts.todos.total, 3);
+  const undo = out.results[0].undo!;
+  assert.ok(undo.some((o) => o.op === 'todo' && o.on === true));
+  await api.actions(undo);
+  assert.ok((await ids(api, 'todos')).includes('1006'));
+  assert.equal((await api.home(0)).counts.todos.total, 4);
+  assert.ok((await ids(api, 'needs-answer')).includes('1006'));
+});

@@ -28,7 +28,7 @@
       "unread": 0
     },
     "todos": {
-      "total": 2,
+      "total": 4,
       "unread": 0
     },
     "set-aside": {
@@ -163,7 +163,7 @@
     {
       "key": "todo",
       "title": "To do",
-      "total": 2,
+      "total": 4,
       "items": [
         {
           "t": "thread",
