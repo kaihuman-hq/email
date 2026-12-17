@@ -25,7 +25,7 @@ self.addEventListener('push', (e) => {
       tag: n.thrid ? `thr-${n.thrid}` : `note-${n.id}`,
       renotify: true,
       icon: '/apple-touch-icon.png',
-      data: { thrid: n.thrid ? String(n.thrid) : null },
+      data: { thrid: n.thrid ? String(n.thrid) : null, ...(n.url ? { url: n.url } : {}) },
     })));
   })());
 });
@@ -33,14 +33,16 @@ self.addEventListener('push', (e) => {
 self.addEventListener('notificationclick', (e) => {
   e.notification.close();
   const thrid = e.notification.data?.thrid;
+  const url = e.notification.data?.url;
   e.waitUntil((async () => {
     const list = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
     const c = list[0];
     if (c) {
       await c.focus();
+      if (url && !thrid) { try { await c.navigate(new URL(url, c.url).href); } catch { /* keep the window */ } return; }
       if (thrid) c.postMessage({ type: 'open-thread', thrid });
       return;
     }
-    await self.clients.openWindow(thrid ? `/?open=${encodeURIComponent(thrid)}` : '/');
+    await self.clients.openWindow(thrid ? `/?open=${encodeURIComponent(thrid)}` : `/${url || ''}`);
   })());
 });
