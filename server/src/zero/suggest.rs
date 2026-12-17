@@ -92,11 +92,13 @@ pub struct DismissOut {
 
 mod live;
 mod rule;
+mod run;
 #[cfg(test)]
 mod tests;
 
 pub use live::{TOASTS_PER_DAY, after_action, list};
 pub use rule::{rule_condition, rule_input};
+pub use run::{accept, after, dismiss};
 
 /// `delete_after` presets (days); the suggestion takes the first >= the median age at delete.
 pub const DELETE_AFTER_PRESETS: [i64; 4] = [1, 7, 14, 30];
