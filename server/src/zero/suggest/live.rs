@@ -27,16 +27,19 @@ fn rank(key: &str) -> usize {
 }
 
 /// Every key over a bar, not silenced, best first (most evidence), at most 20. A key whose
-/// threads are all covered by a more specific suggestion is left out.
+/// threads are all covered by a more specific suggestion, or by a key that has a rule or was
+/// dismissed (`domain:` after `from:` was accepted), is left out.
 pub fn list(conn: &Connection, now: i64, me: &[String]) -> DbResult<Suggestions> {
     let mut cands: Vec<(Suggestion, HashSet<i64>)> = Vec::new();
+    let mut settled: HashSet<i64> = HashSet::new();
     for (st, threads) in triage_log::collect(conn, now, me, None, None)? {
-        if let Some(s) = score(&st, now)
-            && !triage_log::silenced(conn, &s.key, now)?
-        {
+        if st.has_rule || triage_log::silenced(conn, &st.key, now)? {
+            settled.extend(threads);
+        } else if let Some(s) = score(&st, now) {
             cands.push((s, threads));
         }
     }
+    cands.retain(|(_, t)| !t.is_subset(&settled));
     cands.sort_by(|a, b| {
         rank(&a.0.key)
             .cmp(&rank(&b.0.key))
@@ -92,6 +95,12 @@ pub fn after_action(
     }
     let keys = row_keys(conn, id)?;
     let with = triage_log::collect(conn, now, me, Some(&keys), None)?;
+    // A key of this row already has a rule or was dismissed: the owner has answered.
+    for (st, _) in &with {
+        if st.has_rule || triage_log::silenced(conn, &st.key, now)? {
+            return Ok(None);
+        }
+    }
     let without = triage_log::collect(conn, now, me, Some(&keys), Some(id))?;
     let mut hits: Vec<Suggestion> = Vec::new();
     for (st, _) in with {

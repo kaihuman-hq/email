@@ -138,6 +138,40 @@ async fn fifth_unread_done_from_one_sender_suggests_a_rule() {
     let b = res.into_body().collect().await.unwrap().to_bytes();
     let list: email_server::zero::suggest::Suggestions = serde_json::from_slice(&b).unwrap();
     assert!(!list.items.iter().any(|i| i.key == s.key), "{list:?}");
+    // Nor its broader siblings over the same threads (`domain:shop.example`).
+    assert!(list.items.is_empty(), "{list:?}");
+}
+
+async fn list(app: &Router) -> email_server::zero::suggest::Suggestions {
+    let req = Request::get("/api/v1/suggestions")
+        .header(header::AUTHORIZATION, common::bearer())
+        .body(Body::empty())
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    let b = res.into_body().collect().await.unwrap().to_bytes();
+    serde_json::from_slice(&b).unwrap()
+}
+
+#[tokio::test]
+async fn dismissing_a_key_also_hides_its_siblings_and_toasts() {
+    let (app, st) = ctx();
+    for id in 1..=6 {
+        notice(&st, id, "noreply@shop.example");
+    }
+    for id in 1..=5 {
+        done(&app, id).await;
+    }
+    assert!(!list(&app).await.items.is_empty());
+    let (code, _) = post(
+        &app,
+        "/api/v1/suggestions/dismiss",
+        r#"{"key":"from:noreply@shop.example"}"#,
+    )
+    .await;
+    assert_eq!(code, StatusCode::OK);
+    let l = list(&app).await;
+    assert!(l.items.is_empty(), "{l:?}");
+    assert!(done(&app, 6).await.results[0].suggest.is_none());
 }
 
 #[tokio::test]
