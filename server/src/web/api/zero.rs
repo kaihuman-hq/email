@@ -1,4 +1,4 @@
-//! Inbox zero API (zero plan, section 5): `GET /sweep`, `POST /sweep/setup`,
+//! Inbox zero API (zero plan, section 5): `GET /sweep` (`tzo` ignored: days are UTC), `POST /sweep/setup`,
 //! `GET /suggestions`, `POST /suggestions/accept|dismiss`. Op `sweep` lives in `actions`.
 
 use axum::extract::State;
@@ -9,11 +9,12 @@ use super::conv::ApiResult;
 use crate::db::now_unix;
 use crate::web::{AppState, routes as web_routes};
 use crate::zero::suggest::{self, AcceptIn, AcceptOut, DismissIn, DismissOut, Suggestions};
-use crate::zero::sweep::{self, Sweep};
+use crate::zero::sweep::{self, SetupIn, SetupOut, Sweep};
 
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/sweep", get(get_sweep))
+        .route("/sweep/setup", post(sweep_setup))
         .route("/suggestions", get(suggestions))
         .route("/suggestions/accept", post(accept))
         .route("/suggestions/dismiss", post(dismiss))
@@ -25,6 +26,13 @@ async fn get_sweep(State(s): State<AppState>) -> ApiResult<Json<Sweep>> {
         s.db.call(move |c| sweep::batches(c, now_unix(), &me))
             .await?;
     Ok(Json(sw))
+}
+
+async fn sweep_setup(
+    State(s): State<AppState>,
+    Json(i): Json<SetupIn>,
+) -> ApiResult<Json<SetupOut>> {
+    Ok(Json(sweep::setup(&s, &i).await?))
 }
 
 async fn suggestions(State(s): State<AppState>) -> ApiResult<Json<Suggestions>> {

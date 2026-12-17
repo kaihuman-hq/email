@@ -137,11 +137,11 @@ pub struct SweepAct {
     pub batch: String,
     pub ids: Vec<String>,
     pub action: Action,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub days: Option<i64>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub until: Option<i64>,
     #[serde(default)]
     pub rule: bool,
@@ -173,9 +173,11 @@ pub struct SetupOut {
 }
 
 /// Builds the Sweep view. `me` = my own addresses.
-pub fn batches(_conn: &Connection, _now: i64, _me: &[String]) -> DbResult<Sweep> {
-    Ok(Sweep::default())
+pub fn batches(conn: &Connection, now: i64, me: &[String]) -> DbResult<Sweep> {
+    build::sweep(conn, now, me)
 }
 
+mod build;
+mod pure;
 mod run;
 pub use run::{act, setup, undo};

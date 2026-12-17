@@ -34,7 +34,18 @@ pub async fn actions(
     let mut results = Vec::with_capacity(input.ops.len());
     for op in &input.ops {
         let mut undo = Vec::new();
-        let r = run(&s, op, &mut undo).await;
+        let (mut done, mut rule_id) = (None, None);
+        let r = match op {
+            Op::Sweep(a) => match sweep_op(&s, a, &mut undo).await {
+                Ok(d) => {
+                    done = Some(d.done);
+                    rule_id = d.rule_id;
+                    Ok(())
+                }
+                Err(e) => Err(e),
+            },
+            _ => run(&s, op, &mut undo).await,
+        };
         let undo = (!undo.is_empty()).then_some(undo);
         let suggest = match r {
             Ok(()) => suggest_for(&s, op).await,
@@ -46,12 +57,16 @@ pub async fn actions(
                 error: None,
                 undo,
                 suggest,
+                done: done.clone(),
+                rule_id,
             },
             Err(e) => OpResult {
                 ok: false,
                 error: Some(e.1),
                 undo,
                 suggest,
+                done: done.clone(),
+                rule_id,
             },
         });
     }
@@ -71,6 +86,20 @@ pub async fn actions(
         open,
         needs_you,
     }))
+}
+
+/// Op `sweep`: act through `zero::sweep::act`; the undo is one `sweep_undo` op.
+async fn sweep_op(
+    s: &AppState,
+    a: &crate::zero::sweep::SweepAct,
+    undo: &mut Vec<Op>,
+) -> AppResult<crate::zero::sweep::SweepDone> {
+    let me = routes::my_addrs(s);
+    let (d, u) = crate::zero::sweep::act(s, a, &me).await?;
+    if !u.is_null() {
+        undo.push(Op::SweepUndo { undo: u });
+    }
+    Ok(d)
 }
 
 /// The rule suggestion a done / trash / move op earned (first of its threads; none on error).
@@ -147,11 +176,21 @@ async fn prior(s: &AppState, id: i64) -> AppResult<(Container, thread_state::Thr
 /// Run one op over its ids; the first failure ends the op. Earlier ids stay applied, and
 /// `undo` holds the inverse of exactly those (also when this returns an error).
 async fn run(s: &AppState, op: &Op, undo: &mut Vec<Op>) -> AppResult<()> {
+    run_via(s, op, undo, "api").await
+}
+
+/// [`run`] with the `triage_log` `via` of done / move / trash (`sweep` for Sweep acts).
+pub(crate) async fn run_via(
+    s: &AppState,
+    op: &Op,
+    undo: &mut Vec<Op>,
+    via: &'static str,
+) -> AppResult<()> {
     match op {
         Op::Done { ids } => {
             for id in parse_ids(ids)? {
                 let (c, st) = prior(s, id).await?;
-                routes::apply_container_via(s, id, Container::Done, "api").await?;
+                routes::apply_container_via(s, id, Container::Done, via).await?;
                 if st.todo {
                     // Done completes a to-do (the thread stays in Done); undo makes it one again.
                     undo.push(Op::Todo {
@@ -173,7 +212,7 @@ async fn run(s: &AppState, op: &Op, undo: &mut Vec<Op>) -> AppResult<()> {
                 Always::Implicit
             };
             for id in parse_ids(ids)? {
-                let (m, _) = move_thread_core(s, id, to, mode, "api").await?;
+                let (m, _) = move_thread_core(s, id, to, mode, via).await?;
                 if m.previous != to {
                     move_back(undo, &[(id, m.previous)]);
                 }
@@ -185,7 +224,7 @@ async fn run(s: &AppState, op: &Op, undo: &mut Vec<Op>) -> AppResult<()> {
                 let me = routes::my_addrs(s);
                 if !s
                     .db
-                    .call(move |c| crate::db::triage_log::trash(c, id, "api", &me))
+                    .call(move |c| crate::db::triage_log::trash(c, id, via, &me))
                     .await?
                 {
                     return Err(AppError::not_found("thread not found"));
@@ -343,6 +382,8 @@ async fn run(s: &AppState, op: &Op, undo: &mut Vec<Op>) -> AppResult<()> {
             }
             Ok(())
         }
+        Op::SweepUndo { undo: u } => crate::zero::sweep::undo(s, u).await,
+        Op::Sweep(_) => Err(AppError::bad("op sweep inside an undo list")),
         _ => ops2::run(s, op, undo).await,
     }
 }
