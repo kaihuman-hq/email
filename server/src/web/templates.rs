@@ -203,6 +203,9 @@ pub fn icon(name: &str) -> Markup {
             r#"<path d="M4 11l8-7 8 7"/><path d="M6 9.5V20h12V9.5"/><path d="M10 20v-5h4v5"/>"#
         }
         "flag" => r#"<path d="M5 21V4M5 4h11l-2 4 2 4H5"/>"#,
+        "sweep" => {
+            r#"<path d="M14 4l6 6"/><path d="M17 7l-7 7"/><path d="M10 14l-5 1-2 5 5-2 1-5"/><path d="M4 20l3-3"/>"#
+        }
         "todo" => {
             r#"<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8.5 12.5l2.5 2.5 4.5-5"/>"#
         }
@@ -308,6 +311,11 @@ pub fn sidebar(
                 span.label { "To do" }
                 @if todo.1 > 0 { span.count.count-unread aria-label={(todo.1) " unread"} { (todo.1) } }
                 @else if todo.0 > 0 { span.count aria-label={(todo.0) " to-dos"} { (todo.0) } }
+            }
+            a.container-link href="#sweep" hx-get="/sweep" hx-target="#list" hx-push-url="false"
+                title="Sweep: open mail in batches, one key each (g q)." {
+                (icon("sweep"))
+                span.label { "Sweep" }
             }
             (parked_group(parked))
             a.container-link href="#categories" hx-get="/categories" hx-target="#list"
