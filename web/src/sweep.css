@@ -40,7 +40,8 @@
 .sb-rule { grid-column: 2; display: flex; align-items: center; gap: 8px; margin-top: 8px; font: var(--t-meta); color: var(--fg2); cursor: pointer; }
 .sb-rule input { accent-color: var(--fg); }
 .sb-rule kbd { font: var(--t-kbd); color: var(--mut); }
-.sweep-batch:not(.cursor) .sb-acts kbd, .sweep-batch:not(.cursor) .sb-rule kbd { visibility: hidden; }
+.sweep-batch:not(.cursor) .sb-acts kbd, .sweep-batch:not(.cursor) .sb-rule kbd { display: none; }
+.sweep-setup input[type=checkbox] { accent-color: var(--fg); }
 
 .sweep-setup h2, .sweep-end h2 { margin: 0 0 4px; font: var(--t-headline); color: var(--fg); }
 .sweep-setup p { margin: 0 0 12px; font: var(--t-meta); color: var(--fg2); }
@@ -61,7 +62,7 @@
 .sweep-link .count { font-variant-numeric: tabular-nums; }
 
 /* Rule suggestion line, above the toast. */
-#suggest-root { position: fixed; left: 50%; bottom: 84px; transform: translateX(-50%); z-index: 60; }
+#suggest-root { position: fixed; left: 50%; bottom: 140px; transform: translateX(-50%); z-index: 60; }
 .suggest-toast {
   display: flex; align-items: center; flex-wrap: wrap; gap: 8px; max-width: min(640px, 92vw);
   padding: 8px 8px 8px 16px; border-radius: var(--r-pill, 999px); background: var(--card); color: var(--fg);
@@ -75,7 +76,7 @@
   .sweep-batch { grid-template-columns: 36px minmax(0, 1fr); padding: 14px; }
   .sweep-batch .avatar { width: 36px; height: 36px; border-radius: 12px; }
   .sb-acts .sb-skip { margin-left: 0; }
-  #suggest-root { bottom: 140px; }
+  #suggest-root { bottom: 190px; }
 }
 
 /* Suggested rules at the head of the Rules page (`GET /suggestions`). */
@@ -86,3 +87,4 @@
 .suggest-item .suggest-text { font: var(--t-ui); color: var(--fg); }
 .suggest-item .suggest-acts { margin-left: auto; display: flex; gap: 6px; flex-wrap: wrap; }
 .suggest-item .sg-yes { background: var(--lime); color: var(--ink); border-color: transparent; }
+.sb-acts .sb-primary kbd { color: var(--ink); background: transparent; border-color: color-mix(in oklab, var(--ink) 30%, transparent); opacity: .75; }

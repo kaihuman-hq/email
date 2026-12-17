@@ -50,6 +50,25 @@ if (shots) {
 }
 
 
+{ // Suggestion line after the Delete that crosses a bar (demo: 3 unopened MediaMarkt notices, 9908-9910).
+  const { ctx, p, errors } = await fresh('#needs-answer');
+  await p.waitForSelector('#threads .thread-row[data-thrid="9908"]', { timeout: 8000 }).catch(() => {});
+  const seen = p.waitForSelector('#suggest-root .suggest-toast', { timeout: 15000 }).then(() => true, () => false);
+  for (const id of ['9908', '9909', '9910']) {
+    await p.click(`#threads .thread-row[data-thrid="${id}"] .subject`).catch(() => {});
+    await p.waitForSelector('#pane article.thread', { timeout: 5000 }).catch(() => {});
+    await settle(p, 300);
+    await p.keyboard.press('#');
+    await settle(p, 700);
+    if (await p.$('#app.has-pane')) { await p.keyboard.press('Escape'); await settle(p, 300); }
+  }
+  check('Delete shows a rule suggestion line', await seen);
+  check('suggestion offers Yes and Not now', /Yes.*Not now/.test(await p.textContent('#suggest-root .suggest-toast').catch(() => '') ?? ''));
+  await shot(p, 'toast', 'light');
+  check('no page errors (suggest)', errors.length === 0, errors.join(' | '));
+  await ctx.close();
+}
+
 { // Batches, undo, + rule, Enter to the end
   const { ctx, p, errors } = await fresh('#needs-answer');
   await openSweep(p);
@@ -94,7 +113,7 @@ if (shots) {
 
   // Enter on every batch reaches the end card.
   let n = 0;
-  while ((await batches(p)).length && n < 20) {
+  while ((await batches(p)).length && n < 60) {
     r = actResponse(p);
     await p.keyboard.press('Enter');
     await r.catch(() => {});
@@ -105,23 +124,6 @@ if (shots) {
   await settle(p, 600);
   await shot(p, 'zero-end', 'light');
   check('no page errors (sweep)', errors.length === 0, errors.join(' | '));
-  await ctx.close();
-}
-
-{ // Suggestion line after a Done that crosses a bar (demo triage_log puts a sender near it).
-  const { ctx, p, errors } = await fresh('#needs-answer');
-  const seen = p.waitForSelector('#suggest-root .suggest-toast', { timeout: 15000 }).then(() => true, () => false);
-  // Done on rows until a suggestion arrives (at most 6).
-  for (let i = 0; i < 6; i++) {
-    const row = await p.$('#threads .thread-row');
-    if (!row) break;
-    await p.keyboard.press('e');
-    await settle(p, 700);
-    if (await p.$('#suggest-root .suggest-toast')) break;
-  }
-  check('Done shows a rule suggestion line', await seen);
-  await shot(p, 'toast', 'light');
-  check('no page errors (suggest)', errors.length === 0, errors.join(' | '));
   await ctx.close();
 }
 

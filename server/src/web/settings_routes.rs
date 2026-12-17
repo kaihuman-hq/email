@@ -113,6 +113,56 @@ const FIELDS: &[Field] = &[
         "Where the conversation goes when the reply is sent (Undo puts it back).",
         &[("done", "Done"), ("waiting", "Waiting"), ("stay", "Stay")],
     ),
+    (
+        "feed_expire_days",
+        "Feed: unread mail goes to Done after",
+        "Nothing is deleted. Not for flagged, set-aside, To do or project mail.",
+        &[
+            ("0", "Never"),
+            ("3", "3 days"),
+            ("7", "7 days"),
+            ("14", "14 days"),
+            ("30", "30 days"),
+        ],
+    ),
+    (
+        "records_expire_days",
+        "Records: unread mail goes to Done after",
+        "Nothing is deleted. Not for flagged, set-aside, To do or project mail.",
+        &[
+            ("0", "Never"),
+            ("7", "7 days"),
+            ("14", "14 days"),
+            ("30", "30 days"),
+            ("60", "60 days"),
+            ("90", "90 days"),
+        ],
+    ),
+    (
+        "sweep_at",
+        "Daily Sweep reminder",
+        "A notification at this local time when Sweep has 3 or more batches.",
+        &[
+            ("off", "Off"),
+            ("06:00", "06:00"),
+            ("07:00", "07:00"),
+            ("08:00", "08:00"),
+            ("09:00", "09:00"),
+            ("10:00", "10:00"),
+            ("11:00", "11:00"),
+            ("12:00", "12:00"),
+            ("13:00", "13:00"),
+            ("14:00", "14:00"),
+            ("15:00", "15:00"),
+            ("16:00", "16:00"),
+            ("17:00", "17:00"),
+            ("18:00", "18:00"),
+            ("19:00", "19:00"),
+            ("20:00", "20:00"),
+            ("21:00", "21:00"),
+            ("22:00", "22:00"),
+        ],
+    ),
 ];
 
 fn value<'a>(p: &'a Prefs, name: &str) -> &'a str {
@@ -123,6 +173,9 @@ fn value<'a>(p: &'a Prefs, name: &str) -> &'a str {
         "keys" => &p.keys,
         "preview" => &p.preview,
         "after_send" => &p.after_send,
+        "feed_expire_days" => &p.feed_expire_days,
+        "records_expire_days" => &p.records_expire_days,
+        "sweep_at" => &p.sweep_at,
         _ => &p.theme,
     }
 }
