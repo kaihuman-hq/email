@@ -12,7 +12,17 @@ use crate::web::AppState;
 use crate::web::settings_routes::save_core;
 
 /// Names the phone may set.
-const ALLOWED: &[&str] = &["after_send", "start", "undo_seconds", "theme"];
+const ALLOWED: &[&str] = &[
+    "after_send",
+    "start",
+    "undo_seconds",
+    "theme",
+    // Inbox zero (zero plan F4 / F7).
+    "feed_expire_days",
+    "records_expire_days",
+    "sweep_at",
+    "tzo",
+];
 
 pub fn routes() -> Router<AppState> {
     Router::new().route("/prefs", put(update))
