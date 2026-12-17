@@ -5,6 +5,7 @@ import type {
 } from './types.ts';
 import { applyTriage, listTriage, triage } from './fixture-triage-core.ts';
 import { manage, putFailed, takeFailed } from './fixture-manage-core.ts';
+import { applyZero, zero, zeroAfter } from './fixture-zero-core.ts';
 import type { Failed } from './types-manage.ts';
 
 export interface FixtureData {
@@ -273,7 +274,7 @@ export function createStore(data: FixtureData, opts: { now?: () => number } = {}
 
   function apply(op0: Op): OpResult {
     const fail = (error: string): OpResult => ({ ok: false, error });
-    if (!V1_OPS.has(op0.op)) return applyTriage(ctx, op0) ?? fail('unknown_op');
+    if (!V1_OPS.has(op0.op)) return applyZero(ctx, op0) ?? applyTriage(ctx, op0) ?? fail('unknown_op');
     const op = op0 as OpV1;
     if (op.op === 'screen') {
       const idx = data.screener.senders.findIndex((s) => s.addr === op.addr);
@@ -399,6 +400,7 @@ export function createStore(data: FixtureData, opts: { now?: () => number } = {}
   const api: Api = {
     ...triage(ctx),
     ...manage(ctx),
+    ...zero(ctx),
     meta: async () => ({ api: 1, name: 'Demo', build: 'fixture', demo: true }),
     pair: async () => ({ token: 'demo', device_id: 'demo' }),
     home: async () => clone(home),
@@ -430,7 +432,7 @@ export function createStore(data: FixtureData, opts: { now?: () => number } = {}
     actions: async (ops: Op[]) => {
       const base = (home.counts['needs-answer']?.total ?? 0) + (home.counts.screener?.total ?? 0);
       const results = ops.map((op) => {
-        try { return apply(op); } catch (e) { return { ok: false, error: String(e) } as OpResult; }
+        try { const r = apply(op); zeroAfter(ctx, op, r); return r; } catch (e) { return { ok: false, error: String(e) } as OpResult; }
       });
       home.open = Math.max(0, home.open + (home.counts['needs-answer']?.total ?? 0) + (home.counts.screener?.total ?? 0) - base);
       home.needs_you = home.sections.find((s) => s.key === 'needs-you')?.total ?? 0;

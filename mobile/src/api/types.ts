@@ -3,9 +3,11 @@
 // types-manage.ts (WP-M4); this file merges them (`Api = ApiCore & ApiTriage & ApiManage`).
 import type { ApiTriage, DevicePut2, Op2, SendIn2, State2, Thread2, ThreadDoc2, View2 } from './types-triage';
 import type { ApiManage } from './types-manage';
+import type { ApiZero, OpResultZero, OpZero } from './types-zero';
 
 export type * from './types-triage';
 export type * from './types-manage';
+export type * from './types-zero';
 
 export type Id = string;
 export type View =
@@ -48,6 +50,8 @@ export interface ListPage { items: Item[]; next: string | null; asof: string; to
 export interface Sender {
   addr: string; name: string; domain: string; n: number; subjects: string[];
   category?: string; warn?: string; tile: Tile; thread_ids: Id[];
+  /** F5: where a let-in should go by the sender's kind (machine mail); absent for people. */
+  suggest?: 'feed' | 'paper-trail' | 'done';
 }
 export interface Att { n: number; name: string; type: string; size?: number }
 export interface Msg {
@@ -61,15 +65,15 @@ export interface ThreadDoc extends ThreadDoc2 {
 }
 export interface Identity { addr: string; name: string; via: string; default: boolean; signature?: string }
 
-export type Op = OpV1 | Op2;
+export type Op = OpV1 | Op2 | OpZero;
 export type OpV1 =
   | { op: 'done' | 'trash' | 'untrash' | 'read' | 'unread' | 'unsnooze'; ids: Id[] }
   | { op: 'move'; ids: Id[]; to: Container; always?: boolean }
   | { op: 'snooze'; ids: Id[]; until: number }
   | { op: 'todo' | 'aside'; ids: Id[]; on: boolean; prev?: Container }
-  | { op: 'screen'; addr: string; decision: 'allow' | 'block'; target?: 'needs-answer' | 'feed' | 'paper-trail' }
+  | { op: 'screen'; addr: string; decision: 'allow' | 'block'; target?: 'needs-answer' | 'feed' | 'paper-trail' | 'done' }
   | { op: 'stack_done' | 'stack_trash'; key: string; from: Container };
-export interface OpResult { ok: boolean; error?: string; undo?: Op[] }
+export interface OpResult extends OpResultZero { ok: boolean; error?: string; undo?: Op[] }
 export interface ActionsOut { results: OpResult[]; counts: Counts; open: number; needs_you: number }
 
 export interface SendIn extends Omit<SendIn2, 'mode'> {
@@ -92,7 +96,7 @@ export type LiveEvent = { type: string; data?: string };
 export interface ApiError { error: { code: string; message: string } }
 
 /** Both back ends (http, fixture) implement this; screens never call fetch. */
-export type Api = ApiCore & ApiTriage & ApiManage;
+export type Api = ApiCore & ApiTriage & ApiManage & ApiZero;
 
 /** The v1 methods (http.ts / fixture-core.ts); triage / manage methods come from their own files. */
 export interface ApiCore {

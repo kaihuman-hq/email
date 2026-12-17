@@ -17,7 +17,7 @@ import { usePalette } from '../actions/palette';
 import type { Palette } from '../theme/tokens';
 import { font } from '../theme/tokens';
 import { LOCK_PX, armed, decide, progress, tickDue, tilt } from './swipe-core.ts';
-import { depthPose, hueOf, preview, tint, washStep } from './deck-core.ts';
+import { allowHint as allowWord, depthPose, hueOf, preview, tint, washStep } from './deck-core.ts';
 import { fade, leave, settle, useReducedMotion } from './motion';
 
 /** `fling` returns false when the card is already flying (the call is ignored). */
@@ -179,7 +179,11 @@ export function DeckCard({ sender, onAllow, onBlock, active, depth, ref }: DeckC
         >
           <View style={s.top}>
             <SenderTile tile={{ ...sender.tile, hue }} size={64} pal={pal} dark={dark} />
-            {sender.category ? (
+            {sender.suggest ? (
+              <View testID="deck-suggest" style={[s.cat, { borderColor: dark ? pal.line2 : pal.line, backgroundColor: pal.paper2 }]}>
+                <Text style={[s.catText, { color: pal.fg }]}>{`Suggested: ${allowWord(sender.suggest).replace('  →', '')}`}</Text>
+              </View>
+            ) : sender.category ? (
               <View style={[s.cat, { borderColor: dark ? pal.line2 : pal.line, backgroundColor: pal.card }]}>
                 <Text style={[s.catText, { color: tone.ink }]}>{sender.category}</Text>
               </View>
@@ -215,7 +219,7 @@ export function DeckCard({ sender, onAllow, onBlock, active, depth, ref }: DeckC
 
           <View style={s.hints} pointerEvents="none" accessible={false}>
             <Animated.View style={blockHint}><Text style={[s.hint, { color: pal.bad }]}>←  Block</Text></Animated.View>
-            <Animated.View style={allowHint}><Text style={[s.hint, { color: pal.accText }]}>Let in  →</Text></Animated.View>
+            <Animated.View style={allowHint}><Text style={[s.hint, { color: pal.accText }]}>{allowWord(sender.suggest)}</Text></Animated.View>
           </View>
         </Pressable>
       </Animated.View>

@@ -22,7 +22,7 @@ export interface ManageSeed {
 }
 
 export const seedPrefs: Prefs = { after_send: 'stay', start: 'today', undo_seconds: 10, theme: 'system' };
-const PREF_KEYS = new Set(['after_send', 'start', 'undo_seconds', 'theme']);
+const PREF_KEYS = new Set(['after_send', 'start', 'undo_seconds', 'theme', 'feed_expire_days', 'records_expire_days', 'sweep_at', 'tzo']);
 
 const emptyActivity = (): Activity => ({
   heat: { first_day: '2025-01-01', days: [], levels: [] },

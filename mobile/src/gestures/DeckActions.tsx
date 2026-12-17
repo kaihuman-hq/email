@@ -4,20 +4,21 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { usePalette } from '../actions/palette';
 import { font } from '../theme/tokens';
 
-export type Decision = 'block' | 'feed' | 'records' | 'allow';
+export type Decision = 'block' | 'feed' | 'records' | 'allow' | 'done';
 
 const BUTTONS: { d: Decision; label: string }[] = [
   { d: 'block', label: 'Block' }, { d: 'feed', label: 'Feed' },
   { d: 'records', label: 'Records' }, { d: 'allow', label: 'Let in' },
 ];
 
-export function DeckActions({ onDecide, disabled }: { onDecide: (d: Decision) => void; disabled?: boolean }) {
+/** `primary`: the suggested let-in (F5) is the filled button; default Let in. */
+export function DeckActions({ onDecide, disabled, primary = 'allow' }: { onDecide: (d: Decision) => void; disabled?: boolean; primary?: Decision }) {
   const pal = usePalette();
   return (
     <View style={s.row}>
       {BUTTONS.map(({ d, label }) => {
-        const primary = d === 'allow';
-        const color = primary ? pal.onAcc : d === 'block' ? pal.bad : pal.fg;
+        const isPrimary = d === primary;
+        const color = isPrimary ? pal.onAcc : d === 'block' ? pal.bad : pal.fg;
         return (
           <Pressable
             key={d}
@@ -27,7 +28,7 @@ export function DeckActions({ onDecide, disabled }: { onDecide: (d: Decision) =>
             accessibilityLabel={d === 'feed' ? 'Let in to Feed' : d === 'records' ? 'Let in to Records' : label}
             style={({ pressed }) => [
               s.btn,
-              primary ? { backgroundColor: pal.acc, flex: 1.4 } : { borderColor: pal.line2, borderWidth: 1 },
+              isPrimary ? { backgroundColor: pal.acc, flex: 1.4 } : { borderColor: pal.line2, borderWidth: 1 },
               { opacity: disabled ? 0.4 : pressed ? 0.7 : 1 },
             ]}
           >
@@ -44,6 +45,7 @@ export function decisionOp(d: Decision, addr: string) {
   switch (d) {
     case 'block': return { label: 'Blocked', op: { op: 'screen' as const, addr, decision: 'block' as const } };
     case 'feed': return { label: 'To Feed', op: { op: 'screen' as const, addr, decision: 'allow' as const, target: 'feed' as const } };
+    case 'done': return { label: 'To Done', op: { op: 'screen' as const, addr, decision: 'allow' as const, target: 'done' as const } };
     case 'records': return { label: 'To Records', op: { op: 'screen' as const, addr, decision: 'allow' as const, target: 'paper-trail' as const } };
     default: return { label: 'Let in', op: { op: 'screen' as const, addr, decision: 'allow' as const, target: 'needs-answer' as const } };
   }

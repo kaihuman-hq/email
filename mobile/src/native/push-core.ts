@@ -5,6 +5,8 @@
 export function routeFromData(data: unknown): string | null {
   if (!data || typeof data !== 'object') return null;
   const d = data as Record<string, unknown>;
+  // Daily Sweep nudge (zero plan F7): {sweep: true} or {route: "sweep"}
+  if (d.sweep === true || d.route === 'sweep') return '/sweep';
   const id = d.thrid ?? d.thread;
   if (typeof id === 'string' || typeof id === 'number') return threadRoute(String(id));
   return null;
@@ -12,6 +14,7 @@ export function routeFromData(data: unknown): string | null {
 
 /** `kmail://thread/<id>` (or `/thread/<id>`) -> `/thread/<id>`. */
 export function routeFromUrl(url: string): string | null {
+  if (/^(?:kmail:\/\/|\/)sweep\/?(?:[?#]|$)/.test(url)) return '/sweep';
   const m = /^(?:kmail:\/\/|\/)thread\/([^/?#]+)/.exec(url);
   if (!m) return null;
   try { return threadRoute(decodeURIComponent(m[1])); } catch { return null; }

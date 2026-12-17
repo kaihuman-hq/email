@@ -14,6 +14,7 @@ import { runOps } from '../src/actions/run';
 import { DeckCard, type DeckHandle } from '../src/gestures/DeckCard';
 import { DeckActions, decisionOp, type Decision } from '../src/gestures/DeckActions';
 import { Close } from '../src/gestures/Glyphs';
+import { allowTarget } from '../src/gestures/deck-core';
 import { font } from '../src/theme/tokens';
 
 const END_MS = 900;
@@ -51,7 +52,8 @@ export default function ScreenerScreen() {
     const s = senders[i];
     busy.current = false;
     if (!s) return;
-    const { label, op } = decisionOp(d, s.addr);
+    // F5: "let in" follows the sender's suggested destination (machine mail to Feed / Records / Done)
+    const { label, op } = decisionOp(d === 'allow' ? allowTarget(s.suggest) : d, s.addr);
     runOps([op], label, { hide: s.thread_ids }).catch(() => {});
     const next = i + 1;
     setI(next);
@@ -60,7 +62,9 @@ export default function ScreenerScreen() {
 
   const press = (d: Decision) => {
     if (busy.current || !top.current) return;
-    busy.current = top.current.fling(d === 'block' ? 'left' : 'right', () => apply(d));
+    // the filled button is the suggestion: it does what a right swipe does
+    const go: Decision = senders && d === allowTarget(senders[i]?.suggest) ? 'allow' : d;
+    busy.current = top.current.fling(d === 'block' ? 'left' : 'right', () => apply(go));
   };
 
   const total = senders?.length ?? 0;
@@ -108,7 +112,8 @@ export default function ScreenerScreen() {
       </View>
 
       <View style={s.foot}>
-        <DeckActions onDecide={press} disabled={!senders || ended || i >= total} />
+        <DeckActions onDecide={press} disabled={!senders || ended || i >= total}
+          primary={senders?.[i]?.suggest === 'done' ? 'records' : allowTarget(senders?.[i]?.suggest) as Decision} />
       </View>
     </View>
   );
