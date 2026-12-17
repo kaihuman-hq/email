@@ -1037,15 +1037,22 @@ const ALLOW_TARGETS: [Container; 3] = [
 ];
 
 fn target_select(suggest_feed: bool) -> Markup {
-    let pick = if suggest_feed {
+    target_select_pick(if suggest_feed {
         Container::Feed
     } else {
         Container::NeedsAnswer
-    };
+    })
+}
+
+/// Zero plan F5: the select starts at the suggested destination, so `y` / Allow takes it.
+fn target_select_pick(pick: Container) -> Markup {
     html! {
         select name="target" aria-label="Allow into" {
             @for c in ALLOW_TARGETS {
                 option value=(c.as_str()) selected[c == pick] { (label(c)) }
+            }
+            @if pick == Container::Done {
+                option value="done" selected { (label(Container::Done)) }
             }
         }
     }
@@ -1067,7 +1074,17 @@ fn decide_buttons() -> Markup {
     }
 }
 
-fn screener_row(r: &ScreenerRow, now: i64) -> Markup {
+/// Hint line of a suggested Screener destination (zero plan F5).
+fn dest_hint(c: Container) -> &'static str {
+    match c {
+        Container::PaperTrail => "Looks like a notice (receipt, order, shipping): suggest Records",
+        Container::Done => "Looks like a login code: suggest Done",
+        Container::Feed => "Looks like a newsletter: suggest Feed",
+        _ => "",
+    }
+}
+
+fn screener_row(r: &ScreenerRow, now: i64, dest: Option<Container>) -> Markup {
     let t = &r.thread;
     let who = display_name(&r.from_name, &r.from_addr);
     let meta = RowMeta {
@@ -1089,7 +1106,9 @@ fn screener_row(r: &ScreenerRow, now: i64) -> Markup {
                     strong { (who) }
                     span.addr { (r.from_addr) }
                 }
-                @if t.suggest_feed {
+                @if let Some(d) = dest {
+                    span.hint data-suggest-dest=(d.as_str()) title="Suggested from the sender and the kind of mail" { (dest_hint(d)) }
+                } @else if t.suggest_feed {
                     span.hint title="Has a List-Unsubscribe header" { "Looks like a newsletter: suggest Feed" }
                 }
             }
@@ -1097,7 +1116,10 @@ fn screener_row(r: &ScreenerRow, now: i64) -> Markup {
             form.decide hx-post="/screener/decide" hx-swap="none" {
                 input type="hidden" name="gm_thrid" value=(t.gm_thrid);
                 span.decide-label { "Allow into" }
-                (target_select(t.suggest_feed))
+                (match dest {
+                    Some(d) => target_select_pick(d),
+                    None => target_select(t.suggest_feed),
+                })
                 (scope_select())
                 (decide_buttons())
             }
@@ -1107,6 +1129,15 @@ fn screener_row(r: &ScreenerRow, now: i64) -> Markup {
 
 /// Screener: per-sender decisions plus a bulk form over checked rows.
 pub fn screener_list(rows: &[ScreenerRow], total: i64) -> Markup {
+    screener_list_with(rows, total, &std::collections::HashMap::new())
+}
+
+/// [`screener_list`] with suggested destinations per thread (zero plan F5).
+pub fn screener_list_with(
+    rows: &[ScreenerRow],
+    total: i64,
+    dest: &std::collections::HashMap<i64, Container>,
+) -> Markup {
     let now = crate::db::now_unix();
     html! {
         @let h = help::container(Container::Screener);
@@ -1122,7 +1153,7 @@ pub fn screener_list(rows: &[ScreenerRow], total: i64) -> Markup {
             }
         }
         ul #threads.screener tabindex="-1" data-container="screener" {
-            @for r in rows { (screener_row(r, now)) }
+            @for r in rows { (screener_row(r, now, dest.get(&r.thread.gm_thrid).copied())) }
         }
     }
 }

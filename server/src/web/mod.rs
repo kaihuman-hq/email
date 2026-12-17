@@ -53,6 +53,7 @@ pub mod sse;
 pub mod stack_routes;
 pub mod state_routes;
 pub mod state_templates;
+pub mod suggest_routes;
 pub mod sweep_routes;
 pub mod sweep_templates;
 pub mod sync_routes;
@@ -294,6 +295,7 @@ fn limited_routes() -> Router<AppState> {
         .merge(today::router())
         .merge(home::router())
         .merge(sweep_routes::router())
+        .merge(suggest_routes::router())
         .merge(category_routes::router())
         .merge(zen::router())
         .merge(zero_routes::router())

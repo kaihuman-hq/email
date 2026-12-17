@@ -158,8 +158,9 @@ pub async fn move_thread(
     } else {
         templates::note(&note).into_response()
     };
-    res.headers_mut()
-        .insert("hx-trigger", HeaderValue::from_static("mail-changed"));
+    // Zero plan F2: a move that crossed a learning bar also carries the rule suggestion.
+    let t = super::suggest_routes::trigger(&s, id).await;
+    res.headers_mut().insert("hx-trigger", t);
     Ok(res)
 }
 

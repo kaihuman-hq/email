@@ -56,7 +56,11 @@ pub async fn trash_thread(
     }
     crate::trash::schedule(&s, id);
     let _ = s.ui_tx.send(UiEvent::ThreadUpdated { gm_thrid: id });
-    Ok(answer(&h, id, true, "Conversation deleted"))
+    let mut r = answer(&h, id, true, "Conversation deleted");
+    // Zero plan F2: a delete that crossed a learning bar also carries the rule suggestion.
+    let t = super::suggest_routes::trigger(&s, id).await;
+    r.headers_mut().insert("hx-trigger", t);
+    Ok(r)
 }
 
 /// `POST /threads/:id/untrash`: undo a delete still inside the undo window.

@@ -2,6 +2,7 @@
 // `HX-Trigger: {"suggest": {...}}` (htmx fires `suggest` on the body; `actions.ts::send` does the
 // same for its fetch POSTs, sweep.ts for its own). Shown above the toast: "Always delete from
 // Stripe? · Yes · 7 days · Not now". Chunk, loaded by `late.ts`. Pure text: suggest-core.ts.
+import htmx from 'htmx.org';
 import { toast } from './toast';
 import { type Suggest, type SuggestAct, acceptBody, actLabel, canShow } from './suggest-core';
 
@@ -61,7 +62,24 @@ export function showSuggest(s: Suggest): void {
   window.setTimeout(() => close(el), 15_000);
 }
 
+/** Rules page head list (`GET /suggestions`): accept / dismiss buttons. */
+function onListClick(e: MouseEvent): void {
+  const btn = (e.target as Element).closest<HTMLElement>('.suggest-item [data-sg-accept], .suggest-item [data-sg-dismiss]');
+  const li = btn?.closest<HTMLElement>('.suggest-item');
+  const key = li?.dataset.key;
+  if (!btn || !li || !key) return;
+  e.preventDefault();
+  li.remove();
+  if (btn.dataset.sgAccept) {
+    const a: SuggestAct = { id: btn.dataset.sgAccept, days: btn.dataset.days ? Number(btn.dataset.days) : undefined, to: btn.dataset.to };
+    void post<{ rule_id: number; applied: number }>('/suggestions/accept', acceptBody(key, a, true))
+      .then((r) => { toast(r.applied ? `Rule saved · applied to ${r.applied}` : 'Rule saved'); void htmx.ajax('get', '/smart-rules', '#pane').catch(() => undefined); },
+        () => toast('The rule could not be saved.'));
+  } else void post('/suggestions/dismiss', { key }).catch(() => undefined);
+}
+
 export function initSuggest(): void {
+  document.addEventListener('click', onListClick);
   document.body.addEventListener('suggest', (e) => {
     const d = (e as CustomEvent).detail as Partial<Suggest> & { value?: Suggest } | null;
     const s = d?.key ? (d as Suggest) : d?.value;
