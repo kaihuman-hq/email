@@ -94,8 +94,8 @@ export async function zero({ page, check, skip, seen, D }) {
   await page.goto(url('settings'));
   check('Settings has Inbox zero rows', await seen(page.getByText('Daily Sweep reminder').first()));
   await page.getByText('Unread Feed to Done').first().click();
-  await page.getByText('After 7 days', { exact: true }).first().click();
-  check('Feed expiry saved', await seen(page.getByText('After 7 days').first()));
+  await page.getByText('After 14 days', { exact: true }).last().click();
+  check('Feed expiry saved', await seen(page.getByText('After 14 days').first()));
 
   // F5: the Screener card names the suggested destination.
   if (D.zero?.screenerSuggest) {

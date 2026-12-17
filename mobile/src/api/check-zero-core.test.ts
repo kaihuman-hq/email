@@ -20,3 +20,8 @@ test('suggest checker and routing', () => {
   assert.equal(zeroChecker('home.json'), null);
   assert.equal(checkerFor('sweep.json'), checkSweep);
 });
+
+test('a batch without avatar is fine', async () => {
+  const { checkBatch } = await import('./check-zero-core.ts');
+  assert.deepEqual(checkBatch({ id: 'rest', source: 'rest', title: 'Rest', count: 1, unread: 0, why: 'x', ids: ['1'], sample: [], suggest: { action: 'done' }, alts: [] }), []);
+});

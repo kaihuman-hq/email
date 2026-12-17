@@ -145,7 +145,7 @@ export function applyZero(ctx: FixtureCtx, op0: Op): OpResult | null {
   if (op0.op !== 'sweep' && op0.op !== 'sweep_undo') return null;
   const st = state(ctx);
   const op = op0 as OpZero;
-  const seeded = st.sweep.find((x) => x.batch.id === op.batch) ?? fail('unknown batch');
+  const seeded = st.sweep.find((x) => "batch" in op && x.batch.id === op.batch) ?? fail('unknown batch');
   const b = seeded.batch;
   if (op.op === 'sweep_undo') {
     const a = st.acted.get(b.id) ?? fail('not acted');

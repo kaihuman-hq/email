@@ -32,7 +32,7 @@ export function checkBatch(v: unknown, path = 'batch'): string[] {
   else v.sample.forEach((s, i) => {
     if (!isRec(s) || !id(s.id) || !str(s.subject) || !int(s.at)) p.push(`${path}.sample[${i}]: expected {id, subject, at}`);
   });
-  if (!isRec(v.avatar) || !str(v.avatar.addr) || !str(v.avatar.name)) p.push(`${path}.avatar: expected {addr, name}`);
+  if (v.avatar !== undefined && (!isRec(v.avatar) || !str(v.avatar.addr) || !str(v.avatar.name))) p.push(`${path}.avatar: expected {addr, name} or absent`);
   p.push(...choice(v.suggest, `${path}.suggest`));
   if (!Array.isArray(v.alts)) p.push(`${path}.alts: expected array`);
   else v.alts.forEach((a, i) => p.push(...choice(a, `${path}.alts[${i}]`)));

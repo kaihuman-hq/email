@@ -145,7 +145,7 @@ export function SweepCard({ batch, depth, rule, onAct, onSkip, onOpen, ref }: Sw
           onAccessibilityAction={(e) => void (e.nativeEvent.actionName === 'act' ? fling('right', onAct) : fling('left', onSkip))}
         >
           <View style={s.top}>
-            <Avatar addr={batch.avatar.addr} name={batch.avatar.name} size={52} />
+            <Avatar addr={batch.avatar?.addr ?? ''} name={batch.avatar?.name ?? batch.title} size={52} />
             <View style={[s.chip, { borderColor: dark ? pal.line2 : pal.line }]}>
               <Text style={[s.chipText, { color: pal.fg2 }]}>{sourceLabel(batch.source)}</Text>
             </View>

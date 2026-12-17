@@ -121,8 +121,8 @@ export default function Settings() {
       title: 'Undo send', items: UNDO_SECONDS.map((n) => [String(n), `${n} seconds`] as const), cur: String(prefs.undo_seconds),
       pick: (k) => void savePref({ undo_seconds: Number(k) }),
     },
-    feed_expire: { title: 'Unread Feed to Done', items: FEED_EXPIRE, cur: prefs.feed_expire_days, pick: (k) => void savePref({ feed_expire_days: Number(k) }) },
-    records_expire: { title: 'Unread Records to Done', items: RECORDS_EXPIRE, cur: prefs.records_expire_days, pick: (k) => void savePref({ records_expire_days: Number(k) }) },
+    feed_expire: { title: 'Unread Feed to Done', items: FEED_EXPIRE, cur: prefs.feed_expire_days, pick: (k) => void savePref({ feed_expire_days: k }) },
+    records_expire: { title: 'Unread Records to Done', items: RECORDS_EXPIRE, cur: prefs.records_expire_days, pick: (k) => void savePref({ records_expire_days: k }) },
     sweep_at: {
       title: 'Daily Sweep reminder', items: SWEEP_AT, cur: prefs.sweep_at,
       pick: (k) => void savePref({ sweep_at: k, tzo: new Date().getTimezoneOffset() }),

@@ -11,7 +11,9 @@ export interface SweepSample { id: Id; subject: string; at: number }
 export interface SweepRule { key: string; text: string; action: RuleAction }
 export interface SweepBatch {
   id: string; source: SweepSource; title: string; count: number; unread: number; why: string;
-  ids: Id[]; sample: SweepSample[]; avatar: { addr: string; name: string };
+  ids: Id[]; sample: SweepSample[];
+  /** Absent for mixed batches (proposals, old to-dos, the rest). */
+  avatar?: { addr: string; name: string };
   suggest: SweepChoice; alts: SweepChoice[]; rule?: SweepRule;
 }
 /** `setup.*` true = offer that part of the one-time setup card. */
@@ -24,6 +26,8 @@ export interface Sweep {
 /** `POST /actions` op; `sweep_undo` and other undo shapes come from the server and go back unchanged. */
 export type OpZero =
   | { op: 'sweep'; batch: string; ids: Id[]; action: SweepAction; days?: number; to?: Container; until?: number; rule?: boolean }
+  /** Undo of a sweep op: the server's answer goes back unchanged (`undo` server-side; `batch` / `ids` in the fixture). */
+  | { op: 'sweep_undo'; undo: unknown }
   | { op: 'sweep_undo'; batch: string; ids: Id[] };
 
 /** One action a suggestion offers (`days` for delete_after, `to` for move). */
