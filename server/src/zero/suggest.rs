@@ -90,7 +90,100 @@ pub struct DismissOut {
     pub until: i64,
 }
 
-/// Scores one key. `None` = below every bar or guarded.
-pub fn score(_s: &Stats, _now: i64) -> Option<Suggestion> {
+mod live;
+mod rule;
+#[cfg(test)]
+mod tests;
+
+pub use live::{TOASTS_PER_DAY, after_action, list};
+pub use rule::{rule_condition, rule_input};
+
+/// `delete_after` presets (days); the suggestion takes the first >= the median age at delete.
+pub const DELETE_AFTER_PRESETS: [i64; 4] = [1, 7, 14, 30];
+
+fn action(id: &str, days: Option<i64>, to: Option<&str>) -> SuggestAction {
+    SuggestAction {
+        id: id.into(),
+        days,
+        to: to.map(str::to_string),
+    }
+}
+
+fn days_word(d: i64) -> String {
+    if d == 1 {
+        "1 day".into()
+    } else {
+        format!("{d} days")
+    }
+}
+
+/// Scores one key. `None` = below every bar or guarded (answered sender, existing rule).
+/// Human senders only get "move"; sensitive senders (finance, health, gov, personal) need
+/// double counts. Silenced keys are filtered by the caller.
+pub fn score(s: &Stats, now: i64) -> Option<Suggestion> {
+    if s.has_rule || s.answered || s.key.is_empty() {
+        return None;
+    }
+    let k = if s.sensitive { 2 } else { 1 };
+    let days = if s.first_at > 0 {
+        ((now - s.first_at).max(0) / 86_400 + 1).min(crate::db::triage_log::WINDOW_DAYS)
+    } else {
+        0
+    };
+    let name = if s.name.trim().is_empty() {
+        s.key.split_once(':').map_or(s.key.as_str(), |(_, v)| v)
+    } else {
+        s.name.trim()
+    };
+    let out = |text: String, n: i64, unopened: i64, actions: Vec<SuggestAction>| {
+        Some(Suggestion {
+            key: s.key.clone(),
+            text,
+            evidence: Evidence { n, unopened, days },
+            actions,
+        })
+    };
+    if !s.human && s.deleted >= 3 * k {
+        if s.deleted_unopened * 5 >= s.deleted * 4 {
+            return out(
+                format!(
+                    "You deleted {} from {name}, {} unopened. Always delete?",
+                    s.deleted, s.deleted_unopened
+                ),
+                s.deleted,
+                s.deleted_unopened,
+                vec![
+                    action("delete", None, None),
+                    action("delete_after", Some(7), None),
+                ],
+            );
+        }
+        let d = DELETE_AFTER_PRESETS
+            .into_iter()
+            .find(|p| p * 86_400 >= s.delete_age_median)
+            .unwrap_or(30);
+        return out(
+            format!("Delete {name} mail after {}?", days_word(d)),
+            s.deleted,
+            s.deleted_unopened,
+            vec![action("delete_after", Some(d), None)],
+        );
+    }
+    if !s.human && s.done_unopened >= 5 * k && s.done_unopened * 5 >= s.done * 4 {
+        return out(
+            format!("Skip the inbox for {name} (straight to Done)?"),
+            s.done,
+            s.done_unopened,
+            vec![action("archive", None, None)],
+        );
+    }
+    if s.done_from_needs >= 5 * k {
+        return out(
+            format!("Send {name} to Records?"),
+            s.done_from_needs,
+            0,
+            vec![action("move", None, Some("paper-trail"))],
+        );
+    }
     None
 }

@@ -37,6 +37,7 @@ pub async fn tick(state: &AppState, now: i64) -> usize {
         .call(move |c| {
             let tx = c.transaction()?;
             crate::db::rule_runs::prune_if_due(&tx, now)?;
+            crate::db::triage_log::prune_if_due(&tx, now)?;
             let mut changed = Vec::new();
             let mut ops = Vec::new();
             for id in thread_state::due_snoozes(&tx, now)? {
@@ -99,7 +100,7 @@ pub async fn delete_due(state: &AppState, now: i64) -> Result<Vec<i64>, crate::d
             for (id, label) in rows {
                 if crate::workflow::delete_after::parse(&label).is_some_and(|d| d <= today)
                     && !ids.contains(&id)
-                    && crate::db::trash::trash(c, id)?
+                    && crate::db::triage_log::trash(c, id, "expire", &[])?
                 {
                     ids.push(id);
                     // Drop the schedule labels (locally + Gmail) so a restore is not trashed again.

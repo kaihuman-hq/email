@@ -43,6 +43,7 @@ pub mod thread_state;
 pub mod threads;
 pub mod today;
 pub mod trash;
+pub mod triage_log;
 pub mod vocab_words;
 pub mod workflow;
 pub mod zero;

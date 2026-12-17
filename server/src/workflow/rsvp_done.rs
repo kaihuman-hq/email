@@ -36,7 +36,7 @@ pub async fn after_answer(s: &AppState, thrid: i64) -> Option<Container> {
     if !moves_from(prev) {
         return None;
     }
-    match move_thread_core(s, thrid, Container::Done, Always::No).await {
+    match move_thread_core(s, thrid, Container::Done, Always::No, "key").await {
         Ok((m, _)) => Some(m.previous).filter(|p| moves_from(*p)),
         Err(e) => {
             tracing::warn!(thrid, "rsvp: move to Done failed: {e:?}");

@@ -428,6 +428,7 @@ pub fn apply_to_existing(
 ) -> DbResult<ApplyReport> {
     let tx = conn.transaction()?;
     let mut report = ApplyReport::default();
+    let me: Vec<String> = cfg.identities.iter().map(|i| i.email.clone()).collect();
     for (id, src) in thread_rule_sources(&tx, cfg)? {
         if !rule.matches(&src.input()) {
             continue;
@@ -452,6 +453,7 @@ pub fn apply_to_existing(
             eff.push(a);
         }
         let eff = eff.with_dev_label(&cfg.dev.label);
+        super::triage_log::record_effects(&tx, id, &eff, "rule", &me, now_unix())?;
         if let Some(applied) = super::workflow::apply_effects(&tx, id, &eff)?
             && (!applied.ops.is_empty() || applied.trashed || eff.needs_action.is_some() || eff.dev)
         {

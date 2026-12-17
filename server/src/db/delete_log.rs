@@ -207,7 +207,7 @@ pub fn facts(
 }
 
 /// `List-Id` value -> its `<id>` part (or the trimmed value), lowercase.
-fn list_key(v: &str) -> String {
+pub(crate) fn list_key(v: &str) -> String {
     let v = v.trim();
     let id = match (v.rfind('<'), v.rfind('>')) {
         (Some(l), Some(r)) if l < r => &v[l + 1..r],
