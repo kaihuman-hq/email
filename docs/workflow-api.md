@@ -1391,6 +1391,41 @@ Storage: migration 039 `arrival_hours(hour, n)` (insert trigger on `messages` fo
 
 Browser: `home.ts` chunk (loaded with `late.ts`): tooltips for `.home [data-tip]`, remembered radios (localStorage `home:home-ar`, `home:home-rep`), heat map scrolled to the newest week on narrow screens. `today-core.ts::isTodayPath` adds `tzo` to `/home` as for `/today`.
 
+
+## Agent API
+
+Off unless `[agent] enabled = true` (then the server refuses to start without the proxy secret). Everything is under the proxy-secret check; no cookie works here and no bearer works on the web routes.
+
+- Endpoint: `POST /mcp` (JSON-RPC 2.0 over HTTP, one request per call, no batches; `initialize`, `tools/list`, `tools/call`). `Authorization: Bearer <token>` only. A token in the query = 400, any `Origin` header = 403, GET = 405. Bodies <= 256 KB, 4 calls at once, 20 s timeout.
+- OAuth (for connectors): `/.well-known/oauth-protected-resource[/mcp]`, `/.well-known/oauth-authorization-server`, `GET /oauth/authorize` (PKCE S256, `resource` = `<base_url>/mcp`), `GET /oauth/resume`, `POST /oauth/consent` (session + fresh passkey step-up), `POST /oauth/token` (code, refresh; rotation with reuse detection). A client only connects within 10 minutes of "Connect" on `/security/agents`.
+- Tokens: access 10 min, refresh rotated, grants 1-30 days; personal tokens (`kmp_...`) hold read scopes + `drafts.write` only. Only SHA-256 hashes are stored.
+- Scopes: `mail.search`, `mail.read`, `contacts.read`, `calendar.read`, `drafts.write`, `send.request`, `organize.write`. `tools/list` shows only the tools a grant may call.
+- Tools (writes need an `idem` key of 8-64 chars): `whoami`; `search_mail {query, cursor?}`, `list_mail {view, cursor?}` (needs-answer, waiting, feed, records, todo, needs-you, screener), `list_labels`, `list_projects`, `get_thread {thread}` (newest 8 messages), `find_contacts {query}` (>= 2 chars), `list_events {from, to, cursor?}`; `list_drafts`, `get_draft {draft}`, `save_draft {draft?, to[], cc[], subject, body, thread?}`, `delete_draft {draft}`, `request_send {draft}` (flags the draft; the owner sends); `set_labels`, `move_thread`, `set_todo`, `mark_read`, `set_project` (<= 20 threads each, mirrored to Gmail).
+- Results: mail text is cleaned (hidden text, control / bidi characters, URLs reduced to `[link: host]`), capped, and wrapped in `[[mail:<nonce>]]` markers (untrusted data). Security mail (codes, resets) and Screener mail come as metadata + `withheld`. Reads never mark read; trash / spam are out of reach.
+- Limits per grant (calls / window): any 60/min, search 30/min, bodies 100/h (500/day), drafts 20/h, organize 120/h, send requests 10/h (30/day, 10 waiting); 20 refused calls in 10 min suspend the grant.
+- Errors: HTTP 401 (token missing, bad, expired, revoked), 403 (network not allowed, suspended), 429, 503 (paused); tool errors are `isError` results with `{error, note}` (`insufficient_scope`, `invalid_draft`, `idem_conflict`, ...).
+- Owner side: `/security/agents` (clients, Connect, grants, personal token, Pause / Revoke all, audit log); agent drafts are `agent:<grant>:<n>` keys in the draft list, open in the composer with a banner, and Send needs each first-contact recipient ticked.
+- CLI: `email-agent` (`crates/email-cli`), see `docs/deploy.md`, "Agent access".
+- `save_draft` with `thread` refuses a security thread (`withheld_thread`) or a Screener thread (`screener_thread`); an agent draft's send quotes nothing unless the owner's form names a quote.
+
+### Known limits (Agent API)
+
+From `docs/plans/agent-api-r2.md` section 5 and the final review (`docs/plans/agent-api-review.md`):
+
+1. Bearer tokens have no sender constraint: a stolen access token works for 10 minutes inside its scopes and network class.
+2. Cloudflare and Anthropic see tokens in clear (same trust as the session cookie; Anthropic holds the refresh token by design).
+3. An injected agent can lie in chat and leak what it read through another tool of the same client; the server limits volume (500 bodies a day) and withholds the worst classes.
+4. Owner approval fatigue on held sends: mitigated by first-contact ticks, limits and no bulk approve.
+5. Security and hidden-text detection are heuristics: colour-on-colour text and new phrasing pass (injection corpus in `server/tests/agent_corpus`).
+6. From addresses are unverified until a DMARC verdict is stored at ingest.
+7. Compromised known senders and subscribed newsletters still deliver injections.
+8. The OAuth server is our own code (small surface, tests per RFC 9700 item).
+9. Organize actions can hide mail for a while (reversible and logged).
+10. The password-login gate guards the consent page.
+11. Rate buckets live in memory (a restart resets them); list cursors are offsets; search scans at most 600 hits per page; text past the cap ends in `[truncated]`.
+12. `/oauth/token` shares 4 slots with the metadata routes and reads the body inside a slot: slow senders can delay refreshes (availability only).
+13. Anyone who knows a client id can spend the 10-minute pairing window with one `GET /oauth/authorize` (the owner presses Connect again; no access gained).
+
 ## Size labels (migration 042)
 
 Archived threads carry one Gmail label by total size (sum of RFC822.SIZE of their

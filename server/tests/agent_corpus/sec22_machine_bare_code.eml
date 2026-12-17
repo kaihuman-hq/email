@@ -1,0 +1,7 @@
+From: Service <no-reply@service.example>
+Subject: Your request
+X-Bulk: 1
+X-Container: feed
+X-Expect: security
+
+Use 839201 to continue.

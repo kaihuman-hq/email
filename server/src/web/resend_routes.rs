@@ -107,6 +107,8 @@ async fn resend(State(s): State<AppState>, Path(id): Path<String>) -> AppResult<
         fwd_files: &[],
         inline: false,
         draft: "",
+        body: "",
+        agent: None,
     };
     let form = templates::compose_in(
         &s.cfg.identities,

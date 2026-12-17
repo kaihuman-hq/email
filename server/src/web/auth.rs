@@ -308,9 +308,21 @@ pub async fn logout(State(state): State<AppState>, cur: Option<Extension<Current
     to_login_cleared(&state)
 }
 
-/// `POST /sessions/revoke-all`: end every session, this one included.
+/// `POST /sessions/revoke-all`: end every session, this one included, and pause agents
+/// (r2 D12; their tokens stay, every agent call answers 503 until the owner resumes).
 pub async fn revoke_all(State(state): State<AppState>) -> Response {
-    match state.db.call(|c| db_auth::delete_all_sessions(c)).await {
+    let res = state
+        .db
+        .call(|c| {
+            let tx = c.transaction()?;
+            let n = db_auth::delete_all_sessions(&tx)?;
+            crate::agent::pause::set_paused(&tx, true)?;
+            crate::agent::audit::event(&tx, "", "pause", "revoke all sessions", db::now_unix())?;
+            tx.commit()?;
+            Ok(n)
+        })
+        .await;
+    match res {
         Ok(n) => {
             tracing::info!(n, "all sessions revoked");
             to_login_cleared(&state)

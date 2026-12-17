@@ -308,3 +308,20 @@ async fn test(State(s): State<AppState>) -> AppResult<Json<serde_json::Value>> {
         "devices": r.devices,
     })))
 }
+
+/// Agent events for the bell and push (plan WP-A): a pending note (`/notify/pending`) plus a
+/// payload-less push ring. Failures are logged, never fatal.
+pub async fn agent_pending(s: &AppState, title: &str, body: &str) {
+    let (t, b) = (title.to_string(), body.to_string());
+    if let Err(e) =
+        s.db.call(move |c| store::add_note(c, now_unix(), None, &t, &b))
+            .await
+    {
+        tracing::warn!(error = %e, "agent note failed");
+        return;
+    }
+    let s = s.clone();
+    tokio::spawn(async move {
+        crate::push::push_all(&s).await;
+    });
+}

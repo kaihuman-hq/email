@@ -60,6 +60,9 @@ pub struct Config {
     /// `[push]`: Web Push for desktop notifications.
     #[serde(default)]
     pub push: PushConfig,
+    /// `[agent]`: OAuth + MCP access for agents (off by default; needs the proxy secret).
+    #[serde(default)]
+    pub agent: AgentConfig,
     #[serde(skip)]
     engine: std::sync::OnceLock<std::sync::Arc<crate::workflow::Engine>>,
 }
@@ -578,6 +581,18 @@ fn default_kaihuman_app_url() -> String {
     "https://app.kaihuman.com".into()
 }
 
+/// `[agent]`: agent access (`docs/plans/agent-api-plan.md`). Off by default. With it on the
+/// server refuses to start without the proxy secret (`web::try_router`).
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    /// Networks of grants with `net = anthropic` (CIDR strings). Empty: such grants are refused.
+    #[serde(default)]
+    pub anthropic_cidrs: Vec<String>,
+}
+
 /// `[push]`: payload-less Web Push (VAPID) so notifications arrive with the tab closed.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -784,6 +799,13 @@ impl Config {
             return Err(ConfigError::Invalid(
                 "more than one identity has default = true".into(),
             ));
+        }
+        for c in &self.agent.anthropic_cidrs {
+            if crate::agent::net::Cidr::parse(c).is_none() {
+                return Err(ConfigError::Invalid(format!(
+                    "agent.anthropic_cidrs: `{c}` is not a CIDR"
+                )));
+            }
         }
         let engine = crate::workflow::Engine::from_config(self).map_err(ConfigError::Invalid)?;
         let _ = self.engine.set(std::sync::Arc::new(engine));

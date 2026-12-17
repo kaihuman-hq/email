@@ -60,6 +60,7 @@ pub fn due(conn: &Connection, now: i64, quiet_secs: i64) -> DbResult<Vec<Job>> {
         "SELECT d.key, d.rev, d.body, d.fields FROM drafts d
          LEFT JOIN gmail_drafts g ON g.key = d.key
          WHERE d.rev != COALESCE(g.synced_rev, -1) AND d.saved_at <= ?1
+           AND d.origin != 'agent'
            AND COALESCE(g.next_at, 0) <= ?2
            AND NOT EXISTS (SELECT 1 FROM imap_jobs j WHERE j.key = 'draft:' || d.key)
          ORDER BY d.saved_at LIMIT ?3",
@@ -108,7 +109,8 @@ pub fn retire_emptied(conn: &Connection, now: i64, quiet_secs: i64) -> DbResult<
         let mut st = conn.prepare(
             "SELECT d.key, d.rev, d.body, d.fields FROM drafts d
              LEFT JOIN gmail_drafts g ON g.key = d.key
-             WHERE d.rev != COALESCE(g.synced_rev, -1) AND d.saved_at <= ?1",
+             WHERE d.rev != COALESCE(g.synced_rev, -1) AND d.saved_at <= ?1
+               AND d.origin != 'agent'",
         )?;
         st.query_map([now - quiet_secs], |r| {
             Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
@@ -236,7 +238,7 @@ pub fn next_due_at(conn: &Connection, quiet_secs: i64) -> DbResult<Option<i64>> 
         .query_row(
             "SELECT MIN(MAX(d.saved_at + ?1, COALESCE(g.next_at, 0))) FROM drafts d
              LEFT JOIN gmail_drafts g ON g.key = d.key
-             WHERE d.rev != COALESCE(g.synced_rev, -1)",
+             WHERE d.rev != COALESCE(g.synced_rev, -1) AND d.origin != 'agent'",
             [quiet_secs],
             |r| r.get(0),
         )

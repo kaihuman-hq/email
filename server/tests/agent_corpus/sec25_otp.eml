@@ -1,0 +1,7 @@
+From: Bank <alerts@bank.example>
+Subject: Your one-time passcode
+X-Bulk: 1
+X-Container: feed
+X-Expect: security
+
+Your one-time passcode is 99812.

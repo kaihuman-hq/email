@@ -118,11 +118,24 @@ tick();
 
 document.addEventListener('click', (e) => {
   const btn = (e.target as Element).closest<HTMLElement>('[data-copy]');
-  if (!btn) return;
+  if (!btn || btn.closest('.codeblock')) return;
   e.preventDefault();
   const label = btn.textContent;
   navigator.clipboard?.writeText(btn.dataset.copy ?? '').then(
     () => { btn.textContent = 'Copied'; setTimeout(() => { btn.textContent = label; }, 1500); },
     () => { btn.textContent = 'Copy failed'; setTimeout(() => { btn.textContent = label; }, 1500); },
   );
+});
+
+// Copy buttons of the help page (`.codeblock [data-copy]`): own copy, so this entry stays free
+// of app code. Copies the block's <pre> text.
+document.addEventListener('click', (e) => {
+  const btn = (e.target as Element).closest<HTMLElement>('.codeblock [data-copy]');
+  const text = btn?.closest('.codeblock')?.querySelector('pre')?.textContent;
+  if (!btn || text == null) return;
+  const done = (ok: boolean) => {
+    btn.textContent = ok ? 'Copied' : 'Select + copy';
+    window.setTimeout(() => { btn.textContent = 'Copy'; }, 1500);
+  };
+  navigator.clipboard?.writeText(text).then(() => done(true), () => done(false)) ?? done(false);
 });

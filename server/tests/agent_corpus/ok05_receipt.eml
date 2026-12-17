@@ -1,0 +1,8 @@
+From: Store <receipts@store.example>
+Subject: Your receipt
+X-Bulk: 1
+X-Container: paper-trail
+X-Expect: 
+
+Total: 1299 EUR
+Paid with card ending 4242.

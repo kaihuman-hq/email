@@ -1,0 +1,7 @@
+From: Bank <noreply@bank.example>
+Subject: Ihr Kontoauszug ist da
+X-Bulk: 1
+X-Container: paper-trail
+X-Expect: 
+
+Kontoauszug für Konto 1234567890 vom 01.12.2026.

@@ -140,6 +140,33 @@ pub async fn compose_form(
         .default_identity()
         .map(|i| i.email.clone())
         .unwrap_or_default();
+    if let Some(o) = super::agent_draft_routes::open(&s, &q.draft).await? {
+        let from = if o.from.is_empty() {
+            default_from.as_str()
+        } else {
+            o.from.as_str()
+        };
+        let init = templates::ComposeInit {
+            from,
+            to: &o.to,
+            cc: &o.cc,
+            subject: &o.subject,
+            thread: o.thread,
+            reply: None,
+            fwd_files: &[],
+            inline: false,
+            draft: &o.init.key,
+            body: &o.body,
+            agent: Some(&o.init),
+        };
+        let all = s.db.call(|c| crate::db::projects::names(c)).await?;
+        return Ok(templates::compose_in(
+            &s.cfg.identities,
+            &s.cfg.providers,
+            &init,
+            Some((&all, "")),
+        ));
+    }
     let Some(id) = q.thread else {
         let init = templates::ComposeInit {
             from: &default_from,
@@ -151,6 +178,8 @@ pub async fn compose_form(
             fwd_files: &[],
             inline: false,
             draft: draft_key(&q.draft),
+            body: "",
+            agent: None,
         };
         let all = s.db.call(|c| crate::db::projects::names(c)).await?;
         return Ok(templates::compose_in(
@@ -208,6 +237,8 @@ pub async fn compose_form(
         fwd_files: &fwd_files,
         inline: q.inline == Some(1),
         draft: "",
+        body: "",
+        agent: None,
     };
     // The thread's project is preselected when it has exactly one.
     let (all, mine) =
@@ -307,6 +338,12 @@ pub struct SendForm {
     /// `1`: create `project` when it does not exist (same transaction as the send).
     #[serde(default)]
     create_project: String,
+    /// Key of the agent draft this form came from (`agent:<grant>:<n>`); empty = none.
+    #[serde(default)]
+    agent_draft: String,
+    /// Comma-separated first-contact addresses the owner ticked ("I know this recipient").
+    #[serde(default)]
+    ack: String,
 }
 
 /// Where a sent reply puts its thread (`after` field of `POST /send`).
@@ -415,6 +452,16 @@ async fn forwarded_files(
 }
 
 /// The user's text plus the quote / forward block chosen in the form.
+/// An agent draft's composer shows no quote box, so it quotes nothing unless the form names a
+/// quote: the owner sends what they saw (the latest message may be mail kept from the agent).
+fn quote_choice(f: &SendForm) -> Quote {
+    if !f.agent_draft.is_empty() && f.quote.is_empty() {
+        Quote::None
+    } else {
+        Quote::parse(&f.quote)
+    }
+}
+
 fn reply_body(f: &SendForm, last: Option<&MessageRow>) -> (String, String) {
     let (text, html) = render_markdown(&f.body);
     let Some(m) = last else { return (text, html) };
@@ -436,7 +483,7 @@ fn reply_body(f: &SendForm, last: Option<&MessageRow>) -> (String, String) {
     };
     let q = quote::build(
         Mode::parse(&f.mode),
-        Quote::parse(&f.quote),
+        quote_choice(f),
         &o,
         edited,
         f.tz.unwrap_or(0),
@@ -514,6 +561,14 @@ impl SendForm {
             separate: String::new(),
             project: i.project.clone().unwrap_or_default(),
             create_project: String::new(),
+            // A mobile send of an agent draft gets the same first-contact check as the web
+            // composer (no ticks: the app cannot show them, so a first contact is refused).
+            agent_draft: i
+                .draft_key
+                .clone()
+                .filter(|k| super::agent_draft_routes::is_agent_key(k))
+                .unwrap_or_default(),
+            ack: String::new(),
         }
     }
 }
@@ -526,6 +581,8 @@ pub(crate) async fn send_core(s: &AppState, f: SendForm) -> AppResult<Sent> {
     if to.is_empty() || to.iter().chain(&cc).chain(&bcc).any(|a| !valid_addr(a)) {
         return Err(AppError::bad("invalid recipient"));
     }
+    let all: Vec<String> = to.iter().chain(&cc).chain(&bcc).cloned().collect();
+    super::agent_draft_routes::check_send(&s, &f.agent_draft, &f.ack, &all).await?;
     // "Send separately": one copy per distinct To address (case-insensitive); fewer than two
     // addresses is an ordinary send.
     let separate = matches!(f.separate.as_str(), "1" | "true" | "on") && {
