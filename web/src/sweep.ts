@@ -57,7 +57,20 @@ function reload(): void {
   void htmx.ajax('get', '/sweep', '#list').catch(() => undefined);
 }
 
-function undo(res: ActResult, title: string): void {
+/** Batches acted on in this tab: a list refresh that started before the act committed (SSE,
+ * cached paint) must not bring them back, or the next Enter acts on them twice. */
+const acted = new Map<string, number>();
+const ACTED_MS = 30_000;
+function dropActed(): void {
+  const now = Date.now();
+  for (const [id, at] of acted) if (now - at > ACTED_MS) acted.delete(id);
+  document.querySelectorAll<HTMLElement>('#sweep-batches > li.sweep-batch').forEach((li) => { if (acted.has(li.dataset.batch ?? '')) li.remove(); });
+  if (!page()) return;
+  if (!batches().length) showEnd(); else updateHead();
+}
+
+function undo(res: ActResult, title: string, id: string): void {
+  acted.delete(id);
   void post('/sweep/undo', { undo: JSON.stringify(res.undo ?? null), rule_id: res.rule_id != null ? String(res.rule_id) : '' })
     .then(() => { toast(`${title}: undone`); htmx.trigger(document.body, 'mail-changed'); reload(); },
       () => toast('That could not be undone.'));
@@ -76,17 +89,18 @@ async function act(b: HTMLElement, action: Action | 'suggest', extra?: Act): Pro
   const all = batches().map((x) => x.dataset.batch!);
   const next = nextFocus(all, b.dataset.batch!);
   b.classList.add('leaving');
+  acted.set(b.dataset.batch!, Date.now());
   idx = next < 0 ? 0 : next;
   if (next < 0) showEnd(); else { paint(); updateHead(); }
   let res: ActResult;
   try { res = await post<ActResult>('/sweep/act', body); }
-  catch { toast('That change could not be saved.'); reload(); return; }
-  if (res.unsub_failed) { toast('Unsubscribe failed, nothing deleted'); reload(); return; }
-  window.setTimeout(() => b.remove(), 260);
+  catch { acted.delete(b.dataset.batch!); toast('That change could not be saved.'); reload(); return; }
+  if (res.unsub_failed) { acted.delete(b.dataset.batch!); toast('Unsubscribe failed, nothing deleted'); reload(); return; }
+  window.setTimeout(() => { b.remove(); dropActed(); }, 260);
   htmx.trigger(document.body, 'mail-changed');
   const n = shown.action === 'keep' ? ids.length : res.done.length;
   const msg = doneText(title, n, shown) + (res.rule_id != null ? ' · rule saved' : '');
-  toast(msg, shown.action === 'keep' && res.undo == null ? undefined : () => undo(res, title));
+  toast(msg, shown.action === 'keep' && res.undo == null ? undefined : () => undo(res, title, b.dataset.batch!));
   if (res.suggest) htmx.trigger(document.body, 'suggest', res.suggest);
 }
 
@@ -168,12 +182,12 @@ function syncHints(): void {
 export function initSweep(): void {
   document.addEventListener('keydown', onKey, true);
   document.addEventListener('click', onClick);
-  const start = () => { syncHints(); if (page()) { idx = 0; paint(false); document.getElementById('sweep-batches')?.focus({ preventScroll: true }); } };
+  const start = () => { syncHints(); if (page()) { dropActed(); idx = 0; paint(false); document.getElementById('sweep-batches')?.focus({ preventScroll: true }); } };
   document.body.addEventListener('htmx:afterSwap', (e) => {
     if ((e as CustomEvent).detail?.target?.id === 'list') start();
   });
   // Cached paints (list-cache) replace #list without an htmx swap: follow its children too.
   const list = document.getElementById('list');
-  if (list) new MutationObserver(() => { if (!!page() !== document.getElementById('hints')?.classList.contains('sweep-mode')) syncHints(); }).observe(list, { childList: true });
+  if (list) new MutationObserver(() => { if (page() && acted.size) dropActed(); if (!!page() !== document.getElementById('hints')?.classList.contains('sweep-mode')) syncHints(); }).observe(list, { childList: true });
   start();
 }

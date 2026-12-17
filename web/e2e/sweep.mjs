@@ -113,14 +113,16 @@ if (shots) {
 
   // Enter on every batch reaches the end card.
   let n = 0;
+  let acts = 0;
+  const left = (await batches(p)).length;
   while ((await batches(p)).length && n < 60) {
     r = actResponse(p);
     await p.keyboard.press('Enter');
-    await r.catch(() => {});
+    await r.then(() => acts++, () => {});
     await settle(p, 300);
     n++;
   }
-  check('Enter per batch ends at the end card', !!(await p.$('#sweep .sweep-end')), `${n} presses`);
+  check('Enter per batch ends at the end card', !!(await p.waitForSelector('#sweep .sweep-end', { timeout: 3000 }).catch(() => null)), `${n} presses, ${acts} acts, ${left} batches`);
   await settle(p, 600);
   await shot(p, 'zero-end', 'light');
   check('no page errors (sweep)', errors.length === 0, errors.join(' | '));

@@ -273,7 +273,7 @@ pub fn assemble(ths: &[Th], cx: &Ctx) -> Vec<Batch> {
         t.automated && open_box(&t.container) && superseded(t, cx)
     });
     let mut bs = Vec::new();
-    for (g, ts) in group_by(&sup, |t| t.group.clone().unwrap_or_default()) {
+    for (g, mut ts) in group_by(&sup, |t| t.group.clone().unwrap_or_default()) {
         let ci = cx.newest.get(&g).and_then(|n| n.kind) == Some(Kind::Ci);
         let title = title_of(ts[0]);
         let why = if ci {
@@ -287,6 +287,18 @@ pub fn assemble(ths: &[Th], cx: &Ctx) -> Vec<Batch> {
                 plural(ts.len(), "older update", "older updates")
             )
         };
+        // The resolving mail itself (passed run, "delivered") needs no answer either: one batch.
+        if let Some(n) = cx.newest.get(&g)
+            && let Some(t) = ths.iter().find(|t| {
+                t.id == n.id
+                    && !taken.contains(&t.id)
+                    && !cx.swept.contains(&t.id)
+                    && t.automated
+                    && open_box(&t.container)
+            })
+        {
+            ts.push(t);
+        }
         let mut b = batch(
             format!("superseded:{g}"),
             Source::Superseded,

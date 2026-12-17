@@ -289,7 +289,6 @@ async fn batches_come_in_source_order_one_thread_once_people_never() {
             ("expired:code", Source::Expired),
             ("superseded:github:acme/app", Source::Superseded),
             ("notice:from:noreply@stripe.com", Source::Notice),
-            ("notice:stack:github:acme/app", Source::Notice),
             ("feed:from:digest@dev.example", Source::Feed),
             ("todo:stale", Source::Todo),
             ("rest", Source::Rest),
@@ -305,7 +304,7 @@ async fn batches_come_in_source_order_one_thread_once_people_never() {
     assert_eq!(sw.total, n as i64);
     assert_eq!(
         sw.est_seconds,
-        7 * email_server::zero::sweep::SECONDS_PER_BATCH
+        6 * email_server::zero::sweep::SECONDS_PER_BATCH
     );
 
     let b = |id: &str| sw.batches.iter().find(|b| b.id == id).unwrap();
@@ -318,8 +317,8 @@ async fn batches_come_in_source_order_one_thread_once_people_never() {
     assert_eq!(stripe.avatar.as_ref().unwrap().addr, STRIPE);
     let rule = stripe.rule.as_ref().expect("plain rule hint");
     assert_eq!(rule.key, "from:noreply@stripe.com");
-    assert_eq!(b("superseded:github:acme/app").ids, vec!["20"]);
-    assert_eq!(b("notice:stack:github:acme/app").ids, vec!["21"]);
+    // The passed run itself is nothing to answer: it goes with the runs it superseded.
+    assert_eq!(b("superseded:github:acme/app").ids, vec!["21", "20"]);
     let feed = b("feed:from:digest@dev.example");
     assert_eq!(
         feed.suggest.action,

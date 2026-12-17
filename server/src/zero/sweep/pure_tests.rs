@@ -146,3 +146,29 @@ fn swept_threads_are_in_no_batch() {
     let ids: Vec<&str> = b.iter().map(|b| b.id.as_str()).collect();
     assert_eq!(ids, vec!["notice:from:a@y.example"]);
 }
+
+#[test]
+fn newest_passed_run_joins_its_superseded_batch() {
+    let mut old = th(1, "needs-answer", "ci@x.example", 3 * DAY);
+    old.kind = Some(Kind::Ci);
+    old.group = Some("ci:r".into());
+    let mut new = th(2, "needs-answer", "ci@x.example", DAY);
+    new.kind = Some(Kind::Ci);
+    new.group = Some("ci:r".into());
+    new.subject = "Run passed".into();
+    let mut c = cx();
+    c.newest.insert(
+        "ci:r".into(),
+        Newest {
+            id: 2,
+            at: NOW - DAY,
+            kind: Some(Kind::Ci),
+            subject: "Run passed".into(),
+        },
+    );
+    let b = assemble(&[old, new], &c);
+    assert_eq!(b.len(), 1, "{b:#?}");
+    assert_eq!(b[0].id, "superseded:ci:r");
+    assert_eq!(b[0].ids, vec!["2", "1"]);
+    assert_eq!(b[0].why, "1 older run · the newest passed");
+}
