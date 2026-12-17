@@ -28,8 +28,30 @@ async fn main() -> anyhow::Result<()> {
         .map(|i| i.email.clone())
         .chain([cfg.gmail.username.clone()])
         .collect();
+    let me_notice = me.clone();
     db.call(move |c| email_server::db::stats::rebuild(c, &me))
         .await?;
+    // Zero plan F3: notice kinds of mail stored before migration 043, in small batches.
+    {
+        let db = db.clone();
+        tokio::spawn(async move {
+            let me = Arc::new(me_notice);
+            loop {
+                let me = me.clone();
+                match db
+                    .call(move |c| email_server::db::notice::backfill(c, &me, 200))
+                    .await
+                {
+                    Ok(false) => tokio::time::sleep(std::time::Duration::from_millis(50)).await,
+                    Ok(true) => break,
+                    Err(e) => {
+                        tracing::warn!(error = %e, "notice kind backfill stopped");
+                        break;
+                    }
+                }
+            }
+        });
+    }
     // fix2 search: words of mail stored before migration 032, in small batches.
     {
         let db = db.clone();

@@ -14,7 +14,7 @@ use super::error::{AppError, AppResult};
 use super::routes::{FilterQuery, list_filter, my_addrs};
 use super::workflow_routes::{apply_bulk, changed, reply};
 use super::{AppState, UiEvent, templates};
-use crate::db::{Container, threads, trash};
+use crate::db::{Container, threads};
 use crate::workflow::smart::Effects;
 
 pub fn router() -> Router<AppState> {
@@ -128,11 +128,12 @@ pub async fn run(
                 .collect();
         }
     } else {
+        let me = super::routes::my_addrs(&s);
         let done =
             s.db.call(move |x| {
                 let mut done = Vec::new();
                 for id in ids {
-                    if trash::trash(x, id)? {
+                    if crate::db::triage_log::trash(x, id, "bulk", &me)? {
                         done.push(id);
                     }
                 }

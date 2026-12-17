@@ -953,14 +953,34 @@ pub(super) fn queue_imap(s: &AppState, cmd: ImapCommand, gm_thrid: i64) -> AppRe
 
 /// Move a thread, update SQLite, queue the Gmail label change and notify the UI. The queue rows
 /// are stored in the same transaction as the move: a failed insert leaves the thread untouched.
+/// Logged to `triage_log` as a key action ([`apply_container_via`] names another `via`).
 pub async fn apply_container(
     s: &AppState,
     gm_thrid: i64,
     target: Container,
 ) -> AppResult<Container> {
+    apply_container_via(s, gm_thrid, target, "key").await
+}
+
+/// [`apply_container`] with the `triage_log` `via` (`key | bulk | sweep | rule | expire | api`).
+pub async fn apply_container_via(
+    s: &AppState,
+    gm_thrid: i64,
+    target: Container,
+    via: &'static str,
+) -> AppResult<Container> {
+    let me = my_addrs(s);
     let prev =
         s.db.call(move |c| {
             let tx = c.transaction()?;
+            crate::db::triage_log::record_move(
+                &tx,
+                gm_thrid,
+                target,
+                via,
+                &me,
+                crate::db::now_unix(),
+            )?;
             // An explicit move ends a to-do (label removed).
             let todo_ops = crate::db::thread_state::clear_todo_for_move(&tx, gm_thrid)?;
             let prev = threads::set_container(&tx, gm_thrid, target)?;

@@ -2473,6 +2473,11 @@ fn ingest_parsed(
                     .cloned(),
             );
             let to: Vec<String> = nm.to_addrs.iter().chain(&nm.cc_addrs).cloned().collect();
+            let notice_kind: Option<String> = conn.query_row(
+                "SELECT notice_kind FROM threads WHERE gm_thrid = ?1",
+                [gm_thrid],
+                |r| r.get(0),
+            )?;
             let input = RuleInput {
                 from_addr: &nm.from_addr,
                 from_name: &nm.from_name,
@@ -2481,6 +2486,7 @@ fn ingest_parsed(
                 headers: &nm.headers,
                 group_key: group.as_ref().map(|g| g.key.as_str()),
                 labels: &labels_now,
+                kind: notice_kind.as_deref(),
             };
             let (effects, hits) = smart::evaluate(rules, &input);
             let effects = effects.with_dev_label(&cfg.dev.label);
@@ -2555,6 +2561,12 @@ fn classify_message(
         bulk_hint: nm.headers.is_empty() && (container == Container::Feed || suggest_feed),
     };
     let group = engine.classify(&facts);
+    crate::db::notice::record(
+        conn,
+        nm.gm_thrid,
+        nm.received_at,
+        crate::workflow::notice::kind(&facts),
+    )?;
     if let Some(g) = &group {
         wf::set_group(conn, nm.gm_thrid, Some(g))?;
     }

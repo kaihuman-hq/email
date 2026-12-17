@@ -114,6 +114,7 @@ fn action_text(a: &Action) -> String {
         Action::SetNeedsAction { value: true } => "flag needs you".into(),
         Action::SetNeedsAction { value: false } => "clear flag".into(),
         Action::MoveToDev => "move to Dev".into(),
+        Action::KeepNewest => "keep newest".into(),
         Action::Delete => "delete".into(),
         Action::DeleteAfter { days } => format!("delete after {days} days"),
     }

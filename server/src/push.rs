@@ -2,6 +2,7 @@
 //! happened", it then fetches `GET /notify/pending`. No message encryption is needed.
 
 pub mod apns;
+pub mod sweep_nudge;
 
 use ring::rand::SystemRandom;
 use ring::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, KeyPair};
@@ -309,6 +310,13 @@ pub async fn run_dispatcher(state: AppState) {
     } else {
         None
     };
+    // Daily Sweep nudge (F7): its own task, with its own APNs client.
+    let nudge_phones = if state.cfg.push.enabled {
+        apns::Apns::from_config(&state.cfg.push).ok().flatten()
+    } else {
+        None
+    };
+    tokio::spawn(sweep_nudge::run(state.clone(), nudge_phones));
     // Phone badge: after a thread changes (triage here, in Gmail or on another device), one
     // badge-only push within BADGE_DELAY, only when the count differs from the last one sent.
     let mut last_badge: Option<i64> = None;

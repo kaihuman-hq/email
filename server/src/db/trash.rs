@@ -59,11 +59,15 @@ pub fn untrash(conn: &Connection, gm_thrid: i64) -> DbResult<Untrash> {
         None if committed => Untrash::Committed,
         None => Untrash::NotFound,
         Some(Some(_)) if committed => Untrash::Committed,
-        Some(_) => {
+        Some(at) => {
             conn.execute(
                 "UPDATE threads SET trashed_at = NULL, trash_dest = NULL WHERE gm_thrid = ?1",
                 [gm_thrid],
             )?;
+            // An undone delete is not a decision (zero plan F2).
+            if let Some(at) = at {
+                super::triage_log::forget_delete(conn, gm_thrid, at)?;
+            }
             // A leftover write-ahead move must not run after the undo.
             super::imap_jobs::remove(conn, &move_key(gm_thrid))?;
             Untrash::Restored

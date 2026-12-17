@@ -12,12 +12,14 @@ pub mod contacts;
 pub mod delete_log;
 pub mod devices;
 pub mod drafts;
+pub mod expire;
 pub mod filters;
 pub mod gmail_drafts;
 pub mod home;
 pub mod imap_jobs;
 pub mod imap_queue;
 pub mod keyset;
+pub mod notice;
 pub mod outbox;
 pub mod outbox_attachments;
 pub mod prefs;
@@ -43,6 +45,7 @@ pub mod thread_state;
 pub mod threads;
 pub mod today;
 pub mod trash;
+pub mod triage_log;
 pub mod vocab_words;
 pub mod workflow;
 pub mod zero;
@@ -116,6 +119,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (40, include_str!("../../migrations/040_action_hours.sql")),
     (41, include_str!("../../migrations/041_devices.sql")),
     (42, include_str!("../../migrations/042_size_labels.sql")),
+    (43, include_str!("../../migrations/043_zero.sql")),
 ];
 
 #[derive(Debug, thiserror::Error)]

@@ -245,6 +245,9 @@ pub struct Sender {
     pub warn: Option<String>,
     pub tile: Tile,
     pub thread_ids: Vec<Id>,
+    /// Suggested destination of the newest thread (zero plan F5): a container string.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suggest: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -406,6 +409,12 @@ pub enum Op {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         always: Option<bool>,
     },
+    /// Sweep act on `ids ∩ batch` (zero plan F1; result carries `done` and `rule_id`).
+    Sweep(crate::zero::sweep::SweepAct),
+    /// Undo of a `sweep` op: the `undo` value it handed back, unchanged.
+    SweepUndo {
+        undo: serde_json::Value,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -415,6 +424,15 @@ pub struct OpResult {
     pub error: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub undo: Option<Vec<Op>>,
+    /// Rule suggestion this op earned (ops done / trash / move; zero plan F2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suggest: Option<crate::zero::suggest::Suggestion>,
+    /// Op `sweep`: the threads acted on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub done: Option<Vec<Id>>,
+    /// Op `sweep`: the smart rule saved with the act.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rule_id: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

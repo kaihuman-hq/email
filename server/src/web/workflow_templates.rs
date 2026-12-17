@@ -225,6 +225,7 @@ fn field_name(c: &Condition) -> String {
         Field::Header => format!("Header {}", c.header.as_deref().unwrap_or("")),
         Field::GroupKey => "Stack".into(),
         Field::HasLabel => "Label".into(),
+        Field::Kind => "Kind".into(),
     }
 }
 
@@ -260,6 +261,7 @@ fn action_chip(a: &Action) -> Markup {
             Action::SetNeedsAction { value: true } => span.chip.chip-needs { "Flag needs you" },
             Action::SetNeedsAction { value: false } => span.chip { "Clear flag" },
             Action::MoveToDev => span.chip { "Move to Dev" },
+            Action::KeepNewest => span.chip { "Keep newest" },
             Action::Delete => span.chip { "Delete" },
             Action::DeleteAfter { days } => span.chip { "Delete after " (days) " days" },
         }

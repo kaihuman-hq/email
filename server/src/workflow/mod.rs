@@ -3,6 +3,7 @@
 
 pub mod delete_after;
 pub mod dev;
+pub mod notice;
 pub mod rsvp_done;
 pub mod smart;
 pub mod stack_group;

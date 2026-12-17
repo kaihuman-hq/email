@@ -10,7 +10,7 @@ use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
 use super::error::{AppError, AppResult};
-use super::routes::apply_container;
+use super::routes::apply_container_via;
 use super::{AppState, templates};
 use crate::config::Config;
 use crate::db::rules::Remembered;
@@ -148,7 +148,7 @@ pub async fn move_thread(
         "0" | "false" | "off" | "no" => Always::No,
         _ => Always::Implicit,
     };
-    let (moved, note) = move_thread_core(&s, id, target, always).await?;
+    let (moved, note) = move_thread_core(&s, id, target, always, "key").await?;
     let wants_json = h
         .get(header::ACCEPT)
         .and_then(|v| v.to_str().ok())
@@ -180,6 +180,7 @@ pub(crate) async fn move_thread_core(
     id: i64,
     target: Container,
     always: Always,
+    via: &'static str,
 ) -> AppResult<(Moved, String)> {
     let implicit = always == Always::Implicit;
     let always = always == Always::Yes;
@@ -235,7 +236,7 @@ pub(crate) async fn move_thread_core(
             (None, None) => {}
         }
     }
-    let previous = apply_container(&s, id, target).await?;
+    let previous = apply_container_via(&s, id, target, via).await?;
     let mut note = format!("Moved to {}", templates::label(target));
     match &rule {
         Some(r) if r.kind == "stack" => note.push_str(&format!(
