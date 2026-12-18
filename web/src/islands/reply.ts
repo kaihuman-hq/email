@@ -12,7 +12,7 @@ export function replyView(bar: HTMLElement): void {
   const box = form.querySelector<HTMLDetailsElement>('[data-quote-box]');
   const ta = box?.querySelector<HTMLTextAreaElement>('textarea');
   const title = box?.querySelector<HTMLElement>('[data-quote-title]');
-  const choice = bar.querySelector<HTMLElement>('[data-quote-choice]');
+  const choice = form.querySelector<HTMLElement>('[data-quote-choice]');
   const line = form.querySelector<HTMLElement>('[data-send-summary]');
   const tz = field('tz');
   if (tz) tz.value = String(-new Date().getTimezoneOffset());
@@ -44,7 +44,7 @@ export function replyView(bar: HTMLElement): void {
     if (h1) h1.textContent = fwd ? 'Forward' : m === 'all' ? 'Reply all' : 'Reply';
   };
 
-  bar.addEventListener('change', (e) => {
+  form.addEventListener('change', (e) => {
     const t = e.target as HTMLInputElement;
     if (t.name === 'mode') {
       const m = mode();
