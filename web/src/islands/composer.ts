@@ -7,8 +7,10 @@ import { separate } from './separate';
 import { pref } from './actions';
 import { KEYMAP, remap } from '../keymap';
 import { translateKey } from '../keymap-core';
+import '../compose-body.css';
 
 const AFTER: Record<string, string> = { done: 'then Done', waiting: 'then Waiting', stay: 'thread stays' };
+const NEXT: Record<string, string> = { done: 'waiting', waiting: 'stay', stay: 'done' };
 
 /** After send (v21 D1): hidden `after` field (reply only; the server ignores it for new mail) and a
  * footer note naming it. Ctrl/⌘ Enter follows the setting, Ctrl/⌘ Shift D / L force Done / Waiting. */
@@ -27,17 +29,27 @@ const composeKey = (e: KeyboardEvent): string => translateKey(e.key, remap(), KE
 function setAfter(form: HTMLFormElement, v?: string): void {
   const f = afterField(form);
   if (!f) return;
-  const p = pref('after_send');
-  // A forward is not an answer: the thread stays where it is.
-  f.value = forwarding(form) ? 'stay' : (v ?? (p && p in AFTER ? p : 'done'));
-  const line = form.querySelector<HTMLElement>('[data-send-summary]');
+  const p = form.dataset.afterPick ?? pref('after_send');
+  // A forward is not an answer: the thread stays where it is. A pick on the chip holds until the send.
+  const fwd = forwarding(form);
+  f.value = fwd ? 'stay' : (v ?? (p && p in AFTER ? p : 'done'));
   let note = form.querySelector<HTMLElement>('[data-after-note]');
-  if (line && !note) {
-    note = Object.assign(document.createElement('span'), { className: 'after-note' });
+  const send = form.querySelector('.cx-send');
+  const line = form.querySelector('[data-send-summary]');
+  if (!note && (send || line)) {
+    // Compose WP-2: a chip in the send group whose click cycles Done / Waiting / Stays; old markup: text.
+    note = document.createElement(send ? 'button' : 'span');
+    note.className = send ? 'btn btn-ghost btn-sm after-note' : 'after-note';
     note.dataset.afterNote = '';
-    line.after(note);
+    if (send) {
+      (note as HTMLButtonElement).type = 'button';
+      note.title = 'After sending (click to change)';
+      note.onclick = () => { form.dataset.afterPick = NEXT[f.value]; setAfter(form); };
+      send.append(note);
+    } else line?.after(note);
   }
-  if (note) note.textContent = ` · ${AFTER[f.value]}`;
+  if (note instanceof HTMLButtonElement) { note.textContent = AFTER[f.value]; note.disabled = fwd; }
+  else if (note) note.textContent = ` · ${AFTER[f.value]}`;
 }
 
 function enhance(form: HTMLFormElement): void {
@@ -83,6 +95,8 @@ function enhance(form: HTMLFormElement): void {
     }
   });
   setAfter(form);
+  const submit = form.querySelector<HTMLButtonElement>('button[type=submit]');
+  if (submit && !submit.title) submit.title = 'Send  Ctrl/⌘ ↵';
   form.addEventListener('change', (e) => { if ((e.target as HTMLInputElement).name === 'mode') setAfter(form); });
   // `c` (new mail) and forwards: an empty To gets the focus; replies keep it in the body.
   const to = form.querySelector<HTMLInputElement>('input[name=to]');
