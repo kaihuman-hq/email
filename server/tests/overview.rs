@@ -286,3 +286,60 @@ async fn overview_has_a_todo_quad_and_feed_records_tabs() {
     assert!(feed.contains(r#"data-quad-tab="feed" aria-selected="true""#));
     assert!(rec.contains(r#"data-quad-tab="paper-trail" aria-selected="true""#));
 }
+
+/// The `a` of the Sweep entry in the sidebar, or the Overview's Sweep button.
+fn sweep_link(h: &str) -> &str {
+    let at = h
+        .find(r#"hx-get="/sweep""#)
+        .unwrap_or_else(|| panic!("{h}"));
+    let rest = &h[at..];
+    &rest[..rest
+        .find("</a>")
+        .or_else(|| rest.find("</button>"))
+        .unwrap()]
+}
+
+#[tokio::test]
+async fn sweep_count_shows_open_batches_in_sidebar_and_overview() {
+    let (app, state) = ctx();
+    let (_, h) = get(&app, "/sidebar").await;
+    assert!(!sweep_link(&h).contains("count"), "{h}");
+    let (_, h) = get(&app, "/overview").await;
+    assert!(!sweep_link(&h).contains("count"), "{h}");
+    // Old unread automated Feed mail: one `rest` batch.
+    for id in [3, 4] {
+        state
+            .db
+            .with_conn(|conn| {
+                let m = NewMessage {
+                    gm_msgid: id,
+                    gm_thrid: id,
+                    imap_uid: id as u32,
+                    message_id_header: format!("<m{id}@x>"),
+                    from_addr: format!("noreply@shop{id}.example"),
+                    subject: format!("Your order {id}"),
+                    received_at: 1_700_000_000 + id,
+                    ..Default::default()
+                };
+                upsert_message(conn, &m, Container::Feed)?;
+                Ok(())
+            })
+            .unwrap();
+    }
+    let (_, h) = get(&app, "/sidebar").await;
+    let s = sweep_link(&h);
+    assert!(s.contains(r#"class="count""#) && s.contains(">1<"), "{s}");
+    let (_, h) = get(&app, "/overview").await;
+    let s = sweep_link(&h);
+    assert!(s.contains(r#"class="count""#) && s.contains(">1<"), "{s}");
+    // Gone from the candidates (Done): the cached count follows.
+    state
+        .db
+        .with_conn(|c| {
+            c.execute("UPDATE threads SET container = 'done'", [])?;
+            Ok(())
+        })
+        .unwrap();
+    let (_, h) = get(&app, "/sidebar").await;
+    assert!(!sweep_link(&h).contains("count"), "{h}");
+}

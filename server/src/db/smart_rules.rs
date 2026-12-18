@@ -288,7 +288,7 @@ pub fn load_enabled(conn: &Connection) -> DbResult<Vec<CompiledRule>> {
 pub fn thread_rule_sources(conn: &Connection, cfg: &Config) -> DbResult<Vec<(i64, RuleSource)>> {
     let mut stmt = conn.prepare(
         "SELECT m.gm_thrid, m.from_addr, m.from_name, m.to_addrs, m.cc_addrs, m.subject,
-                m.headers_json, t.group_key
+                m.headers_json, t.group_key, t.notice_kind
          FROM messages m JOIN threads t ON t.gm_thrid = m.gm_thrid
          WHERE t.trashed_at IS NULL
          ORDER BY m.gm_thrid, m.received_at DESC, m.id DESC",
@@ -309,6 +309,7 @@ pub fn thread_rule_sources(conn: &Connection, cfg: &Config) -> DbResult<Vec<(i64
                 headers: serde_json::from_str(&r.get::<_, String>(6)?).unwrap_or_default(),
                 group_key: r.get(7)?,
                 labels: Vec::new(),
+                kind: r.get(8)?,
             },
         ))
     })?;
@@ -391,6 +392,8 @@ pub struct RuleSource {
     pub headers: crate::workflow::Headers,
     pub group_key: Option<String>,
     pub labels: Vec<String>,
+    /// `threads.notice_kind`.
+    pub kind: Option<String>,
 }
 
 impl RuleSource {
@@ -403,6 +406,7 @@ impl RuleSource {
             headers: &self.headers,
             group_key: self.group_key.as_deref(),
             labels: &self.labels,
+            kind: self.kind.as_deref(),
         }
     }
 }
@@ -428,6 +432,7 @@ pub fn apply_to_existing(
 ) -> DbResult<ApplyReport> {
     let tx = conn.transaction()?;
     let mut report = ApplyReport::default();
+    let me: Vec<String> = cfg.identities.iter().map(|i| i.email.clone()).collect();
     for (id, src) in thread_rule_sources(&tx, cfg)? {
         if !rule.matches(&src.input()) {
             continue;
@@ -452,6 +457,7 @@ pub fn apply_to_existing(
             eff.push(a);
         }
         let eff = eff.with_dev_label(&cfg.dev.label);
+        super::triage_log::record_effects(&tx, id, &eff, "rule", &me, now_unix())?;
         if let Some(applied) = super::workflow::apply_effects(&tx, id, &eff)?
             && (!applied.ops.is_empty() || applied.trashed || eff.needs_action.is_some() || eff.dev)
         {

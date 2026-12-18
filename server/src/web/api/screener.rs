@@ -42,6 +42,7 @@ pub async fn screener(State(s): State<AppState>) -> ApiResult<Json<SenderList>> 
                     n: r.messages,
                     subjects: vec![r.thread.subject.clone()],
                     thread_ids: vec![r.thread.gm_thrid.to_string()],
+                    suggest: suggest(c, r.thread.gm_thrid, r.thread.suggest_feed)?,
                     addr,
                 });
             }
@@ -49,4 +50,18 @@ pub async fn screener(State(s): State<AppState>) -> ApiResult<Json<SenderList>> 
         })
         .await?;
     Ok(Json(SenderList { senders }))
+}
+
+/// F5: destination suggested for a Screener thread (its notice kind and bulk flag).
+fn suggest(
+    c: &rusqlite::Connection,
+    gm_thrid: i64,
+    bulk: bool,
+) -> crate::db::DbResult<Option<String>> {
+    let kind: Option<String> = c.query_row(
+        "SELECT notice_kind FROM threads WHERE gm_thrid = ?1",
+        [gm_thrid],
+        |r| r.get(0),
+    )?;
+    Ok(crate::triage::suggest_dest(kind.as_deref(), bulk).map(|c| c.as_str().to_string()))
 }

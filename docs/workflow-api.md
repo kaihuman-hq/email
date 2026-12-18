@@ -1579,3 +1579,63 @@ a `Delete/<date>` label whose date is today or earlier is trashed and scheduled 
 that do not parse as a valid `YYYY-MM-DD` are ignored. `To be deleted` and `Delete/*` are hidden
 from the sidebar Labels and from row label chips; a row shows `span.chip.chip-delete` ("Deletes 14 Mar",
 title "Deletes on <date>") and `data-delete-on` on `div.thread-row` and `article.thread`.
+
+## Inbox zero: Sweep and suggestions
+
+Plan: `docs/plans/zero-plan.md`. Migration 043 (`triage_log` + column `human`, `suggestion_verdict`,
+`threads.notice_kind`). Code: `server/src/zero/{sweep,suggest}`, `workflow/notice.rs`,
+`db/{triage_log,notice,expire}.rs`, `push/sweep_nudge.rs`, routes `web/api/zero.rs`. Thread ids
+are decimal strings, like every `/api/v1` id.
+
+- **Notice kinds** (`workflow::notice::kind`, automated / bulk senders only): `code`, `security`,
+  `ci`, `shipping`, `order`, `receipt` (that precedence). Stored at ingest as `threads.notice_kind`
+  (latest message), backfilled at start (`app_kv notice_v1`). Smart rules: field `kind`, action
+  `{"type":"keep_newest"}` (older live threads of the same stack key go to Done; `ci` only when the
+  new message is ok, and only older ci threads).
+- **Learning**: every Done / Delete / Move / To do done by me writes one `triage_log` row (`via` =
+  key | bulk | sweep | rule | expire | api; undo drops it). Suggestions use the last 60 days, never
+  rows via rule / expire. Bars: deleted >= 3 and >= 80 % unopened -> delete (alt delete_after 7);
+  deleted >= 3 after reading -> delete_after (median preset 1 / 7 / 14 / 30); Done >= 5 and >= 80 %
+  unopened -> archive; Done >= 5 read from Needs answer, never answered -> move to Records. People
+  only get "move"; answered senders and keys with a rule get nothing; Finance / Health / Gov /
+  Personal need double counts. Dismiss: 30 days, the second for good.
+- **Sweep** sources in order: `expired:<kind>` (code > 1 day, shipping / order > 30 days; Delete),
+  `superseded:<key>` (older threads of a stack with a newer ci ok / delivered; Done), `proposed`
+  (v16 proposals; Delete), `notice:<key>` (automated mail in Needs answer by stack else sender;
+  Move to Feed when never answered, else Done), `feed:<key>` (Feed / Records stacks and senders
+  with 2+ threads; Done, or `unsub_delete` with List-Unsubscribe and 0 opened in 30 days),
+  `todo:stale` (To do older than 14 days; Keep), `rest` (Feed / Records unread > 3 days; Done).
+  One thread, one batch. `keep` hides a batch for the UTC day until a new thread joins it.
+- **Expiry** (F4): prefs `feed_expire_days` / `records_expire_days` (strings, "0" = off): unread,
+  not flagged / pinned / snoozed / To do / in a project -> Done, daily (`timers::expire_due`),
+  logged via expire.
+- **Nudge** (F7): prefs `sweep_at` ("HH:MM" | "off") and `tzo` (minutes, `getTimezoneOffset()`):
+  once per local day, when Sweep has >= 3 batches: Web Push note with `url` `#sweep`, APNs alert
+  with `url` `kmail://sweep`.
+- **Screener** (F5): `GET /api/v1/screener` senders carry `suggest` (`paper-trail` for receipt /
+  order / shipping / security, `done` for code, `feed` for bulk mail).
+
+Rust functions over `&AppState` (desktop cookie routes call these): `zero::sweep::{batches, act,
+undo, setup}`, `zero::suggest::{list, accept, dismiss, after}`.
+
+```bash
+B=http://127.0.0.1:8099/api/v1   # mock demo: DEMO_MOCK=1 cargo run -p email-server --example demo
+curl -s $B/sweep | jq '.total, .est_seconds, [.batches[] | .id]'
+curl -s $B/suggestions | jq '.items[] | {key, text}'
+# Act on a batch (ids ∩ batch only); `undo` is posted back as it came.
+curl -s -X POST $B/actions -H 'content-type: application/json' \
+  -d '{"ops":[{"op":"sweep","batch":"notice:from:noreply@mediamarkt.de","ids":["9908","9909"],"action":"move","to":"feed","rule":true}]}'
+curl -s -X POST $B/actions -H 'content-type: application/json' \
+  -d '{"ops":[{"op":"sweep_undo","undo":{"ops":[...],"rule_id":1}}]}'
+curl -s -X POST $B/suggestions/accept -H 'content-type: application/json' \
+  -d '{"key":"from:noreply@stripe.com","action":"delete","apply":false}'      # {"rule_id","applied"}
+curl -s -X POST $B/suggestions/dismiss -H 'content-type: application/json' -d '{"key":"list:<digest.dev.example>"}'
+curl -s -X POST $B/sweep/setup -H 'content-type: application/json' \
+  -d '{"notice_rules":["code","shipping","order","ci","security","receipt"],"feed_expire_days":7,"records_expire_days":30}'
+curl -s -X PUT $B/prefs -H 'content-type: application/json' -d '{"sweep_at":"08:00","tzo":-60}'
+```
+
+`/api/v1/actions` ops done / trash / move answer an optional `suggest` (`{key,text,evidence,actions}`)
+when the action crossed a bar (at most 3 a day); op `sweep` answers `done` (ids) and `rule_id`.
+Deviations from the plan's JSON: string ids; `alts` never holds `keep` (it is the To do default);
+`keep` answers `done: []`; the sweep move does not save a "move sticks" rule (only "+ rule" does).

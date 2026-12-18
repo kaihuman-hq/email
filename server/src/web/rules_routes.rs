@@ -10,7 +10,7 @@ use axum::routing::{delete, get, post};
 use serde::Deserialize;
 
 use super::error::{AppError, AppResult};
-use super::routes::apply_container;
+use super::routes::apply_container_via;
 use super::{AppState, rules_templates as tpl};
 use crate::db::rules::{self, RuleAction, RuleFilter};
 use crate::db::{Container, threads};
@@ -150,7 +150,7 @@ pub async fn bulk(
                 })
                 .await?;
             for (id, c) in moves {
-                apply_container(&s, id, c).await?;
+                apply_container_via(&s, id, c, "bulk").await?;
             }
         }
         a => return Err(AppError::bad(format!("unknown action `{a}`"))),

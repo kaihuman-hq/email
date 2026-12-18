@@ -21,12 +21,12 @@ const PAD = 20;
 
 const ROW_ICON: Record<string, IconName> = {
   projects: 'clip', labels: 'flag', rules: 'check', activity: 'lines', calendar: 'clock', outbox: 'mail', sent: 'reply',
-  spam: 'close', trash: 'trash', settings: 'gear',
+  spam: 'close', trash: 'trash', settings: 'gear', sweep: 'checkbox',
 };
 const ROW_HINT: Record<string, string> = {
   projects: 'Mail around one piece of work', labels: 'Your Gmail labels', rules: 'Smart rules and senders',
   activity: 'Heat map, arrivals, rules at work', calendar: 'The next two weeks', outbox: 'Scheduled, failed, drafts', sent: 'Mail you sent, newest first',
-  spam: 'Caught by Gmail', trash: 'Deleted mail',
+  spam: 'Caught by Gmail', trash: 'Deleted mail', sweep: 'Open mail in batches, one swipe each',
 };
 
 function host(base: string): string {

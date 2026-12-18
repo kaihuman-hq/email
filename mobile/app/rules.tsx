@@ -11,6 +11,7 @@ import { goBack } from '../src/nav/back';
 import { gutter, useTheme } from '../src/theme';
 import { a11yActions, move, sortRules } from '../src/rules/reorder-core';
 import { RuleEditor } from '../src/rules/Editor';
+import { SuggestionsHead } from '../src/sweep/Suggestions';
 import { decode, sentence } from '../src/rules/rule-text-core';
 import { Bar } from '../src/ui/Bar';
 import { ScreenTitle } from '../src/ui/ScreenTitle';
@@ -67,7 +68,7 @@ function Smart({ top }: { top: React.ReactElement }) {
         data={list}
         keyExtractor={(r) => r.id}
         refreshControl={<RefreshControl refreshing={rules.isRefetching} onRefresh={() => void rules.refetch()} />}
-        ListHeaderComponent={<>{top}{list.length ? (
+        ListHeaderComponent={<>{top}<SuggestionsHead />{list.length ? (
           <View style={{ alignItems: 'flex-end', paddingHorizontal: gutter - 8 }}>
             <Pressable onPress={() => setReorder(!reorder)} accessibilityRole="button" style={{ minHeight: 44, paddingHorizontal: 8, justifyContent: 'center' }}>
               <T v="ui" c="accText">{reorder ? 'Done' : 'Reorder'}</T>

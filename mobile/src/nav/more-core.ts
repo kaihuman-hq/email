@@ -11,6 +11,7 @@ export interface MoreRow {
 }
 
 export const MORE_ROWS: readonly MoreRow[] = [
+  { key: 'sweep', label: 'Sweep', icon: 'sweep', route: '/sweep', ready: true },
   { key: 'activity', label: 'Activity', icon: 'activity', route: '/activity', ready: true },
   { key: 'projects', label: 'Projects', icon: 'projects', route: '/projects', ready: true },
   { key: 'labels', label: 'Labels', icon: 'labels', route: '/labels', ready: true },
@@ -47,7 +48,7 @@ export interface DrawerGroup { key: string; title: string; rows: MoreRow[] }
 /** Tool groups under the view tiles; Settings sits in the account header and at the foot. */
 export const DRAWER_GROUPS: readonly { key: string; title: string; keys: readonly string[] }[] = [
   { key: 'organize', title: 'Organize', keys: ['projects', 'labels', 'rules'] },
-  { key: 'review', title: 'Review', keys: ['sent', 'outbox', 'activity', 'calendar'] },
+  { key: 'review', title: 'Review', keys: ['sweep', 'sent', 'outbox', 'activity', 'calendar'] },
   { key: 'cleanup', title: 'Clean up', keys: ['spam', 'trash'] },
 ];
 

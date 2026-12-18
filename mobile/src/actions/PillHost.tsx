@@ -10,10 +10,11 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { font } from '../theme/tokens';
 import { fade, rise, settle, useReducedMotion } from '../gestures/motion';
 import { Ring } from '../gestures/Ring';
-import { remaining, type Pill } from './pill-core.ts';
+import { remaining, suggestLabel, type Pill } from './pill-core.ts';
 import { hidePill, usePills } from './pill';
-import { retryOps, undoOps, undoSend } from './run';
+import { acceptSuggestion, dismissSuggestion, retryOps, undoOps, undoSend } from './run';
 import { usePalette } from './palette';
+import { brand } from '../theme';
 
 const SWAP_MS = 90;
 
@@ -114,10 +115,11 @@ function PillView({ pill }: { pill: Pill | null }) {
   if (p.kind === 'error' && p.retry?.length) actions.push(action('Retry', () => void retryOps(p.retry!, p.id, p.label)));
   if (p.kind === 'error' && p.undo?.length) actions.push(action('Undo', () => void undoOps(p.undo!, p.id, p.hidden)));
 
+  const sug = p.suggest;
   return (
     <GestureDetector gesture={pan}>
       <Animated.View
-        style={[s.pill, { backgroundColor: pal.fg }, outer]}
+        style={[s.pill, sug && s.tall, { backgroundColor: pal.fg }, outer]}
         accessibilityLiveRegion="polite"
         accessibilityRole={p.kind === 'error' ? 'alert' : undefined}
       >
@@ -128,6 +130,23 @@ function PillView({ pill }: { pill: Pill | null }) {
           {actions.length ? <View style={[s.sep, { backgroundColor: pal.mut }]} /> : null}
           {actions}
         </Animated.View>
+        {sug ? (
+          <Animated.View style={[s.sug, { borderTopColor: pal.mut }, content]} testID="pill-suggest">
+            <Text style={[s.sugText, { color: pal.bg }]} numberOfLines={2}>{sug.text}</Text>
+            <View style={s.row}>
+              {sug.actions.slice(0, 2).map((a, i) => (
+                <Pressable key={`${a.id}${a.days ?? ''}${a.to ?? ''}`} onPress={() => void acceptSuggestion(sug, a, p.id)}
+                  accessibilityRole="button" accessibilityLabel={i ? `Rule: ${suggestLabel(a, false)}` : `Yes: ${sug.text}`} hitSlop={8}
+                  style={[s.chip, i === 0 ? { backgroundColor: brand.lime } : { borderColor: pal.mut, borderWidth: StyleSheet.hairlineWidth * 2 }]}>
+                  <Text style={[s.actionText, { color: i === 0 ? brand.ink : pal.bg }]}>{suggestLabel(a, i === 0)}</Text>
+                </Pressable>
+              ))}
+              <Pressable onPress={() => void dismissSuggestion(sug, p.id)} accessibilityRole="button" accessibilityLabel="Not now" hitSlop={8} style={s.chip}>
+                <Text style={[s.actionText, { color: pal.bg, opacity: 0.75 }]}>Not now</Text>
+              </Pressable>
+            </View>
+          </Animated.View>
+        ) : null}
       </Animated.View>
     </GestureDetector>
   );
@@ -142,4 +161,8 @@ const s = StyleSheet.create({
   action: { minHeight: 44, justifyContent: 'center' },
   actionText: { fontFamily: font.sansSemi, fontSize: 15 },
   dot: { width: 6, height: 6, borderRadius: 3 },
+  tall: { borderRadius: 22, paddingBottom: 12 },
+  sug: { borderTopWidth: StyleSheet.hairlineWidth, paddingTop: 10, gap: 10 },
+  sugText: { fontFamily: font.sans, fontSize: 14, lineHeight: 19 },
+  chip: { minHeight: 34, borderRadius: 999, paddingHorizontal: 14, justifyContent: 'center' },
 });

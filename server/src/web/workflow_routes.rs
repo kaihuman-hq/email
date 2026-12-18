@@ -219,12 +219,15 @@ async fn imap_call<T>(
 
 /// Apply the same effects to many threads in one transaction; queue merged ops.
 pub(super) async fn apply_bulk(s: &AppState, ids: Vec<i64>, eff: Effects) -> AppResult<BulkResult> {
+    let me = super::routes::my_addrs(s);
     let changed =
         s.db.call(move |c| {
             let tx = c.transaction()?;
             let mut changed = Vec::new();
             let mut ops = Vec::new();
+            let now = crate::db::now_unix();
             for id in ids {
+                crate::db::triage_log::record_effects(&tx, id, &eff, "bulk", &me, now)?;
                 if let Some(a) = wf::apply_effects(&tx, id, &eff)? {
                     changed.push(id);
                     ops.extend(a.ops);

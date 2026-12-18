@@ -11,7 +11,7 @@ use serde::Serialize;
 
 use super::error::{AppError, AppResult};
 use super::{AppState, UiEvent, templates};
-use crate::db::trash::{self, Untrash};
+use crate::db::trash::Untrash;
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -46,12 +46,21 @@ pub async fn trash_thread(
     h: HeaderMap,
     Path(id): Path<i64>,
 ) -> AppResult<Response> {
-    if !s.db.call(move |c| trash::trash(c, id)).await? {
+    let me = super::routes::my_addrs(&s);
+    if !s
+        .db
+        .call(move |c| crate::db::triage_log::trash(c, id, "key", &me))
+        .await?
+    {
         return Err(AppError::not_found("thread not found"));
     }
     crate::trash::schedule(&s, id);
     let _ = s.ui_tx.send(UiEvent::ThreadUpdated { gm_thrid: id });
-    Ok(answer(&h, id, true, "Conversation deleted"))
+    let mut r = answer(&h, id, true, "Conversation deleted");
+    // Zero plan F2: a delete that crossed a learning bar also carries the rule suggestion.
+    let t = super::suggest_routes::trigger(&s, id).await;
+    r.headers_mut().insert("hx-trigger", t);
+    Ok(r)
 }
 
 /// `POST /threads/:id/untrash`: undo a delete still inside the undo window.

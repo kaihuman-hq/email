@@ -2,7 +2,8 @@
 // offers Undo (or Retry), failures put the rows back. Lists subscribe with onActions().
 import type { ActionsOut, Op, SendOut } from '../api/types';
 import { currentApi } from '../data/session';
-import { outcomeOf, idsOf, restoreOnFailure, UNDO_MS, INFO_MS, ERROR_MS } from './pill-core.ts';
+import { acceptedText, outcomeOf, idsOf, restoreOnFailure, UNDO_MS, INFO_MS, ERROR_MS, SUGGEST_MS } from './pill-core.ts';
+import type { SuggestAction, SuggestNow } from '../api/types';
 import { showPill, hidePill } from './pill';
 import { haptics } from './haptics';
 
@@ -55,9 +56,10 @@ export async function runOps(ops: Op[], label: string, opts: RunOpts = {}): Prom
   }
   emit({ type: 'changed', out });
   if (!opts.quiet) {
-    if (o.kind === 'undo') showPill({ kind: 'undo', text: o.text, undo: o.undo, hidden, label, ms: UNDO_MS });
+    const sug = o.suggest ? { suggest: o.suggest } : {};
+    if (o.kind === 'undo') showPill({ kind: 'undo', text: o.text, undo: o.undo, hidden, label, ms: o.suggest ? SUGGEST_MS : UNDO_MS, ...sug });
     else if (o.kind === 'error') showPill({ kind: 'error', text: o.text, retry: o.retry, undo: o.undo, hidden, label, ms: ERROR_MS });
-    else showPill({ kind: 'info', text: o.text, ms: INFO_MS });
+    else showPill({ kind: 'info', text: o.text, ms: o.suggest ? SUGGEST_MS : INFO_MS, ...sug });
   }
   return out;
 }
@@ -75,6 +77,26 @@ export async function undoOps(undo: Op[], pillId?: number, hidden: string[] = []
     haptics.warning();
     showPill({ kind: 'error', text: "Couldn't undo", ms: ERROR_MS });
   }
+}
+
+/** Accept a rule suggestion from a pill: the rule is saved and runs on matching mail already here. */
+export async function acceptSuggestion(s: SuggestNow, a: SuggestAction, pillId?: number): Promise<void> {
+  hidePill(pillId);
+  try {
+    const r = await currentApi().suggestionAccept({ key: s.key, action: a.id, ...(a.days ? { days: a.days } : {}), ...(a.to ? { to: a.to } : {}), apply: true });
+    haptics.success();
+    emit({ type: 'changed' });
+    showPill({ kind: 'info', text: acceptedText(r.applied), ms: INFO_MS });
+  } catch {
+    haptics.warning();
+    showPill({ kind: 'error', text: "Couldn't save the rule", ms: ERROR_MS });
+  }
+}
+
+/** "Not now": the server silences the suggestion for a while. */
+export async function dismissSuggestion(s: SuggestNow, pillId?: number): Promise<void> {
+  hidePill(pillId);
+  await currentApi().suggestionDismiss(s.key).catch(() => {});
 }
 
 /** Retry failed ops under the action's own label. */

@@ -2,6 +2,7 @@
 // with JSON paths; an empty list means the value is fine.
 
 import { triageChecker } from './check-triage-core.ts';
+import { zeroChecker } from './check-zero-core.ts';
 import { manageChecker } from './check-manage-core.ts';
 
 type Rec = Record<string, unknown>;
@@ -343,7 +344,7 @@ export function checkIdentities(v: unknown): string[] {
 
 /** Checker for a fixture file: triage / manage checkers first (WP-M3 / WP-M4), then the v1 ones. */
 export function checkerFor(file: string): (v: unknown) => string[] {
-  const own = triageChecker(file) ?? manageChecker(file);
+  const own = triageChecker(file) ?? manageChecker(file) ?? zeroChecker(file);
   if (own) return own;
   if (file === 'home.json') return checkHome;
   if (file.startsWith('list-')) return checkListPage;

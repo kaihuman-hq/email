@@ -34,3 +34,11 @@ test('badge counts Screener + Needs answer, like the server push', () => {
   assert.equal(badgeFrom({ open: 5 }), 5);
   assert.equal(badgeFrom(undefined), undefined);
 });
+
+test('Sweep nudge and kmail://sweep open the Sweep', () => {
+  assert.equal(routeFromData({ sweep: true }), '/sweep');
+  assert.equal(routeFromData({ route: 'sweep' }), '/sweep');
+  assert.equal(routeFromUrl('kmail://sweep'), '/sweep');
+  assert.equal(routeFromUrl('/sweep'), '/sweep');
+  assert.equal(routeFromUrl('kmail://sweeps'), null);
+});

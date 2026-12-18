@@ -44,7 +44,8 @@ fn norm(me: &[String]) -> Vec<String> {
     v
 }
 
-fn stored_me(conn: &Connection) -> DbResult<Option<Vec<String>>> {
+/// Own addresses the stats were last built for (`app_kv` `stats_me`).
+pub(crate) fn stored_me(conn: &Connection) -> DbResult<Option<Vec<String>>> {
     Ok(kv(conn, KEY_ME)?.map(|s| serde_json::from_str(&s).unwrap_or_default()))
 }
 

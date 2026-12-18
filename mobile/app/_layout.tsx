@@ -63,7 +63,7 @@ function Nav() {
           <Stack.Screen name="zero" options={{ animation: 'fade' }} />
           <Stack.Screen name="onboarding/notify" options={{ animation: 'fade' }} />
           <Stack.Screen name="onboarding/lock" options={{ animation: 'fade' }} />
-          {['activity', 'projects', 'project', 'labels', 'rules', 'outbox', 'calendar', 'signature'].map((n) => <Stack.Screen key={n} name={n} />)}
+          {['activity', 'projects', 'project', 'labels', 'rules', 'outbox', 'calendar', 'signature', 'sweep'].map((n) => <Stack.Screen key={n} name={n} />)}
         </Stack.Protected>
       </Stack>
       {/* The undo pill and the sheet hosts mount once, in Overlays (src/actions/Overlays.tsx). */}

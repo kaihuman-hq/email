@@ -1,5 +1,5 @@
 // Pure key-remap logic (fix WP-4): which rows can move, what a pressed key means, how keys show.
-export type When = 'any' | 'list' | 'reader' | 'compose' | 'screener' | 'zen' | 'search' | 'calendar' | 'dialog' | 'categories';
+export type When = 'any' | 'list' | 'reader' | 'compose' | 'screener' | 'zen' | 'search' | 'calendar' | 'dialog' | 'categories' | 'sweep';
 
 export interface Key {
   id: string;
@@ -14,7 +14,7 @@ export interface Key {
 
 /** Pref `keymap`: { id: key }. */
 /** Key namespace of a row: a remap only competes with keys of its own namespace. */
-export type Ns = 'main' | 'calendar' | 'compose' | 'f' | 'reader' | 'categories' | 'cal-dialog';
+export type Ns = 'main' | 'calendar' | 'compose' | 'f' | 'reader' | 'categories' | 'cal-dialog' | 'sweep';
 
 export type Remap = Record<string, string>;
 

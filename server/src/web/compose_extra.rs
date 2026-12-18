@@ -292,6 +292,13 @@ async fn unsub_get(
 /// Unsubscribe for a thread (one-click POST, mailto queued, link handed back) and move it to
 /// Done. Returns the method used and the URL for a link (shared with `/api/v1`).
 pub(crate) async fn unsub_core(s: &AppState, id: i64) -> AppResult<(Method, Option<String>)> {
+    let r = unsub_send(s, id).await?;
+    super::routes::apply_container(s, id, Container::Done).await?;
+    Ok(r)
+}
+
+/// The unsubscribe of [`unsub_core`] without the move (Sweep trashes the threads after it).
+pub(crate) async fn unsub_send(s: &AppState, id: i64) -> AppResult<(Method, Option<String>)> {
     let msgs = s
         .db
         .call(move |c| Ok(threads::get_thread(c, id)?.map(|_| threads::thread_messages(c, id))))
@@ -340,7 +347,6 @@ pub(crate) async fn unsub_core(s: &AppState, id: i64) -> AppResult<(Method, Opti
         }
         Method::Link { url: u } => url = Some(u.clone()),
     }
-    super::routes::apply_container(s, id, Container::Done).await?;
     Ok((method, url))
 }
 

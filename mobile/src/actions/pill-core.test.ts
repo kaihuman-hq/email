@@ -78,3 +78,19 @@ test('failure restores hidden rows', () => {
   assert.deepEqual(restoreOnFailure([done('1'), screen], [screen], ['9']), ['9']);
   assert.deepEqual(restoreOnFailure([done('1')], [], ['9']), []);
 });
+
+test('outcome carries the first suggestion; object undo is wrapped', async () => {
+  const { outcomeOf, suggestLabel, acceptedText } = await import('./pill-core.ts');
+  const s = { key: 'from:a', text: 'Always delete from A?', actions: [{ id: 'delete' as const }, { id: 'delete_after' as const, days: 7 }] };
+  const o = outcomeOf('Deleted', [{ op: 'trash', ids: ['1'] }], {
+    results: [{ ok: true, undo: { op: 'untrash', ids: ['1'] } as never, suggest: s }], counts: {}, open: 0, needs_you: 0,
+  });
+  assert.equal(o.kind, 'undo');
+  assert.deepEqual(o.undo, [{ op: 'untrash', ids: ['1'] }]);
+  assert.equal(o.suggest, s);
+  assert.equal(suggestLabel(s.actions[0], true), 'Yes');
+  assert.equal(suggestLabel(s.actions[1], false), '7 days');
+  assert.equal(suggestLabel({ id: 'move', to: 'paper-trail' }, false), 'Records');
+  assert.equal(acceptedText(0), 'Rule saved');
+  assert.equal(acceptedText(3), 'Rule saved · applied to 3');
+});

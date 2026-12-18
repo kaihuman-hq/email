@@ -51,7 +51,11 @@ export interface SyncProblem {
 // ---- Settings ----
 export interface Signature { addr: string; markdown: string; new_mail: boolean; replies: boolean }
 /** The names `PUT /prefs` accepts. */
-export interface PrefsPut { after_send?: 'stay' | 'done' | 'waiting'; start?: string; undo_seconds?: number; theme?: string }
+export interface PrefsPut {
+  after_send?: 'stay' | 'done' | 'waiting'; start?: string; undo_seconds?: number; theme?: string;
+  /** Inbox zero (zero plan F4 / F7): "0" = off (strings, like the server); `sweep_at` local "HH:MM" or "" (off), `tzo` sent with it. */
+  feed_expire_days?: string; records_expire_days?: string; sweep_at?: string; tzo?: number;
+}
 
 /** Manage methods of the Api. Routes M3 declares (config, agenda, drafts list, rule-from-thread,
  * rule preview / create / apply, category, unsubscribe) live in ApiTriage; screens reach them there. */
