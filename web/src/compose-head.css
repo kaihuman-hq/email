@@ -41,6 +41,20 @@
 /* Suggestions and the separate-send hint follow the label column (F10). */
 #compose.cx .suggest { left: calc(var(--cx-label) + 8px); right: 0; }
 
+/* Cc / Bcc / Details toggles: quiet text buttons at every width (phones had boxed UA buttons). */
+#compose.cx .cx-tog { display: inline-flex; gap: 2px; font: var(--t-meta); }
+#compose.cx .cx-tog button { height: 28px; padding: 0 8px; border: 0; border-radius: var(--r-pill); background: none; color: var(--mut); font: inherit; cursor: pointer; }
+#compose.cx .cx-tog button:hover { background: var(--paper2); color: var(--fg); }
+@media (max-width: 720px) { #compose.cx .cx-tog button { height: 36px; padding: 0 10px; } }
+
+/* Options (Project, Follow up): one row of pills at every width (phones had two full rows). */
+#compose.cx .cx-opts { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 0; }
+#compose.cx .sheet .cx-opts > .row { display: inline-flex; width: auto; min-height: 0; grid-template-columns: none; align-items: center; gap: 6px; height: 32px; padding: 0 2px 0 12px; border: 0; border-radius: var(--r-pill); background: var(--pane); box-shadow: none; }
+#compose.cx .cx-opts > .row:hover { background: var(--paper2); }
+#compose.cx .cx-opts > .row:focus-within { box-shadow: 0 0 0 2px var(--acc); }
+#compose.cx .cx-opts select { width: auto; height: 30px; padding: 0 26px 0 0; border: 0; background-color: transparent; font: var(--t-meta); font-weight: 500; color: var(--fg); background-position: right 10px center; }
+#compose.cx .cx-opts > .row > span { font: var(--t-meta); color: var(--mut); }
+
 /* ---------- look (desktop) ---------- */
 @media (min-width: 721px) {
   /* Reply bar: mode tabs as a pill track; Instant intro to the right. */
@@ -60,7 +74,8 @@
   /* Envelope rows: label column, one hairline under each visible row. */
   #compose.cx .cx-env { display: flex; flex-direction: column; }
   #compose.cx .cx-env .row { min-height: 42px; padding: 0 2px; grid-template-columns: var(--cx-label) minmax(0, 1fr) auto; column-gap: 8px; border-bottom: 1px solid var(--line); box-shadow: none; }
-  #compose.cx .cx-env .row > span:first-child { font: var(--t-meta); color: var(--mut); }
+  /* Labels in --fg2: --mut on the pane was ~3:1, too faint in dark. Hints stay --mut. */
+  #compose.cx .cx-env .row > span:first-child { font: var(--t-meta); color: var(--fg2); }
   #compose.cx .cx-env .row > input { height: 40px; font: var(--t-ui); font-weight: 400; color: var(--fg); }
   #compose.cx .cx-env .row:focus-within { box-shadow: inset 0 -1px var(--acc); }
 
@@ -78,9 +93,6 @@
   #compose.cx .cx-from > .from-hint { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; padding: 0 2px 10px calc(var(--cx-label) + 10px); border-bottom: 1px solid var(--line); }
 
   /* Cc / Bcc / Details toggles at the end of the To row. */
-  #compose.cx .cx-tog { display: inline-flex; gap: 2px; font: var(--t-meta); }
-  #compose.cx .cx-tog button { height: 28px; padding: 0 8px; border: 0; border-radius: var(--r-pill); background: none; color: var(--mut); font: inherit; cursor: pointer; }
-  #compose.cx .cx-tog button:hover { background: var(--paper2); color: var(--fg); }
 
   /* Subject: no label column, headline type. */
   #compose.cx .cx-env .row.cx-subject { display: block; padding: 6px 2px; }
@@ -88,15 +100,23 @@
   #compose.cx .cx-env .row.cx-subject > input::placeholder { color: var(--mut); font-weight: 500; }
 
   /* Option chips: Project, Follow up. */
-  #compose.cx .cx-opts { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 0; }
-  #compose.cx .cx-opts > .row { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 2px 0 12px; border: 0; border-radius: var(--r-pill); background: var(--pane); box-shadow: none; }
-  #compose.cx .cx-opts > .row:hover { background: var(--paper2); }
-  #compose.cx .cx-opts > .row:focus-within { box-shadow: 0 0 0 2px var(--acc); }
-  #compose.cx .cx-opts > .row > span { font: var(--t-meta); color: var(--mut); }
-  #compose.cx .cx-opts select { width: auto; height: 30px; padding: 0 26px 0 0; border: 0; background-color: transparent; font: var(--t-meta); font-weight: 500; color: var(--fg); background-position: right 10px center; }
 
   /* Inline reply: compact envelope, Details toggle sits with Cc / Bcc. */
   #compose.cx.inline .cx-env, #compose.cx.inline .cx-opts { padding-left: 14px; padding-right: 14px; }
   #compose.cx.inline .cx-env .row { min-height: 38px; }
   #compose.cx.inline .cx-env .row > input { height: 36px; }
+}
+
+/* ---------- phones (<= 720px): the same head, one line per row ---------- */
+@media (max-width: 720px) {
+  /* From: name select fills the row, ⓘ opens the address / provider hint ("via …" is in it). */
+  #compose.cx .cx-from > .row { display: flex; align-items: center; gap: 8px; }
+  #compose.cx .cx-from > .row > span:first-child { flex: none; width: var(--cx-label); }
+  #compose.cx .cx-from select { flex: 1 1 auto; min-width: 0; }
+  #compose.cx .cx-via { display: none; }
+  #compose.cx .cx-i { display: grid; place-items: center; flex: none; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--mut); }
+  #compose.cx .cx-i svg { width: 18px; height: 18px; }
+  /* Subject has no visible label: the field takes the whole row (it sat in the label column). */
+  #compose.cx .sheet .row.cx-subject { display: block; }
+  #compose.cx .sheet .row.cx-subject > input { width: 100%; font-weight: 600; }
 }

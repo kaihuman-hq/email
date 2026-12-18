@@ -4,7 +4,7 @@
 //   node web/e2e/brand-shots.mjs [base] [zeroBase] [--out=docs/design/desktop-brand] [--only=overview,overview-records]
 // Writes <name>-light.png / <name>-dark.png; list in docs/design/desktop-brand/README.md.
 import { createRequire } from 'module';
-import { mkdirSync } from 'fs';
+import { existsSync, mkdirSync } from 'fs';
 const { chromium } = createRequire(import.meta.url)('playwright');
 
 const args = process.argv.slice(2).filter((a) => !a.startsWith('--'));
@@ -42,7 +42,48 @@ const shots = [
   ['zero', '/', async () => {}, { zero: true }],
   ['calendar', '/#calendar', async () => {}],
   ['phone-list', '/', async () => {}, { phone: true }],
+  // Compose redesign (docs/plans/compose-plan.md): `--only=compose-reply,...` -> docs/design/compose/.
+  ['compose-reply', '/', async (p) => { await full(p, 'r'); }],
+  ['compose-reply-all', '/', async (p) => { await full(p, 'a'); }],
+  ['compose-forward', '/', async (p) => { await open(p); await wait(p, 600); await p.keyboard.press('Shift+F'); await formIn(p); }],
+  ['compose-new', '/', async (p) => {
+    await p.keyboard.press('c'); await formIn(p);
+    await p.locator('#compose input[name=to]').pressSequentially('maya@acme.example, ', { delay: 10 });
+    await p.locator('#compose input[name=subject]').fill('Launch notes for Thursday');
+    await p.locator('#compose textarea[name=body]').fill('Hi Maya,\n\nHere are the launch notes for Thursday. Could you check the timeline section before noon?\n\nThanks!');
+  }],
+  ['compose-inline', '/', async (p) => {
+    await open(p); await wait(p, 600); await p.keyboard.press('r'); await formIn(p);
+    await p.locator('#compose textarea[name=body]').pressSequentially('Thanks, v3 looks good. One question on clause 4: ', { delay: 5 });
+  }],
+  ['compose-details', '/', async (p) => {
+    await full(p, 'r');
+    // An empty Cc / Bcc row folds away on blur: fill each one before opening the next.
+    for (const [k, v] of [['cc', 'legal@acme.example, '], ['bcc', 'archive@example.com, ']]) {
+      await p.locator(`#compose [data-cx-show=${k}]`).click();
+      await p.locator(`#compose input[name=${k}]`).pressSequentially(v, { delay: 10 });
+    }
+    await p.locator('#compose [data-attach-input]').setInputFiles({ name: 'contract-v3-comments.pdf', mimeType: 'application/pdf', buffer: Buffer.alloc(184_000, 37) });
+    await wait(p, 900);
+    await p.locator('#compose textarea[name=body]').click();
+  }],
+  ['compose-phone', '/', async (p) => {
+    await p.locator('#threads li', { hasText: 'Contract draft v3' }).first().tap(); await wait(p, 900);
+    await p.keyboard.press('r'); await formIn(p);
+  }, { phone: true }],
+  ['compose-phone-full', '/', async (p) => {
+    await p.locator('#threads li', { hasText: 'Contract draft v3' }).first().tap(); await wait(p, 900);
+    await p.keyboard.press('r'); await formIn(p);
+    await p.locator('#compose [data-full-editor]').tap(); await wait(p, 600); await formIn(p);
+  }, { phone: true }],
 ];
+
+/** Reply form in `#pane` (full editor): `r` / `a` open it under the thread, "Full editor" moves it. */
+async function full(p, key) {
+  await open(p); await wait(p, 600); await p.keyboard.press(key); await formIn(p);
+  await p.locator('#compose [data-full-editor]').click(); await wait(p, 600); await formIn(p);
+}
+async function formIn(p) { await p.waitForSelector('#compose', { timeout: 8000 }); await wait(p, 500); }
 
 const only = process.argv.find((a) => a.startsWith('--only='))?.slice(7).split(',');
 
@@ -64,6 +105,13 @@ for (const [name, path, steps, opt = {}] of shots) {
       document.documentElement.dataset.theme = t;
     }, theme);
     const p = await ctx.newPage();
+    // DIST=<web/dist>: serve that build's assets against one demo binary (CSS / JS iteration).
+    if (process.env.DIST) {
+      await p.route('**/assets/**', (r) => {
+        const f = `${process.env.DIST}${new URL(r.request().url()).pathname}`;
+        return existsSync(f) ? r.fulfill({ path: f }) : r.continue();
+      });
+    }
     p.on('pageerror', (e) => console.log(`page error (${name} ${theme}):`, e.message));
     await ready(p, (opt.zero ? zeroBase : base) + path);
     await steps(p);
@@ -74,6 +122,13 @@ for (const [name, path, steps, opt = {}] of shots) {
     await wait(p, 300);
     await p.screenshot({ path: `${out}/${name}-${theme}.png` });
     n++;
+    // Compose shots: drafts live on the server, so one shot's text / Cc would show in the next.
+    if (name.startsWith('compose')) {
+      await p.evaluate(async () => {
+        const t = document.querySelector('#compose input[name=thread]')?.value;
+        for (const k of [t, 'new']) if (k) await fetch(`/drafts/${encodeURIComponent(k)}`, { method: 'DELETE' });
+      }).catch(() => {});
+    }
     await ctx.close();
   }
 }

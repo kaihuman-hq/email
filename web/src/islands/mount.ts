@@ -73,5 +73,6 @@ export function mountIslands(): void {
   const idle = (f: () => void) => ('requestIdleCallback' in window ? requestIdleCallback(f, { timeout: 3000 }) : setTimeout(f, 500));
   afterFirstList(() => idle(() => {
     for (const [k, c] of Object.entries(chunks)) if (k !== 'rule-editor') void c.load().catch(() => undefined);
+    void import('./recipients').catch(() => undefined);
   }));
 }

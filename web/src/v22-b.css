@@ -39,7 +39,11 @@
   #compose.cx.inline .sheet > .sheet-foot {
     margin: 12px -20px 0; padding: 12px 20px; background: var(--card);
     border-top: 1px solid var(--line); border-radius: 0 0 var(--r-card) var(--r-card);
+    /* No paint strip below (reader.css): it covered the card's bottom edge. */
+    box-shadow: none;
   }
+  /* The dock's fade sat over the card's foot; the card has its own edge. */
+  .thread:has(#reply-slot > #compose) > .toolbar::before { display: none; }
 }
 @media (max-width: 720px) {
   /* Quote choice and Instant intro stay in the Full editor and the palette. */

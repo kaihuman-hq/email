@@ -2226,7 +2226,7 @@ pub fn compose_in(
                 // Body (what): the text, then the files as the field's last line. Resend `fill()`
                 // splices its block right after the textarea, so it lands in here too.
                 div.cx-body {
-                    textarea name="body" rows=(if inline { 6 } else { 14 }) placeholder="Write your message. Markdown works." aria-label="Message" data-island="composer" {}
+                    textarea name="body" rows=(if inline { 6 } else { 9 }) placeholder="Write your message. Markdown works." aria-label="Message" data-island="composer" {}
                     (attach_block(init.fwd_files))
                 }
                 // Signature slot (UI): a signature block goes here, between the body and the quote.

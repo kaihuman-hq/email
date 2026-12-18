@@ -31,8 +31,9 @@ export function replyView(bar: HTMLElement): void {
     subject: m === 'forward' ? d.subjFwd ?? '' : d.subjRe ?? '',
   });
   let last = mode();
-  // The card title from the server ("Maya wrote · 6:07 PM"); the long attribution otherwise.
-  const said = (last !== 'forward' && title?.textContent) || attr;
+  // The card title from the server ("Maya wrote · 6:07 PM", also on a form opened as Forward);
+  // the long attribution for old markup.
+  const said = title?.dataset.said || (last !== 'forward' && title?.textContent) || attr;
 
   const render = () => {
     const m = mode();

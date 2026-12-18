@@ -1,5 +1,4 @@
 import htmx from 'htmx.org';
-import { enhanceRecipients } from './recipients';
 import { drafts } from './drafts';
 import { instantIntro } from './intro';
 import { sendCheck } from './send-check';
@@ -61,12 +60,16 @@ function enhance(form: HTMLFormElement): void {
     ta.style.height = 'auto';
     ta.style.height = ta.scrollHeight + 'px';
   };
-  enhanceRecipients(form);
+  // Autocomplete + chip skin are a chunk (app.js budget): the To field works as plain text until then.
+  void import('./recipients').then((m) => m.enhanceRecipients(form), () => undefined);
   separate(form);
   drafts(form);
   sendCheck(form);
   ta?.addEventListener('input', grow);
-  grow();
+  // Inline reply: its 6 rows hold a signature, so the first size waits a frame (one forced layout
+  // fewer between `r` and a focused body; v22-b "r at 4x").
+  if (form.closest('#reply-slot')) requestAnimationFrame(grow);
+  else grow();
   form.addEventListener('keydown', (e) => {
     const mod = e.metaKey || e.ctrlKey;
     if (mod && e.key === 'Enter') {
@@ -89,9 +92,11 @@ function enhance(form: HTMLFormElement): void {
       // Closes; what was typed stays as a draft (islands/drafts.ts).
       e.preventDefault();
       const body = form.closest<HTMLElement>('.thread-body');
+      const inline = !!form.closest('#reply-slot');
       form.remove();
       // Inline reply (v22 WP-B): the first Esc closes only the form, the reader stays.
-      if (form.classList.contains('inline')) { e.stopPropagation(); body?.focus({ preventScroll: true }); }
+      // Placement, not the `inline` class: htmx settle briefly copies classes onto a swapped form.
+      if (inline) { e.stopPropagation(); body?.focus({ preventScroll: true }); }
     }
   });
   setAfter(form);
@@ -101,7 +106,7 @@ function enhance(form: HTMLFormElement): void {
   // `c` (new mail) and forwards: an empty To gets the focus; replies keep it in the body.
   const to = form.querySelector<HTMLInputElement>('input[name=to]');
   if ((!form.querySelector('input[name=thread]') || forwarding(form)) && to && !to.value.trim()) to.focus();
-  else ta?.focus({ preventScroll: form.classList.contains('inline') });
+  else ta?.focus({ preventScroll: !!form.closest('#reply-slot') });
   form.querySelector('[data-full-editor]')?.addEventListener('click', () => { void fullEditor(form); });
 }
 

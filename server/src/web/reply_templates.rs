@@ -155,8 +155,9 @@ pub fn quote_card(c: &ReplyCtx<'_>, inline: bool) -> Markup {
             details.quote-box data-quote-box open[!inline] {
                 summary {
                     span.dots aria-hidden="true" { (super::templates::icon("reply")) }
-                    span data-quote-title {
-                        @if fwd { "Forwarded message" } @else { (who) " wrote · " (fmt_time(m.received_at)) }
+                    @let said = format!("{who} wrote · {}", fmt_time(m.received_at));
+                    span data-quote-title data-said=(said) {
+                        @if fwd { "Forwarded message" } @else { (said) }
                     }
                     span.muted.small { "show / edit" }
                 }
