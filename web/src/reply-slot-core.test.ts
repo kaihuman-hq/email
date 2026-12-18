@@ -57,3 +57,9 @@ test('a live reload of the open thread keeps an inline reply of that thread (fix
   assert.equal(reloadKeeps({ inline: true, thread: '8' }, '7'), 'skip');
   assert.equal(reloadKeeps({ inline: false, thread: '7' }, '7'), 'skip');
 });
+
+import { quoteOpen } from './reply-slot-core.ts';
+test('quote card: an inline reply opens it closed, the full editor open (compose WP-2)', () => {
+  assert.equal(quoteOpen(true), false);
+  assert.equal(quoteOpen(false), true);
+});

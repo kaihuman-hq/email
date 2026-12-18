@@ -36,15 +36,15 @@
 /* ---------- shared pieces ---------- */
 
 /* The one CTA per surface: lime pill, ink text. Danger confirm stays red (app.css .btn-danger). */
-:is(.thread > .toolbar [data-action=reply], #compose .sheet-foot > .btn-primary[type=submit], dialog.confirm-all .btn-primary:not(.btn-danger)) {
+:is(.thread > .toolbar [data-action=reply], dialog.confirm-all .btn-primary:not(.btn-danger)) {
   height: 44px; padding: 0 20px; border-radius: 999px; border: 0;
   background: var(--rd-lime); color: var(--rd-ink); font-weight: 600;
   box-shadow: var(--rd-lift-2);
 }
-:is(.thread > .toolbar [data-action=reply], #compose .sheet-foot > .btn-primary[type=submit], dialog.confirm-all .btn-primary:not(.btn-danger)):hover {
+:is(.thread > .toolbar [data-action=reply], dialog.confirm-all .btn-primary:not(.btn-danger)):hover {
   background: color-mix(in oklab, var(--rd-lime) 88%, var(--rd-ink)); color: var(--rd-ink);
 }
-:is(.thread > .toolbar [data-action=reply], #compose .sheet-foot > .btn-primary[type=submit]) kbd { color: var(--rd-ink); border-color: color-mix(in oklab, var(--rd-ink) 30%, transparent); }
+.thread > .toolbar [data-action=reply] kbd { color: var(--rd-ink); border-color: color-mix(in oklab, var(--rd-ink) 30%, transparent); }
 dialog.confirm-all .btn-primary { height: 40px; }
 dialog.confirm-all .btn-primary.btn-danger { height: 40px; padding: 0 20px; border-radius: 999px; }
 
@@ -152,7 +152,7 @@ dialog.confirm-all .btn-primary.btn-danger { height: 40px; padding: 0 20px; bord
 #compose:not(.inline) .pane-title h1 { font: var(--rd-title); letter-spacing: -0.3px; }
 #compose:not(.inline) .sheet { flex: 1; display: flex; flex-direction: column; background: transparent; border: 0; border-radius: 0; box-shadow: none; }
 #compose:not(.inline) .sheet textarea[name=body] { flex: 1; min-height: 320px; }
-#compose:not(.inline) .sheet-foot { position: sticky; bottom: 0; padding: 16px 0 20px; background: linear-gradient(to bottom, transparent, var(--card) 30%); }
+#compose:not(.inline) .sheet-foot { position: sticky; bottom: 0; padding: 16px 0 20px; }
 #compose:not(.inline) .reply-bar { background: transparent; padding-left: 4px; padding-right: 4px; }
 
 /* ---------- quick preview ---------- */
@@ -217,8 +217,6 @@ dialog.confirm-all :is(input, select, textarea) { border-radius: var(--rd-field)
 /* The foot sticks above the body's 32px bottom padding: paint that strip so rows do not show under it.
    One line: Send, when, summary (ellipsis), after-note, Full editor; key hints live in the help. */
 #compose.inline .sheet-foot { box-shadow: 0 32px 0 0 var(--card); flex-wrap: nowrap; }
-#compose.inline .sheet-foot > .send-summary { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#compose.inline .sheet-foot > span.muted.small { display: none; }
 /* Header chips (tracker, warnings) keep their own width in the stacked sender block. */
 .thread .message .who > .chip { width: fit-content; align-self: flex-start; }
 .thread .message .who > .chip-tracker { color: var(--fg2); background: var(--paper2); }

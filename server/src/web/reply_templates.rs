@@ -94,7 +94,7 @@ fn seg(name: &str, value: &str, label: &str, key: Option<&str>, on: bool) -> Mar
     }
 }
 
-/// Mode + quote switches, then the card of the message being answered.
+/// Mode switch and Instant intro, then the card of the message being answered.
 /// `inline` (reply under the thread): no context card, the answered mail is right above.
 pub fn head(c: &ReplyCtx<'_>, whose: &str, inline: bool) -> Markup {
     let m = c.last;
@@ -115,14 +115,6 @@ pub fn head(c: &ReplyCtx<'_>, whose: &str, inline: bool) -> Markup {
                 (seg("mode", "all", "Reply all", None, c.mode == Mode::ReplyAll))
                 (seg("mode", "forward", "Forward", None, fwd))
             }
-            fieldset.seg data-quote-choice role="radiogroup" aria-label="Quote" hidden[fwd] {
-                (seg("quote", "below", "Quote below", None, true))
-                label.seg-opt data-sel-opt title="Select text in the conversation, then press r" {
-                    input type="radio" name="quote" value="selection" disabled;
-                    span { "Selection only" }
-                }
-                (seg("quote", "none", "No quote", None, false))
-            }
             button.btn.btn-ghost.btn-sm type="button" data-act="intro" hidden[fwd]
                 title="Instant intro: reply all, move the sender to Bcc and thank them (Ctrl/⌘ Shift I)" { "Instant intro" }
             input type="hidden" name="tz" value="";
@@ -140,20 +132,37 @@ pub fn head(c: &ReplyCtx<'_>, whose: &str, inline: bool) -> Markup {
     }
 }
 
-/// Collapsed quoted text under the editor (expand to read or edit it).
-pub fn quote_box(c: &ReplyCtx<'_>) -> Markup {
+/// Quote card under the body (compose plan 2.5): the quote choice, then the quoted text.
+/// Open for a full reply / forward, closed under the thread (`inline`).
+pub fn quote_card(c: &ReplyCtx<'_>, inline: bool) -> Markup {
     let m = c.last;
     let fwd = c.mode == Mode::Forward;
+    let who = if m.from_name.trim().is_empty() {
+        &m.from_addr
+    } else {
+        &m.from_name
+    };
     html! {
-        details.quote-box data-quote-box {
-            summary {
-                span.dots aria-hidden="true" { "···" }
-                span data-quote-title {
-                    @if fwd { "Forwarded message" } @else { "Quoted text" }
+        div.cx-quote {
+            fieldset.seg data-quote-choice role="radiogroup" aria-label="Quote" hidden[fwd] {
+                (seg("quote", "below", "Quote below", None, true))
+                label.seg-opt data-sel-opt title="Select text in the conversation, then press r" {
+                    input type="radio" name="quote" value="selection" disabled;
+                    span { "Selection only" }
                 }
-                span.muted.small { "show / edit" }
+                (seg("quote", "none", "No quote", None, false))
             }
-            textarea name="quote_body" rows="6" aria-label="Quoted text" spellcheck="false" { (m.body_text) }
+            details.quote-box data-quote-box open[!inline] {
+                summary {
+                    span.dots aria-hidden="true" { (super::templates::icon("reply")) }
+                    @let said = format!("{who} wrote · {}", fmt_time(m.received_at));
+                    span data-quote-title data-said=(said) {
+                        @if fwd { "Forwarded message" } @else { (said) }
+                    }
+                    span.muted.small { "show / edit" }
+                }
+                textarea name="quote_body" rows="6" aria-label="Quoted text" spellcheck="false" { (m.body_text) }
+            }
         }
     }
 }
