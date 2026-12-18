@@ -18,9 +18,7 @@ function fit(box: HTMLElement, row: HTMLElement): void {
     b.setAttribute('aria-label', label);
   };
   set('done', `Done${of} (e)`, `Mark${of} done`, container === 'done', 'already done');
-  set('waiting', `Waiting${of} (w)`, `Move${of} to Waiting`, container === 'waiting', 'already waiting');
   set('move', `Move${of} (m)`, `Move${of} to…`, false, '');
-  set('label', `Label${of} (l)`, `Label${of}`, false, '');
   set('trash', `Delete${of} (#)`, `Delete${of}`, false, '');
 }
 

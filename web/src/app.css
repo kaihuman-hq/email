@@ -329,17 +329,35 @@ input[type=checkbox] { width: 15px; height: 15px; accent-color: var(--acc); marg
 .clip .icon { width: 14px; height: 14px; }
 .thread-row.unread { color: var(--fg); }
 /* Unread = weight (v15): read rows 450, unread sender 640 / subject 600; time never bold ink. */
-/* Hover actions (v14-c): six fixed square buttons, full row height, same places on every row. */
-/* Brand: a floating glass pill (32px, --dock, --edge hairline, lift 2) at the row's right, over the time. */
-.row-actions { position: absolute; right: 12px; top: 50%; translate: 0 -50%; z-index: 2; display: none; align-items: center; gap: 0; height: 34px; padding: 0 1px; background: var(--dock); border: 1px solid var(--edge); border-radius: var(--r-pill); box-shadow: var(--lift-2); }
-.thread-row:is(:hover, .hover) .row-actions, .thread-row:focus-within .row-actions { display: flex; }
-.thread-row:is(:hover, .hover) { background: var(--paper2); --row-bg: var(--paper2); }
-.thread-row.selected:is(:hover, .hover) { background: var(--card); --row-bg: var(--card); }
-.row-actions .act { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: var(--r-pill); background: transparent; color: var(--fg); cursor: pointer; }
-.row-actions .act .icon { width: 16px; height: 16px; }
-.row-actions .act:hover:not(:disabled) { background: var(--paper2); color: var(--fg); }
-.row-actions .act[data-act=trash]:hover:not(:disabled) { color: var(--danger); }
-.row-actions .act:disabled { opacity: .3; cursor: not-allowed; }
+/* Hover actions: Done, Delete, Move and ⋯ (the rest, row-menu.ts) as full-height buttons at the row's right end,
+   icon over a short label, on a solid panel in the row's hover colour that fades in from the left over the
+   time and chips. Same places on every row, so repeated clicks at one spot act row after row. */
+.row-actions { position: absolute; top: 0; bottom: 0; right: 0; z-index: 2; display: none; align-items: stretch; padding-left: 28px; border-radius: 0 var(--r-row, 0) var(--r-row, 0) 0; background: linear-gradient(to right, transparent, var(--row-bg, var(--paper2)) 28px); }
+.row-actions .set-mail { display: contents; }
+.thread-row:is(:hover, .hover, .menu-open) .row-actions, .thread-row:focus-within .row-actions { display: flex; }
+.thread-row:is(:hover, .hover, .menu-open) { background: var(--paper2); --row-bg: var(--paper2); }
+.thread-row.selected:is(:hover, .hover, .menu-open) { background: var(--card); --row-bg: var(--card); }
+.row-actions .act { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; width: 64px; height: auto; padding: 0; border: 0; border-radius: 0; background: transparent; color: var(--fg2); font: 500 11px/1 var(--font, inherit); cursor: pointer; }
+.row-actions .act:last-child { border-radius: 0 var(--r-row, 0) var(--r-row, 0) 0; }
+.row-actions .act .icon { width: 20px; height: 20px; }
+.row-actions .act:hover:not(:disabled), .row-actions .act[aria-expanded=true] { background: color-mix(in oklab, var(--fg) 8%, var(--row-bg, var(--paper2))); color: var(--fg); }
+.row-actions .act[data-act=done]:hover:not(:disabled) { color: var(--ok, var(--fg)); }
+.row-actions .act[data-act=trash]:hover:not(:disabled) { background: color-mix(in oklab, var(--danger) 12%, var(--row-bg, var(--paper2))); color: var(--danger); }
+.row-actions .act:disabled { opacity: .35; cursor: not-allowed; }
+/* Two-line (compact) rows: icon only, still full height. */
+:root[data-density=compact] .row-actions .act { width: 52px; }
+:root[data-density=compact] .row-actions .act-l { display: none; }
+/* The ⋯ menu: one popover for every row. */
+.row-menu { position: fixed; inset: auto; margin: 0; min-width: 220px; padding: 6px; border: 1px solid var(--edge); border-radius: var(--r-menu, 12px); background: var(--card); color: var(--fg); box-shadow: var(--lift-2); }
+.row-menu [role=menuitem] { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; border: 0; border-radius: 8px; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.row-menu [role=menuitem][hidden] { display: none; }
+.row-menu [role=menuitem] > span { flex: 1; }
+.row-menu [role=menuitem] .icon { width: 16px; height: 16px; color: var(--fg2); }
+.row-menu [role=menuitem]:is(:hover, :focus-visible):not(:disabled) { background: var(--paper2); outline: none; }
+.row-menu [role=menuitem]:disabled { opacity: .4; cursor: not-allowed; }
+.row-menu [data-act=spam]:hover { color: var(--danger); }
+.row-menu kbd { font: 11px var(--mono); color: var(--mut); }
+.row-menu hr { margin: 4px 6px; border: 0; border-top: 1px solid var(--edge); }
 .act { display: grid; place-items: center; width: 28px; height: 28px; border: 0; border-radius: 6px; background: transparent; color: var(--fg2); cursor: pointer; }
 .act:hover { background: color-mix(in oklab, var(--fg) 10%, transparent); color: var(--fg); }
 /* Mail from my own identities (v14-c): "You", an accent-ring avatar with a send mark, a quiet sender. */
@@ -1086,7 +1104,6 @@ dialog.delete-in .input { flex: 1 1 8em; }
     &.unread > .line > .subject { font-weight: 500; color: var(--fg); }
     & > .line > .snippet { grid-row: 2; grid-column: 1; font: var(--t-snippet); color: var(--mut); }
     & > .meta { grid-row: 3; grid-column: 3; align-self: center; justify-self: end; max-width: 60cqi; overflow: hidden; }
-    & .row-actions { top: 8px; translate: none; }
   }
   /* Stack head: name + count pill on line 1, the newest member subjects over lines 2-3; two --paper2 sheets
      peek 4 / 8px under a closed stack (the mobile stack card). */
