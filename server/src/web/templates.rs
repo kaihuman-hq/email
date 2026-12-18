@@ -162,6 +162,7 @@ pub fn icon(name: &str) -> Markup {
             r#"<circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M6 8.5v7M18 15.5V10a3 3 0 0 0-3-3h-2"/><path d="M14 4l-3 3 3 3"/>"#
         }
         "issue" => r#"<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="1.5"/>"#,
+        "info" => r#"<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/>"#,
         "x-circle" => r#"<circle cx="12" cy="12" r="9"/><path d="M9 9l6 6M15 9l-6 6"/>"#,
         "check-circle" => r#"<circle cx="12" cy="12" r="9"/><path d="M8 12l3 3 5-6"/>"#,
         "tag" => r#"<path d="M3 4h8l10 10-8 8L3 12z"/><circle cx="7.5" cy="8.5" r="1.2"/>"#,
@@ -2065,6 +2066,19 @@ fn from_hint(i: &Identity, providers: &BTreeMap<String, ProviderConfig>) -> Stri
     }
 }
 
+/// Muted text after the From chip: the address (when the option shows a name) and the provider.
+fn from_via(i: &Identity, providers: &BTreeMap<String, ProviderConfig>) -> String {
+    let via = providers
+        .get(&i.provider)
+        .map(|p| format!("via {}", p.label()));
+    match (i.name.is_empty(), via) {
+        (true, Some(v)) => v,
+        (true, None) => String::new(),
+        (false, Some(v)) => format!("{} · {v}", i.email),
+        (false, None) => i.email.clone(),
+    }
+}
+
 /// Attachments area of the compose form (`islands/attachments.ts`): hidden `atts` / `fwd_drop`,
 /// Attach button, file input, list, the forwarded original's chips and an icon template.
 fn attach_block(fwd: &[crate::db::attachments::AttachmentRow]) -> Markup {
@@ -2144,7 +2158,7 @@ pub fn compose_in(
         init.reply.is_some_and(|r| r.last.has_attachments),
     );
     html! {
-        form #compose.pane-page.inline[inline] hx-post="/send" hx-target="#toast-root" hx-swap="innerHTML" {
+        form #compose.pane-page.cx.inline[inline] hx-post="/send" hx-target="#toast-root" hx-swap="innerHTML" {
             @if !inline {
                 header.pane-head {
                     (back_button())
@@ -2155,52 +2169,80 @@ pub fn compose_in(
                 @if let Some(t) = init.thread { input type="hidden" name="thread" value=(t); }
                 @if init.thread.is_none() && !init.draft.is_empty() { input type="hidden" name="draft" value=(init.draft); }
                 @if let (Some(r), Some(w)) = (init.reply, &whose) { (rt::head(r, w, inline)) }
-                label.row { span { "From" }
-                    select name="from" {
-                        @for i in identities {
-                            @let prov = providers.get(&i.provider);
-                            option value=(i.email) selected[i.email.eq_ignore_ascii_case(init.from)] data-hint=(from_hint(i, providers))
-                                data-att-limit=(prov.map_or(25 * 1024 * 1024, ProviderConfig::max_attachment_bytes))
-                                data-att-provider=(prov.map_or("Gmail", ProviderConfig::label)) {
-                                @if !i.name.is_empty() { (i.name) " " }
-                                "<" (i.email) ">"
-                                @if let Some(p) = providers.get(&i.provider) { " · via " (p.label()) }
+                // Envelope (who): From, To (+ Cc / Bcc toggles), Cc, Bcc, Subject.
+                div.cx-env {
+                    div.cx-from {
+                        label.row { span { "From" }
+                            select name="from" {
+                                @for i in identities {
+                                    @let prov = providers.get(&i.provider);
+                                    option value=(i.email) selected[i.email.eq_ignore_ascii_case(init.from)] data-hint=(from_hint(i, providers))
+                                        data-att-limit=(prov.map_or(25 * 1024 * 1024, ProviderConfig::max_attachment_bytes))
+                                        data-att-provider=(prov.map_or("Gmail", ProviderConfig::label))
+                                        data-via=(from_via(i, providers)) {
+                                        @if i.name.is_empty() { (i.email) } @else { (i.name) }
+                                    }
+                                }
+                            }
+                            span.cx-via data-cx-via { @if let Some(i) = current { (from_via(i, providers)) } }
+                            button.cx-i type="button" data-cx-hint aria-expanded="false" aria-controls="cx-from-hint"
+                                aria-label="About this address" title="About this address" { (icon("info")) }
+                        }
+                        @if let Some(i) = current {
+                            div.from-hint #cx-from-hint {
+                                p.muted.small data-from-hint data-island="signature" data-reply=(init.thread.is_some()) { (from_hint(i, providers)) }
+                                a.muted.small.sig-link href="/signatures" hx-get="/signatures" hx-target="#pane" { "Edit signatures" }
+                                a.muted.small.sig-link href="/identities" hx-get="/identities" hx-target="#pane" { "Sending addresses" }
                             }
                         }
                     }
+                    label.row.cx-to { span { "To" } input name="to" type="text" value=(init.to) autocomplete="off" data-recipients required;
+                        span.cx-tog {
+                            button type="button" data-cx-show="cc" aria-expanded="false" title="Add Cc" { "Cc" }
+                            button type="button" data-cx-show="bcc" aria-expanded="false" title="Add Bcc" { "Bcc" }
+                            @if inline {
+                                button type="button" data-cx-details aria-expanded="false" title="From, subject and options" { "Details" }
+                            }
+                        }
+                    }
+                    label.row.cx-cc { span { "Cc" } input name="cc" type="text" value=(init.cc) autocomplete="off" placeholder=" " data-recipients; }
+                    label.row.cx-bcc { span { "Bcc" } input name="bcc" type="text" autocomplete="off" placeholder=" " data-recipients; }
+                    @if init.thread.is_none() {
+                        label.row.separate-row hidden data-separate {
+                            span {}
+                            span.separate-opt { input type="checkbox" name="separate" value="1"; " Send separately" }
+                        }
+                        p.muted.small.separate-hint hidden data-separate-hint { "Each recipient gets their own email; replies stay separate" }
+                    }
+                    label.row.cx-subject { span.sr-only { "Subject" } input name="subject" type="text" value=(init.subject) placeholder="Subject"; }
                 }
-                @if let Some(i) = current {
-                    div.from-hint {
-                        p.muted.small data-from-hint data-island="signature" data-reply=(init.thread.is_some()) { (from_hint(i, providers)) }
-                        a.muted.small.sig-link href="/signatures" hx-get="/signatures" hx-target="#pane" { "Edit signatures" }
-                        a.muted.small.sig-link href="/identities" hx-get="/identities" hx-target="#pane" { "Sending addresses" }
+                // Options (how): Project, Follow up.
+                @if projects.is_some() || init.thread.is_some() {
+                    div.cx-opts {
+                        @if let Some((all, sel)) = projects { (super::project_templates::compose_row(all, sel)) }
+                        @if init.thread.is_some() { (super::state_templates::remind_row()) }
                     }
                 }
-                label.row { span { "To" } input name="to" type="text" value=(init.to) autocomplete="off" data-recipients required; }
-                @if init.thread.is_none() {
-                    label.row.separate-row hidden data-separate {
-                        span {}
-                        span.separate-opt { input type="checkbox" name="separate" value="1"; " Send separately" }
-                    }
-                    p.muted.small.separate-hint hidden data-separate-hint { "Each recipient gets their own email; replies stay separate" }
+                // Body (what): the text, then the files as the field's last line. Resend `fill()`
+                // splices its block right after the textarea, so it lands in here too.
+                div.cx-body {
+                    textarea name="body" rows=(if inline { 6 } else { 14 }) placeholder="Write your message. Markdown works." aria-label="Message" data-island="composer" {}
+                    (attach_block(init.fwd_files))
                 }
-                label.row { span { "Cc" } input name="cc" type="text" value=(init.cc) autocomplete="off" data-recipients; }
-                label.row { span { "Bcc" } input name="bcc" type="text" autocomplete="off" data-recipients; }
-                label.row { span { "Subject" } input name="subject" type="text" value=(init.subject); }
-                @if let Some((all, sel)) = projects { (super::project_templates::compose_row(all, sel)) }
-                @if init.thread.is_some() { (super::state_templates::remind_row()) }
-                textarea name="body" rows=(if inline { 6 } else { 14 }) placeholder="Write your message. Markdown works." aria-label="Message" data-island="composer" {}
-                (attach_block(init.fwd_files))
                 // Signature slot (UI): a signature block goes here, between the body and the quote.
-                @if let Some(r) = init.reply { (rt::quote_box(r)) }
+                @if let Some(r) = init.reply { (rt::quote_card(r, inline)) }
                 footer.sheet-foot {
-                    button.btn.btn-primary type="submit" { (icon("send")) "Send" }
-                    (super::compose_extra_templates::send_later())
-                    (rt::summary_line(&summary))
-                    @if inline {
-                        button.btn.btn-ghost.btn-sm type="button" data-full-editor title="Open this reply in the full editor" { (icon("out")) "Full editor" }
+                    div.cx-send {
+                        button.btn.btn-primary type="submit" title="Send  Ctrl/⌘ ↵" { (icon("send")) "Send" }
+                        (super::compose_extra_templates::send_later())
                     }
-                    span.muted.small { kbd { "Ctrl/⌘ ↵" } " send · " kbd { "Esc" } " close (draft kept) · undo for a few seconds after sending" }
+                    div.cx-status {
+                        (rt::summary_line(&summary))
+                        @if inline {
+                            button.btn.btn-ghost.btn-sm type="button" data-full-editor title="Open this reply in the full editor" { (icon("out")) "Full editor" }
+                        }
+                        span.cx-keys.muted.small { kbd { "Ctrl/⌘ ↵" } " send · " kbd { "Esc" } " close (draft kept) · undo for a few seconds after sending" }
+                    }
                 }
             }
         }
@@ -2286,8 +2328,20 @@ mod tests {
             draft: "",
         };
         let h = compose(&cfg.identities, &cfg.providers, &init).into_string();
-        assert!(h.contains("me@gmail.com&gt; · via Gmail"), "{h}");
-        assert!(h.contains("Ann &lt;a@b.com&gt; · via Resend"), "{h}");
+        // Option text = name (or address); address + provider in `data-via` / `span.cx-via`.
+        assert!(
+            h.contains(r#"data-via="via Gmail">me@gmail.com</option>"#),
+            "{h}"
+        );
+        assert!(
+            h.contains(r#"data-via="a@b.com · via Resend">Ann</option>"#),
+            "{h}"
+        );
+        assert!(
+            h.contains(r#"<span class="cx-via" data-cx-via>via Gmail</span>"#),
+            "{h}"
+        );
+        assert!(!h.contains("&lt;"), "no angle-bracket labels: {h}");
         assert!(
             h.contains(r#"value="me@gmail.com" selected data-hint"#),
             "{h}"
