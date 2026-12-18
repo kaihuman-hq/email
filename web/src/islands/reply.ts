@@ -2,6 +2,7 @@
 // box and the "What gets sent" line. Markup: server `web/reply_templates.rs`.
 import { takeReplySelection } from './actions';
 import { type Mode, type Quote, attribution, savedQuote, saveQuote, summary } from './reply-core';
+import { quoteOpen } from '../reply-slot-core';
 
 export function replyView(bar: HTMLElement): void {
   const form = bar.closest('form');
@@ -12,7 +13,8 @@ export function replyView(bar: HTMLElement): void {
   const box = form.querySelector<HTMLDetailsElement>('[data-quote-box]');
   const ta = box?.querySelector<HTMLTextAreaElement>('textarea');
   const title = box?.querySelector<HTMLElement>('[data-quote-title]');
-  const choice = bar.querySelector<HTMLElement>('[data-quote-choice]');
+  // The quote choice sits in the reply bar (old markup) or the quote card head (`.cx-quote`, compose WP-2).
+  const choice = form.querySelector<HTMLElement>('[data-quote-choice]');
   const line = form.querySelector<HTMLElement>('[data-send-summary]');
   const tz = field('tz');
   if (tz) tz.value = String(-new Date().getTimezoneOffset());
@@ -44,8 +46,9 @@ export function replyView(bar: HTMLElement): void {
     if (h1) h1.textContent = fwd ? 'Forward' : m === 'all' ? 'Reply all' : 'Reply';
   };
 
-  bar.addEventListener('change', (e) => {
+  form.addEventListener('change', (e) => {
     const t = e.target as HTMLInputElement;
+    if (t.name !== 'mode' && t.name !== 'quote') return;
     if (t.name === 'mode') {
       const m = mode();
       const before = values(last);
@@ -81,4 +84,38 @@ export function replyView(bar: HTMLElement): void {
     if (q) q.checked = true;
   }
   render();
+  quoteCard(form);
+}
+
+/** Quote card (compose WP-2, `.cx-quote`): open per `quoteOpen`, the quoted text reads as text
+ * (auto height, clamped to 6 lines by CSS) with a "Show all" button that lifts the clamp. No-op
+ * without the card (old markup). */
+function quoteCard(form: HTMLFormElement): void {
+  const card = form.querySelector<HTMLElement>('.cx-quote');
+  const box = card?.querySelector<HTMLDetailsElement>('[data-quote-box]');
+  const ta = box?.querySelector<HTMLTextAreaElement>('textarea[name=quote_body]');
+  if (!card || !box || !ta) return;
+  box.open = quoteOpen(form.classList.contains('inline'));
+  let all = card.querySelector<HTMLButtonElement>('[data-cx-quote-all]');
+  if (!all) {
+    all = Object.assign(document.createElement('button'), { type: 'button', className: 'btn btn-ghost btn-sm cx-quote-all', textContent: 'Show all' });
+    all.dataset.cxQuoteAll = '';
+    ta.after(all);
+  }
+  const btn = all;
+  const fit = () => {
+    if (!box.open) return;
+    ta.style.height = 'auto';
+    ta.style.height = `${ta.scrollHeight}px`;
+    // Clamped by CSS max-height: offer the rest only when something is cut off.
+    btn.hidden = card.classList.contains('all') || ta.scrollHeight <= ta.clientHeight + 2;
+  };
+  const showAll = () => { card.classList.add('all'); btn.hidden = true; fit(); };
+  btn.addEventListener('click', () => { showAll(); ta.focus(); });
+  // Editing needs the whole text.
+  ta.addEventListener('focus', showAll);
+  ta.addEventListener('input', fit);
+  box.addEventListener('toggle', fit);
+  form.addEventListener('change', (e) => { if ((e.target as HTMLInputElement).name === 'quote') fit(); });
+  fit();
 }
