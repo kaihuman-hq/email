@@ -104,6 +104,18 @@ function dropMovedLeavers(records: MutationRecord[]): boolean {
   return dropped;
 }
 
+/** The view pills under the list title are built in the browser (view-pills.ts), so a list refresh
+ * does not carry them: the morph turned them into the filter chips and removed the rest, and they
+ * came back only at settle (~20 ms later). For those frames the pill bar was gone and every row
+ * jumped up by its height and back: the flicker after a delete (the list refresh 4 s later, live
+ * updates). Put a copy into the new markup at the same place, so the morph leaves them alone. */
+function keepClientParts(target: Element, fragment: DocumentFragment): void {
+  const pills = target.querySelector(':scope > nav.view-pills');
+  if (!pills) return;
+  const head = [...fragment.childNodes].find((n): n is Element => n instanceof Element && n.matches('header.list-head'));
+  head?.after(pills.cloneNode(true));
+}
+
 let morphed: Element | null = null;
 /** True (once) when the last swap into `target` was a morph: a refresh, not a new view. */
 export const wasMorph = (target: Element | undefined): boolean => {
@@ -132,6 +144,7 @@ export function initMotion(): void {
       // Records of nodes the morph moved (removed and added again), read synchronously below.
       const watch = new MutationObserver(() => {});
       watch.observe(target, { childList: true, subtree: true });
+      keepClientParts(target, fragment as DocumentFragment);
       Idiomorph.morph(target, [...(fragment as DocumentFragment).childNodes], {
         morphStyle: 'innerHTML',
         callbacks: {

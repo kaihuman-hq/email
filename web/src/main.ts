@@ -378,7 +378,8 @@ const palette = (mode?: string) => window.dispatchEvent(new CustomEvent('open-pa
 document.addEventListener('click', (e) => {
   const el = e.target as Element;
   const act = el.closest<HTMLElement>('[data-act]');
-  const row = el.closest<HTMLElement>('#list .thread-row');
+  // The row ⋯ menu is one popover outside the list: it carries the row it was opened for.
+  const row = el.closest<HTMLElement>('#list .thread-row') ?? (el.closest('#row-menu') as { row?: HTMLElement } | null)?.row ?? null;
   if (act) {
     e.preventDefault();
     if (row) setCursor(row, false);
@@ -389,6 +390,7 @@ document.addEventListener('click', (e) => {
       case 'todo': moveTo('todo', row); break;
       case 'trash': trash(row); break;
       case 'more': palette(); break;
+      case 'menu': if (row) void import('./row-menu').then((m) => m.openMenu(act, row)); break;
       case 'move': palette('move'); break;
       case 'label': palette('label'); break;
       case 'project': openProjectPicker(); break;

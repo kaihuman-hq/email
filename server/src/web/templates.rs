@@ -152,6 +152,9 @@ pub fn icon(name: &str) -> Markup {
         "block" => r#"<circle cx="12" cy="12" r="9"/><path d="M6 6l12 12"/>"#,
         "check" => r#"<path d="M5 12l5 5 9-10"/>"#,
         "send" => r#"<path d="M4 12l16-8-6 16-3-7z"/>"#,
+        "dots" => {
+            r#"<circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/>"#
+        }
         "command" => {
             r#"<path d="M9 6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3z"/>"#
         }
@@ -780,11 +783,10 @@ fn activity_title(n: i64) -> Option<String> {
 }
 
 /// Server-rendered hover overlay, only for invite rows with an overlay set. All other rows get
-/// their six buttons from the browser (`<template id="row-actions">`, cloned from `data-container`).
+/// their four buttons from the browser (`<template id="row-actions">`, cloned from `data-container`).
 fn row_actions(container: &str, invite: &RowInvite) -> Option<Markup> {
     let of = "";
     let done_off = container == "done";
-    let wait_off = container == "waiting";
     let tip = |on: bool, text: String, why: &str| {
         if on {
             format!("{text} unavailable: {why}")
@@ -792,19 +794,17 @@ fn row_actions(container: &str, invite: &RowInvite) -> Option<Markup> {
             text
         }
     };
-    // Invite rows: two sets in one overlay (calendar buttons / the six mail ones), a toggle each.
+    // Invite rows: two sets in one overlay (calendar buttons / the mail ones), a toggle each.
     let set = invite_chip::overlay_set(invite)?;
     let i = invite;
     Some(html! {
         span.row-actions data-set=(set) {
             (invite_chip::rsvp_buttons(i))
             span.set-mail {
-            button.act type="button" data-act="done" disabled[done_off] title=(tip(done_off, format!("Done{of} (e)"), "already done")) aria-label={"Mark" (of) " done"} { (icon("done")) }
-            button.act type="button" data-act="waiting" disabled[wait_off] title=(tip(wait_off, format!("Waiting{of} (w)"), "already waiting")) aria-label={"Move" (of) " to Waiting"} { (icon("waiting")) }
-            button.act type="button" data-act="move" title={"Move" (of) " (m)"} aria-label={"Move" (of) " to…"} { (icon("move")) }
-            button.act type="button" data-act="label" title={"Label" (of) " (l)"} aria-label={"Label" (of)} { (icon("tag")) }
-            button.act type="button" data-act="trash" title={"Delete" (of) " (#)"} aria-label={"Delete" (of)} { (icon("trash")) }
-            button.act type="button" data-act="more" title="More actions (Ctrl/Cmd+K)" aria-label="More actions" { (icon("command")) }
+            button.act type="button" data-act="done" disabled[done_off] title=(tip(done_off, format!("Done{of} (e)"), "already done")) aria-label={"Mark" (of) " done"} { (icon("done")) span.act-l { "Done" } }
+            button.act type="button" data-act="trash" title={"Delete" (of) " (#)"} aria-label={"Delete" (of)} { (icon("trash")) span.act-l { "Delete" } }
+            button.act type="button" data-act="move" title={"Move" (of) " (m)"} aria-label={"Move" (of) " to…"} { (icon("move")) span.act-l { "Move" } }
+            button.act type="button" data-act="menu" title="More actions" aria-label="More actions" aria-haspopup="menu" { (icon("dots")) span.act-l { "More" } }
             (invite_chip::calendar_toggle(i))
             }
         }
