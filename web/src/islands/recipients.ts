@@ -1,4 +1,5 @@
 // Recipient autocomplete for To/Cc/Bcc: comma-separated, fed by GET /contacts/suggest (local cache).
+// Compose redesign WP-1: chip skin + head toggles live in the `compose-head.ts` chunk.
 interface Contact { name: string; email: string }
 
 const fmt = (c: Contact) => (c.name ? `${c.name.replace(/[<>",;\u0000-\u001f\u007f]/g, '')} <${c.email}>` : c.email);
@@ -111,4 +112,6 @@ function attach(input: HTMLInputElement): void {
 
 export function enhanceRecipients(form: HTMLFormElement): void {
   form.querySelectorAll<HTMLInputElement>('input[data-recipients]').forEach(attach);
+  // Chip skin, Cc / Bcc / Details toggles, From "via": a chunk (keeps app.js in budget).
+  if (form.classList.contains('cx')) void import('./compose-head').then((m) => m.composeHead(form));
 }

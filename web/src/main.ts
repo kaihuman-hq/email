@@ -30,6 +30,7 @@ import './v21-a.css';
 // Brand desktop chrome (sidebar, list head, palette, rail, hint bar): after app.css, overrides it.
 import './chrome.css';
 import './reader.css';
+import './compose-head.css';
 import './forced-colors.css';
 import htmx from 'htmx.org';
 document.addEventListener('click', (e) => {
