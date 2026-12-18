@@ -57,11 +57,12 @@
   #compose.cx .cx-quote > .seg { position: absolute; top: 10px; right: 44px; z-index: 1; padding: 2px; background: var(--pane); border: 0; }
   #compose.cx .cx-quote > .seg .seg-opt span { height: 24px; padding: 0 10px; font: var(--t-meta); }
   #compose.cx .cx-quote .quote-box { margin: 0; border: 0; border-radius: 0; background: none; }
-  #compose.cx .cx-quote .quote-box summary { min-height: 28px; padding: 0; gap: 8px; font: var(--t-ui); color: var(--fg); }
-  #compose.cx .cx-quote:has(> .seg:not([hidden])) .quote-box summary { padding-right: 300px; }
+  #compose.cx .cx-quote .quote-box summary { min-height: 28px; padding: 0 28px 0 0; gap: 8px; font: var(--t-ui); color: var(--fg); }
+  #compose.cx .cx-quote:has(> .seg:not([hidden])) .quote-box summary { padding-right: 340px; }
   #compose.cx .cx-quote .quote-box summary::before { content: '↩'; flex: none; color: var(--mut); }
+  #compose.cx .cx-quote .quote-box summary > .muted { display: none; }
   #compose.cx .cx-quote .quote-box summary::after {
-    content: ''; width: 7px; height: 7px; flex: none; margin-left: auto;
+    content: ''; position: absolute; top: 23px; right: 18px; width: 7px; height: 7px;
     border: solid var(--mut); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg) translate(-2px, -2px); transition: transform .15s;
   }
   #compose.cx .cx-quote .quote-box:not([open]) summary::after { transform: rotate(-45deg); }
@@ -76,7 +77,7 @@
   #compose.cx .cx-quote .quote-box [data-att-note] { margin: 8px 0 0 14px; }
   @container cxq (max-width: 560px) {
     #compose.cx .cx-quote > .seg { position: static; margin: 0 0 8px; }
-    #compose.cx .cx-quote:has(> .seg:not([hidden])) .quote-box summary { padding-right: 0; }
+    #compose.cx .cx-quote:has(> .seg:not([hidden])) .quote-box summary { padding-right: 28px; }
   }
 
   /* ---------- 2.3 foot: split Send pill, after chip, one-line status, key hints on hover ---------- */
@@ -92,8 +93,8 @@
   #compose.cx .cx-send .send-later .when:focus-within { outline: 2px solid var(--acc); outline-offset: 2px; }
   #compose.cx .cx-send .send-later .when svg { display: none; }
   #compose.cx .sheet .cx-send .send-later select {
-    height: 40px; padding: 0 30px 0 10px; border: 0; background-color: transparent; color: var(--ink); font: var(--t-ui);
-    background-image: conic-gradient(from -45deg at 50% 100%, var(--ink) 90deg, transparent 0); background-position: right 14px center;
+    height: 40px; padding: 0 30px 0 10px; border: 0; field-sizing: content; background-color: transparent; color: var(--ink); font: var(--t-ui);
+    background: conic-gradient(from -45deg at 50% 100%, var(--ink) 90deg, transparent 0) no-repeat right 14px center / 8px 4px;
   }
   #compose.cx .cx-send .send-later [data-when-input] { height: 32px; border-radius: var(--r-field); background: var(--bg); }
   #compose.cx .cx-send .after-note {

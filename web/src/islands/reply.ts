@@ -31,6 +31,8 @@ export function replyView(bar: HTMLElement): void {
     subject: m === 'forward' ? d.subjFwd ?? '' : d.subjRe ?? '',
   });
   let last = mode();
+  // The card title from the server ("Maya wrote · 6:07 PM"); the long attribution otherwise.
+  const said = (last !== 'forward' && title?.textContent) || attr;
 
   const render = () => {
     const m = mode();
@@ -40,7 +42,7 @@ export function replyView(bar: HTMLElement): void {
     const ib = bar.querySelector<HTMLElement>('[data-act=intro]');
     if (ib) ib.hidden = fwd;
     if (box) box.hidden = !fwd && q === 'none';
-    if (title) title.textContent = fwd ? `Forwarded message from ${d.fromName ?? ''}` : q === 'selection' ? `${attr} (selection)` : attr;
+    if (title) title.textContent = fwd ? `Forwarded message from ${d.fromName ?? ''}` : q === 'selection' ? `${said} (selection)` : said;
     if (line) line.textContent = summary(m, q, d.whose ?? '', d.att === '1');
     const h1 = form.querySelector('.pane-title h1');
     if (h1) h1.textContent = fwd ? 'Forward' : m === 'all' ? 'Reply all' : 'Reply';
@@ -95,7 +97,8 @@ function quoteCard(form: HTMLFormElement): void {
   const box = card?.querySelector<HTMLDetailsElement>('[data-quote-box]');
   const ta = box?.querySelector<HTMLTextAreaElement>('textarea[name=quote_body]');
   if (!card || !box || !ta) return;
-  box.open = quoteOpen(form.classList.contains('inline'));
+  // By place, not class: htmx's settle gives a swapped-in `#compose` the old form's class for a moment.
+  box.open = quoteOpen(!!form.closest('#reply-slot'));
   let all = card.querySelector<HTMLButtonElement>('[data-cx-quote-all]');
   if (!all) {
     all = Object.assign(document.createElement('button'), { type: 'button', className: 'btn btn-ghost btn-sm cx-quote-all', textContent: 'Show all' });
@@ -105,7 +108,7 @@ function quoteCard(form: HTMLFormElement): void {
   const btn = all;
   const fit = () => {
     if (!box.open) return;
-    ta.style.height = 'auto';
+    ta.style.height = '0';
     ta.style.height = `${ta.scrollHeight}px`;
     // Clamped by CSS max-height: offer the rest only when something is cut off.
     btn.hidden = card.classList.contains('all') || ta.scrollHeight <= ta.clientHeight + 2;
@@ -115,6 +118,9 @@ function quoteCard(form: HTMLFormElement): void {
   // Editing needs the whole text.
   ta.addEventListener('focus', showAll);
   ta.addEventListener('input', fit);
+  // Re-measure when the width changes (wrapping; the card can lay out after the mount).
+  let w = 0;
+  new ResizeObserver(() => { if (card.clientWidth !== w) { w = card.clientWidth; fit(); } }).observe(card);
   box.addEventListener('toggle', fit);
   form.addEventListener('change', (e) => { if ((e.target as HTMLInputElement).name === 'quote') fit(); });
   fit();
