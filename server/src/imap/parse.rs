@@ -69,9 +69,9 @@ pub fn parse(raw: &[u8]) -> Option<ParsedMessage> {
     };
     let (from_addr, from_name) = first_addr(msg.from());
 
-    let attachments: Vec<AttachmentMeta> = msg.attachments().map(attachment_meta).collect();
+    let html = joined_html(&msg);
+    let attachments = attachment_list(&msg, html.as_deref());
     let ics_part = msg.parts.iter().find(|p| is_ics(p));
-    let html = msg.body_html(0);
     let raw_msg = msg.raw_message();
     let headers = crate::workflow::collect_headers(msg.headers().iter().filter_map(|h| {
         let bytes = raw_msg.get(h.offset_start as usize..h.offset_end as usize)?;
@@ -95,7 +95,7 @@ pub fn parse(raw: &[u8]) -> Option<ParsedMessage> {
         to_addrs: all_addrs(msg.to()),
         cc_addrs: all_addrs(msg.cc()),
         subject: msg.subject().unwrap_or_default().to_string(),
-        body_text: msg.body_text(0).map(|t| t.into_owned()).unwrap_or_default(),
+        body_text: joined_text(&msg),
         body_html_clean: html.map(|h| sanitize_html(&h)),
         has_attachments: attachments.iter().any(|a| !a.inline),
         has_ics: ics_part.is_some(),
@@ -104,6 +104,47 @@ pub fn parse(raw: &[u8]) -> Option<ParsedMessage> {
         ics: ics_part.map(|p| String::from_utf8_lossy(p.contents()).into_owned()),
         attachments,
     })
+}
+
+/// Every HTML body part in order (Apple Mail splits the body around inline files).
+fn joined_html(msg: &mail_parser::Message<'_>) -> Option<String> {
+    let parts: Vec<_> = (0..msg.html_body_count())
+        .filter_map(|i| msg.body_html(i))
+        .collect();
+    (!parts.is_empty()).then(|| parts.concat())
+}
+
+/// Every text body part in order.
+fn joined_text(msg: &mail_parser::Message<'_>) -> String {
+    let parts: Vec<_> = (0..msg.text_body_count())
+        .filter_map(|i| msg.body_text(i))
+        .collect();
+    parts.join("\n")
+}
+
+/// Attachment metadata; a part counts as `inline` only when the HTML body shows it
+/// (an image referenced by `cid:`). Named inline files the body never shows (Apple Mail
+/// PDFs, unreferenced photos) are attachments.
+fn attachment_list(msg: &mail_parser::Message<'_>, html: Option<&str>) -> Vec<AttachmentMeta> {
+    msg.attachments()
+        .map(|p| {
+            let mut m = attachment_meta(p);
+            m.inline = m.inline && shown_in_body(&m, html);
+            m
+        })
+        .collect()
+}
+
+fn shown_in_body(m: &AttachmentMeta, html: Option<&str>) -> bool {
+    if m.filename.is_empty() {
+        return true;
+    }
+    match (m.content_id.as_deref(), html) {
+        (Some(cid), Some(h)) => {
+            m.content_type.starts_with("image/") && h.contains(&format!("cid:{cid}"))
+        }
+        _ => false,
+    }
 }
 
 fn is_ics(p: &MessagePart<'_>) -> bool {
@@ -150,9 +191,12 @@ pub fn attachments(raw: &[u8]) -> Vec<(AttachmentMeta, Vec<u8>)> {
     let Some(msg) = mail_parser::MessageParser::default().parse(raw) else {
         return Vec::new();
     };
-    msg.attachments()
-        .map(|p| (attachment_meta(p), p.contents().to_vec()))
+    let html = joined_html(&msg);
+    attachment_list(&msg, html.as_deref())
+        .into_iter()
+        .zip(msg.attachments())
         .filter(|(m, _)| is_downloadable(m))
+        .map(|(m, p)| (m, p.contents().to_vec()))
         .collect()
 }
 
@@ -320,7 +364,7 @@ fn rewrite_img(tag: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -338,6 +382,65 @@ mod tests {
         assert_eq!(bytes, b"png");
         assert!(inline_part(&raw, "logo").is_none());
         assert!(inline_part(&raw, "nope").is_none());
+    }
+
+    /// Apple Mail / iOS: a PDF dropped into the body is a named `inline` part of
+    /// multipart/mixed, often with no text around it.
+    pub(crate) const APPLE_INLINE_PDF: &[u8] = b"From: me@x.example\r\n\
+To: me@x.example\r\n\
+Subject: Schluesseldienst\r\n\
+MIME-Version: 1.0\r\n\
+Content-Type: multipart/mixed; boundary=\"M\"\r\n\
+\r\n\
+--M\r\n\
+Content-Type: text/html; charset=utf-8\r\n\
+\r\n\
+<html><body><div>Hallo</div></body></html>\r\n\
+--M\r\n\
+Content-Type: application/pdf; name=\"Rechnung.pdf\"\r\n\
+Content-Disposition: inline; filename=\"Rechnung.pdf\"\r\n\
+Content-Transfer-Encoding: base64\r\n\
+\r\n\
+JVBERi0=\r\n\
+--M\r\n\
+Content-Type: image/jpeg; name=\"photo.jpg\"\r\n\
+Content-Disposition: inline; filename=\"photo.jpg\"\r\n\
+Content-ID: <ph1>\r\n\
+Content-Transfer-Encoding: base64\r\n\
+\r\n\
+/9j/\r\n\
+--M\r\n\
+Content-Type: text/html; charset=utf-8\r\n\
+\r\n\
+<html><body><div>Gruss</div></body></html>\r\n\
+--M--\r\n";
+
+    #[test]
+    fn named_inline_parts_not_shown_in_the_body_are_attachments() {
+        let p = parse(APPLE_INLINE_PDF).unwrap();
+        assert!(p.has_attachments);
+        let shown: Vec<&str> = p
+            .attachments
+            .iter()
+            .filter(|a| is_downloadable(a))
+            .map(|a| a.filename.as_str())
+            .collect();
+        assert_eq!(shown, ["Rechnung.pdf", "photo.jpg"]);
+        let l = attachments(APPLE_INLINE_PDF);
+        let names: Vec<&str> = l.iter().map(|(m, _)| m.filename.as_str()).collect();
+        assert_eq!(names, shown);
+        let html = p.body_html_clean.unwrap();
+        assert!(html.contains("Hallo") && html.contains("Gruss"), "{html}");
+    }
+
+    #[test]
+    fn cid_images_used_by_the_html_stay_inline() {
+        let p = parse(MULTIPART).unwrap();
+        let logo = p
+            .attachments
+            .iter()
+            .find(|a| a.content_id.as_deref() == Some("logo1"));
+        assert!(logo.unwrap().inline);
     }
 
     #[test]
