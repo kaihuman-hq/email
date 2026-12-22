@@ -3,9 +3,10 @@
 
 use maud::{Markup, html};
 
-use super::templates::{avatar, icon, url_escape};
+use super::attachment_templates::human_size;
+use super::templates::{avatar, icon, time_el, url_escape};
 use crate::db::project_timeline::{Point, counts, encode};
-use crate::db::projects::{ProjectContact, ProjectSummary};
+use crate::db::projects::{ProjectContact, ProjectFile, ProjectSummary};
 
 /// `section#projects`: the list of projects, the selected one's head, its mail (loaded from
 /// `/view/project`) and its people. `selected` indexes `all`; `people` belong to it.
@@ -14,6 +15,7 @@ pub fn page(
     selected: Option<usize>,
     people: &[ProjectContact],
     tl: &[Point],
+    files: i64,
     now: i64,
 ) -> Markup {
     let Some(sel) = selected.and_then(|i| all.get(i)) else {
@@ -58,11 +60,14 @@ pub fn page(
                     nav.proj-tabs {
                         button type="button" data-proj-tab="mail" aria-pressed="true" { "Mail " (sel.threads) }
                         button type="button" data-proj-tab="people" aria-pressed="false" { "People " (sel.contacts) }
+                        button type="button" data-proj-tab="files" aria-pressed="false" { "Files " (files) }
                     }
                 }
                 (timeline(tl, now))
                 div.proj-mail hx-get={"/view/project?p=" (url_escape(&sel.name))} hx-trigger="load" {}
                 ul.proj-people hidden aria-label="People in this project" { (people_items(people)) }
+                ul.proj-files hidden aria-label="Files in this project"
+                    hx-get={"/view/project/files?p=" (url_escape(&sel.name))} hx-trigger="proj-files" {}
             }
         }
     }
@@ -102,6 +107,55 @@ pub fn people_items(people: &[ProjectContact]) -> Markup {
                 b { (if c.name.is_empty() { c.addr.as_str() } else { c.name.as_str() }) }
                 " " span.addr { (c.addr) }
                 " " span.n title="received / sent" { (c.recv) " / " (c.sent) }
+            }
+        }
+    }
+}
+
+/// "PDF · 2 KB": extension (else content type) and size.
+fn file_meta(f: &ProjectFile) -> String {
+    let kind = f
+        .filename
+        .rsplit_once('.')
+        .map(|(_, e)| e.to_uppercase())
+        .or_else(|| f.content_type.clone());
+    kind.into_iter()
+        .chain(f.size.map(human_size))
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
+/// The `li.proj-file` items (the body of `ul.proj-files`), with the tail that loads the page at
+/// `next`.
+pub fn file_items(
+    project: &str,
+    files: &[ProjectFile],
+    offset: usize,
+    next: Option<usize>,
+    now: i64,
+) -> Markup {
+    html! {
+        @if files.is_empty() && offset == 0 {
+            li.proj-files-empty { "No files in this project yet" }
+        }
+        @for f in files {
+            @let name = if f.from_name.is_empty() { &f.from_addr } else { &f.from_name };
+            li.proj-file {
+                a.proj-file-name href={"/messages/" (f.gm_msgid) "/attachments/" (f.idx)}
+                    download=(f.filename) title={"Download " (f.filename)} { (f.filename) }
+                span.proj-file-meta { (file_meta(f)) }
+                span.proj-file-from title=(f.from_addr) {
+                    @if f.mine { "You" } @else { (name) }
+                }
+                span.proj-file-date { (time_el(f.at, now)) }
+                a.proj-file-open href={"/threads/" (f.gm_thrid)} hx-get={"/threads/" (f.gm_thrid)}
+                    hx-target="#pane" title=(f.subject) { "Open conversation" }
+            }
+        }
+        @if let Some(n) = next {
+            li.proj-files-more {
+                button.btn type="button" hx-get={"/view/project/files?p=" (url_escape(project)) "&offset=" (n)}
+                    hx-target="closest li" hx-swap="outerHTML" { "More files" }
             }
         }
     }

@@ -1287,7 +1287,7 @@ with `aside.proj-side` (`header.proj-side-head` h2 + `button[data-proj-act=new]`
 of `li.proj[role=option][data-project][data-threads][data-unread][data-editable][aria-selected][style=--h]`
 holding `a[href="#projects?p=.."][hx-get="/projects?p=.."][hx-target="#list"]` and `span.n`) and `div.proj-main`
 (`header.proj-head`: `h1[data-proj-name]`, `button[data-proj-act=rename]`, `button.btn-danger[data-proj-act=delete]`
-(both `disabled` + `title` when not editable), `nav.proj-tabs` with `button[data-proj-tab=mail|people][aria-pressed]`
+(both `disabled` + `title` when not editable), `nav.proj-tabs` with `button[data-proj-tab=mail|people|files][aria-pressed]`
 and counts; `div.proj-mail[hx-get="/view/project?p=.."][hx-trigger=load]`; `ul.proj-people[hidden]` of
 `li.proj-person[data-addr][data-mine]` with `.avatar`, `b`, `.addr`, `span.n[title="received / sent"]`).
 
@@ -1335,6 +1335,16 @@ Compose: `POST /send` with `project` stores `project_pending(message_id, outbox_
 labels its thread, so `gmail_smtp` and APPEND providers behave alike and undo / cancel need no rollback
 (cancel / discard drop the row; rows older than 30 days are pruned). `create_project=1` creates an unknown
 `project` in the same transaction.
+
+### Project files
+
+`GET /view/project/files?p=<name>&offset=<n>`: every attachment of the project's live threads, newest message
+first (a message's files in download order), 100 per page; 404 unknown project. `li.proj-file` holds
+`a.proj-file-name[href="/messages/{gm_msgid}/attachments/{idx}"][download]`, `span.proj-file-meta` (type and
+size), `span.proj-file-from[title=<address>]` ("You" for my own), `span.proj-file-date > time` and
+`a.proj-file-open[hx-get="/threads/{id}"][hx-target="#pane"]`. More pages: `li.proj-files-more > button`
+(replaces its `li`). No files: `li.proj-files-empty`. On the page: tab `button[data-proj-tab=files]` ("Files N")
+and `ul.proj-files[hidden]`, loaded by the htmx event `proj-files` when the tab is shown while empty.
 
 ### Timeline export (.md)
 

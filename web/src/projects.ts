@@ -122,12 +122,18 @@ function paintCurrent(): void {
   document.querySelectorAll<HTMLElement>('#projects .proj-list li[data-project]').forEach((l) => l.classList.toggle('current', l.dataset.project === cur));
 }
 
-function tab(which: 'mail' | 'people'): void {
+type Tab = 'mail' | 'people' | 'files';
+
+function tab(which: Tab): void {
   const p = page();
   if (!p) return;
   p.dataset.tab = which;
   p.querySelector<HTMLElement>('.proj-mail')?.toggleAttribute('hidden', which !== 'mail');
   p.querySelector<HTMLElement>('.proj-people')?.toggleAttribute('hidden', which !== 'people');
+  const files = p.querySelector<HTMLElement>('.proj-files');
+  files?.toggleAttribute('hidden', which !== 'files');
+  // Loaded on first show (and again after a refresh morph emptied it).
+  if (files && which === 'files' && !files.firstElementChild) htmx.trigger(files, 'proj-files');
   p.querySelectorAll<HTMLElement>('[data-proj-tab]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.projTab === which)));
 }
 
@@ -225,7 +231,7 @@ function onClick(e: MouseEvent): void {
     return;
   }
   const t = el.closest<HTMLElement>('#projects [data-proj-tab]');
-  if (t) { e.preventDefault(); tab(t.dataset.projTab === 'people' ? 'people' : 'mail'); return; }
+  if (t) { e.preventDefault(); tab(t.dataset.projTab as Tab); return; }
   const a = el.closest<HTMLElement>('#projects [data-proj-act]');
   if (a) {
     e.preventDefault();

@@ -4,7 +4,8 @@
 //! `*.example` people.
 
 use email_server::db::threads::{NewMessage, upsert_message};
-use email_server::db::{Container, Db, now_unix, projects, workflow as wf};
+use email_server::db::{Container, Db, attachments, now_unix, projects, workflow as wf};
+use email_server::imap::parse::AttachmentMeta;
 
 struct T {
     id: i64,
@@ -167,6 +168,29 @@ pub fn seed(db: &Db) -> anyhow::Result<()> {
                 upsert_message(c, &m, cont)?;
                 id += 1;
             }
+        }
+        // Files of the Files tab: (message, names); 9541 and 9545 are mine.
+        type Files = [(&'static str, &'static str, usize)];
+        let files: [(i64, &Files); 6] = [
+            (9501, &[("Landing page copy.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", 48_200)]),
+            (9504, &[("Invoice 2026-114.pdf", "application/pdf", 182_000)]),
+            (9505, &[("Kickoff notes.pdf", "application/pdf", 96_500), ("Timeline.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", 21_300)]),
+            (9541, &[("Budget v2.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", 33_900)]),
+            (9545, &[("Purchase order.pdf", "application/pdf", 64_000)]),
+            (9551, &[("Moodboard.png", "image/png", 2_400_000)]),
+        ];
+        for (msgid, list) in files {
+            let list: Vec<AttachmentMeta> = list
+                .iter()
+                .map(|(name, ct, size)| AttachmentMeta {
+                    filename: name.to_string(),
+                    content_type: ct.to_string(),
+                    size: *size,
+                    ..Default::default()
+                })
+                .collect();
+            attachments::set(c, msgid, &list)?;
+            c.execute("UPDATE messages SET has_attachments = 1 WHERE gm_msgid = ?1", [msgid])?;
         }
         // Snoozed (thread 9507 of Acme wakes tomorrow).
         c.execute(
