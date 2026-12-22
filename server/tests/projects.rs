@@ -1158,3 +1158,108 @@ async fn export(app: &Router, uri: &str) -> (StatusCode, String, String) {
     let b = res.into_body().collect().await.unwrap().to_bytes();
     (st, h, String::from_utf8_lossy(&b).into_owned())
 }
+
+/// Attachment rows on stored message `n`.
+fn attach(s: &AppState, n: i64, names: &[&str]) {
+    let list: Vec<_> = names
+        .iter()
+        .map(|f| email_server::imap::parse::AttachmentMeta {
+            filename: f.to_string(),
+            content_type: "application/pdf".into(),
+            size: 2048,
+            ..Default::default()
+        })
+        .collect();
+    s.db.with_conn(|c| email_server::db::attachments::set(c, n, &list))
+        .unwrap();
+}
+
+#[tokio::test]
+async fn project_files_are_newest_first_with_sender_and_only_of_that_project() {
+    let c = ctx();
+    create(&c, "Acme").await;
+    create(&c, "Beta").await;
+    let acme: &[&str] = &["Projects/Acme"];
+    add(&c.state, 1, Container::Done, "ann@x.com", acme);
+    add(&c.state, 2, Container::NeedsAnswer, "Me@A.com", acme);
+    add(
+        &c.state,
+        3,
+        Container::Done,
+        "bob@x.com",
+        &["Projects/Beta"],
+    );
+    add(&c.state, 4, Container::Done, "cy@x.com", acme);
+    attach(&c.state, 1, &["old-a.pdf", "old-b.pdf"]);
+    attach(&c.state, 2, &["new.pdf"]);
+    attach(&c.state, 3, &["beta.pdf"]);
+    attach(&c.state, 4, &["trashed.pdf"]);
+    count(
+        &c.state,
+        "UPDATE threads SET trashed_at = 1 WHERE gm_thrid = 4 RETURNING 1",
+    );
+
+    let (st, h) = html(&c.app, "/view/project/files?p=acme").await;
+    assert_eq!(st, StatusCode::OK, "{h}");
+    let pos = |n: &str| h.find(n).unwrap_or_else(|| panic!("{n} missing: {h}"));
+    assert!(pos("new.pdf") < pos("old-a.pdf") && pos("old-a.pdf") < pos("old-b.pdf"));
+    assert!(!h.contains("beta.pdf") && !h.contains("trashed.pdf"), "{h}");
+    assert!(
+        h.contains(r#"href="/messages/1/attachments/1" download"#),
+        "{h}"
+    );
+    assert!(h.contains(r#"hx-get="/threads/2""#), "{h}");
+    assert!(h.contains("ann@x.com") && h.contains(">You<"), "{h}");
+    assert!(h.contains("2 KB") && !h.contains("proj-files-more"), "{h}");
+
+    let (_, page) = html(&c.app, "/projects?p=Acme").await;
+    assert!(
+        page.contains(r#"data-proj-tab="files""#) && page.contains("Files 3"),
+        "{page}"
+    );
+    assert!(
+        page.contains(r#"hx-get="/view/project/files?p=Acme""#),
+        "{page}"
+    );
+
+    let (_, empty) = html(&c.app, "/view/project/files?p=Beta").await;
+    assert!(empty.contains("beta.pdf"), "{empty}");
+    create(&c, "Gamma").await;
+    let (_, empty) = html(&c.app, "/view/project/files?p=Gamma").await;
+    assert!(empty.contains("No files in this project yet"), "{empty}");
+    assert_eq!(
+        html(&c.app, "/view/project/files?p=nope").await.0,
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
+async fn project_files_page_by_100() {
+    let c = ctx();
+    create(&c, "Acme").await;
+    add(
+        &c.state,
+        1,
+        Container::Done,
+        "ann@x.com",
+        &["Projects/Acme"],
+    );
+    let names: Vec<String> = (0..101).map(|i| format!("f{i:03}.pdf")).collect();
+    attach(
+        &c.state,
+        1,
+        &names.iter().map(String::as_str).collect::<Vec<_>>(),
+    );
+    let (_, h) = html(&c.app, "/view/project/files?p=Acme").await;
+    assert_eq!(h.matches(r#"class="proj-file""#).count(), 100);
+    assert!(
+        h.contains(r#"hx-get="/view/project/files?p=Acme&amp;offset=100""#),
+        "{h}"
+    );
+    let (_, h) = html(&c.app, "/view/project/files?p=Acme&offset=100").await;
+    assert_eq!(h.matches(r#"class="proj-file""#).count(), 1);
+    assert!(
+        h.contains("f100.pdf") && !h.contains("proj-files-more"),
+        "{h}"
+    );
+}

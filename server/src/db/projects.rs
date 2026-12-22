@@ -290,6 +290,78 @@ pub fn contacts(conn: &Connection, label: &str, me: &[String]) -> DbResult<Vec<P
     Ok(out)
 }
 
+/// One attachment sent or received in a project.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectFile {
+    pub gm_msgid: i64,
+    /// Download index (`/messages/{gm_msgid}/attachments/{idx}`).
+    pub idx: usize,
+    pub filename: String,
+    pub content_type: Option<String>,
+    pub size: Option<u64>,
+    /// `messages.received_at`.
+    pub at: i64,
+    pub gm_thrid: i64,
+    pub subject: String,
+    pub from_name: String,
+    pub from_addr: String,
+    pub mine: bool,
+}
+
+/// Attachment rows of the messages in the label's live threads.
+const FILES_FROM: &str = "FROM message_attachments ma
+    JOIN messages m ON m.gm_msgid = ma.gm_msgid
+    WHERE m.gm_thrid IN (SELECT tl.gm_thrid FROM thread_labels tl JOIN threads t
+        ON t.gm_thrid = tl.gm_thrid WHERE tl.label = ?1 AND t.trashed_at IS NULL)";
+
+/// Number of files of a project (`label` = full label).
+pub fn file_count(conn: &Connection, label: &str) -> DbResult<i64> {
+    Ok(
+        conn.query_row(&format!("SELECT COUNT(*) {FILES_FROM}"), [label], |r| {
+            r.get(0)
+        })?,
+    )
+}
+
+/// Files of a project, newest message first, a message's files in download order.
+pub fn files(
+    conn: &Connection,
+    label: &str,
+    me: &[String],
+    offset: usize,
+    limit: usize,
+) -> DbResult<Vec<ProjectFile>> {
+    // A NULL `idx` (rows from before migration 020) is the position within the message, as in
+    // `attachments::for_messages`.
+    let mut st = conn.prepare_cached(&format!(
+        "SELECT ma.gm_msgid,
+             COALESCE(ma.idx, (SELECT COUNT(*) FROM message_attachments x
+                 WHERE x.gm_msgid = ma.gm_msgid AND x.rowid < ma.rowid)),
+             ma.filename, ma.content_type, ma.size, m.received_at, m.gm_thrid, m.subject,
+             m.from_name, m.from_addr
+         {FILES_FROM}
+         ORDER BY m.received_at DESC, m.gm_msgid DESC, COALESCE(ma.idx, 0), ma.rowid
+         LIMIT ?2 OFFSET ?3"
+    ))?;
+    let rows = st.query_map(params![label, limit as i64, offset as i64], |r| {
+        let from_addr: String = r.get(9)?;
+        Ok(ProjectFile {
+            gm_msgid: r.get(0)?,
+            idx: r.get::<_, i64>(1)? as usize,
+            filename: r.get(2)?,
+            content_type: r.get(3)?,
+            size: r.get::<_, Option<i64>>(4)?.map(|n| n as u64),
+            at: r.get(5)?,
+            gm_thrid: r.get(6)?,
+            subject: r.get(7)?,
+            from_name: r.get(8)?,
+            mine: me.iter().any(|a| a.eq_ignore_ascii_case(&from_addr)),
+            from_addr,
+        })
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
 fn entry<'a>(
     by: &'a mut HashMap<String, ProjectContact>,
     addr: &str,

@@ -21,6 +21,9 @@ use crate::db::workflow as wf;
 use crate::db::{Container, DbResult, now_unix, thread_state, threads};
 use crate::imap::ImapCommand;
 
+/// Files per page of the Files tab.
+const FILES_PAGE: usize = 100;
+
 /// Most thread events one rename / delete pushes (more: the tabs resync on `mail-changed`).
 const NOTIFY_MAX: usize = 200;
 
@@ -34,6 +37,7 @@ pub fn router() -> Router<AppState> {
         .route("/projects/bulk", post(bulk))
         .route("/projects/export.md", get(export_md))
         .route("/view/project", get(view))
+        .route("/view/project/files", get(files))
         .route(
             "/threads/{id}/projects",
             get(thread_projects).post(edit_thread_projects),
@@ -92,7 +96,7 @@ pub struct ProjectQuery {
 pub async fn page(State(s): State<AppState>, Query(q): Query<ProjectQuery>) -> AppResult<Markup> {
     let me = my_addrs(&s);
     let want = q.p.trim().to_lowercase();
-    let (all, sel, people, tl) =
+    let (all, sel, people, tl, files) =
         s.db.call(move |c| {
             let all = projects::list(c, &me)?;
             let sel = if want.is_empty() {
@@ -100,20 +104,21 @@ pub async fn page(State(s): State<AppState>, Query(q): Query<ProjectQuery>) -> A
             } else {
                 all.iter().position(|p| p.name.to_lowercase() == want)
             };
-            let (people, tl) = match sel.and_then(|i| all.get(i)) {
+            let (people, tl, files) = match sel.and_then(|i| all.get(i)) {
                 Some(p) => (
                     projects::contacts(c, &p.label, &me)?,
                     timeline::read(c, &p.label, &me)?,
+                    projects::file_count(c, &p.label)?,
                 ),
-                None => (Vec::new(), Vec::new()),
+                None => (Vec::new(), Vec::new(), 0),
             };
-            Ok((all, sel, people, tl))
+            Ok((all, sel, people, tl, files))
         })
         .await?;
     if sel.is_none() && !q.p.trim().is_empty() {
         return Err(AppError::not_found("no such project"));
     }
-    Ok(tpl::page(&all, sel, &people, &tl, now_unix()))
+    Ok(tpl::page(&all, sel, &people, &tl, files, now_unix()))
 }
 
 /// `GET /projects.json`: `[ProjectSummary]` sorted by name.
@@ -132,6 +137,35 @@ pub async fn contacts(
         .await?
         .ok_or_else(|| AppError::not_found("no such project"))?;
     Ok(reply(&h, &list, |l| tpl::people_items(l)))
+}
+
+#[derive(Deserialize)]
+pub struct FilesQuery {
+    #[serde(default)]
+    p: String,
+    #[serde(default)]
+    offset: usize,
+}
+
+/// `GET /view/project/files?p=&offset=`: the project's attachments, newest first, as `li`
+/// items; 100 per page with a `li.proj-files-more` tail.
+pub async fn files(State(s): State<AppState>, Query(q): Query<FilesQuery>) -> AppResult<Markup> {
+    let me = my_addrs(&s);
+    let (want, offset) = (q.p, q.offset);
+    let found =
+        s.db.call(move |c| {
+            let Some(name) = projects::find(c, &want)? else {
+                return Ok(None);
+            };
+            let label = projects::label_of(&name);
+            let list = projects::files(c, &label, &me, offset, FILES_PAGE + 1)?;
+            Ok(Some((name, list)))
+        })
+        .await?;
+    let (name, mut list) = found.ok_or_else(|| AppError::not_found("no such project"))?;
+    let next = (list.len() > FILES_PAGE).then_some(offset + FILES_PAGE);
+    list.truncate(FILES_PAGE);
+    Ok(tpl::file_items(&name, &list, offset, next, now_unix()))
 }
 
 #[derive(Deserialize)]
