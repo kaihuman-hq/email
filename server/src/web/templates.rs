@@ -1775,6 +1775,34 @@ fn frame_hints(h: &str) -> (usize, usize, bool) {
     (chars, blocks, rich)
 }
 
+/// No visible text and no image / table (e.g. Apple Mail's empty `<div><br></div>` around
+/// an attached PDF): the thread shows no frame.
+fn blank_html(h: &str) -> bool {
+    let lower = h.to_ascii_lowercase();
+    if lower.contains("<img") || lower.contains("<table") {
+        return false;
+    }
+    let mut in_tag = false;
+    let text: String = h
+        .chars()
+        .filter(|&c| match c {
+            '<' => {
+                in_tag = true;
+                false
+            }
+            '>' => {
+                in_tag = false;
+                false
+            }
+            _ => !in_tag,
+        })
+        .collect();
+    text.replace("&nbsp;", " ")
+        .replace('\u{a0}', " ")
+        .trim()
+        .is_empty()
+}
+
 /// Sandboxed HTML body plus, when remote images were blocked, a banner above it with the
 /// one-click "load" button (`i`) and a per-sender opt-in.
 fn message_frame(who: &str, from_addr: &str, h: &str, compact: bool, gm_msgid: i64) -> Markup {
@@ -1977,9 +2005,10 @@ pub fn thread_view(
                         @if folds[i] { button.fold-line type="button" data-fold-open title="Open message (o)" { (fold_line(m)) } }
                         (link_warning(m))
                         @match m.body_html_clean.as_deref() {
-                            Some(h) if !h.trim().is_empty() => {
+                            Some(h) if !blank_html(h) => {
                                 (message_frame_in(who, &m.from_addr, h, false, folds[i], m.gm_msgid))
                             }
+                            _ if m.body_text.trim().is_empty() => {}
                             _ => { div.body-text { (m.body_text) } }
                         }
                         @if let Some(list) = atts.get(&m.gm_msgid) { (attachment_list(m.gm_msgid, list)) }
@@ -2919,6 +2948,14 @@ mod tests {
             h.find("preview-foot").unwrap() > h.find("</iframe>").unwrap(),
             "{h}"
         );
+    }
+
+    #[test]
+    fn blank_html_bodies_get_no_frame() {
+        assert!(blank_html("<html><body><div><br></div>\n</body></html>"));
+        assert!(blank_html("<div>&nbsp;</div>"));
+        assert!(!blank_html("<div>Hallo</div>"));
+        assert!(!blank_html("<img src=\"cid:a\">"));
     }
 
     #[test]

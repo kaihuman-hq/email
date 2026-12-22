@@ -24,7 +24,7 @@ use crate::config::Config;
 use crate::db::threads::{self, NewMessage, SyncState};
 use crate::db::workflow::{self as wf, GmailOp};
 use crate::db::{Container, DbResult, now_unix, smart_rules, thread_state};
-use crate::db::{gmail_drafts, imap_jobs, imap_queue, size_labels};
+use crate::db::{att_repair, gmail_drafts, imap_jobs, imap_queue, size_labels};
 use crate::triage::rules::decide;
 use crate::web::{AppState, UiEvent};
 use crate::workflow::Facts;
@@ -32,6 +32,8 @@ use crate::workflow::smart::{self, CompiledRule, RuleInput};
 
 /// UIDs per FETCH during backfill/delta (bounds memory: full RFC 822 bodies).
 const FETCH_CHUNK: usize = 50;
+/// Messages refetched per pass by the attachment repair.
+const ATT_REPAIR_BATCH: usize = 10;
 /// Max messages hydrated per deep search.
 const SEARCH_LIMIT: usize = 100;
 const BACKOFF_MAX: Duration = Duration::from_secs(300);
@@ -704,6 +706,7 @@ impl Syncer<'_> {
         // Label jobs first: no STORE may name a label Gmail does not know yet.
         self.run_label_jobs(s).await?;
         self.size_pass(s).await?;
+        self.att_repair_pass(s).await?;
         self.run_queue(s).await?;
         self.run_jobs(s).await?;
         self.run_drafts(s).await?;
@@ -760,6 +763,67 @@ impl Syncer<'_> {
             // More due threads may remain: come back soon.
             self.size_more |= n == SIZE_RECONCILE_LIMIT;
         }
+        Ok(())
+    }
+
+    /// One-time attachment repair (`db::att_repair`): search `has:attachment` once, then
+    /// refetch a few stored-without-attachments hits per pass and store the new parse. A
+    /// refused search ends the repair; a refused fetch skips its batch.
+    async fn att_repair_pass(&mut self, s: &mut ImapSession) -> anyhow::Result<()> {
+        let st = self.state.db.call(|c| att_repair::read(c)).await?;
+        if st.done {
+            return Ok(());
+        }
+        if st.pending.is_none() {
+            let search = client::search_raw(s, "has:attachment");
+            match bounded(self.timing, Bound::Command, search).await {
+                Ok(hits) => {
+                    let n = self
+                        .state
+                        .db
+                        .call(move |c| att_repair::set_candidates(c, &hits))
+                        .await?;
+                    tracing::info!(messages = n, "attachment repair queued");
+                }
+                Err(e) if is_connection_error(&e) || is_timeout(&e) => return Err(e),
+                Err(e) => {
+                    tracing::warn!(error = %format!("{e:#}"), "attachment repair search refused");
+                    self.state.db.call(|c| att_repair::finish(c)).await?;
+                    return Ok(());
+                }
+            }
+        }
+        let batch = self
+            .state
+            .db
+            .call(|c| att_repair::next_batch(c, ATT_REPAIR_BATCH))
+            .await?;
+        if batch.is_empty() {
+            return Ok(());
+        }
+        let fetch = client::uid_fetch_capped(s, &batch, FETCH_FULL);
+        let fetched = match bounded(self.timing, Bound::Fetch, fetch).await {
+            Ok(v) => v,
+            Err(e) if is_connection_error(&e) || is_timeout(&e) => return Err(e),
+            Err(e) => {
+                tracing::warn!(error = %format!("{e:#}"), "attachment repair fetch refused; skipped");
+                Vec::new()
+            }
+        };
+        let parsed: Vec<(i64, parse::ParsedMessage)> = fetched
+            .iter()
+            .filter_map(|f| Some((f.gm_msgid as i64, f.raw.as_deref().and_then(parse::parse)?)))
+            .collect();
+        self.state
+            .db
+            .call(move |c| {
+                for (id, p) in &parsed {
+                    att_repair::apply(c, *id, p)?;
+                }
+                att_repair::handled(c, &batch)
+            })
+            .await?;
+        self.size_more = true;
         Ok(())
     }
 
