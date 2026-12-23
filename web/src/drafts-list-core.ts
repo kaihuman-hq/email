@@ -1,14 +1,20 @@
 // fix3: Drafts list (palette) and Gmail draft events. Pure helpers, tested in drafts-list-core.test.ts.
 
 /** One row of `GET /drafts`. */
-export interface DraftRow { key: string; subject: string; to: string; updated_at: number; origin: 'local' | 'gmail' }
+export interface DraftRow { key: string; subject: string; to: string; updated_at: number; origin: 'local' | 'gmail' | 'agent'; client?: string }
 
-/** Only new-message drafts are opened from the list (`new`, `new:<gm_msgid>`). */
-export const isNewKey = (k: string): boolean => k === 'new' || /^new:\d+$/.test(k);
+/** `agent:<grant>:<n>`: a draft an agent wrote (opened through `/compose?draft=`, never merged into `new`). */
+export const isAgentKey = (k: string): boolean => /^agent:[\w-]+:\d+$/.test(k);
+
+/** Only new-message drafts are opened from the list (`new`, `new:<gm_msgid>`, agent drafts). */
+export const isNewKey = (k: string): boolean => k === 'new' || /^new:\d+$/.test(k) || isAgentKey(k);
 
 /** Palette row text: subject (or "No subject"), recipient and origin as a hint. */
 export function rowLabel(d: DraftRow): { label: string; desc: string } {
   const to = d.to.trim();
+  if (d.origin === 'agent') {
+    return { label: d.subject.trim() || '(no subject)', desc: `Agent draft · ${d.client?.trim() || 'an agent'} · ${to ? `to ${to}` : 'no recipient'}` };
+  }
   return { label: d.subject.trim() || '(no subject)', desc: `${to ? `to ${to}` : 'no recipient'}${d.origin === 'gmail' ? ' · from Gmail' : ''}` };
 }
 
@@ -18,7 +24,7 @@ export const newDrafts = (rows: unknown): DraftRow[] =>
 
 /** URL that opens the composer bound to a draft key. */
 export const draftUrl = (key: string): string =>
-  key.startsWith('new:') && isNewKey(key) ? `/compose?draft=${encodeURIComponent(key)}` : '/compose';
+  (key.startsWith('new:') || key.startsWith('agent:')) && isNewKey(key) ? `/compose?draft=${encodeURIComponent(key)}` : '/compose';
 
 export interface DraftEvent { key: string; kind: 'imported' | 'dropped' }
 

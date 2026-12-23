@@ -64,6 +64,7 @@ pub fn seed(db: &Db) -> anyhow::Result<()> {
         )?;
         auth::touch_session(c, "demo-session-phone", now - 1_800)?;
         auth::touch_session(c, "demo-session-token", now - 86_400 * 2)?;
+        seed_agents(c, now)?;
         // Two paired phones (fake hashes, no usable token).
         devices::insert(
             c,
@@ -98,5 +99,47 @@ pub fn seed(db: &Db) -> anyhow::Result<()> {
         devices::mark_push(c, "demo-device-ipad", now - 3_600, Some("BadDeviceToken"))?;
         Ok(())
     })?;
+    Ok(())
+}
+
+/// One client, one grant and 30 audit rows over three days for `/security/agents`.
+fn seed_agents(c: &rusqlite::Connection, now: i64) -> email_server::db::DbResult<()> {
+    use email_server::agent::{audit, clients};
+    use email_server::db::agent_auth::{self as store, GrantRow};
+    let (client, _secret) = clients::create(
+        c,
+        "Claude (demo)",
+        &[clients::CLAUDE_AI.to_string()],
+        "anthropic",
+        now - 86_400 * 3,
+    )?;
+    store::insert_grant(
+        c,
+        &GrantRow {
+            id: "demo0grant00001".into(),
+            client_id: Some(client.id),
+            personal: false,
+            name: "Claude (demo)".into(),
+            scopes: "mail.search mail.read".into(),
+            net: "anthropic".into(),
+            created_at: now - 86_400 * 3,
+            expires_at: now + 86_400 * 7,
+            last_used_at: Some(now - 600),
+            revoked_at: None,
+            suspended_at: None,
+        },
+    )?;
+    let events = [
+        "token",
+        "search_mail",
+        "get_thread",
+        "search_mail",
+        "refresh",
+    ];
+    for i in 0..30_i64 {
+        let at = now - 86_400 * 3 + i * (86_400 * 3 / 30);
+        let event = events[(i % 5) as usize];
+        audit::event(c, "demo0grant00001", event, "ok", at)?;
+    }
     Ok(())
 }

@@ -289,6 +289,30 @@ fn main() -> anyhow::Result<()> {
             categories::list_senders(c, &me, &categories::Filter::default(), 200)
         })?;
         time("delete_log::wrote_to", 20, || delete_log::wrote_to(c, &me))?;
+        // Agent tools (WP-C): one page of shaped search results, one shaped thread.
+        let cfg = email_server::config::Config::from_toml_str(
+            "[server]\nauth_token_env = \"PATH\"\n[gmail]\nusername = \"me@mine.example\"\n",
+        )
+        .expect("bench config");
+        time("agent search_mail (25 shaped hits, target < 60)", 10, || {
+            email_server::agent::ops_read::search_mail(
+                c,
+                &cfg,
+                email_server::agent::ops_read::SearchArgs {
+                    query: NEEDLE.into(),
+                    cursor: None,
+                },
+                now_real,
+            )
+        })?;
+        let tid: i64 = c.query_row("SELECT gm_thrid FROM threads LIMIT 1 OFFSET 1000", [], |r| r.get(0))?;
+        time("agent get_thread (target < 30)", 20, || {
+            email_server::agent::ops_read::get_thread(
+                c,
+                &cfg,
+                email_server::agent::ops_read::ThreadArgs { thread: tid.to_string() },
+            )
+        })?;
         Ok(())
     })?;
     drop(db);

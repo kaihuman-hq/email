@@ -17,6 +17,7 @@ import './proposals.css';
 import './attachments.css';
 import './invite-rows.css';
 import './security.css';
+import './agents.css';
 import './v20-d.css';
 import './v20-e.css';
 import './v20-b.css';

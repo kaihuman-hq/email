@@ -4,6 +4,7 @@ import htmx from 'htmx.org';
 import { toast } from '../toast';
 import { closeReader, currentThread } from './actions';
 import { describe, parseWhen, sendPresets as presets } from '../when';
+import { agentDraft } from './agent-draft';
 
 interface ConfigDetail { parameters: Record<string, string> }
 
@@ -194,6 +195,8 @@ function fromHint(form: HTMLFormElement): void {
 export function composeExtra(el: HTMLElement): void {
   if (el.hasAttribute('data-scheduled-toast')) {
     setTimeout(() => el.remove(), 8000);
+  } else if (el.classList.contains('agent-banner')) {
+    agentDraft(el);
   } else if (el.id === 'scheduled') {
     scheduledPage(el);
   } else if (el.classList.contains('send-later')) {

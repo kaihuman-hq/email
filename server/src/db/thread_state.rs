@@ -667,6 +667,8 @@ pub struct Parked {
     pub scheduled: i64,
     pub failed: i64,
     pub sync_problems: i64,
+    /// Drafts written by an agent and not yet opened by the owner (sidebar entry when > 0).
+    pub agent_drafts: i64,
 }
 
 pub fn parked_counts(conn: &Connection, now: i64) -> DbResult<Parked> {
@@ -680,6 +682,7 @@ pub fn parked_counts(conn: &Connection, now: i64) -> DbResult<Parked> {
     let scheduled = super::outbox::count_scheduled(conn, now)?;
     let failed = super::outbox::count_failed(conn)?;
     let sync_problems = super::imap_queue::count_problems(conn)?;
+    let agent_drafts = super::agent_owner::count(conn)?;
     Ok(Parked {
         aside,
         snoozed,
@@ -687,6 +690,7 @@ pub fn parked_counts(conn: &Connection, now: i64) -> DbResult<Parked> {
         scheduled,
         failed,
         sync_problems,
+        agent_drafts,
     })
 }
 

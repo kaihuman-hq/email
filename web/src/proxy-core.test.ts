@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildTarget, cleanHeaders } from './proxy-core.ts';
+import { backendHeaders, buildTarget, cleanHeaders, signHeader } from './proxy-core.ts';
 
 const B = 'https://backend.example';
 
@@ -20,17 +20,28 @@ test('foreign origin result is rejected (null => 400)', () => {
   assert.equal(buildTarget('https://site.example/x', 'not a url'), null);
 });
 
-test('secret is trimmed; blank secret adds nothing', () => {
-  assert.equal(cleanHeaders(new Headers(), ' s3\n').get('x-proxy-auth'), 's3');
-  assert.equal(cleanHeaders(new Headers(), ' \n').get('x-proxy-auth'), null);
+test('forwarded and proxy headers are stripped, the secret is never sent', async () => {
+  const src = new Headers({ 'x-forwarded-for': '1', 'X-Forwarded-Host': 'h', forwarded: 'f', 'x-proxy-auth': 'forged', 'x-proxy-sig': 'forged', 'x-client-ip': '6.6.6.6', cookie: 'c=1' });
+  const h = cleanHeaders(src);
+  for (const k of ['x-forwarded-for', 'x-forwarded-host', 'forwarded', 'x-proxy-auth', 'x-proxy-sig', 'x-client-ip']) assert.equal(h.get(k), null, k);
+  assert.equal(h.get('cookie'), 'c=1');
+  const signed = await backendHeaders(src, B + '/mcp', 'POST', ' s3\n');
+  assert.equal(signed.get('x-proxy-auth'), null);
+  assert.equal(signed.get('x-client-ip'), null);
+  assert.match(signed.get('x-proxy-sig') ?? '', /^t=\d+;ip=;sig=[A-Za-z0-9_-]{43}$/);
 });
 
-test('forwarded headers are stripped, secret added', () => {
-  const h = cleanHeaders(new Headers({ 'x-forwarded-for': '1', 'X-Forwarded-Host': 'h', forwarded: 'f', 'x-proxy-auth': 'forged', cookie: 'c=1' }), 's3');
-  assert.equal(h.get('x-forwarded-for'), null);
-  assert.equal(h.get('x-forwarded-host'), null);
-  assert.equal(h.get('forwarded'), null);
-  assert.equal(h.get('x-proxy-auth'), 's3');
-  assert.equal(h.get('cookie'), 'c=1');
-  assert.equal(cleanHeaders(new Headers({ 'x-proxy-auth': 'forged' })).get('x-proxy-auth'), null);
+test('blank secret adds no signature', async () => {
+  assert.equal((await backendHeaders(new Headers(), B + '/', 'GET', ' \n')).get('x-proxy-sig'), null);
+  assert.equal((await backendHeaders(new Headers(), B + '/', 'GET')).get('x-proxy-sig'), null);
+});
+
+test('signature covers the client IP from cf-connecting-ip, method and path', async () => {
+  const src = new Headers({ 'x-client-ip': '6.6.6.6', 'cf-connecting-ip': '160.79.104.10' });
+  const h = await backendHeaders(src, B + '/mcp?x=1', 'post', 's3', 1_700_000_000_000);
+  assert.equal(h.get('x-proxy-sig'), await signHeader('s3', 1_700_000_000, '160.79.104.10', 'POST', '/mcp?x=1'));
+});
+
+test('known vector (same as server/src/web/proxy_sig.rs)', async () => {
+  assert.equal(await signHeader('s3', 1_700_000_000, '1.2.3.4', 'GET', '/a?b=1'), 't=1700000000;ip=1.2.3.4;sig=7mtexU7hG2nhfqx0qsWLcJwqI0wFlWvV-w9RqyPIPGE');
 });

@@ -109,6 +109,18 @@ Fallback: if Google refuses the scope `calendar.events.owned` (consent error / `
 `calendar/oauth.rs::SCOPE` to `https://www.googleapis.com/auth/calendar.events`, add that scope in step 2 instead, and
 redeploy; reconnect afterwards (a stored account with another scope is refused).
 
+
+## Agent API
+
+1. `PROXY_SECRET` set in Pages and Fly (no change if already set). The new Pages Function signs requests instead of sending the secret; after the deploy check that a direct call to Fly is refused: `curl -si -X POST https://kaihuman-email.fly.dev/mcp` -> 404. Rotate `PROXY_SECRET` once (Pages and Fly) if the old one was ever shared or logged.
+2. Cloudflare: skip bot challenges for `/mcp`, `/oauth/token`, `/.well-known/oauth-*`; test with `curl` from outside.
+3. Config: `[agent] enabled = true`, `anthropic_cidrs = [...]` (copy the published Anthropic ranges); apply with `fly secrets set -a kaihuman-email EMAIL_CONFIG_TOML="$(cat config.toml)"`. No new secret.
+4. Have a passkey; open `/security/agents`; create a client; copy id and secret (once).
+5. Claude: custom connector `https://mail.kaihuman.com/mcp` with id and secret; press Connect, then connect in Claude within 10 minutes; tick only needed scopes.
+6. Drill: `whoami`, Pause (503), resume, revoke the grant (401).
+7. Headless agent: personal token (1-7 days, only your own addresses or Anthropic's ranges; a new address notifies you) to a 0600 file, `EMAIL_AGENT_TOKEN_FILE`.
+8. Not yet checked: a run against the real deploy and Claude.ai (the mock e2e does not cover the Pages Function).
+
 ## Mobile
 
 Pairing a phone (WP-S2; code `db/devices.rs`, `web/api/{pair,device}.rs`, `/security` "Phones"):

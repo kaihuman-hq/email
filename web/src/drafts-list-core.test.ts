@@ -26,3 +26,11 @@ test('react', () => {
   assert.equal(react('dropped', false), 'ask-dropped');
   assert.equal(react('dropped', true), 'ask-dropped');
 });
+test('agent drafts', () => {
+  assert.ok(isNewKey('agent:0123abcd:7') && !isNewKey('agent:x'));
+  assert.equal(draftUrl('agent:0123abcd:7'), '/compose?draft=agent%3A0123abcd%3A7');
+  assert.deepEqual(
+    rowLabel({ key: 'agent:g:1', subject: 'Offer', to: 'a@x', updated_at: 1, origin: 'agent', client: 'Claude' }),
+    { label: 'Offer', desc: 'Agent draft · Claude · to a@x' },
+  );
+});

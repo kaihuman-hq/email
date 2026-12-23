@@ -377,6 +377,9 @@ pub fn sidebar(
             a.side-link.security-link href="/security" title={"Security: passkeys, password, sessions (" (super::empty::SECURITY_GO_KEY) ")"} {
                 (icon("lock")) span.label { "Security" }
             }
+            a.side-link.agents-link href="/security/agents" title="Agent access: clients, tokens, log" {
+                (icon("shield")) span.label { "Agents" }
+            }
             button.side-link type="button" data-theme-toggle title="Toggle light/dark" {
                 (icon("moon")) span.label { "Theme" }
             }
@@ -435,6 +438,12 @@ fn parked_group(p: &crate::db::thread_state::Parked) -> Markup {
             a.container-link href="#scheduled" data-parked="scheduled" hx-get="/outbox/scheduled" hx-target="#pane"
                 title="Scheduled sends" {
                 (icon("send")) span.label { "Scheduled" } (n(p.scheduled))
+            }
+            @if p.agent_drafts > 0 {
+                a.container-link href="#agent-drafts" data-parked="agent" hx-get="/agent-drafts" hx-target="#pane"
+                    title="Drafts written by an agent; nothing is sent until you send it" {
+                    (icon("send")) span.label { "Agent drafts" } (n(p.agent_drafts))
+                }
             }
             @if p.failed > 0 {
                 a.container-link.parked-bad href="#scheduled" data-parked="failed" hx-get="/outbox/scheduled" hx-target="#pane"
@@ -2078,6 +2087,10 @@ pub struct ComposeInit<'a> {
     pub inline: bool,
     /// New mail opened from the Drafts list: the server draft key (`new:<id>`), else empty.
     pub draft: &'a str,
+    /// Text the body starts with (an agent draft); empty for ordinary forms.
+    pub body: &'a str,
+    /// Agent draft (banner, first-contact ticks, `agent_draft` field).
+    pub agent: Option<&'a super::agent_draft_routes::AgentInit>,
 }
 
 /// "Sends via Gmail SMTP as x; lands in Gmail Sent" for one identity.
@@ -2196,7 +2209,8 @@ pub fn compose_in(
             }
             div.sheet {
                 @if let Some(t) = init.thread { input type="hidden" name="thread" value=(t); }
-                @if init.thread.is_none() && !init.draft.is_empty() { input type="hidden" name="draft" value=(init.draft); }
+                @if (init.thread.is_none() || init.agent.is_some()) && !init.draft.is_empty() { input type="hidden" name="draft" value=(init.draft); }
+                @if let Some(a) = init.agent { (super::agent_draft_routes::banner(a)) }
                 @if let (Some(r), Some(w)) = (init.reply, &whose) { (rt::head(r, w, inline)) }
                 // Envelope (who): From, To (+ Cc / Bcc toggles), Cc, Bcc, Subject.
                 div.cx-env {
@@ -2255,7 +2269,7 @@ pub fn compose_in(
                 // Body (what): the text, then the files as the field's last line. Resend `fill()`
                 // splices its block right after the textarea, so it lands in here too.
                 div.cx-body {
-                    textarea name="body" rows=(if inline { 6 } else { 9 }) placeholder="Write your message. Markdown works." aria-label="Message" data-island="composer" {}
+                    textarea name="body" rows=(if inline { 6 } else { 9 }) placeholder="Write your message. Markdown works." aria-label="Message" data-island="composer" { (init.body) }
                     (attach_block(init.fwd_files))
                 }
                 // Signature slot (UI): a signature block goes here, between the body and the quote.
@@ -2355,6 +2369,8 @@ mod tests {
             fwd_files: &[],
             inline: false,
             draft: "",
+            body: "",
+            agent: None,
         };
         let h = compose(&cfg.identities, &cfg.providers, &init).into_string();
         // Option text = name (or address); address + provider in `data-via` / `span.cx-via`.

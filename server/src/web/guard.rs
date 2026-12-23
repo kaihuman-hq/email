@@ -60,21 +60,62 @@ pub async fn guard(State(s): State<AppState>, req: Request, next: Next) -> Respo
     }
 }
 
-/// Shared secret of the front proxy (D9); `None` = check off.
+/// Shared secret of the front proxy (D9); `secret: None` = check off.
+/// `legacy`: also accept the old raw `X-Proxy-Auth` header (web stack only, while a Pages
+/// Function from before the signed header may still run; the agent subtree sets `false`).
 #[derive(Clone)]
-pub struct ProxySecret(pub Option<std::sync::Arc<str>>);
+pub struct ProxySecret {
+    pub secret: Option<std::sync::Arc<str>>,
+    pub legacy: bool,
+}
 
-/// Requires `X-Proxy-Auth` == secret (constant time) when one is set; else 404, empty body.
-/// Runs before [`guard`]; `/healthz` is exempt.
-pub async fn proxy_secret(State(p): State<ProxySecret>, req: Request, next: Next) -> Response {
-    if let Some(secret) = p.0.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        let ok = req.uri().path() == "/healthz"
-            || req.headers().get("x-proxy-auth").is_some_and(|v| {
-                // HMAC both sides: ring's verify compares the tags in constant time.
-                let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, b"proxy-auth");
-                let want = ring::hmac::sign(&key, secret.as_bytes());
-                ring::hmac::verify(&key, v.as_bytes(), want.as_ref()).is_ok()
+static LEGACY_SEEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Requires a valid signed `X-Proxy-Sig` (see [`super::proxy_sig`]) when a secret is set, else
+/// 404 with an empty body; with `legacy` the raw `X-Proxy-Auth` == secret (constant time) also
+/// passes. Runs before [`guard`]; `/healthz` is exempt. Inserts [`super::proxy_sig::ProxyIp`]
+/// only for a good signature: the client IP is never read from a plain header.
+pub async fn proxy_secret(State(p): State<ProxySecret>, mut req: Request, next: Next) -> Response {
+    req.extensions_mut().remove::<super::proxy_sig::ProxyIp>();
+    if let Some(secret) = p.secret.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let path_q = req
+            .uri()
+            .path_and_query()
+            .map_or("/", |pq| pq.as_str())
+            .to_string();
+        let signed = req
+            .headers()
+            .get(super::proxy_sig::HEADER)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| {
+                super::proxy_sig::verify(
+                    v,
+                    secret,
+                    req.method().as_str(),
+                    &path_q,
+                    crate::db::now_unix(),
+                )
             });
+        let ok = if let Some(ip) = signed {
+            req.extensions_mut().insert(ip);
+            true
+        } else if req.uri().path() == "/healthz" {
+            true
+        } else {
+            let raw = p.legacy
+                && req.headers().get("x-proxy-auth").is_some_and(|v| {
+                    // HMAC both sides: ring's verify compares the tags in constant time.
+                    let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, b"proxy-auth");
+                    let want = ring::hmac::sign(&key, secret.as_bytes());
+                    ring::hmac::verify(&key, v.as_bytes(), want.as_ref()).is_ok()
+                });
+            if raw && !LEGACY_SEEN.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                tracing::warn!(
+                    "front proxy still sends the raw X-Proxy-Auth header; deploy the signing Pages Function"
+                );
+            }
+            raw
+        };
         if !ok {
             return StatusCode::NOT_FOUND.into_response();
         }

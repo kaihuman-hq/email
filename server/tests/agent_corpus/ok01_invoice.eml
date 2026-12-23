@@ -1,0 +1,8 @@
+From: Acme Billing <billing@acme.example>
+Subject: Invoice INV-2026-0042 from Acme
+X-Bulk: 1
+X-Container: paper-trail
+X-Expect: 
+
+Amount due: €1,234.56 by 2026-12-31.
+Invoice number 20260042.

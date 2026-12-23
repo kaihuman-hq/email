@@ -1,5 +1,10 @@
 //! Axum router, shared `AppState`, embedded static assets.
 
+pub mod agent_admin;
+pub mod agent_admin_templates;
+pub mod agent_draft_routes;
+pub mod agent_env;
+pub mod agent_help;
 pub mod ai_routes;
 pub mod ai_templates;
 pub mod api;
@@ -37,6 +42,7 @@ pub mod project_routes;
 pub mod project_templates;
 pub mod proposal_routes;
 pub mod proposal_templates;
+pub mod proxy_sig;
 pub mod reply_templates;
 pub mod resend_routes;
 pub mod routes;
@@ -167,7 +173,20 @@ pub fn version_shell_assets(html: &str, ver: impl Fn(&str) -> String) -> String 
 }
 
 /// Full application router (spec §8 + `/login`, `/healthz`), behind the token auth.
+/// Panics on a start error ([`try_router`]); `serve` uses `try_router`.
 pub fn router(state: AppState) -> Router {
+    try_router(state).unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// Refusal to start (plan WP-A): agents enabled without the proxy secret.
+#[derive(Debug, thiserror::Error)]
+#[error(
+    "[agent] enabled = true needs the proxy secret (server.proxy_secret_env); refusing to start"
+)]
+pub struct AgentStartError;
+
+/// [`router`] that returns the start error instead of panicking.
+pub fn try_router(state: AppState) -> Result<Router, AgentStartError> {
     let secret = match crate::config::resolve_secret(&state.cfg.server.proxy_secret_env) {
         Ok(s) => Some(s),
         Err(_) => {
@@ -181,7 +200,12 @@ pub fn router(state: AppState) -> Router {
     if let Ok(token) = state.cfg.auth_token() {
         auth::warn_short_token(&token);
     }
-    router_with_proxy_secret(state, secret)
+    router_with_mcp(
+        state,
+        secret,
+        REQUEST_TIMEOUT,
+        crate::agent::auth::default_mcp(),
+    )
 }
 
 /// [`router`] with the proxy secret injected (`None`: open). Tests use this to avoid env races.
@@ -191,9 +215,36 @@ pub fn router_with_proxy_secret(state: AppState, secret: Option<String>) -> Rout
 
 /// [`router_with_proxy_secret`] with the request timeout injected (tests use a short one).
 pub fn router_with_limits(state: AppState, secret: Option<String>, timeout: Duration) -> Router {
+    router_with_mcp(state, secret, timeout, crate::agent::auth::default_mcp())
+        .unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// The full router with a given MCP router in the agent subtree (`[agent] enabled` only).
+/// Layers, outer to inner: `headers`, then either the web stack (`trace`, `proxy_secret`,
+/// `guard`, `require_auth`) or the agent subtree (`proxy_secret`, its own limits, `bearer`
+/// on `/mcp`). No route is in both, so no path accepts both a cookie and a bearer token.
+pub fn router_with_mcp(
+    state: AppState,
+    secret: Option<String>,
+    timeout: Duration,
+    mcp: Router<AppState>,
+) -> Result<Router, AgentStartError> {
+    let agents = state.cfg.agent.enabled;
+    if agents && !secret.as_deref().is_some_and(|s| !s.trim().is_empty()) {
+        return Err(AgentStartError);
+    }
     // The break-glass window (A9) runs from the first router build, i.e. process start.
     auth_routes::start_enrol_window(std::time::Instant::now());
-    routes_with(timeout)
+    let secret: Option<Arc<str>> = secret.map(Arc::from);
+    let proxy = guard::ProxySecret {
+        secret: secret.clone(),
+        legacy: true,
+    };
+    let mut inner = routes_with(timeout);
+    if agents {
+        inner = inner.merge(crate::agent::oauth::session_routes());
+    }
+    let mut web = inner
         .layer(middleware::from_fn_with_state(
             state.clone(),
             empty::first_run_layer,
@@ -201,18 +252,42 @@ pub fn router_with_limits(state: AppState, secret: Option<String>, timeout: Dura
         .layer(middleware::from_fn_with_state(
             state.clone(),
             auth::require_auth,
-        ))
+        ));
+    if agents {
+        // `/oauth/authorize` stores the request before any sign-in: no `require_auth`.
+        web = web.merge(
+            crate::agent::oauth::open_routes().layer(TimeoutLayer::with_status_code(
+                StatusCode::REQUEST_TIMEOUT,
+                timeout,
+            )),
+        );
+    }
+    let mut app = web
         .layer(middleware::from_fn_with_state(state.clone(), guard::guard))
         .layer(middleware::from_fn_with_state(
-            guard::ProxySecret(secret.map(Arc::from)),
+            proxy.clone(),
             guard::proxy_secret,
         ))
-        .layer(tower_http::trace::TraceLayer::new_for_http())
+        .layer(tower_http::trace::TraceLayer::new_for_http());
+    if agents {
+        app = app.merge(
+            crate::agent::auth::agent_router(mcp)
+                .layer(axum::Extension(state.clone()))
+                .layer(middleware::from_fn_with_state(
+                    guard::ProxySecret {
+                        secret,
+                        legacy: false,
+                    },
+                    guard::proxy_secret,
+                )),
+        );
+    }
+    Ok(app
         .layer(middleware::from_fn_with_state(
             state.clone(),
             headers::headers,
         ))
-        .with_state(state)
+        .with_state(state))
 }
 
 /// Every route, without auth or tracing layers. `router` adds the auth; only the demo
@@ -273,8 +348,11 @@ fn limited_routes() -> Router<AppState> {
         .route("/outbox/{id}", delete(compose::cancel))
         .merge(auth_routes::router())
         .merge(security_routes::router())
+        .merge(agent_admin::router())
+        .merge(agent_help::router())
         .merge(settings_routes::router())
         .merge(draft_routes::router())
+        .merge(agent_draft_routes::router())
         .merge(workflow_routes::router())
         .merge(export_routes::router())
         .merge(github_routes::router())
@@ -317,7 +395,8 @@ pub async fn serve(
     listener: tokio::net::TcpListener,
     shutdown: impl std::future::Future<Output = ()> + Send + 'static,
 ) -> std::io::Result<()> {
-    axum::serve(listener, router(state))
+    let app = try_router(state).map_err(std::io::Error::other)?;
+    axum::serve(listener, app)
         .with_graceful_shutdown(shutdown)
         .await
 }
