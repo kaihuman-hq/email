@@ -5,6 +5,7 @@ import type {
 } from './types';
 import { triage } from './http-triage';
 import { manage } from './http-manage';
+import { zeroHttp } from './http-zero';
 
 export class ApiFailure extends Error {
   constructor(public status: number, public code: string, message: string) { super(message); }
@@ -56,6 +57,7 @@ export function httpApi(cfg: HttpConfig): Api {
   return {
     ...triage(ctx),
     ...manage(ctx),
+    ...zeroHttp(ctx),
     meta: () => call<Meta>('GET', '/meta'),
     pair: (code, device) => call<PairOut>('POST', '/pair', { code, device }),
     home: (tzo) => call<Home>('GET', '/home' + qs({ tzo })),

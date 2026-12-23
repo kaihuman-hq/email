@@ -2,7 +2,8 @@
 //! `FetchRaw` (`raws`), and the stored attachment rows are derived from that same MIME.
 //!
 //! 380 invoice (PDF + xlsx), 381 screenshot (PNG), 382 files (zip + an HTML page, which the
-//! download serves as `application/octet-stream`). gm_msgid = gm_thrid.
+//! download serves as `application/octet-stream`), 383 a mail to myself in Apple Mail style
+//! (PDF as a named `inline` part between two HTML parts). gm_msgid = gm_thrid.
 
 use std::collections::HashMap;
 
@@ -11,19 +12,14 @@ use email_server::db::{Container, Db, now_unix};
 use email_server::imap::parse;
 use mail_builder::MessageBuilder;
 
-/// Smallest valid 1x1 PNG.
-const PNG: &[u8] = &[
-    0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
-    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4,
-    0x89, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0xF8, 0xCF, 0xC0, 0xF0,
-    0x1F, 0x00, 0x05, 0x00, 0x01, 0xFF, 0x89, 0x99, 0x3D, 0x1D, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45,
-    0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
-];
+/// A small "screenshot" of a layout bug (480x300).
+const PNG: &[u8] = include_bytes!("files/layout-bug.png");
 
-const PDF: &[u8] = b"%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n\
-2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n\
-3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 100]>>endobj\n\
-trailer<</Root 1 0 R>>\n%%EOF\n";
+/// A one-page invoice with text (Helvetica, no embedded fonts).
+const PDF: &[u8] = include_bytes!("files/invoice.pdf");
+
+/// Kick-off notes in Markdown.
+const MD: &[u8] = include_bytes!("files/notes.md");
 
 struct Demo {
     id: i64,
@@ -48,6 +44,7 @@ const DEMOS: &[Demo] = &[
                 "Kosten Übersicht.xlsx",
                 b"PK\x03\x04 demo spreadsheet",
             ),
+            ("text/markdown", "Kick-off notes.md", MD),
         ],
     },
     Demo {
@@ -92,9 +89,36 @@ fn raw(d: &Demo) -> Vec<u8> {
     b.write_to_vec().unwrap_or_default()
 }
 
+const APPLE_ID: i64 = 383;
+const APPLE_SUBJECT: &str = "Schlüsseldienst West, Rechnung";
+
+/// Apple Mail / iOS: a PDF dropped into the body is `Content-Disposition: inline` and the
+/// body is split into HTML parts around it.
+fn raw_apple() -> Vec<u8> {
+    let mut v = format!(
+        "From: Me <me@example.com>\r\nTo: me@example.com\r\nSubject: {APPLE_SUBJECT}\r\n\
+Message-ID: <demo-att-{APPLE_ID}@example.org>\r\nMIME-Version: 1.0\r\n\
+Content-Type: multipart/mixed; boundary=\"Apple-Mail-1\"\r\n\r\n\
+--Apple-Mail-1\r\nContent-Type: text/html; charset=utf-8\r\n\r\n\
+<html><body><div><br></div></body></html>\r\n\
+--Apple-Mail-1\r\nContent-Type: application/pdf; name=\"Rechnung Schluesseldienst.pdf\"\r\n\
+Content-Disposition: inline; filename=\"Rechnung Schluesseldienst.pdf\"\r\n\
+Content-Transfer-Encoding: binary\r\n\r\n"
+    )
+    .into_bytes();
+    v.extend_from_slice(PDF);
+    v.extend_from_slice(
+        b"\r\n--Apple-Mail-1\r\nContent-Type: text/html; charset=utf-8\r\n\r\n\
+<html><body><div><br></div></body></html>\r\n--Apple-Mail-1--\r\n",
+    );
+    v
+}
+
 /// Raw MIME by gm_msgid, for the fake worker's `FetchRaw`.
 pub fn raws() -> HashMap<i64, Vec<u8>> {
-    DEMOS.iter().map(|d| (d.id, raw(d))).collect()
+    let mut m: HashMap<i64, Vec<u8>> = DEMOS.iter().map(|d| (d.id, raw(d))).collect();
+    m.insert(APPLE_ID, raw_apple());
+    m
 }
 
 pub fn seed(db: &Db) -> anyhow::Result<()> {
@@ -124,6 +148,30 @@ pub fn seed(db: &Db) -> anyhow::Result<()> {
                 .collect();
             email_server::db::attachments::set(c, d.id, &list)?;
         }
+        let parsed = parse::parse(&raw_apple()).unwrap_or_default();
+        let m = NewMessage {
+            gm_msgid: APPLE_ID,
+            gm_thrid: APPLE_ID,
+            imap_uid: APPLE_ID as u32,
+            message_id_header: format!("<demo-att-{APPLE_ID}@example.org>"),
+            from_addr: "me@example.com".into(),
+            from_name: "Me".into(),
+            to_addrs: vec!["me@example.com".into()],
+            subject: APPLE_SUBJECT.into(),
+            body_text: parsed.body_text.clone(),
+            body_html_clean: parsed.body_html_clean.clone(),
+            labels: vec!["\\Sent".into()],
+            has_attachments: parsed.has_attachments,
+            received_at: now_unix() - 2 * 3600,
+            ..Default::default()
+        };
+        upsert_message(c, &m, Container::Done)?;
+        let list: Vec<_> = parsed
+            .attachments
+            .into_iter()
+            .filter(parse::is_downloadable)
+            .collect();
+        email_server::db::attachments::set(c, APPLE_ID, &list)?;
         Ok(())
     })?;
     Ok(())

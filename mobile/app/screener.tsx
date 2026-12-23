@@ -14,6 +14,7 @@ import { runOps } from '../src/actions/run';
 import { DeckCard, type DeckHandle } from '../src/gestures/DeckCard';
 import { DeckActions, decisionOp, type Decision } from '../src/gestures/DeckActions';
 import { Close } from '../src/gestures/Glyphs';
+import { allowTarget } from '../src/gestures/deck-core';
 import { font } from '../src/theme/tokens';
 
 const END_MS = 900;
@@ -99,7 +100,7 @@ export default function ScreenerScreen() {
                 sender={snd}
                 depth={depth}
                 active={depth === 0}
-                onAllow={() => apply('allow')}
+                onAllow={() => apply(allowTarget(snd.suggest))}
                 onBlock={() => apply('block')}
               />
             );
@@ -108,7 +109,8 @@ export default function ScreenerScreen() {
       </View>
 
       <View style={s.foot}>
-        <DeckActions onDecide={press} disabled={!senders || ended || i >= total} />
+        <DeckActions onDecide={press} disabled={!senders || ended || i >= total}
+          primary={allowTarget(senders?.[i]?.suggest)} />
       </View>
     </View>
   );

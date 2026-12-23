@@ -9,7 +9,7 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use futures::{Stream, StreamExt};
-use maud::Markup;
+use maud::{Markup, html};
 use rusqlite::OptionalExtension;
 use serde::Deserialize;
 use tokio::sync::broadcast::error::RecvError;
@@ -180,7 +180,8 @@ fn parse_container(s: &str) -> AppResult<Container> {
 pub async fn sidebar(State(s): State<AppState>) -> AppResult<Markup> {
     let dev_on = s.cfg.dev.enabled;
     let dev_label = s.cfg.dev.label.clone();
-    let (counts, needs, labels, dev, todo, parked, projects) =
+    let me_addrs = my_addrs(&s);
+    let (counts, needs, labels, dev, todo, parked, projects, sweep) =
         s.db.call(move |c| {
             let mut out = Vec::new();
             for (container, total, unread) in threads::container_counts_unread(c)? {
@@ -207,12 +208,18 @@ pub async fn sidebar(State(s): State<AppState>) -> AppResult<Markup> {
                 crate::db::thread_state::todo_counts(c)?,
                 crate::db::thread_state::parked_counts(c, crate::db::now_unix())?,
                 crate::db::projects::names(c)?.len(),
+                super::sweep_count::open_batches(c, crate::db::now_unix(), &me_addrs)?,
             ))
         })
         .await?;
-    Ok(templates::sidebar(
-        &counts, None, needs, &labels, dev, todo, &parked, projects,
-    ))
+    let me = s.cfg.default_identity();
+    let (name, email) = me.map_or(("", s.cfg.gmail.username.as_str()), |i| {
+        (i.name.as_str(), i.email.as_str())
+    });
+    Ok(html! {
+        (templates::sidebar(&counts, None, needs, &labels, dev, todo, &parked, projects, sweep))
+        (templates::side_account(name, email))
+    })
 }
 
 /// List-row extras: stack, flag and labels from the workflow tables; the latest sender who is not one of my identities (else
@@ -496,10 +503,24 @@ pub async fn container(
                         .copied()
                         .unwrap_or(0);
                 }
-                Ok(rows)
+                // Zero plan F5: destination by notice kind / bulk.
+                let mut dest = std::collections::HashMap::new();
+                for r in &rows {
+                    let kind: Option<String> = c0.query_row(
+                        "SELECT notice_kind FROM threads WHERE gm_thrid = ?1",
+                        [r.thread.gm_thrid],
+                        |x| x.get(0),
+                    )?;
+                    if let Some(d) =
+                        crate::triage::suggest_dest(kind.as_deref(), r.thread.suggest_feed)
+                    {
+                        dest.insert(r.thread.gm_thrid, d);
+                    }
+                }
+                Ok((rows, dest))
             })
             .await?;
-        return Ok(templates::screener_list(&rows, total));
+        return Ok(templates::screener_list_with(&rows.0, total, &rows.1));
     }
     let me = my_addrs(&s);
     let fparam = fq.f.clone();
@@ -969,14 +990,34 @@ pub(super) fn queue_imap(s: &AppState, cmd: ImapCommand, gm_thrid: i64) -> AppRe
 
 /// Move a thread, update SQLite, queue the Gmail label change and notify the UI. The queue rows
 /// are stored in the same transaction as the move: a failed insert leaves the thread untouched.
+/// Logged to `triage_log` as a key action ([`apply_container_via`] names another `via`).
 pub async fn apply_container(
     s: &AppState,
     gm_thrid: i64,
     target: Container,
 ) -> AppResult<Container> {
+    apply_container_via(s, gm_thrid, target, "key").await
+}
+
+/// [`apply_container`] with the `triage_log` `via` (`key | bulk | sweep | rule | expire | api`).
+pub async fn apply_container_via(
+    s: &AppState,
+    gm_thrid: i64,
+    target: Container,
+    via: &'static str,
+) -> AppResult<Container> {
+    let me = my_addrs(s);
     let prev =
         s.db.call(move |c| {
             let tx = c.transaction()?;
+            crate::db::triage_log::record_move(
+                &tx,
+                gm_thrid,
+                target,
+                via,
+                &me,
+                crate::db::now_unix(),
+            )?;
             // An explicit move ends a to-do (label removed).
             let todo_ops = crate::db::thread_state::clear_todo_for_move(&tx, gm_thrid)?;
             let prev = threads::set_container(&tx, gm_thrid, target)?;

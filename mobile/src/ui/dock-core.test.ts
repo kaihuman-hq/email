@@ -1,20 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { searchHref, toggleFor } from './dock-core.ts';
+import { TABS, searchHref } from './dock-core.ts';
 
-test('toggle shows where it goes: Today -> Mail, Mail -> Today', () => {
-  assert.deepEqual(toggleFor('today'), { icon: 'mail', label: 'Mail', href: '/list' });
-  assert.deepEqual(toggleFor('mail'), { icon: 'today', label: 'Today', href: '/today' });
+test('tab bar: Today, Mail, Projects, Calendar with their roots', () => {
+  assert.deepEqual(TABS.map((t) => [t.tab, t.href, t.label]), [
+    ['today', '/today', 'Today'], ['mail', '/list', 'Mail'], ['projects', '/projects', 'Projects'], ['calendar', '/calendar', 'Calendar'],
+  ]);
+  assert.equal(new Set(TABS.map((t) => t.icon)).size, TABS.length);
 });
 
-test('on Search the toggle closes the search', () => {
-  const t = toggleFor('search');
-  assert.equal(t.icon, 'close');
-  assert.equal(t.label, 'Close search');
-  assert.equal(t.href, undefined);
-});
-
-test('dock field: blank stays, text opens search with the query', () => {
+test('search query: blank stays, text opens search with the query', () => {
   assert.equal(searchHref(''), undefined);
   assert.equal(searchHref('   '), undefined);
   assert.equal(searchHref('from:maya'), '/search?q=from%3Amaya');

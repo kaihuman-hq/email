@@ -149,6 +149,16 @@ export async function send(url: string, values: Record<string, string>): Promise
     failed(url, body, r);
     throw new Error(`POST ${url} failed`);
   }
+  suggestFrom(r);
+}
+
+/** Rule suggestion (zero plan F2) of a fetch answer: htmx does this for its own requests;
+ * suggest-toast.ts shows it. */
+export function suggestFrom(r: Response): void {
+  const ht = r.headers.get('HX-Trigger');
+  if (ht?.includes('"suggest"')) {
+    try { htmx.trigger(document.body, 'suggest', (JSON.parse(ht) as { suggest: unknown }).suggest); } catch { /* not JSON */ }
+  }
 }
 const post = (id: string, container: string) => send(`/threads/${encodeURIComponent(id)}/container`, { container });
 export const reading = (): boolean => !!app()?.classList.contains('has-pane');
@@ -195,6 +205,7 @@ async function sendJson<T>(url: string, values: Record<string, string>): Promise
     failed(url, body, r);
     throw new Error(`POST ${url} failed`);
   }
+  suggestFrom(r);
   return (await r.json()) as T;
 }
 
@@ -528,7 +539,7 @@ export const devEnabled = (): boolean => !!document.querySelector('#sidebar a[hr
 export const GOTO: Record<string, string> = {
   s: '/containers/screener', a: '/containers/needs-answer', w: '/containers/waiting', f: '/containers/feed',
   r: '/containers/paper-trail', e: '/containers/done', n: '/view/needs-action', o: '/overview', h: '/today', c: '/categories',
-  t: '/view/todos', y: '/zero', b: '/home', k: '/calendar', p: '/settings', j: '/projects',
+  t: '/view/todos', y: '/zero', b: '/home', k: '/calendar', p: '/settings', j: '/projects', q: '/sweep',
 };
 
 /** Show a list view (container, cross-container view, overview). */

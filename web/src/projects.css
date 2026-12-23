@@ -18,7 +18,7 @@
 .proj-tabs { display: flex; gap: 4px; flex-basis: 100%; }
 .proj-tabs button { border: 0; background: none; color: inherit; font: inherit; padding: 4px 10px; border-radius: 999px; cursor: pointer; opacity: 0.7; }
 .proj-tabs button[aria-pressed='true'] { background: color-mix(in srgb, currentColor 10%, transparent); opacity: 1; font-weight: 600; }
-.proj-mail, .proj-people { min-width: 0; }
+.proj-mail, .proj-people, .proj-files { min-width: 0; }
 .proj-people { list-style: none; margin: 0; padding: 8px 16px; }
 /* Above phones only the mail rows scroll: `#list` stops scrolling, head, timeline, list head
    (notice, chips) stay, `ul#threads` is the scroller (its scrollbar starts under the chips). The
@@ -34,12 +34,22 @@
   .proj-mail:not([hidden]) { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
   .proj-mail > :not(#threads) { flex: none; }
   .proj-mail > #threads { flex: 1 1 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scroll-padding: 4px 0 12px; }
-  .proj-people:not([hidden]) { flex: 1 1 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+  .proj-people:not([hidden]), .proj-files:not([hidden]) { flex: 1 1 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 }
 .proj-person { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid color-mix(in srgb, currentColor 8%, transparent); }
 .proj-person .addr { opacity: 0.65; font-size: 0.9em; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .proj-person .n { margin-left: auto; font-variant-numeric: tabular-nums; opacity: 0.75; }
 .proj-person[data-mine='true'] b::after { content: ' (you)'; font-weight: 400; opacity: 0.65; }
+
+/* Files tab: name | type and size | sender | date | conversation. */
+.proj-files { list-style: none; margin: 0; padding: 8px 16px; }
+.proj-file { display: grid; grid-template-columns: minmax(0, 2fr) 110px minmax(0, 1fr) 120px 128px; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.proj-file > span, .proj-file > a { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.proj-file-name { color: var(--fg); font-weight: 600; }
+.proj-file-meta, .proj-file-date { color: var(--mut); font-size: 0.9em; font-variant-numeric: tabular-nums; }
+.proj-file-open { color: var(--acc-text); font-size: 0.9em; }
+.proj-files-empty { padding: 16px 0; color: var(--mut); }
+.proj-files-more { padding: 10px 0; text-align: center; }
 
 /* Activity axis above the project's mail (section.proj-tl, drawn by project-axis.ts): one line,
    first mail left, today right; circle size = mail count, filled share = sent, ring = received.
@@ -81,7 +91,7 @@ span.tl-crumb { color: var(--fg2); font-weight: 600; cursor: default; }
 .tl-tip[hidden] { display: none; }
 .tl-tip b { color: var(--fg); font-weight: 600; font-variant-numeric: tabular-nums; }
 .tl-tip i { font-style: normal; color: var(--mut); font-size: var(--fs-10); }
-#projects[data-tab='people'] .proj-tl { display: none; }
+#projects:is([data-tab='people'], [data-tab='files']) .proj-tl { display: none; }
 
 /* Row kind chip (first in .meta) and project chips. */
 .chip-kind { font-size: 0.8em; opacity: 0.8; }
@@ -104,6 +114,13 @@ span.tl-crumb { color: var(--fg2); font-weight: 600; cursor: default; }
   .proj { flex: none; }
   .proj a { padding: 10px 0; }
   .proj-head { padding: 10px 12px; }
+  .proj-files { padding: 4px 12px; }
+  .proj-file { grid-template-columns: minmax(0, 1fr) auto auto; gap: 2px 10px; }
+  .proj-file-name { grid-column: 1 / -1; }
+  .proj-file-meta { grid-column: 2 / -1; grid-row: 2; text-align: right; }
+  .proj-file-from { grid-column: 1; grid-row: 2; }
+  .proj-file-date { grid-column: 1; grid-row: 3; }
+  .proj-file-open { grid-column: 2 / -1; grid-row: 3; padding: 8px 0; text-align: right; }
   .proj-tl { padding: 6px 12px 2px; }
   .tl-top { gap: 8px; }
   .tl-zoom button.tl-crumb, .tl-zoom .tl-sep { display: none; }

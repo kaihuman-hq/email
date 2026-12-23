@@ -10,6 +10,8 @@
   try {
     var z = localStorage.getItem('pref:zoom');
     if (z && z !== 'auto') document.documentElement.setAttribute('data-zoom', z);
+    // List density (brand rows): `pref:density` = compact keeps the 62px two-line rows; default comfortable.
+    if (localStorage.getItem('pref:density') === 'compact') document.documentElement.setAttribute('data-density', 'compact');
     var k = localStorage.getItem('pref:keys');
     if (k === 'off') document.documentElement.setAttribute('data-keys', 'off');
     // Agenda rail: collapsed unless `rail-open` is "1" (twin of rail-core.ts::railOpen).
@@ -21,7 +23,7 @@
 function __bootUrl(hash, ls, ss, width) {
   var named = { overview: '/overview', home: '/home', today: '/today', zen: '/zen', 'needs-you': '/view/needs-action', label: '/view/label', search: '/search',
     spam: '/spam', 'set-aside': '/view/set-aside', snoozed: '/view/snoozed', dev: '/dev', categories: '/categories',
-    todos: '/view/todos', proposed: '/view/proposed', calendar: '/calendar', settings: '/settings', projects: '/projects' };
+    todos: '/view/todos', proposed: '/view/proposed', calendar: '/calendar', settings: '/settings', projects: '/projects', sweep: '/sweep' };
   var h = hash, url = null;
   if (!h) {
     var s = ls.getItem('pref:start');

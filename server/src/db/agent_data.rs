@@ -1,4 +1,4 @@
-//! Storage of the agent API (migration 044): agent drafts, idempotency keys, day counters.
+//! Storage of the agent API (migration 045): agent drafts, idempotency keys, day counters.
 //!
 //! Agent drafts live in `drafts` with `origin = 'agent'` and `grant_id`; every query here names
 //! both, so a grant never sees a draft of another grant or of the owner. Keys are

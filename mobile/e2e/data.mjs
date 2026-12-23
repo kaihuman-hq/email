@@ -13,6 +13,7 @@ export const DATA = {
     project: { name: 'Acme relaunch', url: /p=Acme(%20|\+)relaunch/ },
     rules: { toggle: 'Newsletters → Feed', down: 'Newsletters → Feed', edit: 'Receipts', del: 'Newsletters → Feed' },
     outbox: { failed: 'Floor plan, second draft', sentNow: 'Follow-up on the proposal' },
+    zero: { rules: true, suggest: { thread: '9941', view: 'needs-answer', verb: 'Done' }, screenerSuggest: true }, // demo seed: zero_sweep.rs (9941), Screener: demo.rs thread 2
   },
   demo: {
     swipe: 'Invoice 2026-114 and the revised quote', // 1002, third row
@@ -24,5 +25,6 @@ export const DATA = {
     project: { name: 'Acme', url: /p=Acme/ },
     rules: { toggle: 'CI noise', down: 'Newsletters to Feed', edit: 'Old receipts', del: 'Acme threads' },
     outbox: { failed: 'Contract draft', sentNow: 'Re: Q1 plan' },
+    zero: { rules: true, suggest: { thread: '2001', view: 'feed', verb: 'Done' }, screenerSuggest: true }, // fixture-zero-core.ts
   },
 };

@@ -4,7 +4,8 @@ import { chromium, devices } from 'playwright';
 export const BASE = (process.argv.slice(2).find((a) => !a.startsWith('--')) || 'http://127.0.0.1:8099/m/').replace(/\/?$/, '/');
 
 export async function launch(scheme = 'light', extra = {}) {
-  const browser = await chromium.launch();
+  // HEADED=1 (under xvfb-run) shows PDFs: headless Chromium has no PDF viewer.
+  const browser = await chromium.launch({ headless: !process.env.HEADED, args: ['--hide-scrollbars'] });
   const ctx = await browser.newContext({ ...devices['iPhone 15 Pro'], colorScheme: scheme, deviceScaleFactor: 3, timezoneId: 'Europe/Berlin', locale: 'en-GB', ...extra });
   const page = await ctx.newPage();
   page.on('pageerror', (e) => console.log('pageerror', e.message));

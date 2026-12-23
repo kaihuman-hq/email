@@ -42,3 +42,7 @@ export function replyScroll(slotTop: number, slotHeight: number, view: number, k
  * reply of that thread is carried into the new `#reply-slot`; a pane composer blocks it. */
 export const reloadKeeps = (form: { inline: boolean; thread: string } | null, open: string): 'reload' | 'carry' | 'skip' =>
   !form ? 'reload' : form.inline && form.thread === open ? 'carry' : 'skip';
+
+/** Quote card (compose WP-2): open in the full editor (the first lines are readable at once),
+ * closed in an inline reply (room for the body). Mirrors the server's `open` attribute. */
+export const quoteOpen = (inline: boolean): boolean => !inline;

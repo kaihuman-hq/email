@@ -18,7 +18,8 @@
       "thread_ids": [
         "4001",
         "4002"
-      ]
+      ],
+      "suggest": "feed"
     },
     {
       "addr": "events@citycoop.example",

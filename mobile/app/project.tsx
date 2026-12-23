@@ -9,7 +9,6 @@ import { gutter, useTheme } from '../src/theme';
 import { Bar } from '../src/ui/Bar';
 import { ScreenTitle } from '../src/ui/ScreenTitle';
 import { Empty } from '../src/ui/Empty';
-import { Hairline } from '../src/ui/Hairline';
 import { T } from '../src/ui/T';
 
 type Tab = 'mail' | 'people';
@@ -41,7 +40,6 @@ function People({ p, header }: { p: string; header: React.ReactElement }) {
       data={items}
       keyExtractor={(i) => i.addr}
       ListHeaderComponent={header}
-      ItemSeparatorComponent={() => <Hairline inset={gutter} right={gutter} />}
       refreshControl={<RefreshControl refreshing={q.isRefetching} onRefresh={() => { void q.refetch(); }} tintColor={c.mut} />}
       ListEmptyComponent={q.isPending ? undefined : <Empty title="No people yet." lines={['People appear once the project has mail.']} />}
       contentContainerStyle={{ paddingBottom: 60 }}

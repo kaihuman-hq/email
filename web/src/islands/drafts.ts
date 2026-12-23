@@ -217,8 +217,6 @@ export function drafts(form: HTMLFormElement): void {
 
 /** "Draft changed on another device · Use theirs / Keep mine" above the footer (fix WP-2). */
 function choose(form: HTMLFormElement, theirs: () => void, mine: () => void): void {
-  const foot = form.querySelector('.sheet-foot');
-  if (!foot) return;
   const p = document.createElement('p');
   p.className = 'draft-note muted small';
   p.setAttribute('role', 'status');
@@ -234,13 +232,11 @@ function choose(form: HTMLFormElement, theirs: () => void, mine: () => void): vo
     return b;
   };
   p.append(btn('Use theirs', 'useTheirs', theirs), ' ', btn('Keep mine', 'keepMine', mine));
-  foot.before(p);
+  place(form, p);
 }
 
 /** "Draft restored · Discard" above the footer; Discard empties the form and forgets the draft. */
 function note(form: HTMLFormElement, key: string, gone: () => void, text = 'Draft restored · ', mine?: () => void): void {
-  const foot = form.querySelector('.sheet-foot');
-  if (!foot) return;
   const p = document.createElement('p');
   p.className = 'draft-note muted small';
   p.setAttribute('role', 'status');
@@ -271,5 +267,13 @@ function note(form: HTMLFormElement, key: string, gone: () => void, text = 'Draf
     form.querySelector<HTMLTextAreaElement>('textarea[name=body]')?.focus();
   });
   p.append(b);
-  foot.before(p);
+  place(form, p);
+}
+
+/** Draft notes go into the foot's status line (compose WP-2, before the key hints), else above
+ * the footer (old markup). */
+function place(form: HTMLFormElement, p: HTMLElement): void {
+  const s = form.querySelector('.cx-status');
+  if (s) s.insertBefore(p, s.querySelector(':scope > .cx-keys'));
+  else form.querySelector('.sheet-foot')?.before(p);
 }

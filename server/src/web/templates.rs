@@ -152,6 +152,9 @@ pub fn icon(name: &str) -> Markup {
         "block" => r#"<circle cx="12" cy="12" r="9"/><path d="M6 6l12 12"/>"#,
         "check" => r#"<path d="M5 12l5 5 9-10"/>"#,
         "send" => r#"<path d="M4 12l16-8-6 16-3-7z"/>"#,
+        "dots" => {
+            r#"<circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/>"#
+        }
         "command" => {
             r#"<path d="M9 6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3z"/>"#
         }
@@ -159,6 +162,7 @@ pub fn icon(name: &str) -> Markup {
             r#"<circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M6 8.5v7M18 15.5V10a3 3 0 0 0-3-3h-2"/><path d="M14 4l-3 3 3 3"/>"#
         }
         "issue" => r#"<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="1.5"/>"#,
+        "info" => r#"<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/>"#,
         "x-circle" => r#"<circle cx="12" cy="12" r="9"/><path d="M9 9l6 6M15 9l-6 6"/>"#,
         "check-circle" => r#"<circle cx="12" cy="12" r="9"/><path d="M8 12l3 3 5-6"/>"#,
         "tag" => r#"<path d="M3 4h8l10 10-8 8L3 12z"/><circle cx="7.5" cy="8.5" r="1.2"/>"#,
@@ -203,6 +207,9 @@ pub fn icon(name: &str) -> Markup {
             r#"<path d="M4 11l8-7 8 7"/><path d="M6 9.5V20h12V9.5"/><path d="M10 20v-5h4v5"/>"#
         }
         "flag" => r#"<path d="M5 21V4M5 4h11l-2 4 2 4H5"/>"#,
+        "sweep" => {
+            r#"<path d="M14 4l6 6"/><path d="M17 7l-7 7"/><path d="M10 14l-5 1-2 5 5-2 1-5"/><path d="M4 20l3-3"/>"#
+        }
         "todo" => {
             r#"<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8.5 12.5l2.5 2.5 4.5-5"/>"#
         }
@@ -256,6 +263,8 @@ pub fn sidebar(
     parked: &crate::db::thread_state::Parked,
     // Number of projects (the "Projects" entry).
     projects: usize,
+    // Open Sweep batches (`web::sweep_count`).
+    sweep: i64,
 ) -> Markup {
     html! {
         nav.containers aria-label="Containers" {
@@ -308,6 +317,12 @@ pub fn sidebar(
                 span.label { "To do" }
                 @if todo.1 > 0 { span.count.count-unread aria-label={(todo.1) " unread"} { (todo.1) } }
                 @else if todo.0 > 0 { span.count aria-label={(todo.0) " to-dos"} { (todo.0) } }
+            }
+            a.container-link href="#sweep" hx-get="/sweep" hx-target="#list" hx-push-url="false"
+                title="Sweep: open mail in batches, one key each (g q)." {
+                (icon("sweep"))
+                span.label { "Sweep" }
+                @if sweep > 0 { span.count aria-label={(sweep) " batches"} { (sweep) } }
             }
             (parked_group(parked))
             a.container-link href="#categories" hx-get="/categories" hx-target="#list"
@@ -370,6 +385,32 @@ pub fn sidebar(
             }
             form method="post" action="/logout" {
                 button.side-link type="submit" title="Log out" { (icon("out")) span.label { "Log out" } }
+            }
+        }
+    }
+}
+
+/// Account block at the sidebar foot (brand desktop chrome): initials, name and address of the
+/// default identity. A missing name shows the address part before `@`.
+pub fn side_account(name: &str, email: &str) -> Markup {
+    let local = email.split('@').next().unwrap_or(email);
+    let shown = if name.trim().is_empty() {
+        local
+    } else {
+        name.trim()
+    };
+    let initials: String = shown
+        .split_whitespace()
+        .filter_map(|w| w.chars().next())
+        .take(2)
+        .flat_map(char::to_uppercase)
+        .collect();
+    html! {
+        div.side-account {
+            span.acct-av style={"--h:" (hue(email))} aria-hidden="true" { (initials) }
+            span.acct-who {
+                span.acct-name { (shown) }
+                span.acct-addr { (email) }
             }
         }
     }
@@ -752,11 +793,10 @@ fn activity_title(n: i64) -> Option<String> {
 }
 
 /// Server-rendered hover overlay, only for invite rows with an overlay set. All other rows get
-/// their six buttons from the browser (`<template id="row-actions">`, cloned from `data-container`).
+/// their four buttons from the browser (`<template id="row-actions">`, cloned from `data-container`).
 fn row_actions(container: &str, invite: &RowInvite) -> Option<Markup> {
     let of = "";
     let done_off = container == "done";
-    let wait_off = container == "waiting";
     let tip = |on: bool, text: String, why: &str| {
         if on {
             format!("{text} unavailable: {why}")
@@ -764,19 +804,17 @@ fn row_actions(container: &str, invite: &RowInvite) -> Option<Markup> {
             text
         }
     };
-    // Invite rows: two sets in one overlay (calendar buttons / the six mail ones), a toggle each.
+    // Invite rows: two sets in one overlay (calendar buttons / the mail ones), a toggle each.
     let set = invite_chip::overlay_set(invite)?;
     let i = invite;
     Some(html! {
         span.row-actions data-set=(set) {
             (invite_chip::rsvp_buttons(i))
             span.set-mail {
-            button.act type="button" data-act="done" disabled[done_off] title=(tip(done_off, format!("Done{of} (e)"), "already done")) aria-label={"Mark" (of) " done"} { (icon("done")) }
-            button.act type="button" data-act="waiting" disabled[wait_off] title=(tip(wait_off, format!("Waiting{of} (w)"), "already waiting")) aria-label={"Move" (of) " to Waiting"} { (icon("waiting")) }
-            button.act type="button" data-act="move" title={"Move" (of) " (m)"} aria-label={"Move" (of) " to…"} { (icon("move")) }
-            button.act type="button" data-act="label" title={"Label" (of) " (l)"} aria-label={"Label" (of)} { (icon("tag")) }
-            button.act type="button" data-act="trash" title={"Delete" (of) " (#)"} aria-label={"Delete" (of)} { (icon("trash")) }
-            button.act type="button" data-act="more" title="More actions (Ctrl/Cmd+K)" aria-label="More actions" { (icon("command")) }
+            button.act type="button" data-act="done" disabled[done_off] title=(tip(done_off, format!("Done{of} (e)"), "already done")) aria-label={"Mark" (of) " done"} { (icon("done")) span.act-l { "Done" } }
+            button.act type="button" data-act="trash" title={"Delete" (of) " (#)"} aria-label={"Delete" (of)} { (icon("trash")) span.act-l { "Delete" } }
+            button.act type="button" data-act="move" title={"Move" (of) " (m)"} aria-label={"Move" (of) " to…"} { (icon("move")) span.act-l { "Move" } }
+            button.act type="button" data-act="menu" title="More actions" aria-label="More actions" aria-haspopup="menu" { (icon("dots")) span.act-l { "More" } }
             (invite_chip::calendar_toggle(i))
             }
         }
@@ -1012,15 +1050,22 @@ const ALLOW_TARGETS: [Container; 3] = [
 ];
 
 fn target_select(suggest_feed: bool) -> Markup {
-    let pick = if suggest_feed {
+    target_select_pick(if suggest_feed {
         Container::Feed
     } else {
         Container::NeedsAnswer
-    };
+    })
+}
+
+/// Zero plan F5: the select starts at the suggested destination, so `y` / Allow takes it.
+fn target_select_pick(pick: Container) -> Markup {
     html! {
         select name="target" aria-label="Allow into" {
             @for c in ALLOW_TARGETS {
                 option value=(c.as_str()) selected[c == pick] { (label(c)) }
+            }
+            @if pick == Container::Done {
+                option value="done" selected { (label(Container::Done)) }
             }
         }
     }
@@ -1042,7 +1087,17 @@ fn decide_buttons() -> Markup {
     }
 }
 
-fn screener_row(r: &ScreenerRow, now: i64) -> Markup {
+/// Hint line of a suggested Screener destination (zero plan F5).
+fn dest_hint(c: Container) -> &'static str {
+    match c {
+        Container::PaperTrail => "Looks like a notice (receipt, order, shipping): suggest Records",
+        Container::Done => "Looks like a login code: suggest Done",
+        Container::Feed => "Looks like a newsletter: suggest Feed",
+        _ => "",
+    }
+}
+
+fn screener_row(r: &ScreenerRow, now: i64, dest: Option<Container>) -> Markup {
     let t = &r.thread;
     let who = display_name(&r.from_name, &r.from_addr);
     let meta = RowMeta {
@@ -1064,7 +1119,9 @@ fn screener_row(r: &ScreenerRow, now: i64) -> Markup {
                     strong { (who) }
                     span.addr { (r.from_addr) }
                 }
-                @if t.suggest_feed {
+                @if let Some(d) = dest {
+                    span.hint data-suggest-dest=(d.as_str()) title="Suggested from the sender and the kind of mail" { (dest_hint(d)) }
+                } @else if t.suggest_feed {
                     span.hint title="Has a List-Unsubscribe header" { "Looks like a newsletter: suggest Feed" }
                 }
             }
@@ -1072,7 +1129,10 @@ fn screener_row(r: &ScreenerRow, now: i64) -> Markup {
             form.decide hx-post="/screener/decide" hx-swap="none" {
                 input type="hidden" name="gm_thrid" value=(t.gm_thrid);
                 span.decide-label { "Allow into" }
-                (target_select(t.suggest_feed))
+                (match dest {
+                    Some(d) => target_select_pick(d),
+                    None => target_select(t.suggest_feed),
+                })
                 (scope_select())
                 (decide_buttons())
             }
@@ -1082,6 +1142,15 @@ fn screener_row(r: &ScreenerRow, now: i64) -> Markup {
 
 /// Screener: per-sender decisions plus a bulk form over checked rows.
 pub fn screener_list(rows: &[ScreenerRow], total: i64) -> Markup {
+    screener_list_with(rows, total, &std::collections::HashMap::new())
+}
+
+/// [`screener_list`] with suggested destinations per thread (zero plan F5).
+pub fn screener_list_with(
+    rows: &[ScreenerRow],
+    total: i64,
+    dest: &std::collections::HashMap<i64, Container>,
+) -> Markup {
     let now = crate::db::now_unix();
     html! {
         @let h = help::container(Container::Screener);
@@ -1097,7 +1166,7 @@ pub fn screener_list(rows: &[ScreenerRow], total: i64) -> Markup {
             }
         }
         ul #threads.screener tabindex="-1" data-container="screener" {
-            @for r in rows { (screener_row(r, now)) }
+            @for r in rows { (screener_row(r, now, dest.get(&r.thread.gm_thrid).copied())) }
         }
     }
 }
@@ -1715,6 +1784,34 @@ fn frame_hints(h: &str) -> (usize, usize, bool) {
     (chars, blocks, rich)
 }
 
+/// No visible text and no image / table (e.g. Apple Mail's empty `<div><br></div>` around
+/// an attached PDF): the thread shows no frame.
+fn blank_html(h: &str) -> bool {
+    let lower = h.to_ascii_lowercase();
+    if lower.contains("<img") || lower.contains("<table") {
+        return false;
+    }
+    let mut in_tag = false;
+    let text: String = h
+        .chars()
+        .filter(|&c| match c {
+            '<' => {
+                in_tag = true;
+                false
+            }
+            '>' => {
+                in_tag = false;
+                false
+            }
+            _ => !in_tag,
+        })
+        .collect();
+    text.replace("&nbsp;", " ")
+        .replace('\u{a0}', " ")
+        .trim()
+        .is_empty()
+}
+
 /// Sandboxed HTML body plus, when remote images were blocked, a banner above it with the
 /// one-click "load" button (`i`) and a per-sender opt-in.
 fn message_frame(who: &str, from_addr: &str, h: &str, compact: bool, gm_msgid: i64) -> Markup {
@@ -1917,9 +2014,10 @@ pub fn thread_view(
                         @if folds[i] { button.fold-line type="button" data-fold-open title="Open message (o)" { (fold_line(m)) } }
                         (link_warning(m))
                         @match m.body_html_clean.as_deref() {
-                            Some(h) if !h.trim().is_empty() => {
+                            Some(h) if !blank_html(h) => {
                                 (message_frame_in(who, &m.from_addr, h, false, folds[i], m.gm_msgid))
                             }
+                            _ if m.body_text.trim().is_empty() => {}
                             _ => { div.body-text { (m.body_text) } }
                         }
                         @if let Some(list) = atts.get(&m.gm_msgid) { (attachment_list(m.gm_msgid, list)) }
@@ -2010,6 +2108,19 @@ fn from_hint(i: &Identity, providers: &BTreeMap<String, ProviderConfig>) -> Stri
     }
 }
 
+/// Muted text after the From chip: the address (when the option shows a name) and the provider.
+fn from_via(i: &Identity, providers: &BTreeMap<String, ProviderConfig>) -> String {
+    let via = providers
+        .get(&i.provider)
+        .map(|p| format!("via {}", p.label()));
+    match (i.name.is_empty(), via) {
+        (true, Some(v)) => v,
+        (true, None) => String::new(),
+        (false, Some(v)) => format!("{} · {v}", i.email),
+        (false, None) => i.email.clone(),
+    }
+}
+
 /// Attachments area of the compose form (`islands/attachments.ts`): hidden `atts` / `fwd_drop`,
 /// Attach button, file input, list, the forwarded original's chips and an icon template.
 fn attach_block(fwd: &[crate::db::attachments::AttachmentRow]) -> Markup {
@@ -2089,7 +2200,7 @@ pub fn compose_in(
         init.reply.is_some_and(|r| r.last.has_attachments),
     );
     html! {
-        form #compose.pane-page.inline[inline] hx-post="/send" hx-target="#toast-root" hx-swap="innerHTML" {
+        form #compose.pane-page.cx.inline[inline] hx-post="/send" hx-target="#toast-root" hx-swap="innerHTML" {
             @if !inline {
                 header.pane-head {
                     (back_button())
@@ -2101,52 +2212,80 @@ pub fn compose_in(
                 @if (init.thread.is_none() || init.agent.is_some()) && !init.draft.is_empty() { input type="hidden" name="draft" value=(init.draft); }
                 @if let Some(a) = init.agent { (super::agent_draft_routes::banner(a)) }
                 @if let (Some(r), Some(w)) = (init.reply, &whose) { (rt::head(r, w, inline)) }
-                label.row { span { "From" }
-                    select name="from" {
-                        @for i in identities {
-                            @let prov = providers.get(&i.provider);
-                            option value=(i.email) selected[i.email.eq_ignore_ascii_case(init.from)] data-hint=(from_hint(i, providers))
-                                data-att-limit=(prov.map_or(25 * 1024 * 1024, ProviderConfig::max_attachment_bytes))
-                                data-att-provider=(prov.map_or("Gmail", ProviderConfig::label)) {
-                                @if !i.name.is_empty() { (i.name) " " }
-                                "<" (i.email) ">"
-                                @if let Some(p) = providers.get(&i.provider) { " · via " (p.label()) }
+                // Envelope (who): From, To (+ Cc / Bcc toggles), Cc, Bcc, Subject.
+                div.cx-env {
+                    div.cx-from {
+                        label.row { span { "From" }
+                            select name="from" {
+                                @for i in identities {
+                                    @let prov = providers.get(&i.provider);
+                                    option value=(i.email) selected[i.email.eq_ignore_ascii_case(init.from)] data-hint=(from_hint(i, providers))
+                                        data-att-limit=(prov.map_or(25 * 1024 * 1024, ProviderConfig::max_attachment_bytes))
+                                        data-att-provider=(prov.map_or("Gmail", ProviderConfig::label))
+                                        data-via=(from_via(i, providers)) {
+                                        @if i.name.is_empty() { (i.email) } @else { (i.name) }
+                                    }
+                                }
+                            }
+                            span.cx-via data-cx-via { @if let Some(i) = current { (from_via(i, providers)) } }
+                            button.cx-i type="button" data-cx-hint aria-expanded="false" aria-controls="cx-from-hint"
+                                aria-label="About this address" title="About this address" { (icon("info")) }
+                        }
+                        @if let Some(i) = current {
+                            div.from-hint #cx-from-hint {
+                                p.muted.small data-from-hint data-island="signature" data-reply=(init.thread.is_some()) { (from_hint(i, providers)) }
+                                a.muted.small.sig-link href="/signatures" hx-get="/signatures" hx-target="#pane" { "Edit signatures" }
+                                a.muted.small.sig-link href="/identities" hx-get="/identities" hx-target="#pane" { "Sending addresses" }
                             }
                         }
                     }
+                    label.row.cx-to { span { "To" } input name="to" type="text" value=(init.to) autocomplete="off" data-recipients required;
+                        span.cx-tog {
+                            button type="button" data-cx-show="cc" aria-expanded="false" title="Add Cc" { "Cc" }
+                            button type="button" data-cx-show="bcc" aria-expanded="false" title="Add Bcc" { "Bcc" }
+                            @if inline {
+                                button type="button" data-cx-details aria-expanded="false" title="From, subject and options" { "Details" }
+                            }
+                        }
+                    }
+                    label.row.cx-cc { span { "Cc" } input name="cc" type="text" value=(init.cc) autocomplete="off" placeholder=" " data-recipients; }
+                    label.row.cx-bcc { span { "Bcc" } input name="bcc" type="text" autocomplete="off" placeholder=" " data-recipients; }
+                    @if init.thread.is_none() {
+                        label.row.separate-row hidden data-separate {
+                            span {}
+                            span.separate-opt { input type="checkbox" name="separate" value="1"; " Send separately" }
+                        }
+                        p.muted.small.separate-hint hidden data-separate-hint { "Each recipient gets their own email; replies stay separate" }
+                    }
+                    label.row.cx-subject { span.sr-only { "Subject" } input name="subject" type="text" value=(init.subject) placeholder="Subject"; }
                 }
-                @if let Some(i) = current {
-                    div.from-hint {
-                        p.muted.small data-from-hint data-island="signature" data-reply=(init.thread.is_some()) { (from_hint(i, providers)) }
-                        a.muted.small.sig-link href="/signatures" hx-get="/signatures" hx-target="#pane" { "Edit signatures" }
-                        a.muted.small.sig-link href="/identities" hx-get="/identities" hx-target="#pane" { "Sending addresses" }
+                // Options (how): Project, Follow up.
+                @if projects.is_some() || init.thread.is_some() {
+                    div.cx-opts {
+                        @if let Some((all, sel)) = projects { (super::project_templates::compose_row(all, sel)) }
+                        @if init.thread.is_some() { (super::state_templates::remind_row()) }
                     }
                 }
-                label.row { span { "To" } input name="to" type="text" value=(init.to) autocomplete="off" data-recipients required; }
-                @if init.thread.is_none() {
-                    label.row.separate-row hidden data-separate {
-                        span {}
-                        span.separate-opt { input type="checkbox" name="separate" value="1"; " Send separately" }
-                    }
-                    p.muted.small.separate-hint hidden data-separate-hint { "Each recipient gets their own email; replies stay separate" }
+                // Body (what): the text, then the files as the field's last line. Resend `fill()`
+                // splices its block right after the textarea, so it lands in here too.
+                div.cx-body {
+                    textarea name="body" rows=(if inline { 6 } else { 9 }) placeholder="Write your message. Markdown works." aria-label="Message" data-island="composer" { (init.body) }
+                    (attach_block(init.fwd_files))
                 }
-                label.row { span { "Cc" } input name="cc" type="text" value=(init.cc) autocomplete="off" data-recipients; }
-                label.row { span { "Bcc" } input name="bcc" type="text" autocomplete="off" data-recipients; }
-                label.row { span { "Subject" } input name="subject" type="text" value=(init.subject); }
-                @if let Some((all, sel)) = projects { (super::project_templates::compose_row(all, sel)) }
-                @if init.thread.is_some() { (super::state_templates::remind_row()) }
-                textarea name="body" rows=(if inline { 6 } else { 14 }) placeholder="Write your message. Markdown works." aria-label="Message" data-island="composer" { (init.body) }
-                (attach_block(init.fwd_files))
                 // Signature slot (UI): a signature block goes here, between the body and the quote.
-                @if let Some(r) = init.reply { (rt::quote_box(r)) }
+                @if let Some(r) = init.reply { (rt::quote_card(r, inline)) }
                 footer.sheet-foot {
-                    button.btn.btn-primary type="submit" { (icon("send")) "Send" }
-                    (super::compose_extra_templates::send_later())
-                    (rt::summary_line(&summary))
-                    @if inline {
-                        button.btn.btn-ghost.btn-sm type="button" data-full-editor title="Open this reply in the full editor" { (icon("out")) "Full editor" }
+                    div.cx-send {
+                        button.btn.btn-primary type="submit" title="Send  Ctrl/⌘ ↵" { (icon("send")) "Send" }
+                        (super::compose_extra_templates::send_later())
                     }
-                    span.muted.small { kbd { "Ctrl/⌘ ↵" } " send · " kbd { "Esc" } " close (draft kept) · undo for a few seconds after sending" }
+                    div.cx-status {
+                        (rt::summary_line(&summary))
+                        @if inline {
+                            button.btn.btn-ghost.btn-sm type="button" data-full-editor title="Open this reply in the full editor" { (icon("out")) "Full editor" }
+                        }
+                        span.cx-keys.muted.small { kbd { "Ctrl/⌘ ↵" } " send · " kbd { "Esc" } " close (draft kept) · undo for a few seconds after sending" }
+                    }
                 }
             }
         }
@@ -2234,8 +2373,20 @@ mod tests {
             agent: None,
         };
         let h = compose(&cfg.identities, &cfg.providers, &init).into_string();
-        assert!(h.contains("me@gmail.com&gt; · via Gmail"), "{h}");
-        assert!(h.contains("Ann &lt;a@b.com&gt; · via Resend"), "{h}");
+        // Option text = name (or address); address + provider in `data-via` / `span.cx-via`.
+        assert!(
+            h.contains(r#"data-via="via Gmail">me@gmail.com</option>"#),
+            "{h}"
+        );
+        assert!(
+            h.contains(r#"data-via="a@b.com · via Resend">Ann</option>"#),
+            "{h}"
+        );
+        assert!(
+            h.contains(r#"<span class="cx-via" data-cx-via>via Gmail</span>"#),
+            "{h}"
+        );
+        assert!(!h.contains("&lt;"), "no angle-bracket labels: {h}");
         assert!(
             h.contains(r#"value="me@gmail.com" selected data-hint"#),
             "{h}"
@@ -2816,6 +2967,14 @@ mod tests {
     }
 
     #[test]
+    fn blank_html_bodies_get_no_frame() {
+        assert!(blank_html("<html><body><div><br></div>\n</body></html>"));
+        assert!(blank_html("<div>&nbsp;</div>"));
+        assert!(!blank_html("<div>Hallo</div>"));
+        assert!(!blank_html("<img src=\"cid:a\">"));
+    }
+
+    #[test]
     fn frames_stay_script_free_but_same_origin_for_auto_height() {
         let h = message_frame("A", "a@x.com", "<p>x</p>", false, 1).into_string();
         assert!(
@@ -3021,7 +3180,7 @@ mod tests {
 
     #[test]
     fn sidebar_links_security_with_its_go_key() {
-        let s = sidebar(&[], None, 0, &[], None, (0, 0), &Default::default(), 0).into_string();
+        let s = sidebar(&[], None, 0, &[], None, (0, 0), &Default::default(), 0, 0).into_string();
         assert!(
             s.contains(r#"<a class="side-link security-link" href="/security""#),
             "{s}"

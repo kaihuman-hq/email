@@ -1,7 +1,7 @@
 // Bulk actions of the selection bar that are not moves: mark read / unread, report spam,
 // export. Each applies to the open thread, else the picked rows, the cursor row or a stack
 // (same scope as move / delete) and offers an undo that restores exactly what changed.
-import { actionScope, closeReader, refresh, send } from './actions';
+import { actionScope, closeReader, refresh, send, suggestFrom } from './actions';
 import { clearPicks, removeRows } from '../list';
 import { toast } from '../toast';
 import { task } from '../progress';
@@ -132,6 +132,7 @@ export async function bulkAll(action: 'done' | 'trash'): Promise<void> {
   try {
     const r = await fetch(url, { method: 'POST', headers: { 'HX-Request': 'true', Accept: 'application/json' }, body: new URLSearchParams({ action, f: sc.f }) });
     if (!r.ok) throw new Error(String(r.status));
+    suggestFrom(r);
     out = (await r.json()) as BulkOut;
   } catch (e) {
     job.fail(/^\d+$/.test((e as Error).message) ? Number((e as Error).message) : 'network', () => void bulkAll(action));

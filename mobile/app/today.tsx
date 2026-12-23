@@ -5,7 +5,9 @@ import { Pressable, RefreshControl, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 import { router } from 'expo-router';
 import type { AgendaEvent, Home, Item, Section, SectionKey, View as MailView } from '../src/api/types';
-import { invalidate, useHome, useSyncProblems } from '../src/data/queries';
+import { invalidate, useHome, useSweep, useSyncProblems } from '../src/data/queries';
+import { todayLine } from '../src/sweep/sweep-core';
+import type { Sweep } from '../src/api/types';
 import { useApi } from '../src/api/client';
 import { haptics } from '../src/actions/haptics';
 import { showPill } from '../src/actions/pill';
@@ -109,6 +111,31 @@ function ScreenerCard({ home }: { home: Home }) {
   );
 }
 
+/** Sweep (zero plan F1): the open mail as a few batches, one swipe each. */
+function SweepCard({ sweep }: { sweep: Sweep }) {
+  const { c } = useTheme();
+  const line = todayLine(sweep.batches.length, sweep.est_seconds);
+  return (
+    <Pressable testID="today-sweep" onPress={() => router.push('/sweep' as never)} accessibilityRole="button"
+      accessibilityLabel={`Sweep, ${line}`}>
+      {({ pressed }) => (
+        <Card style={{ opacity: pressed ? 0.8 : 1 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', padding: CARD_PAD, gap: 16 }}>
+            <View style={{ width: 34, height: 34, borderRadius: 17, backgroundColor: c.paper2, alignItems: 'center', justifyContent: 'center' }}>
+              <Icon name="check" color={c.fg} size={16} />
+            </View>
+            <View style={{ flex: 1, gap: 2 }}>
+              <T v="headline">{`Sweep · ${line}`}</T>
+              <T v="meta" c="mut">{`${sweep.total} mails in batches, one swipe each`}</T>
+            </View>
+            <View style={{ transform: [{ rotate: '-90deg' }] }}><Icon name="chevron" color={c.mut} size={14} /></View>
+          </View>
+        </Card>
+      )}
+    </Pressable>
+  );
+}
+
 function AgendaCard({ events }: { events: AgendaEvent[] }) {
   const { c } = useTheme();
   const now = useNow();
@@ -202,13 +229,14 @@ function Calm({ home }: { home: Home }) {
 export default function Today() {
   const { c, reduceMotion } = useTheme();
   const q = useHome();
+  const sweep = useSweep();
   const { hidden, onScroll } = useDockHider();
   const space = useDockInset();
   const [pulling, setPulling] = useState(false);
   const refresh = useCallback(async () => {
     setPulling(true);
-    try { await q.refetch(); } finally { setPulling(false); }
-  }, [q]);
+    try { await Promise.all([q.refetch(), sweep.refetch()]); } finally { setPulling(false); }
+  }, [q, sweep]);
 
   const home = q.data;
   const sections = home
@@ -216,6 +244,7 @@ export default function Today() {
     : [];
   const blocks: { key: string; node: React.ReactNode }[] = [];
   if (home) {
+    if (sweep.data && sweep.data.batches.length > 0) blocks.push({ key: 'sweep', node: <SweepCard sweep={sweep.data} /> });
     if (home.screener.senders > 0) blocks.push({ key: 'screener', node: <ScreenerCard home={home} /> });
     if (home.agenda.length > 0) blocks.push({ key: 'agenda', node: <AgendaCard events={home.agenda} /> });
     for (const s of sections) blocks.push({ key: s.key, node: s.key === 'problems' ? <ProblemsCard s={s} /> : <SectionCard s={s} /> });

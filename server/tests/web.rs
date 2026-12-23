@@ -1232,6 +1232,10 @@ async fn reply_view_modes_and_quotes() {
     assert!(body.contains("please pay the pineapple invoice"), "{body}");
     assert!(body.contains("data-send-summary"), "{body}");
     assert!(body.contains("threaded in Gmail"), "{body}");
+    // Compose redesign: the quote choice sits in the quote card, not in the reply bar.
+    let card = body.find(r#"class="cx-quote""#).expect("quote card");
+    assert!(body.find("data-quote-choice").unwrap() > card, "{body}");
+    assert!(body.contains(r#"data-cx-show="cc""#), "{body}");
     let (_, body, _) = call(&c.app, get("/compose?thread=100&mode=forward"), true).await;
     assert!(
         body.contains(r#"name="mode" value="forward" checked"#),

@@ -13,8 +13,7 @@ import { SelectButton } from '../select/SelectButton';
 import { useSelection } from '../select/useSelection';
 import { useDockHider, useDockInset } from './Dock';
 import { Empty } from './Empty';
-import { Hairline } from './Hairline';
-import { ROW_TEXT_INSET, Row } from './Row';
+import { Row } from './Row';
 import { StackRow } from './StackRow';
 import { T } from './T';
 import { setQueue } from './queue';
@@ -52,10 +51,9 @@ export function MailList({ view, stack, header, onScroll, emptyText }: {
     try { await q.refetch(); } finally { setPulling(false); }
   }, [q]);
 
-  // Hairlines only between two thread rows: a stack is its own paper card.
+  // No rules between rows (the calm reference list): spacing alone separates them.
   const renderItem = useCallback(({ item, index }: { item: Item; index: number }) => (
     <Animated.View exiting={rowExit(reduceMotion)}>
-      {index > 0 && item.t === 'thread' && items[index - 1]?.t === 'thread' ? <Hairline inset={ROW_TEXT_INSET} /> : null}
       {selecting ? (
         item.t === 'thread'
           ? <Row thread={item} selecting selected={sel.includes(item.id)} onSelect={() => S.pick(item.id)} />

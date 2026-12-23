@@ -218,7 +218,7 @@
         "Home"
       ],
       "state": {
-        "todo": false,
+        "todo": true,
         "aside": false,
         "muted": false
       }

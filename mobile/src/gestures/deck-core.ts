@@ -47,3 +47,13 @@ export function preview(text: string, max = 280): string {
   const s = out.join('\n');
   return s.length > max ? `${s.slice(0, max - 1).trimEnd()}…` : s;
 }
+
+/** F5: what "let in" (right swipe) does for a sender: its suggested destination, else Needs answer. */
+export function allowTarget(suggest?: 'feed' | 'paper-trail' | 'done'): 'allow' | 'feed' | 'records' | 'done' {
+  return suggest === 'feed' ? 'feed' : suggest === 'paper-trail' ? 'records' : suggest === 'done' ? 'done' : 'allow';
+}
+
+/** Right-edge hint on a Screener card. */
+export function allowHint(suggest?: 'feed' | 'paper-trail' | 'done'): string {
+  return { allow: 'Let in', feed: 'Feed', records: 'Records', done: 'Done' }[allowTarget(suggest)] + '  →';
+}

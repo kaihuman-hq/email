@@ -15,6 +15,8 @@ import { DATA } from './data.mjs';
 import { core, coreEnd, leaveDemo, start } from './steps-core.mjs';
 import { m3 } from './steps-m3.mjs';
 import { m4 } from './steps-m4.mjs';
+import { todo } from './steps-todo.mjs';
+import { zero } from './steps-zero.mjs';
 
 const demo = process.argv.includes('--demo');
 const only = process.argv.find((a) => a.startsWith('--only='))?.slice(7).split(','); // debugging aid
@@ -28,7 +30,7 @@ console.log(`back end: ${demo ? 'fixture (--demo)' : 'server /api/v1'}`);
 const { browser, page } = await launch('light');
 ctx.page = page;
 if (only && !only.includes('core')) await start(page, demo);
-for (const [name, fn] of [['core', core], ['m4', m4], ['m3', m3], ['end', coreEnd]]) {
+for (const [name, fn] of [['core', core], ['m4', m4], ['todo', todo], ['m3', m3], ['zero', zero], ['end', coreEnd]]) {
   if (only && !only.includes(name)) continue;
   try {
     await fn(ctx);

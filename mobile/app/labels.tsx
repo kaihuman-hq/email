@@ -7,7 +7,6 @@ import { gutter, useTheme } from '../src/theme';
 import { Bar } from '../src/ui/Bar';
 import { ScreenTitle } from '../src/ui/ScreenTitle';
 import { Empty } from '../src/ui/Empty';
-import { Hairline } from '../src/ui/Hairline';
 import { T } from '../src/ui/T';
 
 export default function Labels() {
@@ -21,7 +20,6 @@ export default function Labels() {
         data={labels}
         ListHeaderComponent={<ScreenTitle title="Labels" />}
         keyExtractor={(l) => l.name}
-        ItemSeparatorComponent={() => <Hairline inset={gutter + 26} right={gutter} />}
         refreshControl={<RefreshControl refreshing={q.isRefetching} onRefresh={() => { void q.refetch(); }} tintColor={c.mut} />}
         ListEmptyComponent={q.isPending ? undefined : q.isError
           ? <Empty title="Labels appear here once your server shares them." />

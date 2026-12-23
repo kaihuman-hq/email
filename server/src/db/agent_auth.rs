@@ -1,4 +1,4 @@
-//! Storage of the agent OAuth server (migration 043). SQL only; the rules live in
+//! Storage of the agent OAuth server (migration 044). SQL only; the rules live in
 //! `agent::{tokens,oauth,clients}`. Every secret-like value is stored as a SHA-256 hash.
 
 use rusqlite::{Connection, OptionalExtension, Row, params};

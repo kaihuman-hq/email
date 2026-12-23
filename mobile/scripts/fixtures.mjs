@@ -62,4 +62,6 @@ save('sender-rules', await get('/sender-rules'));
 save('outbox', await get('/outbox'));
 save('agenda', await get('/agenda?tzo=0&days=14'));
 save('signatures', await get('/signatures'));
+// inbox zero (zero plan section 5): checked only, the fixture back end has its own demo Sweep.
+if (CHECK) { save('sweep', await get('/sweep?tzo=0')); save('suggestions', await get('/suggestions')); }
 if (CHECK) { console.log(problems ? `${problems} shape problem(s)` : 'all shapes ok'); process.exit(problems ? 1 : 0); }

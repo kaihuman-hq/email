@@ -61,7 +61,7 @@ pub fn snoozed_blurb() -> &'static str {
 /// Reply form row: remind me when nobody answers (`remind_days`, empty = no reminder).
 pub fn remind_row() -> Markup {
     html! {
-        label.row { span { "Follow up" }
+        label.row.cx-opt { span { "Follow up" }
             select name="remind_days" {
                 option value="" { "No reminder" }
                 option value="1" { "If no reply in 1 day" }

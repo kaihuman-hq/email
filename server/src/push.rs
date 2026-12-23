@@ -2,6 +2,7 @@
 //! happened", it then fetches `GET /notify/pending`. No message encryption is needed.
 
 pub mod apns;
+pub mod sweep_nudge;
 
 use ring::rand::SystemRandom;
 use ring::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, KeyPair};
@@ -309,12 +310,46 @@ pub async fn run_dispatcher(state: AppState) {
     } else {
         None
     };
+    // Daily Sweep nudge (F7): its own task, with its own APNs client.
+    let nudge_phones = if state.cfg.push.enabled {
+        apns::Apns::from_config(&state.cfg.push).ok().flatten()
+    } else {
+        None
+    };
+    tokio::spawn(sweep_nudge::run(state.clone(), nudge_phones));
+    // Phone badge: after a thread changes (triage here, in Gmail or on another device), one
+    // badge-only push within BADGE_DELAY, only when the count differs from the last one sent.
+    let mut last_badge: Option<i64> = None;
+    let mut due: Option<tokio::time::Instant> = None;
     loop {
-        let thrid = match rx.recv().await {
-            Ok(UiEvent::NewMail { gm_thrid }) => gm_thrid,
-            Ok(_) | Err(RecvError::Lagged(_)) => continue,
-            Err(RecvError::Closed) => return,
+        let ev = match due {
+            Some(at) => tokio::select! {
+                r = rx.recv() => Some(r),
+                () = tokio::time::sleep_until(at) => None,
+            },
+            None => Some(rx.recv().await),
         };
+        let thrid = match ev {
+            None => {
+                due = None;
+                if let Some(a) = &phones {
+                    last_badge = sync_badge(&state, a, last_badge).await;
+                }
+                continue;
+            }
+            Some(Ok(UiEvent::NewMail { gm_thrid })) => gm_thrid,
+            Some(Ok(UiEvent::ThreadUpdated { .. }) | Err(RecvError::Lagged(_))) => {
+                if phones.is_some() {
+                    due.get_or_insert_with(|| tokio::time::Instant::now() + BADGE_DELAY);
+                }
+                continue;
+            }
+            Some(Ok(_)) => continue,
+            Some(Err(RecvError::Closed)) => return,
+        };
+        if phones.is_some() {
+            due.get_or_insert_with(|| tokio::time::Instant::now() + BADGE_DELAY);
+        }
         let me = crate::web::routes::my_addrs(&state);
         let info = state
             .db
@@ -351,19 +386,70 @@ pub async fn run_dispatcher(state: AppState) {
             tracing::warn!(error = %e, "web push failed");
         }
         if let Some(a) = &phones {
-            for r in apns::push_devices(&state, a, &note, None).await {
-                if let Some(e) = r.error {
+            let results = apns::push_devices(&state, a, &note, None).await;
+            for r in &results {
+                if let Some(e) = &r.error {
                     tracing::warn!(error = %e, status = ?r.status, "apns push failed");
                 }
             }
+            // The alert carried the badge: the delayed sync only pushes if it moves again.
+            if results.iter().any(|r| r.ok) {
+                last_badge = state
+                    .db
+                    .call(|c| crate::db::zero::badge_count(c))
+                    .await
+                    .ok()
+                    .or(last_badge);
+            }
         }
     }
+}
+
+/// Quiet time before a badge-only push, so a burst of changes sends one.
+const BADGE_DELAY: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Sends the current badge when it differs from `last`; returns the badge the phones now show
+/// (`last` when nothing was sent or every device failed).
+async fn sync_badge(s: &AppState, a: &apns::Apns, last: Option<i64>) -> Option<i64> {
+    let n = match s.db.call(|c| crate::db::zero::badge_count(c)).await {
+        Ok(n) => n,
+        Err(e) => {
+            tracing::warn!(error = %e, "badge count failed");
+            return last;
+        }
+    };
+    if badge_due(last, n) {
+        let results = apns::push_badge(s, a, n, None).await;
+        for r in &results {
+            if let Some(e) = &r.error {
+                tracing::warn!(error = %e, status = ?r.status, "apns badge push failed");
+            }
+        }
+        if results.iter().any(|r| r.ok) {
+            return Some(n);
+        }
+        return last;
+    }
+    last
+}
+
+/// A badge-only push is due when the count changed since the last one the phones got (or none
+/// was sent since start: a new-mail alert or the app itself may have set another number).
+fn badge_due(last: Option<i64>, now: i64) -> bool {
+    last != Some(now)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use ring::signature::{ECDSA_P256_SHA256_FIXED, UnparsedPublicKey};
+
+    #[test]
+    fn badge_push_only_on_change() {
+        assert!(badge_due(None, 0));
+        assert!(badge_due(Some(3), 2));
+        assert!(!badge_due(Some(2), 2));
+    }
 
     #[test]
     fn b64url_roundtrip() {

@@ -25,8 +25,13 @@ import './v20-c.css';
 import './v21-e.css';
 import './v21-b.css';
 import './home.css';
+import './sweep.css';
 import './v21-d.css';
 import './v21-a.css';
+// Brand desktop chrome (sidebar, list head, palette, rail, hint bar): after app.css, overrides it.
+import './chrome.css';
+import './reader.css';
+import './compose-head.css';
 import './forced-colors.css';
 import htmx from 'htmx.org';
 document.addEventListener('click', (e) => {
@@ -71,7 +76,6 @@ import { initZen, zenFromHash, zenHash } from './zen';
 import { initSearch } from './search';
 import { initCategories } from './categories';
 import { initProjects, openProjectPicker } from './projects-entry';
-import { initProposals } from './proposals';
 import { initFold } from './fold';
 import { initRowActions } from './row-actions';
 import { initTouch } from './touch';
@@ -115,7 +119,6 @@ initProjects();
 // (app.js stays under its 250 KB budget); a tab open across a deploy keeps working without them.
 afterFirstList(() => {
   void import('./late').then((m) => m.initLate(), () => undefined);
-  initProposals();
   setTimeout(() => void loadBulk().catch(() => undefined), 1500);
 });
 
@@ -377,7 +380,8 @@ const palette = (mode?: string) => window.dispatchEvent(new CustomEvent('open-pa
 document.addEventListener('click', (e) => {
   const el = e.target as Element;
   const act = el.closest<HTMLElement>('[data-act]');
-  const row = el.closest<HTMLElement>('#list .thread-row');
+  // The row ⋯ menu is one popover outside the list: it carries the row it was opened for.
+  const row = el.closest<HTMLElement>('#list .thread-row') ?? (el.closest('#row-menu') as { row?: HTMLElement } | null)?.row ?? null;
   if (act) {
     e.preventDefault();
     if (row) setCursor(row, false);
@@ -388,6 +392,7 @@ document.addEventListener('click', (e) => {
       case 'todo': moveTo('todo', row); break;
       case 'trash': trash(row); break;
       case 'more': palette(); break;
+      case 'menu': if (row) void import('./row-menu').then((m) => m.openMenu(act, row)); break;
       case 'move': palette('move'); break;
       case 'label': palette('label'); break;
       case 'project': openProjectPicker(); break;

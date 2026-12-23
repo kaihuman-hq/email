@@ -16,3 +16,13 @@ html[data-zoom='1.66'] { --ui-zoom: 1.66; }
 dialog.send-check p + p { margin-top: -6px; }
 dialog.send-check .confirm-foot { display: flex; justify-content: flex-end; gap: 8px; }
 #compose input.field-bad { outline: 2px solid var(--danger-fill); outline-offset: 1px; }
+/* Brand desktop: Settings is one card (radius 20, lift 1), rows separated by space, no rules. */
+#settings .settings-form { padding: 8px 28px; background: var(--card); border: 1px solid var(--edge, var(--line)); border-radius: var(--r-card, 20px); box-shadow: var(--lift-1, var(--shadow)); }
+:root[data-theme='dark'] #settings .settings-form { box-shadow: none; }
+#settings .set-row { border-bottom: 0; padding: 16px 0; }
+#settings .settings-form h2 { margin-top: 20px; font: var(--t-headline, 600 17px/23px var(--font)); }
+#settings .set-input { border-radius: var(--r-field, 12px); }
+/* The Keyboard section is a second card under the form. */
+#settings .set-keys { margin-top: 24px; padding: 8px 28px 16px; background: var(--card); border: 1px solid var(--edge, var(--line)); border-radius: var(--r-card, 20px); box-shadow: var(--lift-1, var(--shadow)); }
+:root[data-theme='dark'] #settings .set-keys { box-shadow: none; }
+#settings .set-keys > h2 { margin: 16px 0 4px; font: var(--t-headline, 600 17px/23px var(--font)); }

@@ -11,7 +11,7 @@ import { leaveSession, useSession } from '../src/data/session';
 import { goBack } from '../src/nav/back';
 import { authenticate, loadLockPref, lockAvailable, saveLockPref } from '../src/native/lock';
 import { setHideContent } from '../src/native/push';
-import { AFTER_SEND, SCOPE, START, UNDO_SECONDS, readPrefs, valueLabel, type Option } from '../src/settings/settings-core';
+import { AFTER_SEND, FEED_EXPIRE, RECORDS_EXPIRE, SCOPE, START, SWEEP_AT, UNDO_SECONDS, readPrefs, valueLabel, type Option } from '../src/settings/settings-core';
 import { gutter, useTheme, type ThemePref } from '../src/theme';
 import { Bar } from '../src/ui/Bar';
 import { ScreenTitle } from '../src/ui/ScreenTitle';
@@ -69,7 +69,7 @@ function Toggle({ label, sub, value, onChange, last }: { label: string; sub?: st
   );
 }
 
-type Picker = 'after_send' | 'start' | 'undo' | null;
+type Picker = 'after_send' | 'start' | 'undo' | 'feed_expire' | 'records_expire' | 'sweep_at' | null;
 
 export default function Settings() {
   const { c, pref, setPref } = useTheme();
@@ -121,6 +121,12 @@ export default function Settings() {
       title: 'Undo send', items: UNDO_SECONDS.map((n) => [String(n), `${n} seconds`] as const), cur: String(prefs.undo_seconds),
       pick: (k) => void savePref({ undo_seconds: Number(k) }),
     },
+    feed_expire: { title: 'Unread Feed to Done', items: FEED_EXPIRE, cur: prefs.feed_expire_days, pick: (k) => void savePref({ feed_expire_days: k }) },
+    records_expire: { title: 'Unread Records to Done', items: RECORDS_EXPIRE, cur: prefs.records_expire_days, pick: (k) => void savePref({ records_expire_days: k }) },
+    sweep_at: {
+      title: 'Daily Sweep reminder', items: SWEEP_AT, cur: prefs.sweep_at,
+      pick: (k) => void savePref({ sweep_at: k, tzo: new Date().getTimezoneOffset() }),
+    },
   };
   const pk = picker ? options[picker] : null;
 
@@ -148,6 +154,12 @@ export default function Settings() {
           <Item label="After send" value={valueLabel(AFTER_SEND, prefs.after_send)} onPress={() => setPicker('after_send')} />
           <Item label="Start view" value={valueLabel(START, prefs.start)} onPress={() => setPicker('start')} />
           <Item label="Undo send" value={`${prefs.undo_seconds} seconds`} onPress={() => setPicker('undo')} last />
+        </Group>
+        <Group title="Inbox zero">
+          <Item label="Unread Feed to Done" value={valueLabel(FEED_EXPIRE, prefs.feed_expire_days)} onPress={() => setPicker('feed_expire')} />
+          <Item label="Unread Records to Done" value={valueLabel(RECORDS_EXPIRE, prefs.records_expire_days)} onPress={() => setPicker('records_expire')} />
+          <Item label="Daily Sweep reminder" value={valueLabel(SWEEP_AT, prefs.sweep_at)}
+            sub={native ? undefined : 'Sent to the phone app'} onPress={() => setPicker('sweep_at')} last />
         </Group>
         {note ? <T v="small" c="bad" accessibilityRole="alert" style={{ paddingHorizontal: gutter + 6, paddingTop: 6 }}>{note}</T> : null}
 

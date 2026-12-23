@@ -97,7 +97,7 @@ async fn inline_reply_has_no_context_card_and_an_inline_form() {
     let (st, h) = req(&c.app, "GET", "/compose?thread=1&inline=1", "").await;
     assert_eq!(st, StatusCode::OK, "{h}");
     assert!(h.contains(r#"id="compose""#), "{h}");
-    assert!(h.contains(r#"class="pane-page inline""#), "{h}");
+    assert!(h.contains(r#"class="pane-page cx inline""#), "{h}");
     assert!(!h.contains("data-reply-ctx"), "{h}");
     assert!(!h.contains("pane-head"), "{h}");
     // The rest of the reply form stays: mode switch, quote box, From, Cc / Bcc, files, send menu.
@@ -119,7 +119,7 @@ async fn without_inline_the_reply_page_is_unchanged() {
     let c = ctx();
     let (st, h) = req(&c.app, "GET", "/compose?thread=1", "").await;
     assert_eq!(st, StatusCode::OK, "{h}");
-    assert!(h.contains(r#"class="pane-page""#), "{h}");
+    assert!(h.contains(r#"class="pane-page cx""#), "{h}");
     assert!(
         h.contains("data-reply-ctx") && h.contains("pane-head"),
         "{h}"
@@ -155,4 +155,87 @@ async fn new_mail_form_can_be_bound_to_a_gmail_draft_key() {
         let (_, h) = req(&c.app, "GET", bad, "").await;
         assert!(!h.contains(r#"name="draft""#), "{bad}: {h}");
     }
+}
+
+/// Compose redesign WP-1 (plan `docs/plans/compose-plan.md` 2.6): envelope / options / body / quote / foot.
+#[tokio::test]
+async fn reply_markup_follows_the_cx_contract() {
+    let c = ctx();
+    let (_, h) = req(&c.app, "GET", "/compose?thread=1", "").await;
+    let at = |s: &str| h.find(s).unwrap_or_else(|| panic!("{s}: {h}"));
+    // Order of the sheet's parts.
+    let parts = [
+        r#"class="reply-bar""#,
+        r#"class="cx-env""#,
+        r#"class="cx-opts""#,
+        r#"class="cx-body""#,
+        r#"class="cx-quote""#,
+        r#"class="sheet-foot""#,
+    ];
+    for w in parts.windows(2) {
+        assert!(at(w[0]) < at(w[1]), "{} before {}", w[0], w[1]);
+    }
+    // Quote seg lives in the quote card, before the quote box; reply bar keeps mode + intro.
+    assert!(at("data-quote-choice") > at(r#"class="cx-quote""#), "{h}");
+    assert!(at("data-quote-choice") < at("data-quote-box"), "{h}");
+    assert!(at(r#"data-act="intro""#) < at(r#"class="cx-env""#), "{h}");
+    assert!(
+        h.contains("<details class=\"quote-box\" data-quote-box open>"),
+        "{h}"
+    );
+    // Envelope: From chip, To with Cc / Bcc toggles, hidden-able Cc / Bcc rows, subject.
+    for want in [
+        r#"class="cx-from""#,
+        r#"class="cx-via""#,
+        "data-cx-hint",
+        r#"class="row cx-to""#,
+        r#"data-cx-show="cc""#,
+        r#"data-cx-show="bcc""#,
+        r#"class="row cx-cc""#,
+        r#"class="row cx-bcc""#,
+        r#"name="bcc" type="text""#,
+        r#"class="row cx-subject""#,
+        r#"name="remind_days""#,
+        r#"title="Send  Ctrl/⌘ ↵""#,
+        r#"class="cx-send""#,
+        r#"class="cx-status""#,
+        r#"class="cx-keys"#,
+        "wrote · ",
+    ] {
+        assert!(h.contains(want), "{want}: {h}");
+    }
+    // Body field holds the textarea and the files, in that order.
+    assert!(at(r#"class="cx-body""#) < at(r#"data-island="composer"></textarea>"#));
+    assert!(at(r#"data-island="composer"></textarea>"#) < at(r#"data-island="attachments""#));
+    assert!(at(r#"data-island="attachments""#) < at(r#"class="cx-quote""#));
+    assert!(
+        !h.contains("data-cx-details"),
+        "details toggle only inline: {h}"
+    );
+}
+
+#[tokio::test]
+async fn inline_reply_has_a_details_toggle_and_a_closed_quote() {
+    let c = ctx();
+    let (_, h) = req(&c.app, "GET", "/compose?thread=1&inline=1", "").await;
+    assert!(h.contains("data-cx-details"), "{h}");
+    assert!(h.contains(r#"aria-expanded="false""#), "{h}");
+    assert!(
+        h.contains("<details class=\"quote-box\" data-quote-box>"),
+        "{h}"
+    );
+}
+
+#[tokio::test]
+async fn new_mail_has_no_quote_card_and_keeps_the_separate_hooks() {
+    let c = ctx();
+    let (_, h) = req(&c.app, "GET", "/compose", "").await;
+    assert!(h.contains(r#"class="cx-env""#), "{h}");
+    assert!(!h.contains("cx-quote") && !h.contains("reply-bar"), "{h}");
+    assert!(!h.contains(r#"name="remind_days""#), "{h}");
+    let to = h.find(r#"class="row cx-to""#).unwrap();
+    let sep = h.find("data-separate>").unwrap();
+    let subj = h.find(r#"class="row cx-subject""#).unwrap();
+    assert!(to < sep && sep < subj, "{h}");
+    assert!(h.contains("data-separate-hint"), "{h}");
 }

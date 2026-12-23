@@ -1,7 +1,7 @@
 // The pills above the dock: two slots (action undo 4 s, send undo 10 s ring; plan section 1).
 // Rules for what shows, for how long, and what replaces what.
 
-import type { ActionsOut, Op } from '../api/types.ts';
+import type { ActionsOut, Op, SuggestAction, SuggestNow } from '../api/types.ts';
 
 export type PillKind = 'undo' | 'sent' | 'info' | 'error';
 export interface Pill {
@@ -22,6 +22,8 @@ export interface Pill {
   label?: string;
   /** Row ids hidden by the action (ops' ids + extra hides): put back on undo. */
   hidden?: string[];
+  /** A rule the action's result offers ("Always delete from Stripe?"): a second line on the pill. */
+  suggest?: SuggestNow;
 }
 
 export type PillSlot = 'action' | 'send';
@@ -31,6 +33,8 @@ export const slotOf = (k: PillKind): PillSlot => (k === 'sent' ? 'send' : 'actio
 export const UNDO_MS = 4000;
 export const INFO_MS = 2600;
 export const ERROR_MS = 6000;
+/** An undo pill that also offers a rule stays longer (two lines to read). */
+export const SUGGEST_MS = 9000;
 
 /**
  * Replacement rule, per slot: a new pill replaces only the pill of its own slot (an action never
@@ -61,21 +65,29 @@ export interface Outcome {
   undo?: Op[];
   retry?: Op[];
   failed: number;
+  suggest?: SuggestNow;
 }
 
 /** Pill for an `/actions` answer: undo of every op that worked; failed ops become Retry. */
 export function outcomeOf(label: string, ops: Op[], out: ActionsOut): Outcome {
   const undo: Op[] = [];
   const retry: Op[] = [];
+  let suggest: SuggestNow | undefined;
   out.results.forEach((r, i) => {
-    if (r.ok) undo.push(...(r.undo ?? []));
+    if (r.ok) {
+      // the server may answer one undo op as an object
+      const u = r.undo as Op[] | Op | undefined;
+      undo.push(...(Array.isArray(u) ? u : u ? [u] : []));
+      suggest ??= r.suggest;
+    }
     else if (ops[i]) retry.push(ops[i]!);
   });
   const failed = retry.length;
   if (failed === ops.length && ops.length > 0) return { kind: 'error', text: `Couldn't do that`, retry, failed };
   const text = failed ? `${label} · ${failed} failed` : label;
   if (failed) return { kind: 'error', text, retry, undo, failed };
-  return undo.length ? { kind: 'undo', text, undo, failed } : { kind: 'info', text, failed };
+  const extra = suggest ? { suggest } : {};
+  return undo.length ? { kind: 'undo', text, undo, failed, ...extra } : { kind: 'info', text, failed, ...extra };
 }
 
 /** ids touched by an op list (rows to hide at once and to put back on undo / failure). */
@@ -96,4 +108,20 @@ export function restoreOnFailure(ops: Op[], retry: Op[], hide: string[]): string
   const back = all ? idsOf(ops) : idsOf(retry);
   if (all || retry.some((o) => o.op === 'screen')) back.push(...hide);
   return [...new Set(back)];
+}
+
+/** Button label for a suggestion action; the first one reads "Yes". */
+export function suggestLabel(a: SuggestAction, first: boolean): string {
+  if (first) return 'Yes';
+  switch (a.id) {
+    case 'delete': return 'Delete';
+    case 'delete_after': return `${a.days ?? 7} days`;
+    case 'archive': return 'Skip inbox';
+    case 'move': return a.to === 'paper-trail' || (a.to as string) === 'records' ? 'Records' : a.to === 'feed' ? 'Feed' : 'Move';
+  }
+}
+
+/** Pill text after accepting: "Rule saved · 3 moved". */
+export function acceptedText(applied: number): string {
+  return applied > 0 ? `Rule saved · applied to ${applied}` : 'Rule saved';
 }

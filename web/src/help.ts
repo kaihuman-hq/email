@@ -29,7 +29,9 @@ export function helpHtml(): string {
   return [...groups].map(([g, rows]) => `<h3>${esc(g)}</h3><dl>${rows.join('')}</dl>`).join('');
 }
 
-const hint = (h: Hint): string => `<span>${alternatives(shown(h.keys)).map(chord).join('')} ${esc(h.label)}</span>`;
+/** One hint-bar item; `keys` already in display form (remap applied). */
+export const keyHint = (keys: string, label: string): string => `<span>${alternatives(keys).map(chord).join('')} ${esc(label)}</span>`;
+const hint = (h: Hint): string => keyHint(shown(h.keys), h.label);
 
 /** Hints left and right of the spacer. */
 export function hintsHtml(): [string, string] {

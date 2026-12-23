@@ -98,7 +98,9 @@ function bindPage(): void {
     const row = sel.closest('.set-row');
     row?.classList.remove('saved', 'failed');
     row?.setAttribute('aria-busy', 'true');
-    void post({ [n]: sel.value }).then((p) => {
+    // The daily Sweep reminder (zero plan F7) runs at a local time: the server needs the offset.
+    const extra = n === ('sweep_at' as string) ? { tzo: new Date().getTimezoneOffset() } : {};
+    void post({ [n]: sel.value, ...extra } as Partial<Prefs>).then((p) => {
       row?.removeAttribute('aria-busy');
       sel.closest('.set-row')?.classList.toggle('saved', !!p);
       if (!p) sel.closest('.set-row')?.classList.add('failed');

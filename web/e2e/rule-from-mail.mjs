@@ -156,19 +156,20 @@ const sampleSubjects = (p) => p.$$eval('#pane .rule-sample .subject', (xs) => xs
   await ctx.close();
 }
 
-{ // Row More -> palette entry; phone and dark screenshots
+{ // Row ⋯ menu -> All actions -> palette entry; phone and dark screenshots
   const { ctx, p, errors } = await fresh('#needs-answer');
   const row = p.locator('#threads li:not(.stack) > .thread-row[data-thrid]').nth(1);
   await row.hover();
   await settle(p, 200);
-  const more = row.locator('[data-act=more]');
-  if (await more.count()) {
-    await more.click();
+  const menu = row.locator('[data-act=menu]');
+  if (await menu.count()) {
+    await menu.click();
+    await p.locator('#row-menu [data-act=more]').click();
     await p.keyboard.type('create rule');
     await settle(p, 200);
     await p.keyboard.press('Enter');
     check('row More -> palette opens the editor', await editor(p));
-  } else check('row More button present', false);
+  } else check('row ⋯ button present', false);
   check('no page errors (more)', errors.length === 0, errors.join(' | '));
   await ctx.close();
   if (shots) {

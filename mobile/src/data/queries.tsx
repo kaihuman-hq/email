@@ -112,6 +112,19 @@ export function refreshAfterActions(out: ActionsOut): void {
   queryClient.invalidateQueries({ queryKey: ['list'] });
   queryClient.invalidateQueries({ queryKey: ['home'] });
   queryClient.invalidateQueries({ queryKey: ['screener'] });
+  queryClient.invalidateQueries({ queryKey: ['sweep'] });
+}
+
+/** Sweep batches (zero plan F1): Today's card and the Sweep deck. */
+export function useSweep() {
+  const api = useApi();
+  return useQuery({ queryKey: ['sweep'], queryFn: () => api.sweep(tzo()) });
+}
+
+/** Learned rule suggestions (zero plan F2): head of the Rules screen. */
+export function useSuggestions() {
+  const api = useApi();
+  return useQuery({ queryKey: ['suggestions'], queryFn: () => api.suggestions() });
 }
 
 /** Invalidate the query caches under these first keys, e.g. `invalidate('outbox', 'list')`. */

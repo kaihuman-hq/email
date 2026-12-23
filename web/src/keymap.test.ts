@@ -39,6 +39,7 @@ test('every GOTO key is a `g <k>` entry', () => {
 // Key names of the handlers -> table notation. Only what differs from the plain character.
 const NAMED: Record<string, string> = {
   ' ': 'Space', Enter: 'Enter', Escape: 'Esc', Delete: 'Del', ArrowDown: '↓', ArrowUp: '↑', ArrowLeft: '←', ArrowRight: '→',
+  '\\\\': '\\', // `case '\\':` (source text) = the backslash key
 };
 // Not shortcuts of their own: modifier presses, Backspace (calendar-only), and chord starters that
 // are checked as `g ...` / `* ...` below.

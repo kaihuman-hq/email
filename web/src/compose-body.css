@@ -1,0 +1,137 @@
+/* Compose redesign WP-2 (docs/plans/compose-plan.md 2.5, 2.6): body field, attach row, quote card
+   and foot of `form#compose.cx`. Every rule is scoped under `#compose.cx`, so it out-ranks the old
+   `#compose .sheet …` rules (reader.css, app.css) without !important. Brand tokens only; lime only on
+   Send. Layout changes are desktop only (>= 721px); phones keep their v21-d / v22-b layout. */
+
+/* ---------- Send: the one lime CTA (all widths; reader.css matches only a direct foot child) ---------- */
+#compose.cx .sheet-foot .cx-send > button[type=submit] {
+  height: 44px; padding: 0 20px; border: 0; border-radius: var(--r-pill);
+  background: var(--lime); color: var(--ink); font-weight: 600; box-shadow: var(--lift-2);
+}
+#compose.cx .sheet-foot .cx-send > button[type=submit]:hover { background: color-mix(in oklab, var(--lime) 88%, var(--ink)); color: var(--ink); }
+#compose.cx .sheet-foot .cx-send > button[type=submit]:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+
+/* After chip (Done / Waiting / Stays): a pill at every width (phones showed bare text). */
+#compose.cx .cx-send .after-note {
+  height: 32px; margin-left: 10px; padding: 0 12px; border: 1px solid var(--line2); border-radius: var(--r-pill);
+  font: var(--t-meta); font-weight: 500; color: var(--fg2);
+}
+#compose.cx .cx-send .after-note:hover { background: var(--paper2); color: var(--fg); }
+#compose.cx .cx-send .after-note:disabled { opacity: .55; cursor: default; }
+@media (max-width: 720px) { #compose.cx .cx-send .after-note { height: 36px; margin-left: 0; } }
+
+/* Quoted text clamp (all widths: reply.ts sizes the textarea to its text, "Show all" lifts the clamp). */
+#compose.cx .sheet .cx-quote textarea[name=quote_body] { min-height: 0; max-height: 144px; max-height: 6lh; overflow: hidden; resize: none; }
+#compose.cx .sheet .cx-quote.all textarea[name=quote_body] { max-height: none; overflow: auto; }
+#compose.cx .cx-quote-all[hidden] { display: none; }
+
+/* Phones: the foot stays one flat flex row as before (Send, when, summary …). */
+@media (max-width: 720px) {
+  #compose.cx .sheet-foot :is(.cx-send, .cx-status) { display: contents; }
+  #compose.cx .sheet-foot .cx-keys { display: none; }
+  #compose.cx .sheet-foot .draft-note { order: -1; flex-basis: 100%; }
+  #compose.cx.inline .sheet-foot:has(.draft-note) { flex-wrap: wrap; }
+  /* Full editor: one solid bar (the reader.css fade let the body show through): Send, when, after chip.
+     The "What gets sent" line is a desktop extra (it wrapped to two more lines here). */
+  #compose.cx:not(.inline) .sheet > .sheet-foot {
+    flex-wrap: nowrap; gap: 8px; padding: 10px 0 calc(10px + env(safe-area-inset-bottom));
+    background: var(--card); box-shadow: 0 -1px 0 var(--line);
+  }
+  #compose.cx:not(.inline) .sheet-foot .send-later { flex: 1 1 auto; min-width: 0; }
+  #compose.cx:not(.inline) .sheet-foot .send-later .when { width: 100%; border-radius: var(--r-pill); }
+  #compose.cx:not(.inline) .sheet-foot .send-summary { display: none; }
+}
+
+@media (min-width: 721px) {
+  /* ---------- 2.1 body field: textarea + resend block + attach row ---------- */
+  #compose.cx .sheet .cx-body {
+    display: flex; flex-direction: column;
+    padding: 16px 18px 8px; background: var(--bg); border: 1px solid var(--line2); border-radius: var(--r-field);
+    transition: border-color .15s, box-shadow .15s;
+  }
+  /* Focus: a calm ring, so the field never outshouts Send (still clear in light, dark and forced colours). */
+  #compose.cx .sheet .cx-body:focus-within { border-color: transparent; box-shadow: 0 0 0 1.5px color-mix(in oklab, var(--acc) 70%, transparent); }
+  /* Room to write, and the quote card still in view below it (the field grows with its text). */
+  #compose.cx:not(.inline) .sheet .cx-body { flex: none; min-height: 220px; }
+  #compose.cx .sheet .cx-body > textarea[name=body] {
+    flex: 1 0 auto; min-height: 120px; padding: 0; border: 0; border-radius: 0; background: transparent;
+    font: var(--t-body); color: var(--fg); resize: none;
+  }
+
+  /* Attach row = the field's last line: ghost "Attach" and the file chips inline. */
+  #compose.cx .cx-body .attach {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+    margin: 12px 0 0; padding-top: 8px; border-top: 1px dashed var(--line2);
+  }
+  #compose.cx .cx-body .attach-bar { gap: 8px; }
+  #compose.cx .cx-body .attach-btn { height: 28px; padding: 0 10px; font: var(--t-meta); font-weight: 500; color: var(--fg2); }
+  #compose.cx .cx-body .attach-btn .icon { margin-right: 4px; }
+  #compose.cx .cx-body .att-list { margin: 0; padding: 0; }
+  #compose.cx .cx-body [data-attach-msg] { font: var(--t-meta); color: var(--mut); }
+
+  /* ---------- 2.2 quote card: seg in the head, the quoted text as reading text ---------- */
+  #compose.cx .sheet .cx-quote {
+    position: relative; container: cxq / inline-size;
+    margin: 12px 0 0; padding: 12px 16px; background: var(--card); border: 1px solid var(--edge); border-radius: var(--r-menu);
+  }
+  #compose.cx .cx-quote > .seg { position: absolute; top: 10px; right: 44px; z-index: 1; padding: 2px; background: var(--pane); border: 0; }
+  #compose.cx .cx-quote > .seg .seg-opt span { height: 24px; padding: 0 10px; font: var(--t-meta); }
+  #compose.cx .cx-quote .quote-box { margin: 0; border: 0; border-radius: 0; background: none; }
+  #compose.cx .cx-quote .quote-box summary { min-height: 28px; padding: 0 28px 0 0; gap: 8px; font: var(--t-ui); color: var(--fg); }
+  #compose.cx .cx-quote:has(> .seg:not([hidden])) .quote-box summary { padding-right: 340px; }
+  #compose.cx .cx-quote .quote-box summary::before { content: '↩'; flex: none; color: var(--mut); }
+  #compose.cx .cx-quote .quote-box summary > .muted { display: none; }
+  #compose.cx .cx-quote .quote-box summary::after {
+    content: ''; position: absolute; top: 23px; right: 18px; width: 7px; height: 7px;
+    border: solid var(--mut); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg) translate(-2px, -2px); transition: transform .15s;
+  }
+  #compose.cx .cx-quote .quote-box:not([open]) summary::after { transform: rotate(-45deg); }
+  #compose.cx .cx-quote .quote-box .dots { display: none; }
+  #compose.cx .sheet .cx-quote textarea[name=quote_body] {
+    display: block; width: 100%; margin: 10px 0 0; padding: 0 0 0 12px;
+    border: 0; border-left: 2px solid var(--line2); border-radius: 0; background: transparent;
+    font: var(--t-body); color: var(--fg2);
+  }
+  #compose.cx .sheet .cx-quote textarea[name=quote_body]:focus { border-left-color: var(--acc); }
+  #compose.cx .cx-quote-all { margin: 6px 0 0 6px; color: var(--acc); }
+  #compose.cx .cx-quote .quote-box [data-att-note] { margin: 8px 0 0 14px; }
+  @container cxq (max-width: 560px) {
+    #compose.cx .cx-quote > .seg { position: static; margin: 0 0 8px; }
+    #compose.cx .cx-quote:has(> .seg:not([hidden])) .quote-box summary { padding-right: 28px; }
+  }
+
+  /* ---------- 2.3 foot: split Send pill, after chip, one-line status, key hints on hover ---------- */
+  #compose.cx .sheet > .sheet-foot { position: sticky; bottom: 0; z-index: 1; display: flex; flex-wrap: nowrap; align-items: center; gap: 12px; }
+  #compose.cx .sheet-foot .cx-send { display: inline-flex; align-items: center; flex: none; }
+  #compose.cx .sheet-foot .cx-send > button[type=submit] { height: 40px; padding: 0 16px 0 18px; border-radius: var(--r-pill) 0 0 var(--r-pill); box-shadow: none; }
+  #compose.cx .cx-send .send-later { margin-left: 0; gap: 8px; font: var(--t-meta); }
+  #compose.cx .cx-send .send-later .when {
+    height: 40px; padding: 0 0 0 4px; border: 0; border-left: 1px solid color-mix(in oklab, var(--ink) 15%, transparent);
+    border-radius: 0 var(--r-pill) var(--r-pill) 0; background: var(--lime); color: var(--ink);
+  }
+  #compose.cx .cx-send .send-later .when:hover { background: color-mix(in oklab, var(--lime) 88%, var(--ink)); }
+  #compose.cx .cx-send .send-later .when:focus-within { outline: 2px solid var(--acc); outline-offset: 2px; }
+  #compose.cx .cx-send .send-later .when svg { display: none; }
+  #compose.cx .sheet .cx-send .send-later select {
+    height: 40px; padding: 0 30px 0 10px; border: 0; field-sizing: content; background-color: transparent; color: var(--ink); font: var(--t-ui);
+    background: conic-gradient(from -45deg at 50% 100%, var(--ink) 90deg, transparent 0) no-repeat right 14px center / 8px 4px;
+  }
+  #compose.cx .cx-send .send-later [data-when-input] { height: 32px; border-radius: var(--r-field); background: var(--bg); }
+
+  #compose.cx .sheet-foot .cx-status { flex: 1 1 0; min-width: 0; display: flex; align-items: center; justify-content: flex-end; gap: 10px; }
+  #compose.cx .cx-status .send-summary {
+    display: block; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    font: var(--t-meta); color: var(--mut);
+  }
+  #compose.cx .cx-status .send-summary::before { display: inline-block; margin-right: 6px; vertical-align: middle; }
+  #compose.cx .cx-status .draft-note { flex: none; white-space: nowrap; font: var(--t-meta); color: var(--mut); }
+  #compose.cx .cx-status [data-full-editor] { flex: none; }
+  #compose.cx .sheet-foot .cx-keys { display: none; flex: none; white-space: nowrap; font: var(--t-meta); color: var(--mut); }
+  #compose.cx .sheet-foot:is(:hover, :focus-within) .cx-keys { display: inline; }
+
+  /* ---------- full editor in #pane: Send stays in view, the title covers what scrolls under it ---------- */
+  /* `.sheet` clipped (overflow: hidden, app.css) = its own scroll box, so the sticky foot never stuck. */
+  #compose.cx:not(.inline) .sheet { overflow: visible; }
+  #compose.cx:not(.inline) > .pane-head { position: sticky; top: 0; z-index: 3; background: var(--card); }
+  #compose.cx:not(.inline) .sheet > .sheet-foot { background: var(--card); box-shadow: 0 -1px 0 var(--line); }
+}

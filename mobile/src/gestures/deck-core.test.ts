@@ -27,3 +27,13 @@ test('preview drops quotes and the signature, keeps one blank line', () => {
   const long = preview('word '.repeat(200), 50);
   assert.ok(long.length <= 50 && long.endsWith('…'));
 });
+
+test('F5: right swipe follows the suggested destination', async () => {
+  const { allowTarget, allowHint } = await import('./deck-core.ts');
+  assert.equal(allowTarget(undefined), 'allow');
+  assert.equal(allowTarget('feed'), 'feed');
+  assert.equal(allowTarget('paper-trail'), 'records');
+  assert.equal(allowTarget('done'), 'done');
+  assert.equal(allowHint(undefined), 'Let in  →');
+  assert.equal(allowHint('paper-trail'), 'Records  →');
+});

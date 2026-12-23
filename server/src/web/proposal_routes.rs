@@ -17,7 +17,7 @@ use super::templates::{self, RowMeta};
 use super::workflow_routes::{changed, reply};
 use super::{AppState, UiEvent};
 use crate::db::threads::ThreadRow;
-use crate::db::{DbResult, delete_log, now_unix, trash};
+use crate::db::{DbResult, delete_log, now_unix};
 use crate::proposals::{CONTAINERS, Proposal};
 
 pub fn router() -> Router<AppState> {
@@ -143,7 +143,7 @@ async fn trash_proposed(
             let props = delete_log::propose(c, &me, &ids, now)?;
             let mut done = Vec::new();
             for id in ids.into_iter().filter(|id| props.contains_key(id)) {
-                if trash::trash(c, id)? {
+                if crate::db::triage_log::trash(c, id, "key", &me)? {
                     delete_log::mark_via_proposal(c, id, now_unix())?;
                     done.push(id);
                 }
