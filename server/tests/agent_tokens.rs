@@ -308,31 +308,47 @@ fn access_token_expires_after_600_s() {
     assert!(!bearer_ok(&db, &p.refresh, T0 + 6));
 }
 
+/// A personal token's allow list (one address).
+const NET: &str = "cidr:160.79.104.10/32";
+
 #[test]
 fn personal_token_scopes_are_limited_at_creation() {
     let db = db();
     for bad in [Scope::SendRequest, Scope::OrganizeWrite] {
         let r = db
-            .with_conn(|c| tokens::create_personal(c, "cli", &[Scope::MailRead, bad], "any", 7, T0))
+            .with_conn(|c| tokens::create_personal(c, "cli", &[Scope::MailRead, bad], NET, 7, T0))
             .unwrap();
         assert!(r.is_err(), "{bad:?}");
     }
-    for days in [0, 31] {
+    for days in [0, 8, 31] {
         let r = db
-            .with_conn(|c| tokens::create_personal(c, "cli", &[Scope::MailRead], "any", days, T0))
+            .with_conn(|c| tokens::create_personal(c, "cli", &[Scope::MailRead], NET, days, T0))
             .unwrap();
         assert!(r.is_err(), "{days}");
     }
+    // Network: never "any"; an allow list must be in its stored (normalized) form.
+    for net in [
+        "any",
+        "",
+        "other",
+        "cidr:",
+        "cidr:0.0.0.0/0",
+        "cidr:160.79.104.10",
+    ] {
+        let r = db
+            .with_conn(|c| tokens::create_personal(c, "cli", &[Scope::MailRead], net, 1, T0))
+            .unwrap();
+        assert_eq!(r, Err("net"), "{net}");
+    }
+    for net in ["anthropic", NET, "cidr:203.0.113.0/24,2001:db8::/48"] {
+        let r = db
+            .with_conn(|c| tokens::create_personal(c, "cli", &[Scope::MailRead], net, 7, T0))
+            .unwrap();
+        assert!(r.is_ok(), "{net}");
+    }
     let (gid, tok) = db
         .with_conn(|c| {
-            tokens::create_personal(
-                c,
-                "cli",
-                &[Scope::MailRead, Scope::DraftsWrite],
-                "any",
-                1,
-                T0,
-            )
+            tokens::create_personal(c, "cli", &[Scope::MailRead, Scope::DraftsWrite], NET, 1, T0)
         })
         .unwrap()
         .unwrap();
@@ -347,7 +363,7 @@ fn no_raw_secret_in_any_table() {
     let (db, p) = setup();
     let s1 = refresh(&db, &p.refresh, T0 + 10).unwrap();
     let (_, personal) = db
-        .with_conn(|c| tokens::create_personal(c, "cli", &[Scope::MailRead], "any", 1, T0))
+        .with_conn(|c| tokens::create_personal(c, "cli", &[Scope::MailRead], NET, 1, T0))
         .unwrap()
         .unwrap();
     let (client, secret) = db

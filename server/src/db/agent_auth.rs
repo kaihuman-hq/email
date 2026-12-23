@@ -396,6 +396,32 @@ pub fn touch_grant(c: &Connection, id: &str, now: i64) -> DbResult<bool> {
     Ok(first)
 }
 
+/// Record a call from `ip` for a grant; true when the grant had not been used from it before.
+pub fn note_ip(c: &Connection, grant_id: &str, ip: &str, now: i64) -> DbResult<bool> {
+    let new = c.execute(
+        "INSERT OR IGNORE INTO agent_grant_ips (grant_id, ip, first_at, last_at) VALUES (?1, ?2, ?3, ?3)",
+        params![grant_id, ip, now],
+    )? > 0;
+    if !new {
+        c.execute(
+            "UPDATE agent_grant_ips SET last_at = ?3 WHERE grant_id = ?1 AND ip = ?2 AND last_at < ?3",
+            params![grant_id, ip, now],
+        )?;
+    }
+    Ok(new)
+}
+
+/// Addresses a grant was used from, most recent first (at most `n`).
+pub fn grant_ips(c: &Connection, grant_id: &str, n: usize) -> DbResult<Vec<String>> {
+    let mut st = c.prepare(
+        "SELECT ip FROM agent_grant_ips WHERE grant_id = ?1 ORDER BY last_at DESC, ip LIMIT ?2",
+    )?;
+    let rows = st
+        .query_map(params![grant_id, n as i64], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    Ok(rows)
+}
+
 pub fn set_grant_scopes(c: &Connection, id: &str, scopes: &str) -> DbResult<()> {
     c.execute(
         "UPDATE agent_grants SET scopes = ?2 WHERE id = ?1",

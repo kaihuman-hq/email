@@ -97,6 +97,8 @@ struct Data {
     has_passkey: bool,
     clients: Vec<store::ClientRow>,
     grants: Vec<store::GrantRow>,
+    /// Addresses each grant was used from (newest first, at most 5).
+    ips: std::collections::HashMap<String, Vec<String>>,
     log: Vec<audit::Entry>,
     events: Vec<String>,
 }
@@ -106,6 +108,13 @@ fn load(c: &Connection, f: &audit::Filter) -> DbResult<Data> {
         paused: pause::is_paused(c)?,
         has_passkey: db_auth::passkey_count(c)? > 0,
         clients: store::list_clients(c)?,
+        ips: {
+            let mut m = std::collections::HashMap::new();
+            for g in store::list_grants(c)? {
+                m.insert(g.id.clone(), store::grant_ips(c, &g.id, 5)?);
+            }
+            m
+        },
         grants: store::list_grants(c)?,
         log: audit::list(c, f, LOG_ROWS)?,
         events: audit::events(c)?,
@@ -140,6 +149,7 @@ async fn render(s: &AppState, cur: &Current, q: Q, reveal: Option<Reveal>) -> Re
         paused: d.paused,
         clients: &d.clients,
         grants: &d.grants,
+        ips: &d.ips,
         log: &d.log,
         events: &d.events,
         filter_grant: &grant,
@@ -442,7 +452,15 @@ async fn personal(
     let Ok(days) = first(&form, "days").unwrap_or("").trim().parse::<i64>() else {
         return to("err", "life");
     };
-    let net_class = first(&form, "net").unwrap_or("").to_string();
+    // Network: Anthropic's published ranges, or the owner's own addresses (never "any").
+    let net_class = match first(&form, "net").unwrap_or("") {
+        net::ANTHROPIC => net::ANTHROPIC.to_string(),
+        "addresses" => match net::parse_list(first(&form, "addresses").unwrap_or("")) {
+            Ok(list) => list,
+            Err(_) => return to("err", "addrs"),
+        },
+        _ => return to("err", "net"),
+    };
     let mut scopes: Vec<Scope> = Vec::new();
     for v in all(&form, "scope") {
         let Some(sc) = Scope::parse(v) else {

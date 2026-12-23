@@ -1,4 +1,5 @@
-//! Network class of a grant (plan 1.2 item 5): `anthropic` (CIDR list from config) or `any`.
+//! Network class of a grant (plan 1.2 item 5): `anthropic` (CIDR list from config), `any`, or
+//! an owner-given allow list `cidr:<a>,<b>` (personal tokens: `any` is not offered there).
 //! Hand-written CIDR match on `std::net` (no `ipnet`).
 
 use std::net::IpAddr;
@@ -67,18 +68,64 @@ fn mask128(bits: u8) -> u128 {
 
 pub const ANTHROPIC: &str = "anthropic";
 pub const ANY: &str = "any";
+/// Prefix of an allow list stored in a grant's `net`.
+pub const LIST_PREFIX: &str = "cidr:";
+/// Most entries in one allow list.
+pub const LIST_MAX: usize = 16;
+/// Narrowest allowed breadth of one entry: an IPv4 range of at least /16, IPv6 at least /32.
+pub const MIN_BITS_V4: u8 = 16;
+pub const MIN_BITS_V6: u8 = 32;
+
+/// Owner text (addresses or CIDR ranges, comma / space / newline separated) as a stored
+/// `cidr:` list; `Err` names the first entry that is not an address, too broad, or the count.
+pub fn parse_list(input: &str) -> Result<String, String> {
+    let mut out: Vec<String> = Vec::new();
+    for part in input.split(|c: char| c == ',' || c.is_whitespace()) {
+        let part = part.trim();
+        if part.is_empty() {
+            continue;
+        }
+        let Some(c) = Cidr::parse(part) else {
+            return Err(part.chars().take(64).collect());
+        };
+        let min = if c.net.is_ipv4() {
+            MIN_BITS_V4
+        } else {
+            MIN_BITS_V6
+        };
+        if c.bits < min {
+            return Err(part.chars().take(64).collect());
+        }
+        let norm = format!("{}/{}", c.net, c.bits);
+        if !out.contains(&norm) {
+            out.push(norm);
+        }
+    }
+    if out.is_empty() || out.len() > LIST_MAX {
+        return Err(String::new());
+    }
+    Ok(format!("{LIST_PREFIX}{}", out.join(",")))
+}
+
+/// The entries of a stored allow list (`None`: `net` is not one).
+pub fn list_entries(net: &str) -> Option<Vec<&str>> {
+    net.strip_prefix(LIST_PREFIX)
+        .map(|l| l.split(',').filter(|e| !e.is_empty()).collect())
+}
 
 /// May a call from `ip` use a grant of network class `net`? `anthropic` needs a known IP inside
-/// one of `cidrs` (an empty list refuses all); `any` passes; an unknown class refuses.
+/// one of `cidrs` (an empty list refuses all); a `cidr:` list needs a known IP inside it; `any`
+/// passes; an unknown class refuses.
 pub fn allowed(net: &str, ip: Option<IpAddr>, cidrs: &[String]) -> bool {
+    let inside = |list: &mut dyn Iterator<Item = &str>| {
+        ip.is_some_and(|ip| list.filter_map(Cidr::parse).any(|c| c.contains(ip)))
+    };
+    if let Some(list) = list_entries(net) {
+        return !list.is_empty() && inside(&mut list.into_iter());
+    }
     match net {
         ANY => true,
-        ANTHROPIC => ip.is_some_and(|ip| {
-            cidrs
-                .iter()
-                .filter_map(|c| Cidr::parse(c))
-                .any(|c| c.contains(ip))
-        }),
+        ANTHROPIC => inside(&mut cidrs.iter().map(String::as_str)),
         _ => false,
     }
 }
@@ -125,5 +172,33 @@ mod tests {
         assert!(!allowed(ANTHROPIC, None, &cidrs));
         assert!(!allowed(ANTHROPIC, Some(ip("10.1.2.3")), &[]));
         assert!(!allowed("other", Some(ip("10.1.2.3")), &cidrs));
+        let list = "cidr:203.0.113.0/24,2001:db8::/48";
+        assert!(allowed(list, Some(ip("203.0.113.7")), &[]));
+        assert!(allowed(list, Some(ip("2001:db8::1")), &[]));
+        assert!(!allowed(list, Some(ip("203.0.114.7")), &[]));
+        assert!(!allowed(list, None, &[]));
+        assert!(!allowed("cidr:", Some(ip("203.0.113.7")), &[]));
+    }
+
+    #[test]
+    fn allow_lists() {
+        assert_eq!(
+            parse_list(" 203.0.113.7, 198.51.100.0/24\n2001:db8::/48 203.0.113.7 ").unwrap(),
+            "cidr:203.0.113.7/32,198.51.100.0/24,2001:db8::/48"
+        );
+        for (bad, named) in [
+            ("", ""),
+            ("  ,  ", ""),
+            ("0.0.0.0/0", "0.0.0.0/0"),
+            ("10.0.0.0/8", "10.0.0.0/8"),
+            ("::/0", "::/0"),
+            ("2001::/16", "2001::/16"),
+            ("203.0.113.7, nope", "nope"),
+        ] {
+            assert_eq!(parse_list(bad).unwrap_err(), named, "{bad}");
+        }
+        let many: Vec<String> = (0..=LIST_MAX).map(|i| format!("203.0.113.{i}")).collect();
+        assert_eq!(parse_list(&many.join(",")).unwrap_err(), "");
+        assert!(parse_list("10.1.0.0/16").is_ok());
     }
 }

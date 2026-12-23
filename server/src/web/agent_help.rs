@@ -152,7 +152,7 @@ pub fn view(cfg: &Config) -> Markup {
                     }))
                     (card("cli", "3. Claude Code local and the CLI", "A personal token and the email-agent program.", html! {
                         ol.ah-steps {
-                            li { "On the " a href="/security/agents" { "Agent access page" } ", create a personal token. Pick a name, scopes and 1 to 30 days. It shows once." }
+                            li { "On the " a href="/security/agents" { "Agent access page" } ", create a personal token. Pick a name, scopes, 1 to 7 days and the addresses it may be used from (your own IPs or ranges, or Anthropic's ranges for Claude Code in the cloud). It shows once." }
                             li { "Save it to a file with mode 0600. The program refuses a file that others can read." }
                         }
                         (code("Token file", CLI_FILE))
@@ -160,7 +160,7 @@ pub fn view(cfg: &Config) -> Markup {
                         (code("Environment", &cli_env(&base)))
                         p { "Run commands. The token is never an argument and is never printed." }
                         (code("Commands", CLI_CMDS))
-                        p { "A personal token holds read scopes and " code { "drafts.write" } " only. It cannot organize mail. Plain http works on localhost only." }
+                        p { "A personal token holds read scopes and " code { "drafts.write" } " only. It cannot organize mail. Calls from other addresses are refused, and a call from a new address sends you a notification. Plain http works on localhost only." }
                         table.ah-codes {
                             thead { tr { th { "Exit code" } th { "Meaning" } } }
                             tbody {

@@ -22,9 +22,16 @@ fn token(st: &email_server::web::AppState, scopes: &[Scope]) -> String {
     st.db
         .with_conn(|c| {
             Ok(
-                tokens::create_personal(c, "t", scopes, "any", 1, db::now_unix())?
-                    .unwrap()
-                    .1,
+                tokens::create_personal(
+                    c,
+                    "t",
+                    scopes,
+                    "cidr:160.79.104.10/32",
+                    1,
+                    db::now_unix(),
+                )?
+                .unwrap()
+                .1,
             )
         })
         .unwrap()

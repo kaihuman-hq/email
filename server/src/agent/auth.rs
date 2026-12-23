@@ -139,6 +139,22 @@ pub async fn bearer(Extension(s): Extension<AppState>, mut req: Request, next: N
                 return Ok(Check::Paused);
             }
             let first = store::touch_grant(c, &g.id, now)?;
+            // Personal tokens: a call from an address this grant never used alerts the owner.
+            let new_ip = match ip {
+                Some(a) => store::note_ip(c, &g.id, &a.to_string(), now)? && g.personal,
+                None => false,
+            };
+            if new_ip && !first {
+                audit::write(
+                    c,
+                    &AuditRow {
+                        grant: &g.id,
+                        result: "ok",
+                        ..row("new_ip")
+                    },
+                    now,
+                )?;
+            }
             if first {
                 audit::write(
                     c,
@@ -150,11 +166,11 @@ pub async fn bearer(Extension(s): Extension<AppState>, mut req: Request, next: N
                     now,
                 )?;
             }
-            Ok(Check::Ok(g, first))
+            Ok(Check::Ok(g, first, new_ip && !first))
         })
         .await;
-    let (g, first) = match out {
-        Ok(Check::Ok(g, first)) => (g, first),
+    let (g, first, new_ip) = match out {
+        Ok(Check::Ok(g, first, new_ip)) => (g, first, new_ip),
         Ok(Check::Invalid) => return unauthorized(&s, true),
         Ok(Check::Net) => return plain(StatusCode::FORBIDDEN, "network not allowed"),
         Ok(Check::Suspended) => return plain(StatusCode::FORBIDDEN, "grant suspended"),
@@ -170,11 +186,22 @@ pub async fn bearer(Extension(s): Extension<AppState>, mut req: Request, next: N
             return plain(StatusCode::SERVICE_UNAVAILABLE, "try again later");
         }
     };
+    let from = ip.map_or(String::new(), |a| format!(" from {a}"));
     if first {
         crate::web::notify_routes::agent_pending(
             &s,
             "Agent access used",
-            &format!("{} used its access for the first time.", g.name),
+            &format!("{} used its access for the first time{from}.", g.name),
+        )
+        .await;
+    } else if new_ip {
+        crate::web::notify_routes::agent_pending(
+            &s,
+            "Agent token used from a new address",
+            &format!(
+                "{} (personal token) was used{from} for the first time. If this was not you, revoke it under Agent access.",
+                g.name
+            ),
         )
         .await;
     }
@@ -190,7 +217,8 @@ pub async fn bearer(Extension(s): Extension<AppState>, mut req: Request, next: N
 }
 
 enum Check {
-    Ok(store::GrantRow, bool),
+    /// Grant, first use, first call from a new address (personal, not the first use).
+    Ok(store::GrantRow, bool, bool),
     Invalid,
     Net,
     Suspended,

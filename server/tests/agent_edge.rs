@@ -354,7 +354,7 @@ async fn agent_calls_share_one_concurrency_cap_of_4() {
                 c,
                 "cli",
                 &[email_server::agent::contract::Scope::MailRead],
-                "any",
+                "cidr:160.79.104.10/32",
                 1,
                 email_server::db::now_unix(),
             )?

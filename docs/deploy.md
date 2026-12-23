@@ -104,14 +104,14 @@ DEMO_MOCK=1 DEMO_CAL=error cargo run -p email-server --example demo   # Google a
 
 Lets an agent (Claude.ai connector, or a script) read mail, write drafts and organize threads. It cannot send: `request_send` only marks a draft, you send it from the composer.
 
-1. Pages Function: deploy first; `PROXY_SECRET` must be set in Pages and in Fly (the server refuses to start with agents on and no secret).
+1. Pages Function: `PROXY_SECRET` must be set in Pages and in Fly (the server refuses to start with agents on and no secret). The Pages Function never sends the secret: it signs each request in `X-Proxy-Sig` (HMAC-SHA256 over time, client IP from `cf-connecting-ip`, method, path; 60 s window; `web/src/proxy-core.ts`, `server/src/web/proxy_sig.rs`), and the server reads the client IP only from that signature. The agent routes refuse the old raw `X-Proxy-Auth` header; the web routes still take it (and log once) so an older Pages deploy keeps working. Both deploy on merge. One time only: if the Pages deploy finishes before the Fly deploy, the old server sees no raw header and answers 404 until Fly is done (a few minutes). Check after deploy: `curl -si https://kaihuman-email.fly.dev/mcp -X POST` answers 404.
 2. Cloudflare: a rule that skips bot challenges for `/mcp`, `/oauth/token`, `/.well-known/oauth-*` (test with `curl` from outside).
 3. Config: `[agent] enabled = true` and `anthropic_cidrs = [...]` (the published Anthropic ranges; empty = grants with network "Anthropic" are refused). Apply: `fly secrets set -a kaihuman-email EMAIL_CONFIG_TOML="$(cat config.toml)"`. No new secret.
 4. `/security/agents` (needs a passkey): create a client, copy id and secret (shown once).
 5. Claude.ai: custom connector, URL `https://mail.kaihuman.com/mcp`, enter id and secret. Press Connect on the client, then connect in Claude within 10 minutes; tick only the scopes you need.
 6. Drill: call `whoami`; Pause (calls answer 503); resume; revoke the grant (calls answer 401).
 
-CLI (`cargo build -p email-cli`, binary `email-agent`): create a personal token on `/security/agents`, write it to a file with mode 0600, then
+CLI (`cargo build -p email-cli`, binary `email-agent`): create a personal token on `/security/agents` (1-7 days; network = your own addresses or ranges, IPv4 /16 or narrower, IPv6 /32 or narrower, at most 16, or Anthropic's ranges; never "any"; a call from an address the token has not used before sends a notification), write it to a file with mode 0600, then
 `EMAIL_AGENT_URL=https://mail.kaihuman.com EMAIL_AGENT_TOKEN_FILE=~/.config/email-agent/token email-agent whoami`
 (also `search`, `list`, `thread`, `contacts`, `events <from> <to>`, `draft save|list|get|rm|send`, `tools`, `call <tool> <json>`, `--json`). The token is never an argument or printed; http is refused except on loopback; exit codes 3 / 4 / 5 / 6 = 401 / 403 / 429 / 503.
 

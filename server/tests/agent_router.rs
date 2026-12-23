@@ -243,6 +243,94 @@ async fn first_use_is_audited_and_notified_once() {
     assert_eq!((a, n), (1, 1));
 }
 
+/// Personal tokens: only the listed addresses; a call from an address the token has not used
+/// before is audited and notifies the owner (the first use notifies once, as before); a
+/// connector grant from new Anthropic addresses does not.
+#[tokio::test]
+async fn personal_token_allow_list_and_new_address_alert() {
+    let st = state();
+    let app = app(&st);
+    let tok = st
+        .db
+        .with_conn(|c| {
+            Ok(email_server::agent::tokens::create_personal(
+                c,
+                "cli",
+                &[email_server::agent::contract::Scope::MailRead],
+                "cidr:203.0.113.0/24",
+                7,
+                db::now_unix(),
+            )?
+            .unwrap()
+            .1)
+        })
+        .unwrap();
+    let call = |ip: &'static str| {
+        rq_ip("POST", "/mcp", ip)
+            .header(header::AUTHORIZATION, format!("Bearer {tok}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from("{}"))
+            .unwrap()
+    };
+    let count = |sql: &str| -> i64 {
+        st.db
+            .with_conn(|c| Ok(c.query_row(sql, [], |r| r.get(0))?))
+            .unwrap()
+    };
+    assert_eq!(
+        send(&app, call("198.51.100.7")).await.status,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(send(&app, call("")).await.status, StatusCode::FORBIDDEN);
+    assert_eq!(send(&app, call("203.0.113.7")).await.status, StatusCode::OK);
+    assert_eq!(send(&app, call("203.0.113.7")).await.status, StatusCode::OK);
+    assert_eq!(
+        count("SELECT count(*) FROM push_notes WHERE title = 'Agent access used'"),
+        1
+    );
+    assert_eq!(
+        count("SELECT count(*) FROM agent_audit WHERE event = 'new_ip'"),
+        0
+    );
+    assert_eq!(send(&app, call("203.0.113.8")).await.status, StatusCode::OK);
+    assert_eq!(send(&app, call("203.0.113.8")).await.status, StatusCode::OK);
+    assert_eq!(send(&app, call("203.0.113.7")).await.status, StatusCode::OK);
+    assert_eq!(
+        count("SELECT count(*) FROM agent_audit WHERE event = 'new_ip'"),
+        1
+    );
+    let note: String = st
+        .db
+        .with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT body FROM push_notes WHERE title = 'Agent token used from a new address'",
+                [],
+                |r| r.get(0),
+            )?)
+        })
+        .unwrap();
+    assert!(note.contains("203.0.113.8"), "{note}");
+    assert_eq!(count("SELECT count(*) FROM agent_grant_ips"), 2);
+    // A connector grant (Anthropic addresses change) records the address but sends no alert.
+    let (_, access, _) = connect(&app, &st).await;
+    for ip in [ANTHROPIC_IP, "160.79.104.11"] {
+        let r = send(
+            &app,
+            rq_ip("POST", "/mcp", ip)
+                .header(header::AUTHORIZATION, format!("Bearer {access}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from("{}"))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(r.status, StatusCode::OK, "{ip}");
+    }
+    assert_eq!(
+        count("SELECT count(*) FROM agent_audit WHERE event = 'new_ip'"),
+        1
+    );
+}
+
 #[tokio::test]
 async fn metadata_documents() {
     let st = state();

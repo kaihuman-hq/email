@@ -38,6 +38,8 @@ pub struct Model<'a> {
     pub paused: bool,
     pub clients: &'a [ClientRow],
     pub grants: &'a [GrantRow],
+    /// Addresses each grant was used from, by grant id (newest first).
+    pub ips: &'a std::collections::HashMap<String, Vec<String>>,
     pub log: &'a [Entry],
     pub events: &'a [String],
     pub filter_grant: &'a str,
@@ -77,10 +79,13 @@ pub fn message(ok: Option<&str>, err: Option<&str>) -> Option<(bool, &'static st
             "stepup" => "That change needs a recent confirmation. Confirm below, then try again.",
             "passkey" => "Personal tokens need a registered passkey. Add one on the Security page.",
             "name" => "Give it a name (1-64 characters).",
-            "net" => "Choose a network: anthropic or any.",
+            "net" => "Choose a network: anthropic, any, or (personal tokens) only these addresses.",
             "redirect" => "Pick at least one redirect address (a localhost port is 1024-65535).",
             "scope" => "A personal token can hold read scopes and drafts.write only.",
-            "life" => "A personal token lives 1 to 30 days.",
+            "life" => "A personal token lives 1 to 7 days.",
+            "addrs" => {
+                "List 1 to 16 addresses or ranges (IPv4 /16 or narrower, IPv6 /32 or narrower), separated by commas or spaces."
+            }
             "limit" => "Too many clients; disable one first.",
             "notfound" => "That entry no longer exists or is not active.",
             "form" => "The form could not be read.",
@@ -315,6 +320,9 @@ fn grants_card(m: &Model) -> Markup {
                                     "Created " (utc(g.created_at)) " UTC · expires " (utc(g.expires_at)) " UTC · last use "
                                     @if let Some(l) = g.last_used_at { (utc(l)) " UTC" } @else { "never" }
                                 }
+                                @if let Some(ips) = m.ips.get(&g.id).filter(|v| !v.is_empty()) {
+                                    span.muted data-ips { "Used from " (ips.join(", ")) }
+                                }
                             }
                             div.sec-acts {
                                 a.btn.btn-sm.btn-ghost href={"/security/agents?grant=" (g.id)} { "Log" }
@@ -349,13 +357,16 @@ fn personal_card(m: &Model) -> Markup {
                 div.sec-fields {
                     label.sec-field { span { "Name" }
                         input.sec-input type="text" name="name" maxlength="64" required placeholder="e.g. laptop cli"; }
-                    label.sec-field { span { "Life (days, 1-30)" }
-                        input.sec-input type="number" name="days" min="1" max="30" value="7" required; }
+                    label.sec-field { span { "Life (days, 1-7)" }
+                        input.sec-input type="number" name="days" min="1" max="7" value="7" required; }
                     label.sec-field { span { "Network" }
                         select.sec-input name="net" {
-                            option value="any" selected { "any" }
-                            option value="anthropic" { "anthropic" }
+                            option value="addresses" selected { "only these addresses" }
+                            option value="anthropic" { "anthropic (published ranges only)" }
                         } }
+                    label.sec-field { span { "Addresses" }
+                        input.sec-input type="text" name="addresses" maxlength="1024" autocomplete="off"
+                            placeholder="e.g. 203.0.113.7, 2001:db8:1::/48"; }
                 }
                 fieldset.ag-checks {
                     legend { "Scopes" }
@@ -364,7 +375,7 @@ fn personal_card(m: &Model) -> Markup {
                             " " (scope_label(s)) }
                     }
                 }
-                p.muted { "Needs a passkey confirmation from the last two minutes. The token is shown once." }
+                p.muted { "Calls from any other address are refused. A call from an address this token has not used before sends you a notification. Needs a passkey confirmation from the last two minutes. The token is shown once." }
                 @if !m.fresh && m.stepup == Stepup::Locked {
                     button.btn type="button" data-auth="stepup" { (icon("key")) "Confirm with passkey" }
                 }

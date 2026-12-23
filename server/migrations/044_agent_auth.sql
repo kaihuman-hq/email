@@ -67,3 +67,11 @@ CREATE TABLE agent_audit (
 );
 CREATE INDEX idx_agent_audit_at ON agent_audit(at);
 CREATE INDEX idx_agent_audit_grant ON agent_audit(grant_id, at);
+-- Addresses each grant was used from (personal tokens: a new one alerts the owner).
+CREATE TABLE agent_grant_ips (
+    grant_id TEXT NOT NULL,
+    ip       TEXT NOT NULL,
+    first_at INTEGER NOT NULL,
+    last_at  INTEGER NOT NULL,
+    PRIMARY KEY (grant_id, ip)
+) WITHOUT ROWID;

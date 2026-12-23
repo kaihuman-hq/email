@@ -13,6 +13,8 @@ pub const ACCESS_SECS: i64 = 600;
 pub const REFRESH_IDLE_SECS: i64 = 7 * 86_400;
 pub const CODE_SECS: i64 = 60;
 pub const LEEWAY_SECS: i64 = 30;
+/// Longest life of a personal token (days).
+pub const PERSONAL_MAX_DAYS: i64 = 7;
 
 /// Scopes a personal token may hold (never `send.request` / `organize.write`).
 pub const PERSONAL_SCOPES: [Scope; 5] = [
@@ -265,7 +267,8 @@ pub fn lookup_bearer(c: &Connection, raw: &str, now: i64) -> DbResult<Option<Gra
     Ok(store::get_grant(c, &tok.grant_id)?.filter(|g| g.live(now)))
 }
 
-/// Personal token (r2 D4): read scopes + `drafts.write` only, life 1-30 days. Returns
+/// Personal token (r2 D4): read scopes + `drafts.write` only, life 1-7 days, network
+/// `anthropic` or an owner allow list (`net::parse_list`; never `any`). Returns
 /// `(grant id, raw token)`; the token is shown once.
 pub fn create_personal(
     c: &Connection,
@@ -278,10 +281,12 @@ pub fn create_personal(
     if scopes.is_empty() || scopes.iter().any(|s| !PERSONAL_SCOPES.contains(s)) {
         return Ok(Err("scope"));
     }
-    if !(1..=30).contains(&days) {
+    if !(1..=PERSONAL_MAX_DAYS).contains(&days) {
         return Ok(Err("life"));
     }
-    if !matches!(net, super::net::ANY | super::net::ANTHROPIC) {
+    let list_ok = super::net::list_entries(net)
+        .is_some_and(|l| super::net::parse_list(&l.join(",")).is_ok_and(|norm| norm == net));
+    if net != super::net::ANTHROPIC && !list_ok {
         return Ok(Err("net"));
     }
     let name: String = name.trim().chars().take(64).collect();

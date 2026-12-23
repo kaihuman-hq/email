@@ -213,7 +213,7 @@ async fn stepup_missing_changes_nothing() {
         ("/security/agents/unpause".into(), String::new()),
         (
             "/security/agents/personal".into(),
-            "name=cli&days=3&net=any&scope=mail.read".into(),
+            "name=cli&days=3&net=addresses&addresses=203.0.113.7&scope=mail.read".into(),
         ),
     ];
     for (p, b) in calls {
@@ -418,7 +418,8 @@ async fn personal_token_needs_fresh_stepup_and_a_passkey() {
     let st = state();
     let app = router(st.clone());
     let c = common::fresh_session_cookie(&st);
-    let body = "name=cli&days=3&net=any&scope=mail.search&scope=mail.read";
+    let body =
+        "name=cli&days=3&net=addresses&addresses=203.0.113.7&scope=mail.search&scope=mail.read";
 
     // No passkey at all.
     let r = post(&app, &c, "/security/agents/personal", body).await;
@@ -443,20 +444,42 @@ async fn personal_token_needs_fresh_stepup_and_a_passkey() {
             &app,
             &c,
             "/security/agents/personal",
-            &format!("name=cli&days=3&net=any&scope=mail.read&scope={s}"),
+            &format!(
+                "name=cli&days=3&net=addresses&addresses=203.0.113.7&scope=mail.read&scope={s}"
+            ),
         )
         .await;
         assert_eq!(r.status, StatusCode::SEE_OTHER, "{s}");
         assert_eq!(r.location, "/security/agents?err=scope", "{s}");
     }
-    let r = post(
-        &app,
-        &c,
-        "/security/agents/personal",
-        "name=cli&days=31&net=any&scope=mail.read",
-    )
-    .await;
-    assert_eq!(r.location, "/security/agents?err=life");
+    for (body, err) in [
+        (
+            "name=cli&days=8&net=addresses&addresses=203.0.113.7&scope=mail.read",
+            "life",
+        ),
+        (
+            "name=cli&days=31&net=addresses&addresses=203.0.113.7&scope=mail.read",
+            "life",
+        ),
+        ("name=cli&days=3&net=any&scope=mail.read", "net"),
+        ("name=cli&days=3&scope=mail.read", "net"),
+        ("name=cli&days=3&net=addresses&scope=mail.read", "addrs"),
+        (
+            "name=cli&days=3&net=addresses&addresses=0.0.0.0%2F0&scope=mail.read",
+            "addrs",
+        ),
+        (
+            "name=cli&days=3&net=addresses&addresses=10.0.0.0%2F8&scope=mail.read",
+            "addrs",
+        ),
+        (
+            "name=cli&days=3&net=addresses&addresses=nope&scope=mail.read",
+            "addrs",
+        ),
+    ] {
+        let r = post(&app, &c, "/security/agents/personal", body).await;
+        assert_eq!(r.location, format!("/security/agents?err={err}"), "{body}");
+    }
     assert!(
         st.db
             .with_conn(|c| store::list_grants(c))
@@ -478,6 +501,7 @@ async fn personal_token_needs_fresh_stepup_and_a_passkey() {
     let g = found.expect("token works");
     assert!(g.personal);
     assert_eq!(g.scopes, "mail.search mail.read");
+    assert_eq!(g.net, "cidr:203.0.113.7/32");
     assert_eq!(events(&st), ["personal_token"]);
     let all = st
         .db
