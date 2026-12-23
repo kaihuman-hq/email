@@ -104,7 +104,6 @@ async fn one_401_text_for_unknown_expired_revoked() {
         &app,
         rq("POST", "/mcp")
             .header(header::AUTHORIZATION, format!("bearer {access}"))
-            .header("x-client-ip", ANTHROPIC_IP)
             .body(Body::from("{}"))
             .unwrap(),
     )
@@ -166,13 +165,16 @@ async fn suspended_paused_and_wrong_net() {
         })
         .unwrap();
     assert_eq!(mcp(&app, &access).await.status, StatusCode::OK);
-    for ip in [Some("8.8.8.8"), Some("not-an-ip"), None] {
-        let mut b = rq("POST", "/mcp").header(header::AUTHORIZATION, format!("Bearer {access}"));
-        if let Some(ip) = ip {
-            b = b.header("x-client-ip", ip);
+    // Outside, absent, and absent with a plain `x-client-ip` claiming an Anthropic address
+    // (never read: only the signed header carries the IP).
+    for (ip, plain) in [("8.8.8.8", None), ("", None), ("", Some(ANTHROPIC_IP))] {
+        let mut b =
+            rq_ip("POST", "/mcp", ip).header(header::AUTHORIZATION, format!("Bearer {access}"));
+        if let Some(p) = plain {
+            b = b.header("x-client-ip", p);
         }
         let r = send(&app, b.body(Body::from("{}")).unwrap()).await;
-        assert_eq!(r.status, StatusCode::FORBIDDEN, "{ip:?}");
+        assert_eq!(r.status, StatusCode::FORBIDDEN, "{ip:?} {plain:?}");
     }
     let audited: i64 = st
         .db
@@ -364,7 +366,6 @@ async fn lowercase_bearer_scheme_works() {
         &app,
         rq("POST", "/mcp")
             .header(header::AUTHORIZATION, format!("bearer {access}"))
-            .header("x-client-ip", ANTHROPIC_IP)
             .body(Body::from("{}"))
             .unwrap(),
     )

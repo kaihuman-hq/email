@@ -9,7 +9,7 @@ use std::net::IpAddr;
 use std::time::Duration;
 
 use axum::extract::{Extension, Request};
-use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
+use axum::http::{HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -31,12 +31,11 @@ pub const TIMEOUT: Duration = Duration::from_secs(20);
 pub const OPEN_CONCURRENCY: usize = 4;
 pub const OPEN_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// Client IP set by the Pages Function (`x-client-ip`, from `cf-connecting-ip`). Only read inside
-/// the agent subtree, which is only mounted behind the proxy-secret check.
-pub fn client_ip(h: &HeaderMap) -> Option<IpAddr> {
-    h.get("x-client-ip")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.trim().parse().ok())
+/// Client IP the Pages Function signed (`X-Proxy-Sig`, from `cf-connecting-ip`). Only
+/// `guard::proxy_secret` inserts it, after checking the signature; a plain header is never read.
+pub fn client_ip(ext: &axum::http::Extensions) -> Option<IpAddr> {
+    ext.get::<crate::web::proxy_sig::ProxyIp>()
+        .and_then(|p| p.0)
 }
 
 fn unauthorized(s: &AppState, presented: bool) -> Response {
@@ -105,7 +104,7 @@ pub async fn bearer(Extension(s): Extension<AppState>, mut req: Request, next: N
     let Some(raw) = raw else {
         return unauthorized(&s, true);
     };
-    let ip = client_ip(req.headers());
+    let ip = client_ip(req.extensions());
     let now = db::now_unix();
     let cidrs = s.cfg.agent.anthropic_cidrs.clone();
     let out =

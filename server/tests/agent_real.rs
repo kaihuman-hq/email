@@ -36,7 +36,6 @@ async fn call(app: &axum::Router, tok: &str, body: serde_json::Value) -> Res {
         rq("POST", "/mcp")
             .header(header::AUTHORIZATION, format!("Bearer {tok}"))
             .header(header::CONTENT_TYPE, "application/json")
-            .header("x-client-ip", ANTHROPIC_IP)
             .body(Body::from(body.to_string()))
             .unwrap(),
     )

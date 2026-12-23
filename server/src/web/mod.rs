@@ -42,6 +42,7 @@ pub mod project_routes;
 pub mod project_templates;
 pub mod proposal_routes;
 pub mod proposal_templates;
+pub mod proxy_sig;
 pub mod reply_templates;
 pub mod resend_routes;
 pub mod routes;
@@ -234,7 +235,11 @@ pub fn router_with_mcp(
     }
     // The break-glass window (A9) runs from the first router build, i.e. process start.
     auth_routes::start_enrol_window(std::time::Instant::now());
-    let proxy = guard::ProxySecret(secret.map(Arc::from));
+    let secret: Option<Arc<str>> = secret.map(Arc::from);
+    let proxy = guard::ProxySecret {
+        secret: secret.clone(),
+        legacy: true,
+    };
     let mut inner = routes_with(timeout);
     if agents {
         inner = inner.merge(crate::agent::oauth::session_routes());
@@ -268,7 +273,13 @@ pub fn router_with_mcp(
         app = app.merge(
             crate::agent::auth::agent_router(mcp)
                 .layer(axum::Extension(state.clone()))
-                .layer(middleware::from_fn_with_state(proxy, guard::proxy_secret)),
+                .layer(middleware::from_fn_with_state(
+                    guard::ProxySecret {
+                        secret,
+                        legacy: false,
+                    },
+                    guard::proxy_secret,
+                )),
         );
     }
     Ok(app

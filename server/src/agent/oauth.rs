@@ -783,7 +783,12 @@ pub fn gate_key(client_id: &str) -> String {
 }
 
 /// `POST /oauth/token`: form-encoded, `client_secret_post`, codes and refresh tokens.
-pub async fn token(State(s): State<AppState>, headers: HeaderMap, body: Bytes) -> Response {
+pub async fn token(
+    State(s): State<AppState>,
+    proxy_ip: Option<Extension<crate::web::proxy_sig::ProxyIp>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
     let form = headers
         .get(header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
@@ -831,7 +836,7 @@ pub async fn token(State(s): State<AppState>, headers: HeaderMap, body: Bytes) -
             Some(v)
         }
     };
-    let ip = super::auth::client_ip(&headers);
+    let ip = proxy_ip.and_then(|Extension(p)| p.0);
     let cidrs = s.cfg.agent.anthropic_cidrs.clone();
     let now = db::now_unix();
     let now_ms = now_ms();

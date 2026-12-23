@@ -78,12 +78,17 @@ pub fn app(st: &AppState) -> Router {
     .unwrap()
 }
 
-/// Request builder with the proxy header set.
+/// Request builder with a signed proxy header for an Anthropic client IP.
 pub fn rq(method: &str, uri: &str) -> axum::http::request::Builder {
-    Request::builder()
-        .method(method)
-        .uri(uri)
-        .header("x-proxy-auth", SECRET)
+    rq_ip(method, uri, ANTHROPIC_IP)
+}
+
+/// Request builder with a signed proxy header for `ip` (empty: the proxy sent no client IP).
+pub fn rq_ip(method: &str, uri: &str, ip: &str) -> axum::http::request::Builder {
+    Request::builder().method(method).uri(uri).header(
+        "x-proxy-sig",
+        email_server::web::proxy_sig::sign(SECRET, email_server::db::now_unix(), ip, method, uri),
+    )
 }
 
 pub struct Res {
@@ -244,7 +249,7 @@ pub async fn token(app: &Router, st: &AppState, body: &str) -> Res {
     open_gate(st);
     send(
         app,
-        rq("POST", "/oauth/token")
+        rq_ip("POST", "/oauth/token", "")
             .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
             .body(Body::from(body.to_string()))
             .unwrap(),
@@ -301,7 +306,6 @@ pub async fn mcp(app: &Router, token: &str) -> Res {
         app,
         rq("POST", "/mcp")
             .header(header::AUTHORIZATION, format!("Bearer {token}"))
-            .header("x-client-ip", ANTHROPIC_IP)
             .header(header::CONTENT_TYPE, "application/json")
             .body(Body::from("{}"))
             .unwrap(),

@@ -9,6 +9,7 @@ use std::time::Duration;
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use common::agent::*;
+use email_server::db;
 
 static LOG: Mutex<Vec<u8>> = Mutex::new(Vec::new());
 
@@ -51,7 +52,6 @@ async fn without_proxy_header_the_subtree_is_404() {
                 .method(m)
                 .uri(p)
                 .header(header::AUTHORIZATION, format!("Bearer {access}"))
-                .header("x-client-ip", ANTHROPIC_IP)
                 .body(Body::empty())
                 .unwrap(),
         )
@@ -69,6 +69,91 @@ async fn without_proxy_header_the_subtree_is_404() {
     )
     .await;
     assert_eq!(r.status, StatusCode::NOT_FOUND);
+}
+
+/// The agent subtree takes only the signed header: the raw secret (old Pages Function), a
+/// stale or forged signature, or a signature for another request is 404. The web stack still
+/// takes the raw secret during the switch.
+#[tokio::test]
+async fn agent_subtree_needs_a_fresh_signature_for_this_request() {
+    use email_server::web::proxy_sig::{SKEW_SECS, sign};
+    let st = state();
+    let app = app(&st);
+    let (_, access, _) = connect(&app, &st).await;
+    let auth = format!("Bearer {access}");
+    let now = db::now_unix();
+    let call = |sig: Option<String>, raw: bool| {
+        let mut b = Request::post("/mcp").header(header::AUTHORIZATION, &auth);
+        if let Some(v) = sig {
+            b = b.header("x-proxy-sig", v);
+        }
+        if raw {
+            b = b.header("x-proxy-auth", SECRET);
+        }
+        b.header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from("{}"))
+            .unwrap()
+    };
+    let good = sign(SECRET, now, ANTHROPIC_IP, "POST", "/mcp");
+    assert_eq!(
+        send(&app, call(Some(good.clone()), false)).await.status,
+        StatusCode::OK
+    );
+    for (what, sig, raw) in [
+        ("raw secret", None, true),
+        (
+            "other key",
+            Some(sign("other", now, ANTHROPIC_IP, "POST", "/mcp")),
+            false,
+        ),
+        (
+            "stale",
+            Some(sign(
+                SECRET,
+                now - SKEW_SECS - 5,
+                ANTHROPIC_IP,
+                "POST",
+                "/mcp",
+            )),
+            false,
+        ),
+        (
+            "other path",
+            Some(sign(SECRET, now, ANTHROPIC_IP, "POST", "/oauth/token")),
+            false,
+        ),
+        (
+            "other method",
+            Some(sign(SECRET, now, ANTHROPIC_IP, "GET", "/mcp")),
+            false,
+        ),
+        (
+            "forged ip",
+            Some(good.replace(ANTHROPIC_IP, "160.79.104.11")),
+            false,
+        ),
+    ] {
+        let r = send(&app, call(sig, raw)).await;
+        assert_eq!(r.status, StatusCode::NOT_FOUND, "{what}");
+        assert!(r.body.is_empty(), "{what}");
+    }
+    let web = |b: axum::http::request::Builder| b.body(Body::empty()).unwrap();
+    let r = send(
+        &app,
+        web(Request::get("/login").header("x-proxy-auth", SECRET)),
+    )
+    .await;
+    assert_ne!(
+        r.status,
+        StatusCode::NOT_FOUND,
+        "web stack keeps the raw secret for now"
+    );
+    let r = send(
+        &app,
+        web(Request::get("/login").header("x-proxy-sig", sign(SECRET, now, "", "GET", "/login"))),
+    )
+    .await;
+    assert_ne!(r.status, StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]
@@ -101,7 +186,6 @@ async fn token_in_query_origin_and_get() {
             rq("POST", "/mcp")
                 .header(header::AUTHORIZATION, &auth)
                 .header(header::ORIGIN, origin)
-                .header("x-client-ip", ANTHROPIC_IP)
                 .body(Body::from("{}"))
                 .unwrap(),
         )
@@ -122,7 +206,6 @@ async fn token_in_query_origin_and_get() {
         &app,
         rq("POST", "/mcp")
             .header(header::AUTHORIZATION, &auth)
-            .header("x-client-ip", ANTHROPIC_IP)
             .body(Body::from(vec![b' '; 256 * 1024 + 1]))
             .unwrap(),
     )
