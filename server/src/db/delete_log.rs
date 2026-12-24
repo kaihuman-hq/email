@@ -376,7 +376,8 @@ fn kept(conn: &Connection, kind: KeyKind, v: &str) -> DbResult<Vec<(i64, String,
         KeyKind::Domain => {
             "SELECT unread_count, container, last_message_at FROM threads
              WHERE trashed_at IS NULL AND gm_thrid IN
-               (SELECT gm_thrid FROM messages WHERE from_addr LIKE '%@' || ?1)"
+               (SELECT gm_thrid FROM messages
+                WHERE lower(substr(from_addr, -length(?1) - 1)) = '@' || lower(?1))"
         }
     };
     let mut stmt = conn.prepare_cached(sql)?;
@@ -670,6 +671,22 @@ mod tests {
             let via: i64 = c.query_row("SELECT via_proposal FROM delete_log", [], |r| r.get(0))?;
             assert_eq!(via, 1);
             assert_eq!(prune(c, NOW)?, 1);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    /// Keelstack SEC-SQL-008: `_` / `%` in a domain key are literal, not LIKE wildcards.
+    #[test]
+    fn domain_key_matches_literally() {
+        use super::super::Container::Feed;
+        let db = Db::open_in_memory().unwrap();
+        db.with_conn(|c| {
+            add(c, 1, "a@shop_x.example", false, Feed);
+            add(c, 2, "b@shopyx.example", false, Feed);
+            add(c, 3, "c@Shop_X.Example", false, Feed);
+            assert_eq!(kept(c, KeyKind::Domain, "shop_x.example")?.len(), 2);
+            assert!(kept(c, KeyKind::Domain, "%")?.is_empty());
             Ok(())
         })
         .unwrap();

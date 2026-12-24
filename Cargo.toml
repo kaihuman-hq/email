@@ -14,6 +14,8 @@ unsafe_code = "forbid"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
+# Keelstack PERF-RS-002: the perf group is an error, also outside CI's `-D warnings`.
+perf = { level = "deny", priority = -1 }
 
 [profile.dev]
 debug = "line-tables-only"
@@ -24,6 +26,9 @@ debug = false
 
 [profile.release]
 lto = "thin"
+# Keelstack PERF-RS-007: one codegen unit lets the optimizer see each crate whole
+# (slower release builds, only in the Docker image build).
+codegen-units = 1
 
 [workspace.dependencies]
 qrcodegen = "=1.8.0"

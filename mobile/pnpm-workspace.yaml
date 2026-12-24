@@ -1,3 +1,5 @@
+# Keelstack SEC-DEP-002: install no version younger than one day (pnpm's default, stated here).
+minimumReleaseAge: 1440
 overrides:
   # @bacons/apple-targets 5.0.0 (and its @bacons/xcode) pin old @expo/* that pull @xmldom/xmldom 0.7
   # (high advisories); use the versions expo 58 itself uses.
