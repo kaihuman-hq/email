@@ -11,6 +11,13 @@ primary_region = "fra"
   auto_start_machines = true
   min_machines_running = 1
 
+  # Keelstack PERF-FLY-001. Counts open requests, so the `/events` SSE streams count too; the
+  # app itself caps other requests at 64 (`MAX_CONCURRENT` in server/src/web/mod.rs).
+  [http_service.concurrency]
+    type = "requests"
+    soft_limit = 100
+    hard_limit = 128
+
   [[http_service.checks]]
     method = "GET"
     path = "/healthz"

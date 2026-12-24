@@ -1,3 +1,5 @@
+# Keelstack SEC-DEP-002: install no version younger than one day (pnpm's default, stated here).
+minimumReleaseAge: 1440
 minimumReleaseAgeExclude:
   - '@cascivo/design@0.1.0'
   - cascivo@1.9.0
