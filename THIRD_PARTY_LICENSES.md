@@ -41,7 +41,7 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | --------- | ---- | ------- | ------- | ------ | --- | ------ |
 | cargo | adler2 | 2.0.1 | 0BSD OR MIT OR Apache-2.0 | no | no | https://github.com/oyvindln/adler2 |
 | cargo | aho-corasick | 1.1.5 | Unlicense OR MIT | no | no | https://github.com/BurntSushi/aho-corasick |
-| cargo | ammonia | 4.2.5 | MIT OR Apache-2.0 | yes | no | https://github.com/rust-ammonia/ammonia |
+| cargo | ammonia | 4.2.7 | MIT OR Apache-2.0 | yes | no | https://github.com/rust-ammonia/ammonia |
 | cargo | anyhow | 1.0.105 | MIT OR Apache-2.0 | yes | no | https://github.com/dtolnay/anyhow |
 | cargo | argon2 | 0.6.0 | MIT OR Apache-2.0 | yes | no | https://github.com/RustCrypto/password-hashes |
 | cargo | async-channel | 1.9.0 | Apache-2.0 OR MIT | no | no | https://github.com/smol-rs/async-channel |

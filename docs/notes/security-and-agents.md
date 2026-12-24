@@ -16,3 +16,7 @@
 ## Help page for agent access
 
 - Agent help: read-only how-to `GET /security/agents/help` (`web/agent_help.rs`; live base URL, enabled, Anthropic ranges set; no secret; copy buttons handled in `auth.ts`, CSS `agents.css` `.ah`); linked from `/security`, `/security/agents` and the palette "Agent access help". Test `tests/agent_help.rs`; e2e `web/e2e/agents.mjs` (shots `docs/design/agents/help-*.png`).
+
+## Keelstack advice: cited rule ids, unpinned flyctl action
+
+- Keelstack advice (https://keelstack.dev/advice.md, checked 2026-12-24): rule ids are cited in comments (`Cargo.toml` release profile + clippy perf, `deploy/fly.toml` concurrency, `pnpm-workspace.yaml` release age). Open: `superfly/flyctl-actions/setup-flyctl@master` in `deploy-server.yml` is not SHA-pinned (SEC-CI-001, owner step); cargo-deny / nextest were not installed in that cloud box (plain `cargo test` run).
