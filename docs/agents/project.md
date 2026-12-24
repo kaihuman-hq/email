@@ -34,6 +34,19 @@ Each one was paid for once. The reason is in the topic file named in brackets.
 - E2e scripts change the demo's data: start a fresh demo for each. Screenshot scripts write into `docs/design/`;
   restore what you did not mean to change. [rounds]
 
+## Tried or rejected already
+
+Propose or do these again only with new facts, and give the recorded reason when someone asks for one.
+
+- Starting the overview, today, zen, categories, calendar or settings code only after the first paint: measured, no
+  gain. [speed]
+- `webauthn-rs`: about 140 more crates and `rsa` with an unfixed advisory. [security-and-agents]
+- CalDAV for Google Calendar: needs OAuth, takes no app password. [calendar-and-keys]
+- Blue-green deploys on Fly: the one volume attaches to one machine. [lists]
+
+The list is short on purpose. Before you say yes or no to any other proposal, search the topic files for it:
+the answer may be measured already.
+
 ## Past work: search before you change something
 
 What was built, why, and the known gaps are in `docs/notes/<topic>.md`: `ai`, `calendar-and-keys`, `compose`,
