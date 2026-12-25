@@ -195,7 +195,8 @@ fn notice_actions(k: Kind) -> Vec<smart::Action> {
             vec![records(), A::KeepNewest, A::DeleteAfter { days: 30 }]
         }
         Kind::Ci => vec![A::KeepNewest],
-        Kind::Security | Kind::Receipt => vec![records()],
+        Kind::Security | Kind::Receipt | Kind::Account => vec![records()],
+        Kind::Review => vec![A::Archive, A::DeleteAfter { days: 7 }],
     }
 }
 

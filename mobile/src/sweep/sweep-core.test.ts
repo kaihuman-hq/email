@@ -100,7 +100,7 @@ test('card words', async () => {
 
 test('setupIn keeps the picked kinds in order and the expiry only when offered', async () => {
   const { setupIn, NOTICE_KINDS } = await import('./sweep-core.ts');
-  assert.equal(NOTICE_KINDS.length, 6);
+  assert.equal(NOTICE_KINDS.length, 8);
   assert.deepEqual(setupIn({ kinds: ['receipt', 'code'], feed: true }, { notice_rules: true, feed_expire: true }),
     { notice_rules: ['code', 'receipt'], feed_expire_days: 7, records_expire_days: 30 });
   assert.deepEqual(setupIn({ kinds: ['code'], feed: true }, { notice_rules: false, feed_expire: false }), { notice_rules: [] });
