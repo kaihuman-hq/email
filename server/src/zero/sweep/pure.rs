@@ -62,10 +62,11 @@ pub struct Ctx {
     pub swept: HashSet<i64>,
 }
 
-/// Life of a notice kind (code 1 day, shipping / order 30 days, others none).
+/// Life of a notice kind (code 1 day, review 7 days, shipping / order 30 days, others none).
 pub fn life(k: Kind) -> Option<i64> {
     match k {
         Kind::Code => Some(DAY),
+        Kind::Review => Some(7 * DAY),
         Kind::Shipping | Kind::Order => Some(30 * DAY),
         _ => None,
     }

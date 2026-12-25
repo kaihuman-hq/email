@@ -47,6 +47,16 @@ impl Container {
     }
 
     /// Gmail label for this container; `done` has none (it means archived).
+    /// Whether the container's mail keeps `\Inbox` in Gmail. Feed and Records leave the
+    /// Gmail inbox like Done (zero round 2), so Gmail and the phone show only what is open:
+    /// Screener, Needs answer, Waiting.
+    pub fn in_gmail_inbox(self) -> bool {
+        matches!(
+            self,
+            Container::Screener | Container::NeedsAnswer | Container::Waiting
+        )
+    }
+
     pub fn gmail_label(self) -> Option<String> {
         (self != Container::Done).then(|| format!("c/{}", self.as_str()))
     }

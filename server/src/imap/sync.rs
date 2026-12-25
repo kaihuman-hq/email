@@ -707,6 +707,11 @@ impl Syncer<'_> {
         self.run_label_jobs(s).await?;
         self.size_pass(s).await?;
         self.att_repair_pass(s).await?;
+        // Feed / Records mail from before zero round 2 leaves the Gmail inbox (one-time).
+        self.state
+            .db
+            .call(|c| crate::db::inbox_out::pass(c, now_unix(), 200))
+            .await?;
         self.run_queue(s).await?;
         self.run_jobs(s).await?;
         self.run_drafts(s).await?;
@@ -2216,7 +2221,8 @@ pub struct Ingested {
 }
 
 /// Gmail labels a message in `container` should have added / removed, given its
-/// current `labels`. `done` = no `c/*` label and not in `\Inbox`.
+/// current `labels`. `done` = no `c/*` label; done, feed and paper-trail are not in `\Inbox`
+/// ([`Container::in_gmail_inbox`]).
 pub fn label_delta(container: Container, labels: &[String]) -> (Vec<String>, Vec<String>) {
     let want = container.gmail_label();
     let has = |l: &str| labels.iter().any(|x| x == l);
@@ -2226,7 +2232,7 @@ pub fn label_delta(container: Container, labels: &[String]) -> (Vec<String>, Vec
         .filter(|l| Container::from_gmail_label(l).is_some() && Some(*l) != want.as_ref())
         .cloned()
         .collect();
-    if container == Container::Done && labels.iter().any(|l| is_inbox(l)) {
+    if !container.in_gmail_inbox() && labels.iter().any(|l| is_inbox(l)) {
         remove.push(INBOX.to_string());
     }
     (add, remove)
@@ -2234,7 +2240,8 @@ pub fn label_delta(container: Container, labels: &[String]) -> (Vec<String>, Vec
 
 /// Labels to add / remove when moving a whole thread from `prev` to `container`
 /// (other messages' labels unknown, so every other `c/*` label is stripped).
-/// `done` also removes `\Inbox`; leaving `done` adds it back.
+/// A container outside the Gmail inbox (done, feed, paper-trail) removes `\Inbox`; moving
+/// from one of those into the inbox adds it back.
 pub fn thread_move_delta(
     prev: Option<Container>,
     container: Container,
@@ -2246,9 +2253,9 @@ pub fn thread_move_delta(
         .filter(|l| Some(l) != want.as_ref())
         .collect();
     let mut add: Vec<String> = want.into_iter().collect();
-    if container == Container::Done {
+    if !container.in_gmail_inbox() {
         remove.push(INBOX.to_string());
-    } else if prev == Some(Container::Done) {
+    } else if prev.is_some_and(|p| !p.in_gmail_inbox()) {
         add.push(INBOX.to_string());
     }
     (add, remove)
@@ -2396,7 +2403,11 @@ fn ingest_parsed(
             parsed.list_unsubscribe,
         )?;
         suggest_feed = d.suggest_feed;
-        d.container
+        if prior.is_none() && label_container.is_none() && !backfill {
+            crate::triage::machine::redirect(d.container, machine_facts(&parsed, now_unix()))
+        } else {
+            d.container
+        }
     };
 
     let downloadable: Vec<parse::AttachmentMeta> = parsed
@@ -2595,6 +2606,10 @@ fn ingest_parsed(
             ops.extend(todo_ops);
             container = Container::Done;
         }
+        if !own {
+            // After `on_new_message`, which clears a reminder when new mail arrives.
+            deadline_reminder(conn, &nm, container)?;
+        }
     }
     Ok(Ingested {
         gm_thrid,
@@ -2604,6 +2619,50 @@ fn ingest_parsed(
         labels,
         ops,
     })
+}
+
+/// What [`crate::triage::machine::redirect`] needs to know about a new message.
+fn machine_facts(p: &parse::ParsedMessage, now: i64) -> crate::triage::machine::Machine {
+    let facts = Facts {
+        from_addr: &p.from_addr,
+        subject: &p.subject,
+        body: &p.body_text,
+        headers: &p.headers,
+        bulk_hint: false,
+    };
+    let day = crate::workflow::deadline::find(&p.subject, &p.body_text, now);
+    crate::triage::machine::Machine {
+        automated: crate::workflow::is_automated(&facts),
+        bulk: facts.is_bulk(),
+        kind: crate::workflow::notice::kind(&facts),
+        deadline: day.is_some(),
+        due_soon: day.is_some_and(|d| crate::workflow::deadline::remind_at(d, now).is_none()),
+    }
+}
+
+/// Machine mail with a deadline that sits outside the open lists (Records, Feed) gets a
+/// reminder the morning before: it comes back to Needs answer, flagged, when it matters.
+fn deadline_reminder(conn: &Connection, nm: &NewMessage, container: Container) -> DbResult<()> {
+    if !matches!(container, Container::PaperTrail | Container::Feed) {
+        return Ok(());
+    }
+    let facts = Facts {
+        from_addr: &nm.from_addr,
+        subject: &nm.subject,
+        body: &nm.body_text,
+        headers: &nm.headers,
+        bulk_hint: false,
+    };
+    if !crate::workflow::is_automated(&facts) || facts.is_bulk() {
+        return Ok(());
+    }
+    let now = now_unix();
+    let at = crate::workflow::deadline::find(&nm.subject, &nm.body_text, now)
+        .and_then(|d| crate::workflow::deadline::remind_at(d, now));
+    if let Some(at) = at {
+        crate::db::thread_state::set_reminder(conn, nm.gm_thrid, at, now)?;
+    }
+    Ok(())
 }
 
 /// Set the thread's stack (when this message yields one) and raise `needs_action`
@@ -2786,6 +2845,69 @@ mod tests {
         }
     }
 
+    fn fetched_subject(uid: u32, thrid: u64, from: &str, subject: &str) -> FetchedMessage {
+        let mut f = fetched(uid, u64::from(uid) + 9000, thrid, from, &["\\Inbox"]);
+        let raw = format!(
+            "From: {from}\r\nTo: me@gmail.com\r\nSubject: {subject}\r\nMessage-ID: <{uid}@m>\r\n\r\nHello\r\n"
+        );
+        f.raw = Some(raw.into_bytes());
+        f
+    }
+
+    #[test]
+    fn machine_mail_from_an_allowed_sender_skips_needs_answer() {
+        use crate::db::rules::{RuleAction, upsert_rule};
+        let db = Db::open_in_memory().unwrap();
+        let cfg = cfg();
+        let (y, m, d) = crate::calendar::civil_from_days(now_unix() / 86_400 + 10);
+        let due = format!("{y:04}-{m:02}-{d:02}");
+        db.with_conn(|c| {
+            upsert_rule(c, "@google.com", RuleAction::Allow, Container::NeedsAnswer)?;
+            let put = |c: &mut Connection, uid, thrid, from: &str, subject: &str| {
+                ingest(c, &cfg, &fetched_subject(uid, thrid, from, subject), false)
+                    .map(|r| r.container)
+            };
+            // A no-reply notice: Records.
+            let r = put(
+                c,
+                1,
+                10,
+                "googleplay-noreply@google.com",
+                "Your Google One subscription will be canceled",
+            )?;
+            assert_eq!(r, Container::PaperTrail);
+            // A person at the same domain: Needs answer, as the rule says.
+            assert_eq!(
+                put(c, 2, 20, "anna@google.com", "Lunch?")?,
+                Container::NeedsAnswer
+            );
+            // A login code is wanted now: stays.
+            assert_eq!(
+                put(
+                    c,
+                    3,
+                    30,
+                    "no-reply@google.com",
+                    "Your verification code is 482913"
+                )?,
+                Container::NeedsAnswer
+            );
+            // A deadline: Records plus a reminder the morning before.
+            let subject = format!("Action needed (by {due}): renew your domain");
+            assert_eq!(
+                put(c, 4, 40, "no-reply@google.com", &subject)?,
+                Container::PaperTrail
+            );
+            let st = thread_state::get(c, 40)?.unwrap();
+            let at = st.remind_at.expect("deadline reminder");
+            assert_eq!(at % 86_400, 7 * 3600);
+            assert_eq!(at / 86_400, now_unix() / 86_400 + 9);
+            assert_eq!(thread_state::get(c, 10)?.unwrap().remind_at, None);
+            Ok(())
+        })
+        .unwrap();
+    }
+
     #[test]
     fn oversized_message_is_ingested_as_header_and_stub() {
         let db = Db::open_in_memory().unwrap();
@@ -2813,7 +2935,15 @@ mod tests {
         let l = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         assert_eq!(
             label_delta(Container::Feed, &l(&["\\Inbox", "c/screener"])),
-            (l(&["c/feed"]), l(&["c/screener"]))
+            (l(&["c/feed"]), l(&["c/screener", "\\Inbox"]))
+        );
+        assert_eq!(
+            label_delta(Container::PaperTrail, &l(&["\\Inbox", "c/paper-trail"])),
+            (vec![], l(&["\\Inbox"]))
+        );
+        assert_eq!(
+            label_delta(Container::Waiting, &l(&["\\Inbox", "c/waiting"])),
+            (vec![], vec![])
         );
         assert_eq!(
             label_delta(Container::Feed, &l(&["c/feed"])),
@@ -2825,12 +2955,21 @@ mod tests {
         );
         let (add, remove) = thread_move_delta(Some(Container::Feed), Container::Done);
         assert!(add.is_empty() && remove.len() == 6 && remove.contains(&"\\Inbox".to_string()));
+        // Feed and Records are outside the Gmail inbox, like Done.
         let (add, remove) = thread_move_delta(Some(Container::Done), Container::Feed);
-        assert_eq!(add, l(&["c/feed", "\\Inbox"]));
-        assert_eq!(remove.len(), 4);
+        assert_eq!(add, l(&["c/feed"]));
+        assert!(remove.contains(&"\\Inbox".to_string()) && remove.len() == 5);
         let (add, remove) = thread_move_delta(Some(Container::Waiting), Container::Feed);
         assert_eq!(add, l(&["c/feed"]));
-        assert!(!remove.contains(&"\\Inbox".to_string()) && remove.len() == 4);
+        assert!(remove.contains(&"\\Inbox".to_string()) && remove.len() == 5);
+        // Back into an inbox container: `\Inbox` returns.
+        let (add, _) = thread_move_delta(Some(Container::PaperTrail), Container::NeedsAnswer);
+        assert_eq!(add, l(&["c/needs-answer", "\\Inbox"]));
+        let (add, _) = thread_move_delta(Some(Container::Feed), Container::Waiting);
+        assert_eq!(add, l(&["c/waiting", "\\Inbox"]));
+        let (add, remove) = thread_move_delta(Some(Container::Screener), Container::Waiting);
+        assert_eq!(add, l(&["c/waiting"]));
+        assert!(!remove.contains(&"\\Inbox".to_string()));
     }
 
     #[test]

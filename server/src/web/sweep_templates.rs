@@ -187,6 +187,8 @@ fn setup_card(s: &Setup) -> Markup {
                     label { input type="checkbox" name="notice_rules" value="ci" checked; "CI builds " span.muted { "keep the newest; a failure stays until a pass" } }
                     label { input type="checkbox" name="notice_rules" value="security" checked; "Security notices " span.muted { "Records" } }
                     label { input type="checkbox" name="notice_rules" value="receipt" checked; "Receipts " span.muted { "Records" } }
+                    label { input type="checkbox" name="notice_rules" value="account" checked; "Subscriptions and plans " span.muted { "Records" } }
+                    label { input type="checkbox" name="notice_rules" value="review" checked; "Rating requests " span.muted { "Done, deleted after 7 days" } }
                 }
             }
             @if s.feed_expire {
