@@ -1,6 +1,7 @@
 //! Workflow logic without I/O: grouping ("stacks"), needs-action detection and
 //! smart-rule evaluation ([`smart`]). Storage lives in `db::workflow` / `db::smart_rules`.
 
+pub mod deadline;
 pub mod delete_after;
 pub mod dev;
 pub mod notice;
@@ -392,8 +393,18 @@ pub fn is_automated(f: &Facts<'_>) -> bool {
         .map_or("", |(l, _)| l)
         .to_ascii_lowercase();
     AUTOMATED_LOCALS.contains(&local.as_str())
+        || no_reply_local(&local)
         || f.header("auto-submitted")
             .is_some_and(|v| !v.trim().eq_ignore_ascii_case("no"))
+}
+
+/// A no-reply marker inside a longer local part: `googleplay-noreply`, `noreply+billing`,
+/// `no.reply`, `shop_no-reply`, `do_not_reply`. Separators are `-`, `_`, `.` and `+`.
+fn no_reply_local(local: &str) -> bool {
+    let words: Vec<&str> = local.split(['-', '_', '.', '+']).collect();
+    words.iter().any(|w| matches!(*w, "noreply" | "donotreply"))
+        || words.windows(2).any(|w| w == ["no", "reply"])
+        || words.windows(3).any(|w| w == ["do", "not", "reply"])
 }
 
 /// Stack for machine mail whose subjects differ only in tokens (numbers, ids, versions,
@@ -546,6 +557,34 @@ mod tests {
             body,
             headers,
             bulk_hint: false,
+        }
+    }
+
+    #[test]
+    fn no_reply_inside_a_longer_local_part_is_automated() {
+        let hs = h(&[]);
+        let auto = |from| is_automated(&facts(from, "Hi", "", &hs));
+        for a in [
+            "googleplay-noreply@google.com",
+            "googleone-noreply@google.com",
+            "noreply+billing@x.com",
+            "no.reply@x.de",
+            "shop_no-reply@x.de",
+            "do_not_reply@x.com",
+            "no-reply@vinted.de",
+            "notifications@github.com",
+        ] {
+            assert!(auto(a), "{a}");
+        }
+        for a in [
+            "vasco@pandex.io",
+            "marci@x.com",
+            "ci-team@x.com",
+            "bottle@x.com",
+            "info@x.com",
+            "noreplies-please@x.com",
+        ] {
+            assert!(!auto(a), "{a}");
         }
     }
 

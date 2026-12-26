@@ -2,6 +2,7 @@
 
 pub mod ai;
 pub mod dest;
+pub mod machine;
 pub mod repair;
 pub mod rules;
 

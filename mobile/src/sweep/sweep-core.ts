@@ -131,6 +131,8 @@ export const NOTICE_KINDS: readonly { kind: string; label: string; does: string 
   { kind: 'ci', label: 'CI results', does: 'Keep only the newest; a failure stays until it passes' },
   { kind: 'security', label: 'Security alerts', does: 'Records' },
   { kind: 'receipt', label: 'Receipts', does: 'Records' },
+  { kind: 'account', label: 'Subscriptions and plans', does: 'Records' },
+  { kind: 'review', label: 'Rating requests', does: 'Done, delete after 7 days' },
 ];
 export const FEED_EXPIRE_DAYS = 7;
 export const RECORDS_EXPIRE_DAYS = 30;

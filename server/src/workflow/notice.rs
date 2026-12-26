@@ -14,16 +14,22 @@ pub enum Kind {
     Ci,
     Security,
     Receipt,
+    /// Subscription, plan, membership, trial, contract (zero round 2).
+    Account,
+    /// "Rate your seller", "How did we do?", surveys (zero round 2).
+    Review,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 6] = [
+    pub const ALL: [Kind; 8] = [
         Kind::Code,
         Kind::Shipping,
         Kind::Order,
         Kind::Ci,
         Kind::Security,
         Kind::Receipt,
+        Kind::Account,
+        Kind::Review,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -34,6 +40,8 @@ impl Kind {
             Kind::Ci => "ci",
             Kind::Security => "security",
             Kind::Receipt => "receipt",
+            Kind::Account => "account",
+            Kind::Review => "review",
         }
     }
 
@@ -44,7 +52,7 @@ impl Kind {
 
 /// Kind of one message from sender, subject and a few headers (never the body). Only
 /// automated senders ([`super::is_automated`]) and bulk mail get one; people never do.
-/// Precedence: code > security > ci > shipping > order > receipt.
+/// Precedence: code > security > ci > shipping > order > receipt > account > review.
 pub fn kind(f: &Facts<'_>) -> Option<Kind> {
     if !super::is_automated(f) && !f.is_bulk() {
         return None;
@@ -65,6 +73,10 @@ pub fn kind(f: &Facts<'_>) -> Option<Kind> {
         Some(Kind::Order)
     } else if s.any_word(RECEIPT_WORDS) || s.any_sub(RECEIPT_SUBS) {
         Some(Kind::Receipt)
+    } else if is_account(&s) {
+        Some(Kind::Account)
+    } else if !ci_header && f.header("x-github-reason").is_none() && is_review(&s) {
+        Some(Kind::Review)
     } else {
         None
     }
@@ -207,6 +219,54 @@ fn is_order(s: &Norm) -> bool {
             "stornierung",
             "auftragsbest",
         ])
+}
+
+fn is_account(s: &Norm) -> bool {
+    s.any_word(&[
+        "subscription",
+        "subscriptions",
+        "membership",
+        "renewal",
+        "free trial",
+        "your trial",
+        "trial ends",
+        "your plan",
+        "pro plan",
+        "introductory price",
+        "price change",
+        "abo",
+        "abonnement",
+        "mitgliedschaft",
+        "kündigung",
+        "gekündigt",
+        "vertrag",
+        "tarif",
+        "preisänderung",
+        "probeabo",
+    ]) || s.any_sub(&["vertragsverlängerung", "aboverlängerung"])
+}
+
+/// Requests to rate or review; a bare "review" or "feedback" is not enough (code reviews).
+fn is_review(s: &Norm) -> bool {
+    s.any_word(&[
+        "rate your",
+        "rate us",
+        "rate the",
+        "leave a review",
+        "write a review",
+        "how did we do",
+        "how was your",
+        "share your feedback",
+        "your feedback",
+        "survey",
+        "bewerte",
+        "bewerten",
+        "bewertung",
+        "wie war",
+        "umfrage",
+        "deine meinung",
+        "ihre meinung",
+    ])
 }
 
 /// Lowercase subject with every non-alphanumeric char as one space, padded: ` a b `.

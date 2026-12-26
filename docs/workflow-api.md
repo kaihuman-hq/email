@@ -1684,3 +1684,24 @@ curl -s -X PUT $B/prefs -H 'content-type: application/json' -d '{"sweep_at":"08:
 when the action crossed a bar (at most 3 a day); op `sweep` answers `done` (ids) and `rule_id`.
 Deviations from the plan's JSON: string ids; `alts` never holds `keep` (it is the To do default);
 `keep` answers `done: []`; the sweep move does not save a "move sticks" rule (only "+ rule" does).
+
+## Inbox zero, round 2
+
+- Machine mail never waits in Needs answer: a new thread that triage (a sender rule, often an
+  old Screener `y`) put in Needs answer goes to its notice kind's container
+  (`triage::machine::redirect`, via `triage::dest::suggest_dest`; Records by default, Feed for
+  bulk, Done for `review`) when the sender is automated. Login codes and deadlines within a day
+  stay. "Automated" now also matches no-reply words inside a longer local part
+  (`googleplay-noreply@`, `noreply+billing@`, `do_not_reply@`).
+- Notice kinds `account` (subscription, plan, trial, Abo, Kündigung, Vertrag; Records) and
+  `review` (rate your …, How did we do, Umfrage, Bewerte; Done, life 7 days). Both are on the
+  Sweep setup card and in the mobile setup list.
+- Deadlines (`workflow/deadline.rs`): a trigger word (`by`, `until`, `ends`, `expires`, `due`,
+  `bis`, `fällig`, `endet`, …) followed by a date (`Jan 8, 2027`, `31. Dezember`, `08.01.2027`,
+  `2027-01-08`) in the subject or the first 600 body characters. Automated, non-bulk mail that
+  lands in Records or Feed gets a follow-up reminder at 07:00 UTC the day before
+  (`thread_state::set_reminder`); it comes back to Needs answer, flagged, unless someone wrote.
+- Feed and Records leave the Gmail inbox (`Container::in_gmail_inbox`: only Screener, Needs
+  answer, Waiting keep `\Inbox`); moving back into one of those adds it again. Existing Feed /
+  Records mail is archived once by `db::inbox_out::pass` (whole-thread `imap_queue` rows,
+  marker `app_kv` `inbox_out_v1`). Labels `c/feed` / `c/paper-trail` stay.

@@ -22,6 +22,7 @@ pub mod gmail_drafts;
 pub mod home;
 pub mod imap_jobs;
 pub mod imap_queue;
+pub mod inbox_out;
 pub mod keyset;
 pub mod notice;
 pub mod outbox;

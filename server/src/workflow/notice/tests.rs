@@ -169,3 +169,39 @@ fn demo_fixture_senders_classify_as_the_fixture_says() {
         assert_eq!(of(from, subject, h), Some(*want), "{subject}");
     }
 }
+
+#[test]
+fn account_and_review_kinds() {
+    use Kind::*;
+    let none = Headers::new();
+    #[rustfmt::skip]
+    let cases: &[(&str, &str, Option<Kind>)] = &[
+        ("googleplay-noreply@google.com", "Your Google One subscription will be canceled", Some(Account)),
+        ("googleplay-noreply@google.com", "Your introductory price for Google One will end on Dec 31, 2026", Some(Account)),
+        ("googleone-noreply@google.com", " You’ve canceled your Google AI Pro plan", Some(Account)),
+        (BOT, "Dein Abo wurde verlängert", Some(Account)),
+        (BOT, "Your free trial ends in 3 days", Some(Account)),
+        (BOT, "Bestätigung deiner Kündigung", Some(Account)),
+        ("no-reply@vinted.de", "Bewerte jetzt deinen Verkäufer!", Some(Review)),
+        (BOT, "How did we do?", Some(Review)),
+        (BOT, "Rate your recent order", Some(Review)),
+        (BOT, "Kurze Umfrage zu deinem Einkauf", Some(Review)),
+        // not enough on its own
+        (BOT, "Weekly review of your account activity", None),
+        (BOT, "Thanks for the feedback", None),
+        // people never get a kind
+        ("anna@example.com", "Your subscription question", None),
+    ];
+    for (from, subject, want) in cases {
+        assert_eq!(of(from, subject, &none), *want, "{subject}");
+    }
+    let gh = crate::workflow::collect_headers([("X-GitHub-Reason", "review_requested")]);
+    assert_eq!(
+        of(
+            "notifications@github.com",
+            "Please rate the PR [acme/app]",
+            &gh
+        ),
+        None
+    );
+}
