@@ -29,3 +29,10 @@ test('arrow keys wrap, other keys are not navigation', () => {
   assert.equal(nextItem('e', 0, 3), -1);
   assert.equal(nextItem('ArrowDown', 0, 0), -1);
 });
+
+test('a right click adds the row buttons: Done (off in Done), Delete, Move', () => {
+  const m = menuItems({ head: false, container: 'feed', unread: false, ctx: true });
+  assert.equal(m.done, 'on'); assert.equal(m.trash, 'on'); assert.equal(m.move, 'on');
+  assert.equal(menuItems({ head: true, container: 'done', unread: false, ctx: true }).done, 'off');
+  assert.equal(menuItems({ head: false, container: 'feed', unread: false }).done, undefined);
+});

@@ -11,9 +11,11 @@ import './rail';
 // Sweep view (zero plan F1) and rule suggestion lines (F2).
 import { initSweep } from './sweep';
 import { initSuggest } from './suggest-toast';
+// Quick tooltips with keys for the app's controls (native-feel P1).
+import { initTooltips } from './tooltip';
 
 export function initLate(): void {
-  for (const f of [initNotify, initZero, initBuildCheck, initHome, initViewPills, initProposals, initSweep, initSuggest]) {
+  for (const f of [initNotify, initZero, initBuildCheck, initHome, initViewPills, initProposals, initSweep, initSuggest, initTooltips]) {
     try { f(); } catch { /* one failing module must not stop the others */ }
   }
 }

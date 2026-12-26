@@ -27,6 +27,8 @@ Each one was paid for once. The reason is in the topic file named in brackets.
 - Lists page by keyset, never by offset. Markup built in the browser must survive a list morph
   (`motion.ts::keepClientParts`). [lists]
 - A new key is a row in `web/src/keymap.json`; help and hints read it. [calendar-and-keys]
+- No `:has()` on the app's root elements or on the cursor (`.selected`): set a class where the state changes
+  (`web/src/css-guard.test.ts`). [speed]
 - Sizes and colors change through the tokens in `web/src/app.css`, not per element. Lime is for the one main
   button of a surface; phones (720px and below) have their own layout. [look]
 - Mobile logic goes into pure `*-core.ts` files with `node --test`. If pnpm refuses a package as too new, wait;

@@ -194,7 +194,8 @@ code { font: var(--fs-12_5) var(--mono); }
 #pane:focus, #pane:focus-visible { outline: none; }
 #app.has-pane #pane { display: block; animation: rise .12s ease-out; }
 /* The open pane covers the list completely: hide it from focus and assistive tech too (one page, one <h1>). */
-#app.has-pane #list { visibility: hidden; transition: visibility 0s .12s; }
+/* content-visibility, not visibility: hiding skips the list's subtree instead of restyling every row (native-feel P1). */
+#app.has-pane #list { content-visibility: hidden; }
 #hints { grid-area: hints; display: flex; gap: 16px; align-items: center; height: 28px; padding: 0 16px; border-top: 1px solid var(--line); background: var(--bg); color: var(--mut); font-size: var(--fs-11_5); white-space: nowrap; overflow: hidden; }
 #hints span { display: inline-flex; gap: 4px; align-items: center; }
 #hints .spacer { flex: 1; }
@@ -554,7 +555,7 @@ button.fact:hover .icon, button.fact:hover strong { color: inherit; }
 .screener-row { display: grid; grid-template-columns: minmax(200px, 280px) minmax(0, 1fr) auto; align-items: center; gap: 4px 16px; margin: 0 8px 2px; padding: 8px 12px; border-radius: var(--r-row); }
 /* Narrow list column (preview pane, zen peek): stack who / message / actions. */
 @container list (max-width: 1050px) { .screener-row { grid-template-columns: minmax(0, 1fr); gap: 8px; } }
-.screener-row:has(.thread-row.selected) { background: var(--card); box-shadow: 0 0 0 1px var(--edge), var(--lift-1); }
+.screener-row.cur { background: var(--card); box-shadow: 0 0 0 1px var(--edge), var(--lift-1); }
 .screener-who { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; }
 .who { display: flex; flex-direction: column; flex: 1; }
 .who strong { font-weight: 620; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -701,9 +702,9 @@ button.fact:hover .icon, button.fact:hover strong { color: inherit; }
 /* Right rail (layout-rail): the 7-day agenda, full height under the bar with its own scroll. Hidden while the agenda is empty and at <=1100px (Today / Calendar cover it). */
 #rail { grid-area: rail; display: none; background: var(--side); border-left: 1px solid var(--line); overflow-y: auto; overscroll-behavior: contain; }
 @media (min-width: 1101px) {
-  #app:has(#rail > #agenda:not(:empty)) { grid-template-columns: 208px minmax(0, 1fr) 40px; grid-template-areas: 'bar bar bar' 'side main rail'; }
-  :root[data-rail=open] #app:has(#rail > #agenda:not(:empty)) { grid-template-columns: 208px minmax(0, 1fr) 248px; }
-  #app:has(#rail > #agenda:not(:empty)) #rail { display: block; }
+  #app.rail-on { grid-template-columns: 208px minmax(0, 1fr) 40px; grid-template-areas: 'bar bar bar' 'side main rail'; }
+  :root[data-rail=open] #app.rail-on { grid-template-columns: 208px minmax(0, 1fr) 248px; }
+  #app.rail-on #rail { display: block; }
 }
 /* Collapsed by default (`html[data-rail=open]` from theme-init.js / rail.ts): a 40px strip with the toggle; the agenda stays loaded but hidden. */
 :root:not([data-rail=open]) #rail { overflow: hidden; }
@@ -963,7 +964,7 @@ body.login { display: grid; place-items: center; padding: 16px; background: var(
   #selbar strong { margin-right: 2px; }
   #selbar button { min-width: 44px; height: 44px; padding: 0 8px; justify-content: center; }
   #selbar { padding: 2px 4px 2px 12px; }
-  #app:has(#selbar:not([hidden])) .sidebar-foot .compose-link { display: none; }
+  #app.picking-on .sidebar-foot .compose-link { display: none; }
   .pane-page { padding: 0 16px 40px; }
   .thread { --gut: 16px; }
   .thread-body { padding-bottom: 40px; }

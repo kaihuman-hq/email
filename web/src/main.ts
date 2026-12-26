@@ -33,6 +33,7 @@ import './chrome.css';
 import './reader.css';
 import './compose-head.css';
 import './forced-colors.css';
+import './native.css';
 import htmx from 'htmx.org';
 document.addEventListener('click', (e) => {
   const b = (e.target as Element).closest<HTMLElement>('.codeblock [data-copy]');
@@ -47,7 +48,9 @@ import { initImages, loadVisibleImages } from './images';
 import { initTheme, initBarMenu } from './theme';
 import { localizeTimes } from './time';
 import { autoLoadImages, sizeFrames } from './images';
-import { archive, closeReader, disarmAdvance, kaihuman, wantThread, wantedThread, markStackRead, moveTo, openRow, trash, waiting } from './islands/actions';
+import { archive, closeReader, disarmAdvance, kaihuman, wantThread, wantedThread, markStackRead, moveTo, openRow, openThread, trash, waiting } from './islands/actions';
+import { ownStep, paneShown, viewHash, type PaneState } from './nav-history';
+import { syncTitle } from './title';
 import { cacheable, lists, shown } from './list-cache.ts';
 import { threadIdOf, threads } from './thread-cache.ts';
 import { initPrefetch } from './prefetch';
@@ -299,6 +302,17 @@ function loadFailed(e: Event): void {
 document.body.addEventListener('htmx:responseError', loadFailed);
 document.body.addEventListener('htmx:sendError', loadFailed);
 
+// Back / Forward between an open thread and its list (nav-history.ts). A step to another view
+// also fires `hashchange` (below), which loads that view.
+addEventListener('popstate', (e) => {
+  if (ownStep()) return;
+  const url = fromHash(zenFromHash(location.hash));
+  if (url && url !== state.listUrl) return;
+  const id = (e.state as PaneState | null)?.pane;
+  if (id) openThread(id, false);
+  else closeReader();
+});
+
 // A list URL typed or pasted into the address bar (hash only: no reload) opens that view.
 addEventListener('hashchange', () => {
   const url = fromHash(zenFromHash(location.hash));
@@ -340,6 +354,9 @@ document.addEventListener('htmx:afterSettle', (e) => {
 
 document.body.addEventListener('htmx:afterSwap', (e) => {
   const target = (e as CustomEvent).detail?.target as Element | undefined;
+  // The rail shows while the agenda has content: a class, not `#app:has(#agenda:not(:empty))`,
+  // which made every DOM change in the app recheck the root (native-feel P1).
+  if (target?.id === 'agenda') document.getElementById('app')?.classList.toggle('rail-on', target.childNodes.length > 0);
   // Mark the sidebar link of the current list (container, view, label or spam).
   // Filters (`f`) do not change which view is current.
   const current = withoutF(state.listUrl);
@@ -350,30 +367,51 @@ document.body.addEventListener('htmx:afterSwap', (e) => {
   if (target?.id === 'list') {
     shown.url = state.listUrl;
     remember(state.listUrl);
-    const hash = zenHash(toHash(state.listUrl));
-    if (hash && hash !== location.hash) history.replaceState(history.state, '', location.pathname + location.search + hash);
     // A morph is a refresh of the same view; it must not use up the `fresh` of a view change in flight.
     const refreshed = wasMorph(target);
     const isNew = fresh && !refreshed;
+    const hash = zenHash(toHash(state.listUrl));
+    if (hash) viewHash(hash, isNew);
     restore(isNew);
     if (!isNew && list) list.scrollTop = top;
     if (!refreshed) fresh = false;
   }
   // A thread, compose or rules page opens in place, over the list.
   if (target?.id === 'pane') {
+    delete (target as HTMLElement).dataset.closing;
     app?.classList.add('has-pane');
     list?.setAttribute('inert', '');
     target.scrollTop = 0;
+    const id = target.querySelector<HTMLElement>(':scope > article[data-thrid]')?.dataset.thrid;
+    if (id) paneShown(id);
   }
+  if (target?.id === 'pane' || target?.id === 'list') syncTitle();
   localizeTimes(target ?? document);
   autoLoadImages(target ?? document);
   sizeFrames(target ?? document);
 });
 
 // A click outside a picker cancels a pending auto-advance (`]`, `e` … in the reader).
+// native-feel P1: a right click on a row opens the row menu at the pointer (Shift keeps the browser's).
+document.addEventListener('contextmenu', (e) => {
+  const el = e.target as Element;
+  const row = el.closest<HTMLElement>('#list .thread-row');
+  if (!row || e.shiftKey || el.closest('input, textarea, .screener select')) return;
+  e.preventDefault();
+  setCursor(row, false);
+  void import('./row-menu').then((m) => m.openMenu({ x: e.clientX, y: e.clientY }, row, true));
+});
 document.addEventListener('pointerdown', (e) => {
   if (!(e.target as Element).closest?.('.palette, dialog')) disarmAdvance();
 }, { capture: true });
+// native-feel P1: a row is selected on mouse down, as in a desktop list (the open follows on click;
+// the cursor's prefetch starts ~100 ms sooner). Buttons, picks and modified clicks keep their own.
+document.addEventListener('pointerdown', (e) => {
+  const el = e.target as Element;
+  const row = el.closest?.<HTMLElement>('#list .thread-row');
+  if (!row || e.pointerType !== 'mouse' || e.button || e.shiftKey || e.metaKey || e.ctrlKey || el.closest('[data-act], .lead, a[href]:not(.line), input, select, button')) return;
+  setCursor(row, false);
+});
 
 const palette = (mode?: string) => window.dispatchEvent(new CustomEvent('open-palette', { detail: { mode } }));
 

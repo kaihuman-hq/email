@@ -87,7 +87,7 @@
 
 /* ── Desktop and tablet (>= 721px) ─────────────────── */
 @media (min-width: 721px) {
-  #app, #app:has(#rail > #agenda:not(:empty)), :root[data-rail=open] #app:has(#rail > #agenda:not(:empty)) {
+  #app, #app.rail-on, :root[data-rail=open] #app.rail-on {
     grid-template-columns: var(--side-w) minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr) auto;
     grid-template-areas: 'bar main' 'side main' 'foot main';
@@ -212,8 +212,8 @@
 
 /* Agenda rail: 48px strip with the calendar button + today count; open = 280px. */
 @media (min-width: 1280px) {
-  #app:has(#rail > #agenda:not(:empty)) { grid-template-columns: var(--side-w) minmax(0, 1fr) 48px; grid-template-areas: 'bar main rail' 'side main rail' 'foot main rail'; }
-  #app:has(#rail > #agenda:not(:empty)) #rail { display: block !important; grid-row: 1 / -1; background: var(--ch-side); border: 0; }
+  #app.rail-on { grid-template-columns: var(--side-w) minmax(0, 1fr) 48px; grid-template-areas: 'bar main rail' 'side main rail' 'foot main rail'; }
+  #app.rail-on #rail { display: block !important; grid-row: 1 / -1; background: var(--ch-side); border: 0; }
   .rail-toggle { width: 36px; height: 36px; margin: 16px auto 0; border: 1px solid var(--ch-edge); border-radius: 50%; background: var(--ch-dock); color: var(--fg); box-shadow: var(--ch-lift-1); }
   .rail-toggle:hover { background: var(--ch-paper2); }
   .rail-toggle .icon { width: 18px; height: 18px; }
@@ -224,11 +224,11 @@
   .agenda-title { background: var(--ch-side); font-size: 13px; font-weight: 400; color: var(--mut); letter-spacing: 0; }
 }
 @media (min-width: 1600px) {
-  :root[data-rail=open] #app:has(#rail > #agenda:not(:empty)) { grid-template-columns: var(--side-w) minmax(0, 1fr) 280px; }
+  :root[data-rail=open] #app.rail-on { grid-template-columns: var(--side-w) minmax(0, 1fr) 280px; }
 }
 /* 1280-1599: the open rail floats over the list (a 280px card at the right edge) and keeps its 48px column. */
 @media (min-width: 1280px) and (max-width: 1599px) {
-  :root[data-rail=open] #app:has(#rail > #agenda:not(:empty)) #rail { position: fixed; inset: 0 0 0 auto; z-index: 20; width: 280px; box-shadow: var(--ch-lift-2); }
+  :root[data-rail=open] #app.rail-on #rail { position: fixed; inset: 0 0 0 auto; z-index: 20; width: 280px; box-shadow: var(--ch-lift-2); }
 }
 
 /* ── Phone (<= 720px): tab bar + sheet stay (v21-d.css); the tool buttons sit at the right of the top bar. ── */

@@ -1,7 +1,7 @@
 // Row visibility from the DOM alone (fix WP-6): no layout read, so `rows()` never forces a layout.
 // Mirrors the CSS that hides rows (`app.css`: `.stack-items > li { display: none }` unless the
 // stack is open or the member is `.needs`); rows on their way out (`.leaving`) never count.
-// `#app.has-pane #list` uses `visibility: hidden`, which kept `offsetParent` too, so it stays shown.
+// `#app.has-pane #list` uses `content-visibility: hidden` (was `visibility: hidden`): rows stay shown.
 export interface El {
   closest(sel: string): El | null;
   classList: { contains(c: string): boolean };
