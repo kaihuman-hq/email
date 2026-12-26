@@ -101,9 +101,12 @@ function paintAria(row: HTMLElement | null): void {
 
 export function setCursor(row: HTMLElement | null, scroll = true): void {
   document.querySelectorAll('#list .thread-row.selected').forEach((r) => r.classList.remove('selected'));
+  // A class, not `.screener-row:has(.selected)`: that rule restyled the whole list on every move.
+  document.querySelectorAll('#list .screener-row.cur').forEach((r) => r.classList.remove('cur'));
   paintAria(row);
   if (!row) return;
   row.classList.add('selected');
+  row.closest('.screener-row')?.classList.add('cur');
   cursorKey = keyOf(row);
   const quad = row.closest<HTMLElement>('.quad');
   if (quad) {
@@ -160,6 +163,7 @@ function paintPicks(): void {
   const bar = document.getElementById('selbar');
   if (bar) {
     bar.hidden = picked.size === 0;
+    document.getElementById('app')?.classList.toggle('picking-on', picked.size > 0);
     const s = bar.querySelector('strong');
     if (s) s.textContent = `${picked.size} selected`;
     const all = bar.querySelector<HTMLElement>('[data-act=pick-all]');

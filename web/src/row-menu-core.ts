@@ -6,6 +6,8 @@ export interface MenuRow {
   /** Container of the row (`done`, `waiting`, `todo`, …). */
   container: string;
   unread: boolean;
+  /** Opened by a right click: the row's own buttons (Done, Delete, Move) come first. */
+  ctx?: boolean;
 }
 
 /** Which items show (`on`), show disabled (`off`) or stay hidden (absent), by `data-act`. */
@@ -15,6 +17,11 @@ export function menuItems(r: MenuRow): Record<string, 'on' | 'off'> {
     label: 'on',
     more: 'on',
   };
+  if (r.ctx) {
+    out.done = r.container === 'done' ? 'off' : 'on';
+    out.trash = 'on';
+    out.move = 'on';
+  }
   if (r.head) {
     // Stacks: the API moves / labels / reads them as a whole; To do, Delete in, spam and unread are per thread.
     out.read = 'on';

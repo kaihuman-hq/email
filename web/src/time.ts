@@ -42,7 +42,10 @@ export function localizeTimes(root: ParentNode): void {
   root.querySelectorAll<HTMLTimeElement>('time[data-ts]').forEach((t) => {
     const ts = Number(t.dataset.ts);
     if (!Number.isFinite(ts)) return;
-    t.textContent = formatRelative(ts, now, t.hasAttribute('data-long'));
-    t.title = new Date(ts * 1000).toLocaleString();
+    // Write only what changed: each write restyles the element (native-feel P1).
+    const text = formatRelative(ts, now, t.hasAttribute('data-long'));
+    if (t.textContent !== text) t.textContent = text;
+    const tip = new Date(ts * 1000).toLocaleString();
+    if (t.title !== tip) t.title = tip;
   });
 }

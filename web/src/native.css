@@ -1,0 +1,15 @@
+/* native-feel P1: desktop-app conventions for the app's own chrome. Mail content (frames, links in a
+   message) keeps the browser's ways. */
+
+/* The arrow, not the hand, on controls and rows: a desktop app's controls are not web links. */
+#app :is(button, summary, label, select, [role=button], [role=option], [role=tab], [role=menuitem], .thread-row, .thread-row *, #sidebar a, #tabbar a, .filters a, .chip),
+:is(.row-menu, .palette) :is(button, li, a, [role=menuitem], [role=option]) { cursor: default; }
+
+/* No rubber band on the shell: only the lists and the reader scroll. */
+html, body { overscroll-behavior-y: none; }
+
+/* Quick tooltip (tooltip.ts): a small dark label with the key, in the top layer. */
+.tip { position: fixed; inset: 0 auto auto 0; margin: 0; padding: 4px 8px; display: flex; align-items: center; gap: 8px; max-width: 320px; border: 0; border-radius: 6px; background: var(--fg); color: var(--bg); font: 500 12px/16px var(--font); pointer-events: none; box-shadow: var(--lift-2); animation: tip-in .08s ease-out; }
+.tip kbd { font: var(--t-kbd); padding: 0 4px; border-radius: 4px; background: color-mix(in oklab, var(--bg) 18%, transparent); color: inherit; }
+@keyframes tip-in { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .tip { animation: none; } }

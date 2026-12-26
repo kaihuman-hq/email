@@ -28,7 +28,7 @@
   /* Compose button: its own layer above the list, clear of the tab bar and the home indicator. */
   #fab { position: fixed; z-index: 6; isolation: isolate; right: max(16px, env(safe-area-inset-right)); bottom: calc(54px + 16px + env(safe-area-inset-bottom)); display: grid; place-items: center; width: 56px; height: 56px; padding: 0; border-radius: 16px; box-shadow: var(--shadow-lg); }
   #fab .icon { width: 22px; height: 22px; }
-  #app:is(.has-pane, .sheet-open) #fab, #app:has(#selbar:not([hidden])) #fab { display: none; }
+  #app:is(.has-pane, .sheet-open) #fab, #app.picking-on #fab { display: none; }
   /* The last row clears the compose button (the tab bar is its own grid row). */
   #list { padding-bottom: calc(56px + 32px); }
   #selbar { bottom: 12px; }
