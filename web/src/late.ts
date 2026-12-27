@@ -13,9 +13,11 @@ import { initSweep } from './sweep';
 import { initSuggest } from './suggest-toast';
 // Quick tooltips with keys for the app's controls (native-feel P1).
 import { initTooltips } from './tooltip';
+// Offline queue: actions and mail written without a connection, sent once it is back.
+import { initOffline } from './offline-queue';
 
 export function initLate(): void {
-  for (const f of [initNotify, initZero, initBuildCheck, initHome, initViewPills, initProposals, initSweep, initSuggest, initTooltips]) {
+  for (const f of [initNotify, initZero, initBuildCheck, initHome, initViewPills, initProposals, initSweep, initSuggest, initTooltips, initOffline]) {
     try { f(); } catch { /* one failing module must not stop the others */ }
   }
 }

@@ -288,6 +288,12 @@ pub async fn login(
 /// 303 to `/login` that deletes the session cookie.
 fn to_login_cleared(state: &AppState) -> Response {
     let mut res = Redirect::to("/login").into_response();
+    // Offline support keeps recent mail, queued actions and unsent mail on the device (service
+    // worker caches, IndexedDB): signing out wipes them, and the worker with them.
+    res.headers_mut().insert(
+        "clear-site-data",
+        HeaderValue::from_static(r#""cache", "storage""#),
+    );
     if let Ok(v) = HeaderValue::from_str(&session::clear_cookie(&state.cfg.server.base_url)) {
         res.headers_mut().append(header::SET_COOKIE, v);
     }

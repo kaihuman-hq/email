@@ -46,8 +46,19 @@ const preloadChunks = (names: string[]): Plugin => ({
   },
 });
 
+// Offline (native-feel): `assets/files.json` lists the app's code, lazy chunks included, for the
+// service worker to fetch ahead (`sw.js` precache), so every view opens without a connection.
+const offlineFiles = (): Plugin => ({
+  name: 'offline-files',
+  apply: 'build',
+  generateBundle(_opts, bundle) {
+    const files = Object.keys(bundle).filter((f) => f.startsWith('assets/') && !f.endsWith('.map')).map((f) => `/${f}`).sort();
+    this.emitFile({ type: 'asset', fileName: 'assets/files.json', source: JSON.stringify(files) });
+  },
+});
+
 export default defineConfig({
-  plugins: [solid(), authEntry(), preloadChunks(['palette'])],
+  plugins: [solid(), authEntry(), preloadChunks(['palette']), offlineFiles()],
   build: {
     outDir: 'dist',
     // v21: dynamic imports (calendar, on-device AI) are chunks under `assets/c/` with hashed names,

@@ -7,6 +7,7 @@
 // changed on another device · Use theirs / Keep mine"); uploaded files and From are part of the
 // draft (`draft-atts` event to islands/attachments.ts, which reports back via `atts.dataset.meta`).
 import type { Att } from '../attach-core';
+import { queueLater } from '../net';
 import { type Draft, type ServerDraft, debounce, draftKey, draftMode, sameDraft, fresh, fromServer, reconcile, serverKey, toServer, worthSaving } from '../draft-core';
 import { span } from './signature';
 import { NEW_VALUE } from '../project-core';
@@ -111,7 +112,8 @@ export function drafts(form: HTMLFormElement): void {
   const remove = (keepalive = false) => {
     onServer = false;
     rev = undefined;
-    void fetch(url, { method: 'DELETE', keepalive }).catch(() => { /* next open drops or pushes */ });
+    // Offline: the delete waits in the device queue (net.ts), else the next open drops or pushes.
+    void fetch(url, { method: 'DELETE', keepalive }).catch(() => void queueLater('DELETE', url));
   };
   // No `isConnected` guard: a form closed (Esc, other thread) within 2 s still sends its last edit.
   const sync = debounce(() => push(), 2000);

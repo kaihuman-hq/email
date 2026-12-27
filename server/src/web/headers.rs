@@ -27,6 +27,9 @@ fn is_static(path: &str) -> bool {
                 | "/manifest.webmanifest"
                 | "/icon-192.png"
                 | "/icon-512.png"
+                | "/offline.html"
+                | "/offline.css"
+                | "/offline.js"
         )
 }
 
@@ -71,4 +74,18 @@ pub async fn headers(State(s): State<AppState>, req: Request, next: Next) -> Res
         h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     }
     res
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_static;
+
+    #[test]
+    fn offline_page_files_are_static() {
+        for p in ["/offline.html", "/offline.css", "/offline.js", "/sw.js"] {
+            assert!(is_static(p), "{p}");
+        }
+        assert!(!is_static("/"));
+        assert!(!is_static("/containers/feed"));
+    }
 }

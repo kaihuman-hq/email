@@ -39,6 +39,7 @@ pub mod search_compound;
 pub mod search_query;
 pub mod search_snap;
 pub mod search_suggest;
+pub mod send_keys;
 pub mod sender_counts;
 pub mod sent;
 pub mod signatures;
@@ -127,6 +128,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (43, include_str!("../../migrations/043_zero.sql")),
     (44, include_str!("../../migrations/044_agent_auth.sql")),
     (45, include_str!("../../migrations/045_agent_data.sql")),
+    (46, include_str!("../../migrations/046_send_keys.sql")),
 ];
 
 #[derive(Debug, thiserror::Error)]

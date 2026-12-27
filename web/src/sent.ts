@@ -10,9 +10,11 @@ import { sendStage } from './progress-core';
 import { addresses } from './islands/separate-core';
 import { SentFiles, parseMeta, type Att } from './attach-core';
 import { afterSend, restorePlace } from './reply-slot-core';
+import { queueFirst } from './net';
+import { toast } from './toast';
 import './v22-b.css';
 
-interface Detail { elt?: Element; target?: Element; successful?: boolean; xhr?: XMLHttpRequest }
+interface Detail { elt?: Element; target?: Element; successful?: boolean; xhr?: XMLHttpRequest; formData?: FormData; parameters?: Record<string, string> }
 
 let before = ''; // thread open in the pane when compose replaced it ('' = the list)
 const drafts = new Map<string, HTMLFormElement>(); // outbox id → form of a send that can still be undone
@@ -55,7 +57,65 @@ function advanceFrom(id: string, to: string): void {
   if (n) { setCursor(n); openRow(n); }
 }
 
+/** The compose form after its mail was handed over (to the server, or to the device queue
+ * offline): remember it for undo, then go back to what was there before. */
+function handedOver(form: HTMLFormElement, id: string | undefined): void {
+  if (id) { drafts.set(id, form); files.remember(id, snap.get(form) ?? []); }
+  // A reply under the thread (v22 WP-B) knows its thread; a pane form uses what it replaced.
+  const inline = form.classList.contains('inline');
+  const thread = inline ? (form.querySelector<HTMLInputElement>('input[name=thread]')?.value ?? '') : before;
+  const body = form.closest<HTMLElement>('.thread-body');
+  form.remove();
+  const after = form.querySelector<HTMLInputElement>('input[name=after]')?.value ?? '';
+  const step = afterSend(inline, after, thread);
+  if (step === 'advance') advanceFrom(thread, after);
+  else if (step === 'back') back();
+  else body?.focus({ preventScroll: true });
+}
+
+/** Offline (native-feel): the mail goes to the device queue (`offline-queue.ts`) and is sent once
+ * the network answers. Its one-time `client_key` makes a replay after a lost answer harmless. */
+async function queueMail(form: HTMLFormElement, data: FormData): Promise<void> {
+  const q = await import('./offline-queue');
+  const body = new URLSearchParams();
+  data.forEach((v, k) => { if (typeof v === 'string') body.append(k, v); });
+  const { local, item } = await q.queueSend(body);
+  delete form.dataset.sendKey; // the queued mail owns it; a restored form gets a new one
+  snap.set(form, parseMeta(form.querySelector<HTMLInputElement>('input[name=atts]')?.dataset.meta));
+  // The form's own listeners (drafts.ts, attachments.ts) take this as a finished send.
+  form.dispatchEvent(new CustomEvent('htmx:afterRequest', { bubbles: false, detail: { successful: true, elt: form } }));
+  handedOver(form, local);
+  const label = new URLSearchParams(body).get('to') ? ` ${(await import('./offline-core')).sendLabel(body.toString())}` : '';
+  toast(`Mail${label} waits for a connection`, () => {
+    void q.take(item).then((had) => {
+      if (had) window.dispatchEvent(new CustomEvent('outbox-cancelled', { detail: { id: local } }));
+      else toast('Already handed to the server: use Undo on its Sending note.');
+    });
+  });
+}
+
 export function initSent(): void {
+  // Every mail carries a one-time key (`db::send_keys`): a send replayed after a lost answer is
+  // answered with the first one, never sent twice. No connection: the mail is queued instead.
+  document.body.addEventListener('htmx:configRequest', (e) => {
+    const d = (e as CustomEvent<Detail>).detail;
+    const form = d.elt;
+    if (e.defaultPrevented || !(form instanceof HTMLFormElement) || form.id !== 'compose' || !d.parameters) return;
+    form.dataset.sendKey ||= crypto.randomUUID();
+    d.parameters.client_key = form.dataset.sendKey;
+    if (!queueFirst() || !d.formData) return;
+    e.preventDefault();
+    void queueMail(form, d.formData);
+  });
+  // A queued mail reached the server's outbox: undo now cancels it there (`undo-toast.ts`).
+  window.addEventListener('offline-sent', (e) => {
+    const { local, id } = (e as CustomEvent<{ local?: string; id?: string }>).detail ?? {};
+    const form = local ? drafts.get(local) : undefined;
+    if (!local || !form) return;
+    drafts.delete(local);
+    const att = files.take(local);
+    if (id) { drafts.set(id, form); files.remember(id, att); }
+  });
   document.body.addEventListener('htmx:beforeSwap', (e) => {
     const d = (e as CustomEvent<Detail>).detail;
     if (d.target?.id !== 'pane' || d.target.querySelector(':scope > #compose')) return; // an inline form keeps the thread
@@ -78,23 +138,22 @@ export function initSent(): void {
     sending.delete(form);
     if (!d.successful) {
       const st = d.xhr?.status ?? 0;
+      // No answer at all: the mail waits on the device (its key stops a double send if the
+      // server did get it).
+      if (st === 0 && form.isConnected) {
+        t?.done();
+        const data = new FormData(form);
+        if (form.dataset.sendKey) data.set('client_key', form.dataset.sendKey);
+        void queueMail(form, data);
+        return;
+      }
       // Errors stay visible with Retry (the form is still there, nothing was sent).
       t?.fail(st === 400 ? 'Check the recipients: the message was not sent.' : st || 'network', () => { if (form.isConnected) form.requestSubmit(); });
       return;
     }
     t?.done(); // the undo toast (islands/undo-toast.ts) takes over
-    const id = /data-outbox-id="([^"]+)"/.exec(d.xhr?.responseText ?? '')?.[1];
-    if (id) { drafts.set(id, form); files.remember(id, snap.get(form) ?? []); }
-    // A reply under the thread (v22 WP-B) knows its thread; a pane form uses what it replaced.
-    const inline = form.classList.contains('inline');
-    const thread = inline ? (form.querySelector<HTMLInputElement>('input[name=thread]')?.value ?? '') : before;
-    const body = form.closest<HTMLElement>('.thread-body');
-    form.remove();
-    const after = form.querySelector<HTMLInputElement>('input[name=after]')?.value ?? '';
-    const step = afterSend(inline, after, thread);
-    if (step === 'advance') advanceFrom(thread, after);
-    else if (step === 'back') back();
-    else body?.focus({ preventScroll: true });
+    delete form.dataset.sendKey; // sent: an undone and edited copy is a new mail
+    handedOver(form, /data-outbox-id="([^"]+)"/.exec(d.xhr?.responseText ?? '')?.[1]);
   });
   // Esc in the composer discards the form (islands/composer.ts); do not leave an empty pane behind.
   document.addEventListener('keydown', (e) => {

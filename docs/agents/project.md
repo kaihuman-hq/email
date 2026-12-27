@@ -33,6 +33,8 @@ Each one was paid for once. The reason is in the topic file named in brackets.
   button of a surface; phones (720px and below) have their own layout. [look]
 - Mobile logic goes into pure `*-core.ts` files with `node --test`. If pnpm refuses a package as too new, wait;
   do not bypass `minimumReleaseAge`. [mobile]
+- Offline: a new own write that may wait offline is a `queueable()` URL (`web/src/offline-core.ts`);
+  every `/send` carries a `client_key`; sign-out answers carry `Clear-Site-Data`. [offline]
 - E2e scripts change the demo's data: start a fresh demo for each. Screenshot scripts write into `docs/design/`;
   restore what you did not mean to change. [rounds]
 
@@ -52,7 +54,7 @@ the answer may be measured already.
 ## Past work: search before you change something
 
 What was built, why, and the known gaps are in `docs/notes/<topic>.md`: `ai`, `calendar-and-keys`, `compose`,
-`integrations`, `lists`, `look`, `mail-sync`, `mobile`, `reader`, `rounds` (studies, merges, mock mode), `search`,
+`integrations`, `lists`, `look`, `mail-sync`, `mobile`, `offline`, `reader`, `rounds` (studies, merges, mock mode), `search`,
 `security-and-agents`, `speed`, `triage`, `views`. They are not loaded; look there before changing an area:
 
 ```bash
