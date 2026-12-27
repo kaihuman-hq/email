@@ -171,7 +171,7 @@ button { font: inherit; color: inherit; }
 .skip:focus { translate: none; }
 :focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
 /* The list itself takes focus for its keys; the cursor row (a lifted card) shows where it is, so no ring round the list. */
-#list #threads:focus-visible { outline: none; }
+:is(.list-view, #list-view-x) :is(.threads, #threads-x):focus-visible { outline: none; }
 .icon { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 /* Key caps (brand kbd): min 20x20, --pane fill, 1px --edge, radius 6. */
 kbd { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 20px; box-sizing: border-box; font: var(--t-kbd); letter-spacing: var(--t-kbd-ls); color: var(--fg2); background: var(--pane); border: 1px solid var(--edge); border-radius: 6px; padding: 0 5px; white-space: nowrap; }
@@ -187,7 +187,7 @@ code { font: var(--fs-12_5) var(--mono); }
 #bar { grid-area: bar; display: flex; align-items: center; gap: 12px; padding: 0 12px; background: var(--bg); border-bottom: 1px solid var(--line); }
 #sidebar { grid-area: side; display: flex; flex-direction: column; gap: 1px; padding: 8px; background: var(--side); border-right: 1px solid var(--line); overflow: auto; }
 #main { grid-area: main; position: relative; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; grid-template-areas: 'list' 'hints'; }
-#list { grid-area: list; container: list / inline-size; overflow: auto; overscroll-behavior: contain; scroll-padding: 60px 0 12px; }
+:is(.list-view, #list-view-x) { grid-area: list; container: list / inline-size; overflow: auto; overscroll-behavior: contain; scroll-padding: 60px 0 12px; }
 #preview { grid-area: preview; display: none; overflow: hidden; background: var(--pane); border-left: 1px solid var(--line); }
 #pane { position: absolute; inset: 0; z-index: 5; display: none; overflow: auto; overscroll-behavior: contain; background: var(--bg); }
 /* Focus moves into the pane, but the whole page gets no outline (inner controls keep their rings). */
@@ -195,7 +195,7 @@ code { font: var(--fs-12_5) var(--mono); }
 #app.has-pane #pane { display: block; animation: rise .12s ease-out; }
 /* The open pane covers the list completely: hide it from focus and assistive tech too (one page, one <h1>). */
 /* content-visibility, not visibility: hiding skips the list's subtree instead of restyling every row (native-feel P1). */
-#app.has-pane #list { content-visibility: hidden; }
+#app.has-pane :is(.list-view, #list-view-x) { content-visibility: hidden; }
 #hints { grid-area: hints; display: flex; gap: 16px; align-items: center; height: 28px; padding: 0 16px; border-top: 1px solid var(--line); background: var(--bg); color: var(--mut); font-size: var(--fs-11_5); white-space: nowrap; overflow: hidden; }
 #hints span { display: inline-flex; gap: 4px; align-items: center; }
 #hints .spacer { flex: 1; }
@@ -287,8 +287,8 @@ input[type=checkbox] { width: 15px; height: 15px; accent-color: var(--acc); marg
 .list-head h1 { font-size: 22px; font-weight: 700; letter-spacing: -0.022em; display: flex; align-items: baseline; gap: 8px; }
 .list-head p { font-size: var(--fs-12_5); color: var(--mut); }
 .list-n { font-size: 12px; font-weight: 500; color: var(--mut); font-variant-numeric: tabular-nums; }
-#threads, .stack-items { list-style: none; margin: 0; padding: 0; }
-#threads { padding-bottom: 24px; }
+:is(.threads, #threads-x), .stack-items { list-style: none; margin: 0; padding: 0; }
+:is(.threads, #threads-x) { padding-bottom: 24px; }
 /* Brand: no rules between rows; rows are separated by space (see "Brand rows" at the end). */
 
 /* One column grid for every row kind (plain rows, stack heads, stack members; list, overview quads, zen):
@@ -307,8 +307,8 @@ input[type=checkbox] { width: 15px; height: 15px; accent-color: var(--acc); marg
 .avatar { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; font-weight: 600; font-size: var(--fs-11); color: hsl(var(--h) 45% var(--av-fg)); background: hsl(var(--h) var(--av-s) var(--av-l)); }
 .pick-box { position: absolute; inset: 4px; display: none; place-items: center; border: 1.5px solid var(--line2); border-radius: 5px; background: var(--card); color: transparent; }
 .pick-box .icon { width: 12px; height: 12px; stroke-width: 3; }
-.thread-row:hover .pick-box, .thread-row.picked .pick-box, #list.picking .pick-box { display: grid; }
-.thread-row:hover .lead > :not(.pick-box), .thread-row.picked .lead > :not(.pick-box), #list.picking .lead > :not(.pick-box) { visibility: hidden; }
+.thread-row:hover .pick-box, .thread-row.picked .pick-box, :is(.list-view, #list-view-x).picking .pick-box { display: grid; }
+.thread-row:hover .lead > :not(.pick-box), .thread-row.picked .lead > :not(.pick-box), :is(.list-view, #list-view-x).picking .lead > :not(.pick-box) { visibility: hidden; }
 .pick-box:hover { border-color: var(--acc); }
 .thread-row.picked .pick-box { background: var(--acc); border-color: var(--acc); color: var(--on-acc); }
 .sender { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -527,7 +527,7 @@ button.fact:hover .icon, button.fact:hover strong { color: inherit; }
 .quad-more:hover { background: var(--hover); color: var(--fg); }
 /* 2x2 that fills the pane, each list scrolling on its own; one column below 1100px or next to the preview. */
 @media (min-width: 1101px) {
-  #app:not(.preview-on) #list:has(> .overview) { display: flex; flex-direction: column; overflow: hidden; }
+  #app:not(.preview-on) :is(.list-view, #list-view-x):has(> .overview) { display: flex; flex-direction: column; overflow: hidden; }
   #app:not(.preview-on) .overview { flex: 1; min-height: 0; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(0, 1fr)); }
   #app:not(.preview-on) .quad-list { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; }
 }
@@ -551,7 +551,7 @@ button.fact:hover .icon, button.fact:hover strong { color: inherit; }
 .decide { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0; }
 .decide-label { color: var(--mut); font-size: var(--fs-12_5); }
 .bulk { padding: 8px 20px; background: var(--side); border-top: 1px solid var(--line); }
-#threads.screener > li { border: 0; }
+:is(.threads, #threads-x).screener > li { border: 0; }
 .screener-row { display: grid; grid-template-columns: minmax(200px, 280px) minmax(0, 1fr) auto; align-items: center; gap: 4px 16px; margin: 0 8px 2px; padding: 8px 12px; border-radius: var(--r-row); }
 /* Narrow list column (preview pane, zen peek): stack who / message / actions. */
 @container list (max-width: 1050px) { .screener-row { grid-template-columns: minmax(0, 1fr); gap: 8px; } }

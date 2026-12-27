@@ -19,3 +19,8 @@ html, body { overscroll-behavior-y: none; }
    Ctrl K lays out only what shows. Sizes match chrome.css (items 40px; group titles 18px of text inside 20px of padding). */
 .palette li.item { content-visibility: auto; contain-intrinsic-size: auto 40px; }
 .palette li.group { content-visibility: auto; contain-intrinsic-size: auto 18px; }
+
+/* Kept views (`view-park.ts`): every list view sits in the same grid cell; a kept one is skipped by
+   the browser (style and layout stay cached) and lies under the current `#list`. */
+.list-view.kept { content-visibility: hidden; opacity: 0; z-index: 0; }
+.list-view:not(.kept) { z-index: 1; }

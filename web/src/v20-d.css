@@ -1,10 +1,10 @@
 /* v20 WP-D: paging tail, folded messages, Parked group, listbox focus. Tokens only. */
 
-#threads:focus-visible { outline: 2px solid var(--acc); outline-offset: -2px; border-radius: var(--r); }
-#threads > li.more { list-style: none; padding: 14px 0; text-align: center; color: var(--mut); font-size: var(--fs-13); }
-#threads > li.more .more-text::before { content: ''; display: inline-block; width: 12px; height: 12px; margin-right: 8px; vertical-align: -2px; border: 2px solid var(--line); border-top-color: var(--acc); border-radius: 50%; animation: more-spin .8s linear infinite; }
+:is(.threads, #threads-x):focus-visible { outline: 2px solid var(--acc); outline-offset: -2px; border-radius: var(--r); }
+:is(.threads, #threads-x) > li.more { list-style: none; padding: 14px 0; text-align: center; color: var(--mut); font-size: var(--fs-13); }
+:is(.threads, #threads-x) > li.more .more-text::before { content: ''; display: inline-block; width: 12px; height: 12px; margin-right: 8px; vertical-align: -2px; border: 2px solid var(--line); border-top-color: var(--acc); border-radius: 50%; animation: more-spin .8s linear infinite; }
 @keyframes more-spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { #threads > li.more .more-text::before { animation: none; } }
+@media (prefers-reduced-motion: reduce) { :is(.threads, #threads-x) > li.more .more-text::before { animation: none; } }
 
 /* Folded messages: header line + one line of text; the frame waits (no document loaded). */
 li.message.folded { cursor: pointer; }

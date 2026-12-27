@@ -20,7 +20,7 @@
   --home-track: oklch(0.26 0.03 268);
 }
 
-#list:has(> .home) { display: block; overflow: auto; }
+:is(.list-view, #list-view-x):has(> .home) { display: block; overflow: auto; }
 .home-head .muted { font-variant-numeric: tabular-nums; }
 .home { display: grid; gap: 16px; padding: 4px 20px 32px; max-width: 1180px; margin: 0 auto; align-content: start; }
 /* Report left; Arrivals over Rules at work right, so neither column ends in a blank area. */

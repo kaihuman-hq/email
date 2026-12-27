@@ -11,7 +11,6 @@ import { addresses } from './islands/separate-core';
 import { SentFiles, parseMeta, type Att } from './attach-core';
 import { afterSend, restorePlace } from './reply-slot-core';
 import { queueFirst } from './net';
-import { toast } from './toast';
 import './v22-b.css';
 
 interface Detail { elt?: Element; target?: Element; successful?: boolean; xhr?: XMLHttpRequest; formData?: FormData; parameters?: Record<string, string> }
@@ -76,22 +75,12 @@ function handedOver(form: HTMLFormElement, id: string | undefined): void {
 /** Offline (native-feel): the mail goes to the device queue (`offline-queue.ts`) and is sent once
  * the network answers. Its one-time `client_key` makes a replay after a lost answer harmless. */
 async function queueMail(form: HTMLFormElement, data: FormData): Promise<void> {
-  const q = await import('./offline-queue');
-  const body = new URLSearchParams();
-  data.forEach((v, k) => { if (typeof v === 'string') body.append(k, v); });
-  const { local, item } = await q.queueSend(body);
   delete form.dataset.sendKey; // the queued mail owns it; a restored form gets a new one
   snap.set(form, parseMeta(form.querySelector<HTMLInputElement>('input[name=atts]')?.dataset.meta));
+  const local = await (await import('./offline-queue')).queueMail(data);
   // The form's own listeners (drafts.ts, attachments.ts) take this as a finished send.
   form.dispatchEvent(new CustomEvent('htmx:afterRequest', { bubbles: false, detail: { successful: true, elt: form } }));
   handedOver(form, local);
-  const label = new URLSearchParams(body).get('to') ? ` ${(await import('./offline-core')).sendLabel(body.toString())}` : '';
-  toast(`Mail${label} waits for a connection`, () => {
-    void q.take(item).then((had) => {
-      if (had) window.dispatchEvent(new CustomEvent('outbox-cancelled', { detail: { id: local } }));
-      else toast('Already handed to the server: use Undo on its Sending note.');
-    });
-  });
 }
 
 export function initSent(): void {

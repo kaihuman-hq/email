@@ -60,7 +60,7 @@ pub fn page(groups: &[Group]) -> Markup {
         header.list-head.zen-head {
             div { h1 { "Everything but Done" } }
         }
-        div #threads data-container="" data-zen-all {
+        div #threads.threads data-container="" data-zen-all {
             @for (c, rows, more) in groups {
                 section.zen-group data-zen-group=(c.as_str()) {
                     h2.zen-group-head { (icon(c.as_str())) (label(*c)) }

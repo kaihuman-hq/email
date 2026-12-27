@@ -1,0 +1,10 @@
+// Kept views (native-feel): `main.ts` asks these before it paints a list view. `view-park.ts`
+// (late chunk) fills them in; until it is loaded, every view is built from HTML as before.
+export const views = {
+  /** URL of the view on screen (or being opened), kept up to date by `main.ts`. */
+  now: '',
+  /** Bring back the kept element of `url` as `#list`; false when there is none. */
+  take: (_from: string, _url: string): boolean => false,
+  /** Keep the current `#list` as the view `from` and put an empty `#list` in its place; returns it. */
+  leave: (_from: string): HTMLElement | null => null,
+};

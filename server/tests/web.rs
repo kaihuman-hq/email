@@ -731,7 +731,7 @@ async fn default_view_counts_and_row_meta() {
     let (_, shell, _) = call(&c.app, get("/"), true).await;
     assert!(
         shell.contains(
-            r#"<section id="list" aria-label="Conversations" hx-get="/containers/needs-answer""#
+            r#"<section id="list" class="list-view" aria-label="Conversations" hx-get="/containers/needs-answer""#
         ),
         "{shell}"
     );
