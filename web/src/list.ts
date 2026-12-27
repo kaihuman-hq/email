@@ -99,6 +99,14 @@ function paintAria(row: HTMLElement | null): void {
   else box.removeAttribute('aria-activedescendant');
 }
 
+let scrollLater = false;
+/** The list is shown again (reader closed): bring the cursor into view if it moved meanwhile. */
+export function flushScroll(): void {
+  if (!scrollLater) return;
+  scrollLater = false;
+  cursor()?.scrollIntoView({ block: 'nearest' });
+}
+
 export function setCursor(row: HTMLElement | null, scroll = true): void {
   document.querySelectorAll('#list .thread-row.selected').forEach((r) => r.classList.remove('selected'));
   // A class, not `.screener-row:has(.selected)`: that rule restyled the whole list on every move.
@@ -116,7 +124,11 @@ export function setCursor(row: HTMLElement | null, scroll = true): void {
   const all = rows();
   lastOrder = all.map(keyOf);
   cursorIndex = Math.max(0, all.indexOf(row));
-  if (scroll) row.scrollIntoView({ block: 'nearest' });
+  // While a thread is open the list is hidden (content-visibility): scroll once it shows again.
+  if (scroll) {
+    if (document.getElementById('app')?.classList.contains('has-pane')) scrollLater = true;
+    else row.scrollIntoView({ block: 'nearest' });
+  }
   document.dispatchEvent(new CustomEvent('cursor-change', { detail: row }));
 }
 

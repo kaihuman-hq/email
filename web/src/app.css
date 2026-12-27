@@ -837,6 +837,7 @@ a.agenda-summary:hover { text-decoration: underline; }
 .toast .toast-close { border: 0; padding: 0 8px; font-size: var(--fs-18); line-height: 1; }
 
 /* ── Command palette & pickers ─────────────────────── */
+.palette-backdrop[hidden] { display: none; }
 .palette-backdrop { position: fixed; inset: 0; z-index: 40; display: grid; place-items: start center; padding: 14vh 16px 16px; animation: fade .1s ease-out; }
 .palette { overflow: hidden; }
 .palette-input { display: flex; align-items: center; color: var(--mut); }

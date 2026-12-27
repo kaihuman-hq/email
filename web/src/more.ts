@@ -136,7 +136,7 @@ export function initMore(): void {
     if (e.ctrlKey || e.metaKey || e.altKey || typing(e.target)) return;
     if (chord.step(e.key, Date.now())) return; // second key of `g x` / `* x` is not ours
     if (translateKey(e.key, remap(), KEYMAP) !== 'G') return; // Shift G, remappable (row list:Shift G)
-    if (document.getElementById('app')?.classList.contains('has-pane') || document.querySelector('dialog[open], .palette')) return;
+    if (document.getElementById('app')?.classList.contains('has-pane') || document.querySelector('dialog[open], .palette-backdrop:not([hidden])')) return;
     if (!document.getElementById('threads')) return;
     e.preventDefault();
     void loadAll().then(() => {

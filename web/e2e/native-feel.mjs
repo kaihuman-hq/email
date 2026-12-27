@@ -1,19 +1,31 @@
 // native-feel P1 (desktop feels like an app): timing of everyday input at 4x CPU, then the native
 // behaviours. Needs a fresh mock demo (it marks mail done).
-//   node web/e2e/native-feel.mjs [base] [cpu=4] [runs=3]
+//   [DIST=web/dist] node web/e2e/native-feel.mjs [base] [cpu=4] [runs=3]
+// DIST serves /assets/* from another web build (A/B against one demo binary).
 // Timing: `inp` = Event Timing duration (key or click until the next painted frame, as Chrome's
 // INP), `vis` = until the target is painted; median of runs; PASS / MISS per budget (soft).
 // Behaviour checks (history, title, right click, tooltips, cursor) fail the script.
 import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 
 const base = process.argv[2] ?? 'http://127.0.0.1:8097';
 const rate = Number(process.argv[3] ?? 4);
 const runs = Number(process.argv[4] ?? 3);
 const b = await chromium.launch();
 
+async function dist(p) {
+  if (!process.env.DIST) return;
+  await p.route(/\/assets\/(.*)$/, (r) => {
+    const f = process.env.DIST + new URL(r.request().url()).pathname;
+    if (!existsSync(f)) return r.continue();
+    return r.fulfill({ path: f, contentType: f.endsWith('.css') ? 'text/css' : f.endsWith('.js') ? 'text/javascript' : undefined });
+  });
+}
+
 async function open(ctx) {
   const p = await ctx.newPage();
+  await dist(p);
   const cdp = await ctx.newCDPSession(p);
   await p.goto(base + '/#needs-answer');
   await p.waitForSelector('#list .thread-row');
@@ -34,7 +46,7 @@ const steps = [
   ['e Done', 80, k('e')],
   ['g f Feed (cached)', 200, chord('g', 'f'), "location.hash.startsWith('#feed') && !!document.querySelector('#list .thread-row')"],
   ['g o Overview', 300, chord('g', 'o'), "!!document.querySelector('#list .quad .thread-row')"],
-  ['Ctrl K palette', 60, k('Control+k'), "!!document.querySelector('.palette input')"],
+  ['Ctrl K palette', 60, k('Control+k'), "!!document.querySelector('.palette-backdrop:not([hidden]) .palette input')"],
   ['Esc palette', 40, k('Escape')],
   ['c compose', 150, k('c'), "!!document.querySelector('#compose')"],
   ['Esc compose', 80, k('Escape')],
@@ -76,6 +88,7 @@ for (const [label, budget] of steps) {
 // Behaviour (1x CPU).
 const ctx = await b.newContext({ viewport: { width: 1440, height: 900 } });
 const p = await ctx.newPage();
+await dist(p);
 await p.goto(base + '/#needs-answer');
 await p.waitForSelector('[data-island=keys][data-mounted]', { state: 'attached' });
 await p.waitForTimeout(3000);

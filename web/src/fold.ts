@@ -46,7 +46,7 @@ export function initFold(): void {
   document.addEventListener('keydown', (e) => {
     if (!reading() || typing(e.target) || e.ctrlKey || e.metaKey || e.altKey) return;
     if (chord.step(e.key, Date.now())) return; // second key of `g x` / `* x` is not ours
-    if (document.querySelector('dialog[open], .palette')) return;
+    if (document.querySelector('dialog[open], .palette-backdrop:not([hidden])')) return;
     const all = messages();
     if (!all.length) return;
     // Key remap (namespace `reader`, rows fold-*): a target acts as the original key, a freed original is dead.

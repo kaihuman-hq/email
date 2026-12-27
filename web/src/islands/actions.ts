@@ -1,5 +1,5 @@
 import htmx from 'htmx.org';
-import { clearPicks, cursor, cursorToRestored, isHead, members, pickedCount, removeRows, setCursor, stackOf, targets, type Target } from '../list';
+import { clearPicks, cursor, cursorToRestored, flushScroll, isHead, members, pickedCount, removeRows, setCursor, stackOf, targets, type Target } from '../list';
 import { runUndo, toast } from '../toast';
 import { threadIdOf, threads } from '../thread-cache.ts';
 import { failedPost, own, withRetry } from '../net.ts';
@@ -87,7 +87,7 @@ export function closeReader(): void {
     }, 0));
   }
   // The hidden list (content-visibility) skipped the cursor's scrolls while reading: catch up now.
-  cursor()?.scrollIntoView({ block: 'nearest' });
+  flushScroll();
   paneClosed();
   syncTitle();
 }

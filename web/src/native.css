@@ -13,3 +13,9 @@ html, body { overscroll-behavior-y: none; }
 .tip kbd { font: var(--t-kbd); padding: 0 4px; border-radius: 4px; background: color-mix(in oklab, var(--bg) 18%, transparent); color: inherit; }
 @keyframes tip-in { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .tip { animation: none; } }
+
+
+/* Palette (cleanup round): ~100 commands; rows out of the list's scroll box skip layout, so
+   Ctrl K lays out only what shows. Sizes match chrome.css (items 40px; group titles 18px of text inside 20px of padding). */
+.palette li.item { content-visibility: auto; contain-intrinsic-size: auto 40px; }
+.palette li.group { content-visibility: auto; contain-intrinsic-size: auto 18px; }
