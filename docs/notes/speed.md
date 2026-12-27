@@ -39,3 +39,23 @@
 ## Cleanup round: what CSS costs, date formatters, palette kept mounted, Esc without forced scroll
 
 - native-feel cleanup (2026-12-27; same PR as phase 1): measured before trimming CSS. Chrome selector stats (`disabled-by-default-blink.debug` trace, `/mnt/project-files/native-feel/selstats.mjs`) put all selector matching of `g o` at ~6 ms (1x); 423 custom properties on every element cost nothing measurable (adding 400 more: same); re-inserting 43 rows costs 16 ms at 4x. So deleting or merging CSS files would not speed anything up: not done. Where the time is (4x, inclusive JS profile, `incl.mjs`): `g o` keydown ~190 ms = the list-cache paint inside `htmx:beforeRequest` (htmx swap, `processNode` ~40 ms, the hx-on XPath scan ~15 ms, `parseHTML` ~23 ms, `focus()` / `rehover` forced layouts ~28 ms) for ~1,250 elements (72 quad rows, 16 shown). `content-visibility: auto` on quad rows was tried: style down, layout up (102 vs 64 ms), no gain, not kept. Done: `time.ts` reuses one `Intl.DateTimeFormat` per option set (`toLocale*String(…, opts)` made one per call; ~20 ms per view switch at 4x); `list.ts::setCursor` defers the scroll while the reader hides the list and `closeReader` calls `flushScroll` (no forced layout on Esc when the cursor did not move); the palette stays mounted (`.palette-backdrop[hidden]`; checks for an open palette now use `.palette-backdrop:not([hidden])` in keys, filters, fold, more, settings, sweep, categories, `e2e/v21-a.mjs`) and its rows have `content-visibility: auto` (sizes in `native.css`: items 40px, group titles 18px content). Numbers (4x, median of 5, main+P1 -> this): j in reader 104 -> 64-72 ms, Esc to list 91 -> 79, Ctrl K 107 -> 84-86 (JS 43 -> 22; the rest is style and paint of the list), g o 332 -> 302-326 (noise). Gaps: Overview and view switches are bound by page size and htmx swap work; the next step is fewer elements per row or rendering only visible rows (phase 3).
+
+## Drawing only the rows on screen: rows after the fold wait in a template
+
+- Owner asked 2026-12-27 ("drawing only the rows on screen"). A view switch at 4x CPU was ~90 ms of
+  script (htmx swap: parse, `processNode`, forced style in `focus`) plus ~110 ms of style, layout
+  and paint for the new rows (Overview: ~1,250 elements, Feed: ~860).
+- Server: `templates::list_items_folded` puts the items from `LIST_FOLD` (20) on, and in each
+  Overview card from `FOLD` (8) on, inside `<template data-later>`. Template content is parsed but
+  gets no style, layout or htmx processing. `aria-selected` stays on the first item only.
+- Browser (`web/src/later.ts`): `drawAfterPaint` (from `main.ts` afterSwap of `#list`) draws the
+  templates one frame after the view is painted. `initLater` draws them at once on any keydown,
+  pointerdown, wheel or scroll, the morph extension draws them in the page and in the answer
+  before comparing, and `list.ts::restore` draws them first when the cursor to restore, a pick
+  or an open stack is inside one. Drawn rows get `localizeTimes`.
+- Measured (Event Timing of the key, median of 5, same build with and without the fold): g f
+  176-192 -> 144-168 ms, g o 208-216 -> 184-192 ms. Only ~15 %: the swap itself (script) and the
+  cards' chrome stay. `native-feel.mjs` "vis" counts the frame after the drawing, so it shows no
+  gain there. The next big step would be keeping a view's nodes when leaving it (no parse,
+  `processNode` or new style on return), which changes how `#list` is swapped.
+- app.js is 254,682 B (budget 255,000): the next feature must be a lazy chunk.

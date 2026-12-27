@@ -34,6 +34,7 @@ import './reader.css';
 import './compose-head.css';
 import './forced-colors.css';
 import './native.css';
+import { drawAfterPaint, initLater } from './later';
 import htmx from 'htmx.org';
 document.addEventListener('click', (e) => {
   const b = (e.target as Element).closest<HTMLElement>('.codeblock [data-copy]');
@@ -109,6 +110,7 @@ document.addEventListener('htmx:afterSettle', (e) => {
   if (t?.id === 'list' && (!a || a === document.body)) document.getElementById('threads')?.focus({ preventScroll: true });
 }, true);
 initMotion();
+initLater();
 initRowActions();
 initTouch();
 initExport();
@@ -375,6 +377,7 @@ document.body.addEventListener('htmx:afterSwap', (e) => {
     restore(isNew);
     if (!isNew && list) list.scrollTop = top;
     if (!refreshed) fresh = false;
+    drawAfterPaint(); // Overview rows below the fold (`later.ts`)
   }
   // A thread, compose or rules page opens in place, over the list.
   if (target?.id === 'pane') {

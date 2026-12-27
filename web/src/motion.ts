@@ -2,6 +2,7 @@
 // (idiomorph): nodes that did not change stay untouched, so nothing blinks. Rows that go
 // collapse and fade; rows that arrive grow in. All motion is off under prefers-reduced-motion.
 import { keepLazy } from './morph-core';
+import { drawLater } from './later';
 import htmx from 'htmx.org';
 import { Idiomorph } from 'idiomorph';
 import { ensureActions } from './row-actions';
@@ -144,6 +145,9 @@ export function initMotion(): void {
       // Records of nodes the morph moved (removed and added again), read synchronously below.
       const watch = new MutationObserver(() => {});
       watch.observe(target, { childList: true, subtree: true });
+      // A refresh compares every row: rows still waiting to be drawn (`later.ts`) take part.
+      drawLater(target);
+      drawLater(fragment as DocumentFragment);
       keepClientParts(target, fragment as DocumentFragment);
       Idiomorph.morph(target, [...(fragment as DocumentFragment).childNodes], {
         morphStyle: 'innerHTML',

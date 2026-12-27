@@ -1188,6 +1188,23 @@ pub(super) fn list_items_in(
     now: i64,
     listbox: bool,
 ) -> Markup {
+    list_items_folded(rows, container, stacked, now, listbox, usize::MAX)
+}
+
+/// Items a list draws at once (more than fit at 1440 x 900); the rest wait in
+/// `<template data-later>` until the list is on screen (`web/src/later.ts`).
+pub(super) const LIST_FOLD: usize = 20;
+
+/// [`list_items_in`] with the items from `fold` on inside `<template data-later>`: parsed with
+/// the page but given no style, layout or script until the first paint is done.
+pub(super) fn list_items_folded(
+    rows: &[(ThreadRow, RowMeta)],
+    container: &str,
+    stacked: bool,
+    now: i64,
+    listbox: bool,
+    fold: usize,
+) -> Markup {
     let devs: Vec<Option<DevInfo>> = rows.iter().map(|(t, m)| parse_row(t, m)).collect();
     let cands: Vec<Cand> = rows
         .iter()
@@ -1201,10 +1218,13 @@ pub(super) fn list_items_in(
             ts: t.last_message_at,
         })
         .collect();
-    html! {
-        @for (n, slot) in group(&cands).into_iter().enumerate() {
+    let slots: Vec<(usize, Slot)> = group(&cands).into_iter().enumerate().collect();
+    let cut = fold.min(slots.len());
+    let item = |n: usize, slot: &Slot| -> Markup {
+        html! {
             @match slot {
                 Slot::One(i) => {
+                    @let i = *i;
                     @if listbox {
                         li role="option" id=(row_id(&rows[i].0)) aria-selected=(n == 0) data-kind=[rows[i].1.kind] { (thread_row(&rows[i].0, &rows[i].1, None, now, true)) }
                     } @else {
@@ -1213,10 +1233,16 @@ pub(super) fn list_items_in(
                 }
                 Slot::Stack(_, ms) => {
                     @if let Some(g) = rows[ms[0]].1.group.as_ref() {
-                        (stack_item(g, &ms, rows, &devs, container, now, listbox))
+                        (stack_item(g, ms, rows, &devs, container, now, listbox))
                     }
                 }
             }
+        }
+    };
+    html! {
+        @for (n, slot) in &slots[..cut] { (item(*n, slot)) }
+        @if cut < slots.len() {
+            template data-later { @for (n, slot) in &slots[cut..] { (item(*n, slot)) } }
         }
     }
 }
@@ -1354,7 +1380,7 @@ fn thread_list_in(
         }
         ul #threads role="listbox" aria-label=(label(c)) tabindex="0" data-container=(c.as_str())
             data-loaded=[page.as_ref().map(|(p, _)| p.offset + p.size)] {
-            (list_items_in(rows, c.as_str(), true, now, true))
+            (list_items_folded(rows, c.as_str(), true, now, true, LIST_FOLD))
             @if let Some((_, t)) = page { (t) }
         }
         @if let Some(t) = trailing { (t) }
@@ -1380,7 +1406,7 @@ fn view_list(
             @if let Some(b) = bar.filter(|b| b.active()) { (super::empty::filtered(&b.base)) }
             @else { (super::empty::view(view, icon_name, &h.empty.0, &h.empty.1)) }
         }
-        ul #threads role="listbox" aria-label=(title) tabindex="0" data-container="" { (list_items_in(rows, "", false, now, true)) (page) }
+        ul #threads role="listbox" aria-label=(title) tabindex="0" data-container="" { (list_items_folded(rows, "", false, now, true, LIST_FOLD)) (page) }
     }
 }
 
@@ -2508,6 +2534,28 @@ mod tests {
             key: key.into(),
             title: title.into(),
         })
+    }
+
+    #[test]
+    fn long_lists_draw_the_first_items_and_keep_the_rest_for_later() {
+        let rows: Vec<_> = (1..=30)
+            .map(|i| {
+                (
+                    row(i, &format!("S{i}"), "", 0),
+                    meta("A", &format!("a{i}@x.com")),
+                )
+            })
+            .collect();
+        let h = thread_list(Container::NeedsAnswer, &rows, 30).into_string();
+        let (now, later) = h.split_once("<template data-later>").expect("later items");
+        assert_eq!(now.matches("<li ").count(), LIST_FOLD, "{now}");
+        assert_eq!(later.matches("<li ").count(), 30 - LIST_FOLD);
+        // One cursor start only: the first item, not the first one after the fold.
+        assert_eq!(h.matches(r#"aria-selected="true""#).count(), 1);
+        assert!(now.contains(r#"aria-selected="true""#));
+        // Short lists have no template.
+        let h = thread_list(Container::NeedsAnswer, &rows[..LIST_FOLD], 20).into_string();
+        assert!(!h.contains("<template"), "{h}");
     }
 
     #[test]

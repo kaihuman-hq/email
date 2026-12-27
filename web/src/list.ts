@@ -1,5 +1,6 @@
 // List state that must survive fragment swaps: cursor row, picked rows, open stacks.
 import { leave } from './motion';
+import { drawLater } from './later';
 import { afterRemoval, restoredCursor } from './cursor-core';
 import { rowShown } from './rows-core';
 import { otherTab, pickTab } from './overview-tab-core';
@@ -327,6 +328,16 @@ let topSet = false;
 /** The list was scrolled to the top before a view swap (main.ts `dropRows`): `restore` skips that. */
 export const atTop = (): void => { topSet = true; };
 
+/** A waiting template holds the cursor to restore, a pick or an open stack. */
+function needsLater(l: HTMLElement): boolean {
+  const keys = [wanted, cursorKey, ...picked].filter(Boolean);
+  return [...l.querySelectorAll<HTMLTemplateElement>('template[data-later]')].some((t) =>
+    keys.some((k) => k.startsWith('stack:')
+      ? t.content.querySelector(`li.stack[data-stack="${CSS.escape(k.slice(6))}"]`)
+      : t.content.querySelector(`.thread-row[data-thrid="${CSS.escape(k)}"]`))
+    || [...openStacks].some((k) => t.content.querySelector(`li.stack[data-stack="${CSS.escape(k)}"]`)));
+}
+
 export function restore(fresh: boolean): void {
   const l = list();
   if (!l) return;
@@ -350,6 +361,9 @@ export function restore(fresh: boolean): void {
     markQuad(first);
     if (fresh) cursorKey = quadCursor[quadKey] ?? '';
   }
+  // Rows after the fold wait in templates (`later.ts`): draw them now when the cursor to restore
+  // or an open stack is among them.
+  if (l.querySelector('template[data-later]') && needsLater(l)) drawLater(l);
   l.querySelectorAll<HTMLElement>('li.stack').forEach((s) => {
     if (s.dataset.stack && openStacks.has(s.dataset.stack)) toggleStack(s, true);
   });
