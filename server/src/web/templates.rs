@@ -79,7 +79,7 @@ pub fn shell() -> Markup {
             body {
                 div #app {
                     aside #sidebar hx-get="/sidebar" hx-trigger="load, mail-changed from:body" hx-swap="morph" hx-disinherit="hx-swap" {}
-                    section #list aria-label="Conversations" hx-get="/containers/needs-answer" hx-trigger="load" {}
+                    section id="list" class="list-view" aria-label="Conversations" hx-get="/containers/needs-answer" hx-trigger="load" {}
                     main #pane {}
                 }
                 div #toast-root {}
@@ -1165,7 +1165,7 @@ pub fn screener_list_with(
                 (decide_buttons())
             }
         }
-        ul #threads.screener tabindex="-1" data-container="screener" {
+        ul #threads.threads.screener tabindex="-1" data-container="screener" {
             @for r in rows { (screener_row(r, now, dest.get(&r.thread.gm_thrid).copied())) }
         }
     }
@@ -1378,7 +1378,7 @@ fn thread_list_in(
             @if let Some(b) = bar.filter(|b| b.active()) { (super::empty::filtered(&b.base)) }
             @else { (super::empty::view(c.as_str(), c.as_str(), &h.empty.0, &h.empty.1)) }
         }
-        ul #threads role="listbox" aria-label=(label(c)) tabindex="0" data-container=(c.as_str())
+        ul #threads.threads role="listbox" aria-label=(label(c)) tabindex="0" data-container=(c.as_str())
             data-loaded=[page.as_ref().map(|(p, _)| p.offset + p.size)] {
             (list_items_folded(rows, c.as_str(), true, now, true, LIST_FOLD))
             @if let Some((_, t)) = page { (t) }
@@ -1406,7 +1406,7 @@ fn view_list(
             @if let Some(b) = bar.filter(|b| b.active()) { (super::empty::filtered(&b.base)) }
             @else { (super::empty::view(view, icon_name, &h.empty.0, &h.empty.1)) }
         }
-        ul #threads role="listbox" aria-label=(title) tabindex="0" data-container="" { (list_items_folded(rows, "", false, now, true, LIST_FOLD)) (page) }
+        ul #threads.threads role="listbox" aria-label=(title) tabindex="0" data-container="" { (list_items_folded(rows, "", false, now, true, LIST_FOLD)) (page) }
     }
 }
 
@@ -1483,7 +1483,7 @@ pub fn dev_list(rows: &[(ThreadRow, RowMeta)]) -> Markup {
         @if rows.is_empty() {
             (super::empty::view("dev", "github", "No dev mail", "GitHub, CI, deploy and package notifications collect here."))
         }
-        ul #threads role="listbox" aria-label="Dev" tabindex="0" data-container="" { (list_items(rows, "", true, now)) }
+        ul #threads.threads role="listbox" aria-label="Dev" tabindex="0" data-container="" { (list_items(rows, "", true, now)) }
     }
 }
 
@@ -1686,7 +1686,7 @@ fn search_results_in(
             @else if filtered { (super::empty::filtered(&st::url(&st::cleared(q)))) }
             @else { (super::empty::view("search", "search", &help::search().empty.0, &help::search().empty.1)) }
         }
-        ul #threads role="listbox" aria-label="Search results" tabindex="0" {
+        ul #threads.threads role="listbox" aria-label="Search results" tabindex="0" {
             @for (n, (h, m)) in hits.iter().enumerate() {
                 @let ex = (!h.excerpt.is_empty()).then_some(h.excerpt.as_str());
                 li role="option" id=(row_id(&h.thread)) aria-selected=(n == 0) { (search_row(h, m, ex, now, &ctx.words)) }
@@ -2344,7 +2344,7 @@ mod tests {
         // Screener's "Allow into" select, where y / b / e do nothing (v22 merge).
         let s = screener_list(&[], 0).into_string();
         assert!(
-            s.contains(r#"<ul class="screener" id="threads" tabindex="-1""#),
+            s.contains(r#"<ul class="threads screener" id="threads" tabindex="-1""#),
             "{s}"
         );
         assert!(dev_list(&[]).into_string().contains(r#"tabindex="0""#));
@@ -2916,7 +2916,7 @@ mod tests {
             "{h}"
         );
         let v = needs_action_list(&rows).into_string();
-        assert!(v.contains(r#"<ul id="threads" role="listbox" aria-label="Needs you" tabindex="0" data-container="">"#), "{v}");
+        assert!(v.contains(r#"<ul class="threads" id="threads" role="listbox" aria-label="Needs you" tabindex="0" data-container="">"#), "{v}");
         assert!(!needs_action_list(&[]).into_string().contains("<li"));
     }
 

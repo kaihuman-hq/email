@@ -41,3 +41,15 @@ test('no :has() on the root elements or on the cursor (.selected) outside phone 
   }
   assert.deepEqual(bad, []);
 });
+
+// Kept views (`view-park.ts`): `#list` and `#threads` move between elements when a view is left and
+// shown again. A rule on those ids would restyle the whole view on each move: select `.list-view` /
+// `.threads` (`:is(.list-view, #list-view-x)` where the id's weight is needed).
+test('no CSS rule selects the #list or #threads id', () => {
+  const bad: string[] = [];
+  for (const f of files) {
+    const css = readFileSync(new URL(f, dir), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+    for (const m of css.matchAll(/#(list|threads)(?![\w-])/g)) bad.push(`${f}: ${css.slice(Math.max(0, m.index - 30), m.index + 12).trim()}`);
+  }
+  assert.deepEqual(bad, []);
+});

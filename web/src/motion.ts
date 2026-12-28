@@ -41,7 +41,7 @@ function handOver(el: HTMLElement): void {
   if (pointer.x < r.left || pointer.x > r.right || pointer.y < r.top || pointer.y > r.bottom) return;
   // The first visible row after the leaving one in document order, across stack and group borders:
   // the leaving row collapses and everything below slides up by its height.
-  const row = [...document.querySelectorAll<HTMLElement>('.thread-row')].find((r) =>
+  const row = [...document.querySelectorAll<HTMLElement>('#list .thread-row')].find((r) =>
     !!(el.compareDocumentPosition(r) & Node.DOCUMENT_POSITION_FOLLOWING) && !el.contains(r) && !r.closest('li.leaving') && r.offsetParent);
   if (!row) return;
   clearHover();

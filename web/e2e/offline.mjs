@@ -122,7 +122,12 @@ await p.waitForFunction(async () => (await new Promise((done) => {
   const r = indexedDB.open('mail-offline', 1);
   r.onsuccess = () => { const q = r.result.transaction('queue').objectStore('queue').count(); q.onsuccess = () => { r.result.close(); done(q.result); }; };
 })) === 0, null, { timeout: 20_000 });
-const done = await p.evaluate(async () => (await fetch('/containers/done', { headers: { 'HX-Request': 'true' } })).text());
+// The Done list can lag the move's answer by a moment: ask again for up to 5 s.
+let done = '';
+for (let i = 0; i < 20 && !done.includes(`data-thrid="${doneId}"`); i++) {
+  if (i) await p.waitForTimeout(250);
+  done = await p.evaluate(async () => (await fetch('/containers/done', { headers: { 'HX-Request': 'true' } })).text());
+}
 assert.ok(done.includes(`data-thrid="${doneId}"`), 'the queued Done reached the server');
 assert.equal(sends, 2, 'the reply and the new mail reached the server outbox');
 step('online again: the move and the mail were sent, in order');

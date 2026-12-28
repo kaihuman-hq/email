@@ -35,6 +35,7 @@ import './compose-head.css';
 import './forced-colors.css';
 import './native.css';
 import { drawAfterPaint, initLater } from './later';
+import { views } from './view-park-hook';
 import htmx from 'htmx.org';
 document.addEventListener('click', (e) => {
   const b = (e.target as Element).closest<HTMLElement>('.codeblock [data-copy]');
@@ -182,7 +183,8 @@ if (boot && !sameList(boot, initialList)) {
 }
 
 const app = document.getElementById('app');
-const list = document.getElementById('list');
+// Kept views (`view-park.ts`) swap which element is `#list`: always look it up.
+const listEl = (): HTMLElement | null => document.getElementById('list');
 const q = document.getElementById('q') as HTMLInputElement | null;
 const backToContainer = () => void htmx.ajax('get', state.containerUrl, '#list');
 let fresh = true; // next list swap shows another view (not a refresh of the same one)
@@ -210,12 +212,22 @@ document.body.addEventListener('htmx:beforeRequest', (e) => {
     if (!url.startsWith('/search')) state.containerUrl = url;
     // v20: another view seen before paints its last copy now; the answer morphs into it.
     const copy = change && cacheable(url) ? lists.get(url) : undefined;
+    const from = shown.url;
+    views.now = url;
     painted = '';
-    if (copy && list) {
+    // Kept views: the element of a view seen before comes back as it was (no parse, no new style).
+    if (copy && views.take(from, url)) {
+      const el = listEl()!;
+      painted = url;
+      paintedHtml = ''; // the kept rows may differ from any copy: the answer is always morphed in
+      for (const name of ['htmx:afterSwap', 'htmx:afterSettle']) el.dispatchEvent(new CustomEvent(name, { bubbles: true, detail: { target: el, elt: el } }));
+    } else if (copy && listEl()) {
       // Emptied first: htmx's per-node cleanup of the old rows costs more than the paint. fix2: at
       // scroll 0 while layout is clean (`dropRows`), so `restore` does not force a layout of the copy.
-      dropRows(list);
-      htmx.swap(list, copy, { swapStyle: 'innerHTML' } as never, { eventInfo: { target: list, elt: list } } as never);
+      // A view that can be kept leaves its element in the page instead (`views.leave`).
+      const el = views.leave(from) ?? listEl()!;
+      dropRows(el);
+      htmx.swap(el, copy, { swapStyle: 'innerHTML' } as never, { eventInfo: { target: el, elt: el } } as never);
       painted = url;
       paintedHtml = copy;
     }
@@ -242,7 +254,12 @@ document.body.addEventListener('htmx:beforeSwap', (e) => {
   }
   // fix WP-6: a view change replaces every row. htmx's per-node cleanup of the old rows (removeChild
   // + cleanup events per node) was ~40% of `g z` at 4x; islands still get their dispose event.
-  if (d.target?.id === 'list' && fresh && d.swapOverride !== 'morph' && (d as { shouldSwap?: boolean }).shouldSwap !== false) dropRows(d.target);
+  if (d.target?.id === 'list' && fresh && d.swapOverride !== 'morph' && (d as { shouldSwap?: boolean }).shouldSwap !== false) {
+    // A view that can be kept stays in the page; the answer goes into a new, empty `#list`.
+    const next = views.leave(shown.url);
+    if (next) (d as { target?: Element }).target = next;
+    dropRows(next ?? d.target);
+  }
   const id = threadIdOf(url);
   if (d.target?.id === 'pane' && id && /^\/threads\/\d+$/.test(url)) {
     threads.put(id, d.serverResponse);
@@ -298,7 +315,7 @@ function loadFailed(e: Event): void {
     void htmx.ajax('get', url, `#${t.id}`);
   });
   t.replaceChildren(box);
-  if (t.id === 'pane') { app?.classList.add('has-pane'); list?.setAttribute('inert', ''); }
+  if (t.id === 'pane') { app?.classList.add('has-pane'); listEl()?.setAttribute('inert', ''); }
   btn.focus();
 }
 document.body.addEventListener('htmx:responseError', loadFailed);
@@ -341,7 +358,7 @@ q?.addEventListener('keydown', (e) => {
 let focusWasIdle = false;
 document.addEventListener('htmx:beforeSwap', (e) => {
   focusWasIdle = !document.activeElement || document.activeElement === document.body;
-  if (((e as CustomEvent).detail?.target as Element | undefined)?.id === 'list') top = list?.scrollTop ?? 0;
+  if (((e as CustomEvent).detail?.target as Element | undefined)?.id === 'list') top = listEl()?.scrollTop ?? 0;
 });
 document.addEventListener('htmx:afterSettle', (e) => {
   const t = (e as CustomEvent).detail?.target as Element | undefined;
@@ -375,7 +392,7 @@ document.body.addEventListener('htmx:afterSwap', (e) => {
     const hash = zenHash(toHash(state.listUrl));
     if (hash) viewHash(hash, isNew);
     restore(isNew);
-    if (!isNew && list) list.scrollTop = top;
+    if (!isNew && target) (target as HTMLElement).scrollTop = top;
     if (!refreshed) fresh = false;
     drawAfterPaint(); // Overview rows below the fold (`later.ts`)
   }
@@ -383,7 +400,7 @@ document.body.addEventListener('htmx:afterSwap', (e) => {
   if (target?.id === 'pane') {
     delete (target as HTMLElement).dataset.closing;
     app?.classList.add('has-pane');
-    list?.setAttribute('inert', '');
+    listEl()?.setAttribute('inert', '');
     target.scrollTop = 0;
     const id = target.querySelector<HTMLElement>(':scope > article[data-thrid]')?.dataset.thrid;
     if (id) paneShown(id);

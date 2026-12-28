@@ -15,9 +15,11 @@ import { initSuggest } from './suggest-toast';
 import { initTooltips } from './tooltip';
 // Offline queue: actions and mail written without a connection, sent once it is back.
 import { initOffline } from './offline-queue';
+// Kept views: going back to a list view shows its element again (`view-park.ts`).
+import { initViewPark } from './view-park';
 
 export function initLate(): void {
-  for (const f of [initNotify, initZero, initBuildCheck, initHome, initViewPills, initProposals, initSweep, initSuggest, initTooltips, initOffline]) {
+  for (const f of [initNotify, initZero, initBuildCheck, initHome, initViewPills, initProposals, initSweep, initSuggest, initTooltips, initOffline, initViewPark]) {
     try { f(); } catch { /* one failing module must not stop the others */ }
   }
 }

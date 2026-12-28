@@ -27,8 +27,8 @@
 .toast.sticky [data-retry] { font-weight: 700; }
 
 /* Long lists: rows off screen skip layout and paint (zen peeks keep their own sizes). */
-#app:not(.zen) #threads > li:not(.stack):not(.leaving),
-#app:not(.zen) #threads .stack-items > li:not(.leaving) {
+#app:not(.zen) :is(.threads, #threads-x) > li:not(.stack):not(.leaving),
+#app:not(.zen) :is(.threads, #threads-x) .stack-items > li:not(.leaving) {
   content-visibility: auto;
   contain-intrinsic-size: auto var(--row2);
 }

@@ -59,3 +59,29 @@
   gain there. The next big step would be keeping a view's nodes when leaving it (no parse,
   `processNode` or new style on return), which changes how `#list` is swapped.
 - app.js is 254,682 B (budget 255,000): the next feature must be a lazy chunk.
+
+## Kept views: a list view left stays in the page and comes back as it was
+
+- Built 2026-12-27 after the fold round (coordinator's call: separate PR from #61). Study at 4x
+  CPU, Feed: rebuild from HTML ~100 ms, reattach the same nodes ~98 ms (a moved node is styled
+  again), id swap of two siblings ~87 ms, a `content-visibility` toggle in place ~44 ms. So the
+  element must stay where it is, and no CSS may hang on the ids that move.
+- Step 1: every rule on `#list` / `#threads` now selects `:is(.list-view, #list-view-x)` /
+  `:is(.threads, #threads-x)` (same weight, never matches the id), `#list` has `class="list-view"`,
+  the server's `ul#threads` has `.threads`. Screens were the same before and after (pixel diff).
+  `css-guard.test.ts` refuses a new `#list` / `#threads` rule.
+- Step 2 (`web/src/view-park.ts`, late chunk; hook `view-park-hook.ts` in `main.ts`): leaving a
+  keepable view (`view-park-core.ts::keepable`: containers but the Screener, `view/*`, Overview,
+  Today) puts an empty copy of the section (`cloneNode(false)`, `hx-trigger="boot-painted"` so it
+  never loads on `load` or `click`) before it and keeps the old one as `.list-view.kept`
+  (`content-visibility: hidden; opacity: 0`, same grid cell). A kept view gives up all its ids
+  (`data-kept-id`): rows share ids between views, and only the view on screen may hold them.
+  Going back (cached-paint path in `main.ts`, only while `lists.get(url)` still has a copy) shows
+  the same element, sends synthetic `htmx:afterSwap` / `afterSettle`, and the answer always morphs
+  in (`paintedHtml = ''`). At most `KEEP_MAX` (4) kept, oldest dropped. A late answer for a kept
+  element goes to `#list` when it is for the view on screen (`views.now`), else nowhere.
+- Measured (`web/e2e/kept-views.mjs`, key to next frame, median of 5): back to a seen view g f
+  128 -> 64 ms, g o 160 -> 64, g w 80 -> 56, g a 136 -> 72. A first visit is unchanged.
+- E2e pitfall: a test that changes view and waits for `#list .thread-row` can catch the old view's
+  row, which now stays in the page (hidden) instead of being detached: wait for the new view's
+  `ul#threads[data-container=…]`.

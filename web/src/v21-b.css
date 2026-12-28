@@ -2,7 +2,7 @@
 
 /* Today: one column that scrolls with the list pane (not the fixed 2x2 of the Overview). */
 @media (min-width: 1101px) {
-  #app:not(.preview-on) #list:has(> .overview.today) { display: block; overflow: auto; }
+  #app:not(.preview-on) :is(.list-view, #list-view-x):has(> .overview.today) { display: block; overflow: auto; }
   #app:not(.preview-on) .overview.today { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: none; max-width: 860px; margin: 0 auto; }
   #app:not(.preview-on) .overview.today .quad-list { overflow: visible; }
 }

@@ -174,7 +174,7 @@
   #app.preview-on #hints { left: 25%; }
   #app.has-pane #hints, #app.zen #hints { display: none; }
   /* The last rows clear the floating bar. */
-  #list::after { content: ''; display: block; height: 64px; }
+  :is(.list-view, #list-view-x)::after { content: ''; display: block; height: 64px; }
 
   /* Agenda rail: hidden until 1280px. */
   #rail { display: none !important; }

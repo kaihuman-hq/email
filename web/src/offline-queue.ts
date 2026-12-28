@@ -159,6 +159,22 @@ async function reopen(i: Item): Promise<void> {
   await mark();
 }
 
+/** The compose form's mail, queued (`sent.ts`): a "waits for a connection" note whose undo takes
+ * it back and gives the form back (`outbox-cancelled` with the page-local id). */
+export async function queueMail(data: FormData): Promise<string> {
+  const body = new URLSearchParams();
+  data.forEach((v, k) => { if (typeof v === 'string') body.append(k, v); });
+  const { local, item } = await queueSend(body);
+  const label = sendLabel(body.toString());
+  toast(`Mail${label ? ` ${label}` : ''} waits for a connection`, () => {
+    void take(item).then((had) => {
+      if (had) window.dispatchEvent(new CustomEvent('outbox-cancelled', { detail: { id: local } }));
+      else toast('Already handed to the server: use Undo on its Sending note.');
+    });
+  });
+  return local;
+}
+
 let localN = 0;
 /** Queue the compose form's mail: called by `sent.ts` instead of the request. */
 export async function queueSend(body: URLSearchParams): Promise<{ local: string; item: number }> {
