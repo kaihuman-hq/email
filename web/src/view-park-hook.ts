@@ -7,4 +7,6 @@ export const views = {
   take: (_from: string, _url: string): boolean => false,
   /** Keep the current `#list` as the view `from` and put an empty `#list` in its place; returns it. */
   leave: (_from: string): HTMLElement | null => null,
+  /** Build a view fetched ahead into a kept element, so its first visit shows at once too. */
+  build: (_url: string, _html: string): void => undefined,
 };

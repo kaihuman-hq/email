@@ -85,3 +85,20 @@
 - E2e pitfall: a test that changes view and waits for `#list .thread-row` can catch the old view's
   row, which now stays in the page (hidden) instead of being detached: wait for the new view's
   `ul#threads[data-container=…]`.
+
+## Views built ahead: the first visit to Feed, Waiting, Overview or Today shows at once
+
+- Owner said yes 2026-12-28 (step 1 of the next speed steps). `view-prefetch.ts` already fetched
+  Overview, Today, Feed and Needs answer into `lists` when idle; it now also fetches Waiting and
+  calls `views.build(url, html)` (`view-park-hook.ts`) for each.
+- `view-park.ts::views.build` (only when `view-park-core.ts::toBuild`: keepable, not on screen,
+  not kept yet): an empty copy of `#list` goes after it, htmx swaps the HTML in (islands mount,
+  `localizeTimes`), `drawLater` draws the template rows, then `hide` moves every id out (in that
+  order: template rows carry ids too). It is drawn once under the view on screen (`.warming`,
+  `content-visibility: visible`, `opacity: 0`) for two frames, so its style and layout are cached,
+  then hidden like any kept view. A first visit then costs what a return costs.
+- Measured, first visit at 4x CPU (Event Timing, median of 5): g f 160 -> 64 ms, g o 152 -> 72,
+  g h 88 -> 56, g w 48 (it was not fetched ahead before). `native-feel.mjs`: g f 195 -> 122,
+  g o 348 -> 153 (now inside its 300 ms budget).
+- Cost: the builds run as idle tasks of about 80-130 ms at 4x (20-30 ms at normal speed), about
+  1 s after the first list at 4x. A key pressed during one waits for it.

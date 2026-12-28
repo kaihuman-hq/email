@@ -4,6 +4,7 @@
 import { afterFirstList } from './after-paint';
 import { lists, shown } from './list-cache.ts';
 import { Gate, targets } from './view-prefetch-core';
+import { views } from './view-park-hook';
 
 const gate = new Gate(10_000);
 let busy = false;
@@ -32,7 +33,7 @@ async function run(): Promise<void> {
       const r = await fetch(url, { headers: { 'HX-Request': 'true' }, credentials: 'same-origin' }).catch(() => null);
       if (!r || !r.ok) break;
       const html = await r.text();
-      if (url !== shown.url) lists.put(url, html);
+      if (url !== shown.url) { lists.put(url, html); views.build(url, html); }
     }
   } finally {
     busy = false;

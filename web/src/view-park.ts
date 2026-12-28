@@ -8,7 +8,9 @@
 // (see `docs/notes/speed.md`), so the id swap restyles nothing.
 import { views } from './view-park-hook';
 import { lists } from './list-cache';
-import { keepable, KEEP_MAX } from './view-park-core';
+import htmx from 'htmx.org';
+import { drawLater } from './later';
+import { keepable, KEEP_MAX, toBuild } from './view-park-core';
 
 const kept = new Map<string, HTMLElement>(); // view URL -> kept element, oldest first
 
@@ -70,6 +72,30 @@ export function initViewPark(): void {
     keep(from, cur);
     show(el);
     return true;
+  };
+  // A view fetched ahead (`view-prefetch.ts`) is built now, while the owner reads, into a kept
+  // element: htmx swaps it in (islands mount, times are localized), its ids are moved out at once,
+  // and it is drawn one frame under the view on screen (`.warming`) so its style and layout are
+  // cached; then it is hidden like any kept view. Its first visit then costs what a return costs.
+  views.build = (url, html) => {
+    const cur = document.getElementById('list');
+    if (!cur || !toBuild(url, views.now, kept)) return;
+    const el = cur.cloneNode(false) as HTMLElement;
+    el.removeAttribute('id');
+    el.removeAttribute('inert');
+    el.setAttribute('hx-trigger', 'boot-painted');
+    el.classList.add('warming');
+    cur.after(el);
+    htmx.swap(el, html, { swapStyle: 'innerHTML' } as never, { eventInfo: { target: el, elt: el } } as never);
+    drawLater(el); // before `hide`: the rows in its templates carry ids too
+    hide(el);
+    kept.set(url, el);
+    while (kept.size > KEEP_MAX) {
+      const [u, old] = kept.entries().next().value as [string, HTMLElement];
+      kept.delete(u);
+      drop(old);
+    }
+    requestAnimationFrame(() => requestAnimationFrame(() => el.classList.remove('warming')));
   };
   // A late answer for a list request that started before its element was kept: it belongs on
   // the current `#list` when it is for the view on screen, else nowhere.

@@ -1,5 +1,5 @@
 // Kept views (`web/src/view-park.ts`): a list view left stays in the page, hidden, and comes back
-// as it was. Checks: one `#list`, no doubled ids, no reload on Enter, at most 4 kept, the answer
+// as it was; views fetched ahead are built the same way while idle. Checks: one `#list`, no doubled ids, no reload on Enter, at most 4 kept, the answer
 // still morphs in; then the time of going back to a seen view at 4x CPU (Event Timing of the key).
 // Needs a fresh mock demo (it marks mail done).
 //   node web/e2e/kept-views.mjs [base] [runs=5]
@@ -45,7 +45,14 @@ const state = (p) => p.evaluate(() => {
     if (want !== undefined) assert.equal(s.container, want, `${label}: the view on screen`);
     return s;
   };
-  await press(p, 'g f'); assert.equal((await check('g f', 'feed')).kept, 1, 'Needs answer kept');
+  // Views fetched ahead are built while idle (`views.build`): Feed is ready before its first visit.
+  await p.waitForFunction(() => !!document.querySelector('.list-view.kept:not(.warming) ul[data-container=feed]'), null, { timeout: 15_000 });
+  await check('built ahead', 'needs-answer');
+  const built = await p.evaluate(() => { window.__built = document.querySelector('.list-view.kept ul[data-container=feed]').closest('.list-view'); return true; });
+  await press(p, 'g f');
+  const s1 = await check('g f', 'feed');
+  assert.ok(built && await p.evaluate(() => window.__built === document.getElementById('list')), 'the Feed built ahead is shown');
+  assert.ok(s1.kept <= 4 && await p.evaluate(() => !!document.querySelector('.list-view.kept ul[data-container=needs-answer]')), 'Needs answer kept');
   await press(p, 'g o'); await check('g o', null);
   const feedEl = await p.evaluate(() => { window.__feed = document.querySelector('.list-view.kept ul[data-container=feed]')?.closest('.list-view'); return !!window.__feed; });
   assert.ok(feedEl, 'Feed kept while the Overview shows');
@@ -86,6 +93,6 @@ for (let r = 0; r < runs; r++) {
   await ctx.close();
 }
 const med = (a) => [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)];
-console.log(`back to a seen view, 4x CPU, median of ${runs} (ms):`);
+console.log(`back to a seen view (or one built ahead), 4x CPU, median of ${runs} (ms):`);
 for (const [k, v] of Object.entries(out)) console.log(`  ${k.padEnd(4)} ${String(med(v)).padStart(4)}  (${v.join(', ')})`);
 await b.close();

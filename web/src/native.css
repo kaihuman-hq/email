@@ -23,4 +23,6 @@ html, body { overscroll-behavior-y: none; }
 /* Kept views (`view-park.ts`): every list view sits in the same grid cell; a kept one is skipped by
    the browser (style and layout stay cached) and lies under the current `#list`. */
 .list-view.kept { content-visibility: hidden; opacity: 0; z-index: 0; }
+/* A view built ahead is drawn once, unseen, before it is hidden: its style and layout stay cached. */
+.list-view.kept.warming { content-visibility: visible; }
 .list-view:not(.kept) { z-index: 1; }

@@ -2,6 +2,7 @@
 
 ## unreleased
 
+- The first visit to Feed, Waiting, Overview or Today also shows at once: those views are built in the background while the app is idle (g o first visit 152 -> 72 ms at 4x CPU).
 - Going back to a list view seen before shows it at once: a view left stays in the page, hidden, and comes back as it was (at most 4 kept); key to painted view about twice as fast (g f 128 -> 64 ms at 4x CPU).
 - View switches draw only the rows on screen first: lists draw 20 items and Overview cards 8, the rest one frame later (`<template data-later>`, `web/src/later.ts`); key to painted view about 15 % faster.
 - Offline: the app opens without a connection and shows recent lists and threads kept on the device; Done, Delete, Move and read marks made offline wait and are sent in order; mail and replies written offline wait in a device outbox (undo kept, one-time key against double sends, migration 046); sign-out wipes everything (`Clear-Site-Data`).
