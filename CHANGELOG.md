@@ -2,6 +2,7 @@
 
 ## unreleased
 
+- Lighter Overview: cards draw 5 rows and the rest only when a card is scrolled, clicked or moved in (about a third fewer elements); going back to a view that did not change no longer re-checks every row.
 - The first visit to Feed, Waiting, Overview or Today also shows at once: those views are built in the background while the app is idle (g o first visit 152 -> 72 ms at 4x CPU).
 - Going back to a list view seen before shows it at once: a view left stays in the page, hidden, and comes back as it was (at most 4 kept); key to painted view about twice as fast (g f 128 -> 64 ms at 4x CPU).
 - View switches draw only the rows on screen first: lists draw 20 items and Overview cards 8, the rest one frame later (`<template data-later>`, `web/src/later.ts`); key to painted view about 15 % faster.

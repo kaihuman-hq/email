@@ -78,8 +78,9 @@ fn tabs(active: &str, totals: [i64; 2]) -> Markup {
     }
 }
 
-/// Items a card draws at once (about what fits at 1440 x 900); the rest follow a frame later.
-const FOLD: usize = 8;
+/// Items a card draws at once (a card shows about four at 1440 x 900). The rest wait in a template
+/// until the card needs them (`web/src/later.ts`): scrolled, focused, or not filled by these.
+const FOLD: usize = 5;
 
 fn quad(q: &Quad, now: i64, tab: Option<[i64; 2]>) -> Markup {
     let shown = q.rows.len() as i64; // threads, stacks expanded

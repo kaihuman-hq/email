@@ -3,8 +3,9 @@
 export const views = {
   /** URL of the view on screen (or being opened), kept up to date by `main.ts`. */
   now: '',
-  /** Bring back the kept element of `url` as `#list`; false when there is none. */
-  take: (_from: string, _url: string): boolean => false,
+  /** Bring back the kept element of `url` as `#list`: the HTML it shows ('' when not known), or
+   *  null when there is none. An answer equal to that HTML needs no morph. */
+  take: (_from: string, _url: string): string | null => null,
   /** Keep the current `#list` as the view `from` and put an empty `#list` in its place; returns it. */
   leave: (_from: string): HTMLElement | null => null,
   /** Build a view fetched ahead into a kept element, so its first visit shows at once too. */

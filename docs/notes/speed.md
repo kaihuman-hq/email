@@ -102,3 +102,23 @@
   g o 348 -> 153 (now inside its 300 ms budget).
 - Cost: the builds run as idle tasks of about 80-130 ms at 4x (20-30 ms at normal speed), about
   1 s after the first list at 4x. A key pressed during one waits for it.
+
+## Lighter Overview: cards draw 5 rows, the rest when a card needs them; no morph for an unchanged view
+
+- Owner said yes 2026-12-28. The Overview was ~1,250 elements (72 rows of ~14 elements, all
+  drawn a frame after the first 8 per card). Rows are already lean; the lever is how many are drawn.
+- Server: `overview.rs::FOLD` 8 -> 5 (a card shows about 4 rows at 1440 x 900).
+- Browser: Overview cards keep their template until the card needs it (`later-cards.ts`, late
+  chunk; `later.ts::laterHooks` draws every card until it is loaded): after the first paint only
+  cards whose rows do not fill them; a key draws the card with the cursor (`.quad.focus`), a
+  pointer down / wheel / scroll the card under it. Tab, `[` and `]` draw nothing (the next key in
+  the card does). A morph keeps a card's template when the card on screen has not drawn it (both
+  sides hold one), then puts the answer's rows into it (`laterForMorph`). Views built ahead
+  (`views.build`) keep the Overview's templates too.
+- Kept views remember the HTML they show (`view-park.ts::shows`: the view's last answer when left,
+  or the HTML it was built from); `views.take` returns it as `paintedHtml`, so an equal answer is
+  not morphed at all. Before, each return morphed the whole view: a ~55 ms task at 4x for the
+  Overview after the key's frame.
+- Measured at 4x CPU: drawn Overview 1,254 -> 840 elements (726 at first paint); build 176 -> 148 ms;
+  a morph with changes 138 -> 108 ms; a return with no change: no task after the frame (was ~55 ms).
+- `app.js` is 254,919 B (81 B left): the Overview card logic had to move to the late chunk.

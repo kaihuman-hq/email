@@ -13,6 +13,8 @@ import { drawLater } from './later';
 import { keepable, KEEP_MAX, toBuild } from './view-park-core';
 
 const kept = new Map<string, HTMLElement>(); // view URL -> kept element, oldest first
+/** The HTML a kept element shows: the view's last answer when it was left, or what it was built from. */
+const shows = new WeakMap<HTMLElement, string>();
 
 
 function hide(el: HTMLElement): void {
@@ -39,6 +41,8 @@ function keep(from: string, el: HTMLElement): void {
   kept.get(from)?.remove();
   kept.delete(from);
   if (!keepable(from) || !el.firstElementChild) { drop(el); return; }
+  // `lists` holds the last answer of the view on screen; an own action there dropped it (unknown).
+  shows.set(el, lists.get(from) ?? '');
   hide(el);
   kept.set(from, el);
   while (kept.size > KEEP_MAX) {
@@ -64,14 +68,14 @@ export function initViewPark(): void {
   views.take = (from, url) => {
     const el = kept.get(url);
     // Only while the copy of the view is still trusted: an own action there dropped it.
-    if (!el || lists.get(url) === undefined) { if (el) { kept.delete(url); drop(el); } return false; }
+    if (!el || lists.get(url) === undefined) { if (el) { kept.delete(url); drop(el); } return null; }
     const cur = document.getElementById('list');
-    if (!cur) return false;
+    if (!cur) return null;
     kept.delete(url);
     if (cur.hasAttribute('inert')) el.setAttribute('inert', '');
     keep(from, cur);
     show(el);
-    return true;
+    return shows.get(el) ?? '';
   };
   // A view fetched ahead (`view-prefetch.ts`) is built now, while the owner reads, into a kept
   // element: htmx swaps it in (islands mount, times are localized), its ids are moved out at once,
@@ -87,7 +91,10 @@ export function initViewPark(): void {
     el.classList.add('warming');
     cur.after(el);
     htmx.swap(el, html, { swapStyle: 'innerHTML' } as never, { eventInfo: { target: el, elt: el } } as never);
-    drawLater(el); // before `hide`: the rows in its templates carry ids too
+    shows.set(el, html);
+    // A list's rows after the fold are drawn too (before `hide`: they carry ids); Overview cards
+    // keep theirs until a card needs them (`later.ts`).
+    if (!el.querySelector('.quad')) drawLater(el);
     hide(el);
     kept.set(url, el);
     while (kept.size > KEEP_MAX) {

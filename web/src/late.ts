@@ -17,9 +17,10 @@ import { initTooltips } from './tooltip';
 import { initOffline } from './offline-queue';
 // Kept views: going back to a list view shows its element again (`view-park.ts`).
 import { initViewPark } from './view-park';
+import { initLaterCards } from './later-cards';
 
 export function initLate(): void {
-  for (const f of [initNotify, initZero, initBuildCheck, initHome, initViewPills, initProposals, initSweep, initSuggest, initTooltips, initOffline, initViewPark]) {
+  for (const f of [initNotify, initZero, initBuildCheck, initHome, initViewPills, initProposals, initSweep, initSuggest, initTooltips, initOffline, initViewPark, initLaterCards]) {
     try { f(); } catch { /* one failing module must not stop the others */ }
   }
 }

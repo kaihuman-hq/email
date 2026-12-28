@@ -216,10 +216,11 @@ document.body.addEventListener('htmx:beforeRequest', (e) => {
     views.now = url;
     painted = '';
     // Kept views: the element of a view seen before comes back as it was (no parse, no new style).
-    if (copy && views.take(from, url)) {
+    const keptHtml = copy ? views.take(from, url) : null;
+    if (keptHtml !== null) {
       const el = listEl()!;
       painted = url;
-      paintedHtml = ''; // the kept rows may differ from any copy: the answer is always morphed in
+      paintedHtml = keptHtml; // an equal answer leaves the kept rows as they are ('' = always morph)
       for (const name of ['htmx:afterSwap', 'htmx:afterSettle']) el.dispatchEvent(new CustomEvent(name, { bubbles: true, detail: { target: el, elt: el } }));
     } else if (copy && listEl()) {
       // Emptied first: htmx's per-node cleanup of the old rows costs more than the paint. fix2: at
