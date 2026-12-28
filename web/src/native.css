@@ -26,3 +26,7 @@ html, body { overscroll-behavior-y: none; }
 /* A view built ahead is drawn once, unseen, before it is hidden: its style and layout stay cached. */
 .list-view.kept.warming { content-visibility: visible; }
 .list-view:not(.kept) { z-index: 1; }
+
+/* The palette while closed stays styled and laid out, unseen (not `display: none`): opening it is a
+   repaint, not a first style of its ~130 rows (`islands/palette.tsx` builds them while idle). */
+.palette-backdrop[hidden] { display: grid; visibility: hidden; animation: none; }

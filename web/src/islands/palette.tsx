@@ -238,6 +238,10 @@ function Palette() {
       ? { group: 'New', label: `Create label “${r.name}”`, run: () => applyLabel(r.name, 'add') }
       : byName.get(r.name)!);
   });
+  const defaults = (n: number): Cmd[] => {
+    const dev = devEnabled();
+    return [...(currentThread() ? threadCommands : ruleThread() ? [ruleCommand] : []), ...(n ? [...bulkCommands, ...moveCommands] : []), ...commands].filter((c) => (dev || !c.dev) && (!c.when || c.when()));
+  };
   const show = (e: Event) => {
     opener = document.activeElement;
     const n = document.querySelector('#pane article[data-thrid]') ? 1 : targets().items.length;
@@ -295,8 +299,7 @@ function Palette() {
       setAll(movePicker(ctx.current, ctx.senders.length > 0));
       setHint(stack ? `Move ${stack.name} to…` : n === 1 ? 'Move conversation to…' : `Move ${n} conversations to…`);
     } else {
-      const dev = devEnabled();
-      setAll([...(currentThread() ? threadCommands : ruleThread() ? [ruleCommand] : []), ...(n ? [...bulkCommands, ...moveCommands] : []), ...commands].filter((c) => (dev || !c.dev) && (!c.when || c.when())));
+      setAll(defaults(n));
       setHint('');
     }
     setMode(m);
@@ -322,6 +325,10 @@ function Palette() {
     list?.querySelector('.active')?.scrollIntoView({ block: 'nearest' });
   };
   onMount(() => {
+    // The rows of the plain palette are built once while idle (hidden), so the first Ctrl K reuses
+    // them like any later one (`For` keeps rows by command).
+    const idle = (f: () => void) => ('requestIdleCallback' in window ? requestIdleCallback(f, { timeout: 4000 }) : setTimeout(f, 500));
+    idle(() => { if (!open()) setAll([...bulkCommands, ...moveCommands, ...commands]); }); // all rows of a usual first open, unfiltered
     window.addEventListener('open-palette', show);
     onCleanup(() => window.removeEventListener('open-palette', show));
   });

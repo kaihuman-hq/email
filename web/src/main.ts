@@ -87,7 +87,6 @@ import { initTouch } from './touch';
 import { initMore } from './more';
 import { initCalendar } from './calendar/view';
 import { afterFirstList } from './after-paint';
-import { initViewPrefetch } from './view-prefetch';
 import './v22-a.css';
 
 (window as unknown as { htmx: typeof htmx }).htmx = htmx;
@@ -512,7 +511,6 @@ initBarMenu();
 initView();
 initLiveUpdates();
 initPrefetch();
-initViewPrefetch();
 initImages();
 // v21: on-device AI is its own chunk, loaded when idle after the first paint and only where the API exists.
 if (['Summarizer', 'LanguageModel', 'Rewriter'].some((k) => k in globalThis)) {

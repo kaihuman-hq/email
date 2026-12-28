@@ -122,3 +122,21 @@
 - Measured at 4x CPU: drawn Overview 1,254 -> 840 elements (726 at first paint); build 176 -> 148 ms;
   a morph with changes 138 -> 108 ms; a return with no change: no task after the frame (was ~55 ms).
 - `app.js` is 254,919 B (81 B left): the Overview card logic had to move to the late chunk.
+
+## Ctrl K and Esc: palette rows ready before the first open; why Esc keeps its list layout
+
+- Owner said yes 2026-12-28. Traces at 4x: the first Ctrl K built and styled ~130 palette rows
+  (`display: none` until then); later opens reuse them. Esc after `j` in the reader runs
+  `flushScroll`, whose `scrollIntoView` lays out the list that was hidden while reading.
+- Palette (`islands/palette.tsx`): while idle after mount it sets every row of a usual first open
+  (bulk, move and plain commands, unfiltered), so `For` keeps them by command. While closed,
+  `.palette-backdrop[hidden]` is `visibility: hidden` instead of `display: none` (`native.css`):
+  styled and laid out, unseen, not focusable, out of the accessibility tree. Ctrl K at 4x, key to
+  next frame: first open 96 -> 80 ms, later opens 64 -> 56. `native-feel.mjs` shows ~89 because
+  it waits one more frame after the palette is open.
+- Esc: tried noting the rows in view when the reader opens and skipping the scroll when the
+  cursor stays among them. `getBoundingClientRect` on ~95 rows took ~100 ms at 4x (rows below
+  the fold force their own layout), so Enter got slower than Esc got faster: reverted. Key to next
+  frame Esc is ~48 ms; `native-feel.mjs` "vis" shows ~70 because it adds a frame.
+- `view-prefetch.ts` now starts from the late chunk (it waited for the first rows anyway):
+  `app.js` 254,919 -> 253,526 B.

@@ -18,9 +18,11 @@ import { initOffline } from './offline-queue';
 // Kept views: going back to a list view shows its element again (`view-park.ts`).
 import { initViewPark } from './view-park';
 import { initLaterCards } from './later-cards';
+// Views fetched ahead when idle (and built into kept views): starts after the first rows anyway.
+import { initViewPrefetch } from './view-prefetch';
 
 export function initLate(): void {
-  for (const f of [initNotify, initZero, initBuildCheck, initHome, initViewPills, initProposals, initSweep, initSuggest, initTooltips, initOffline, initViewPark, initLaterCards]) {
+  for (const f of [initNotify, initZero, initBuildCheck, initHome, initViewPills, initProposals, initSweep, initSuggest, initTooltips, initOffline, initViewPark, initLaterCards, initViewPrefetch]) {
     try { f(); } catch { /* one failing module must not stop the others */ }
   }
 }
