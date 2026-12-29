@@ -173,11 +173,14 @@ if (boot && !sameList(boot, initialList)) {
     // that `restore` had just set (C8, 1 load in 6 to 10: only when the pre-paint won the race).
     if (boot.filled) listEl.replaceChildren();
     paint(listEl, html);
+    // The rows came from the device (sw.js `boot`): the answer from the server morphs in.
+    if (boot.copy?.list) refresh(boot.url, '#list');
   });
   void bootText(boot.sidebar).then((html) => {
     if (!side || side.childElementCount) return; // a `mail-changed` refresh came first
     if (html === null) void htmx.ajax('get', '/sidebar', { target: '#sidebar', swap: 'innerHTML' });
     else paint(side, html);
+    if (html !== null && boot.copy?.sidebar) refresh('/sidebar', '#sidebar');
   });
 }
 

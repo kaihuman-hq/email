@@ -53,16 +53,23 @@ function __bootUrl(hash, ls, ss, width) {
     if (location.pathname !== '/' || !window.fetch) return;
     var url = __bootUrl(location.hash, localStorage, sessionStorage, innerWidth);
     if (!url) return;
+    // `X-Boot`: the service worker answers with the copy on the device when it has one (sw.js
+    // `boot`, marked `X-Offline-Copy`); main.ts then asks the network (`boot.copy`).
     var get = function (p, t) {
-      return fetch(p, { credentials: 'same-origin', headers: { 'HX-Request': 'true', 'HX-Target': t, 'HX-Current-URL': location.href } });
+      return fetch(p, { credentials: 'same-origin', headers: { 'HX-Request': 'true', 'HX-Target': t, 'HX-Current-URL': location.href, 'X-Boot': '1' } });
     };
     // The body is read here too: by the time main.ts runs, the text is usually there (no extra task).
-    var text = function (p) {
-      return p.then(function (r) { return r.status === 200 && !r.redirected ? r.text() : null; }).catch(function () { return null; });
+    var text = function (p, k) {
+      return p.then(function (r) {
+        if (r.headers.get('X-Offline-Copy')) boot.copy[k] = true;
+        return r.status === 200 && !r.redirected ? r.text() : null;
+      }).catch(function () { return null; });
     };
     // Today / Home need the browser's offset (today.ts adds it to htmx requests the same way).
     var listUrl = /^\/(today|home)(\?|$)/.test(url) ? url + (url.indexOf('?') < 0 ? '?' : '&') + 'tzo=' + new Date().getTimezoneOffset() : url;
-    var boot = { url: url, list: text(get(listUrl, 'list')), sidebar: text(get('/sidebar', 'sidebar')) };
+    var boot = { url: url, copy: {} };
+    boot.list = text(get(listUrl, 'list'), 'list');
+    boot.sidebar = text(get('/sidebar', 'sidebar'), 'sidebar');
     window.__boot = boot;
     // Paint the rows as soon as the page is parsed, before app.js has run (it runs after
     // `interactive`); main.ts then swaps the same text in properly (htmx, cursor, times).

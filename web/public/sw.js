@@ -85,6 +85,17 @@ async function data(e, key) {
   }
 }
 
+/** The first list and the sidebar of a page load (`X-Boot`, theme-init.js): the copy on the device
+ * at once, so the app opens with its rows like an installed one; the page asks the network right
+ * after (`main.ts`, `boot.copy`). No copy yet: the network, as for any data GET. */
+async function boot(e, key) {
+  const hit = await caches.match(key, { cacheName: DATA });
+  if (!hit) return data(e, key);
+  const h = new Headers(hit.headers);
+  h.set('X-Offline-Copy', '1');
+  return new Response(hit.body, { status: 200, headers: h });
+}
+
 /** Fetch and store an htmx form (compose) unless a copy is there. */
 async function storeForm(path) {
   if (await caches.match(path, { cacheName: DATA })) return;
@@ -142,7 +153,7 @@ self.addEventListener('fetch', (e) => {
   if (req.mode === 'navigate') return void e.respondWith(page(e, url));
   if (url.pathname.startsWith('/assets/') || PUBLIC.includes(url.pathname)) return void e.respondWith(code(e, url));
   const key = req.headers.get('HX-Request') ? dataKey(url) : null;
-  if (key) e.respondWith(data(e, key));
+  if (key) e.respondWith(req.headers.get('X-Boot') ? boot(e, key) : data(e, key));
 });
 
 /** Fetch the app's code ahead (lazy chunks too), so every view opens offline; drop old chunks. */

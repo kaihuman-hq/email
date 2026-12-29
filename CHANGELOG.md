@@ -2,6 +2,7 @@
 
 ## unreleased
 
+- App start: the first list comes from the copy on the device (service worker) and the server's answer morphs in, so on a slow link the rows no longer wait for the server.
 - Ctrl K opens faster, the first time too: the palette's rows are built while idle and stay styled while it is closed (first open 96 -> 80 ms at 4x CPU).
 - Lighter Overview: cards draw 5 rows and the rest only when a card is scrolled, clicked or moved in (about a third fewer elements); going back to a view that did not change no longer re-checks every row.
 - The first visit to Feed, Waiting, Overview or Today also shows at once: those views are built in the background while the app is idle (g o first visit 152 -> 72 ms at 4x CPU).

@@ -140,3 +140,25 @@
   frame Esc is ~48 ms; `native-feel.mjs` "vis" shows ~70 because it adds a frame.
 - `view-prefetch.ts` now starts from the late chunk (it waited for the first rows anyway):
   `app.js` 254,919 -> 253,526 B.
+
+## Cold start: the first list from the device copy; where the start time goes
+
+- Owner said yes 2026-12-29 ("faster cold start"). Measured at 4x CPU (`/tmp` probes, mock demo):
+  a first-ever visit paints the first row ~170 ms after navigation locally, ~500 ms over a 40 ms
+  link (`v21-measure.mjs` cold-first-inpage); a repeat start with the service worker in place
+  ~270 ms locally, ~330 ms at 40 ms, ~440 ms at 150 ms.
+- Where a repeat start goes (trace): HTML parse ~30 ms, CSS parse ~10, first style ~20, app.js
+  evaluate ~15 + DOMContentLoaded handlers ~16, sidebar and agenda swaps ~40, then the list swap
+  (parse, htmx, afterSwap ~40) and its layout ~40. The boot list text was there at ~100-145 ms but
+  its body is read on the busy main thread, so on a fast link the start is bound by the app's own
+  script and style, not the network.
+- Done: theme-init.js sends `X-Boot: 1` on its list and sidebar requests; `sw.js` `boot()` answers
+  them from `data-v1` when it holds a copy (marked `X-Offline-Copy`), else from the network as any
+  data GET. theme-init.js notes `boot.copy.list` / `.sidebar`; `main.ts` paints the copy and then
+  `refresh`es that URL (morph). The server's shell usually carries the sidebar already, so its copy
+  is rarely used. Signed out: the page load itself goes to /login (the shell is network first),
+  so no copy shows. Gain on a 150 ms link: rows ~440 ms instead of after the answer (~510 + paint);
+  on a fast link none. Check: `web/e2e/boot-copy.mjs` (rows before the server answer).
+- Not done, and why: the shell `/`, `app.js` and `app.css` stay network first (a 304 round trip
+  each on a slow link). Serving them from the cache first would save that round trip but can run
+  an old `app.js` against a new server whose chunks `precache` already pruned.
