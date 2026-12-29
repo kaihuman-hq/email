@@ -56,6 +56,26 @@ export class Recent {
 
 export const own = new Recent(3000);
 
+// ── Offline queue (native-feel; the queue itself is `offline-queue.ts`, a lazy chunk) ──────────
+/** Requests waiting in the device queue (kept by `offline-queue.ts`): while any wait, new own
+ * actions queue behind them, so the server sees them in order. */
+export const backlog = { n: 0 };
+
+/** Queue an own write for later; false when it may not be queued or the queue is not there. */
+export async function queueLater(method: 'POST' | 'DELETE', url: string, body = ''): Promise<boolean> {
+  const { queueable } = await import('./offline-core');
+  const kind = queueable(method, url);
+  if (!kind || kind === 'send') return false;
+  try {
+    const q = await import('./offline-queue');
+    await q.enqueue({ kind, method, url, body });
+    return true;
+  } catch { return false; }
+}
+
+/** No network to try now: offline, or older writes still wait (keeps the order). */
+export const queueFirst = (): boolean => !navigator.onLine || backlog.n > 0;
+
 // ── Sticky toast (browser only) ───────────────────────────────────────────────────────────────
 interface Failed { url: string; body: string }
 const failed: Failed[] = [];

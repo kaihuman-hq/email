@@ -116,7 +116,7 @@ if (!only || only === 'label') {
   await p.keyboard.press('Enter');
   await settle(p, 800);
   const after = await labels();
-  const open = await p.locator('.palette').count();
+  const open = await p.locator('.palette-backdrop:not([hidden]) .palette').count();
   check('label Fin applies Finance', (after.find((l) => l.name === 'Finance')?.threads ?? 0) === before + 1 && !after.some((l) => l.name === 'Fin') && open === 0,
     JSON.stringify({ before, after: after.find((l) => l.name === 'Finance'), open }));
   await ctx.close();

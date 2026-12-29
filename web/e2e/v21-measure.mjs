@@ -222,7 +222,8 @@ for (const net of [false, true]) {
   console.log('rehover: rows', n0, '->', n1);
   assert.equal(n0 - n1, 3, '3 clicks at one spot delete 3 rows (items)');
   await p.goto(base + '/#done');
-  await p.waitForSelector('#list .thread-row');
+  // The Done list, not the old one: a view left behind stays in the page (`view-park.ts`).
+  await p.waitForSelector('#list ul#threads[data-container="done"] .thread-row');
   const r2 = p.locator('#threads > li:not(.stack) > .thread-row:not(:has(.chip-invite))').first();
   await r2.hover();
   assert.ok(await p.locator('#list .thread-row:hover [data-act=done]').isDisabled(), 'Done disabled in Done');

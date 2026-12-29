@@ -54,6 +54,8 @@ export type Boot = {
   url: string; list: Promise<string | null>; sidebar: Promise<string | null>;
   /** theme-init.js already put the rows in (before app.js ran); `taken`: main.ts owns `#list` now. */
   filled?: boolean; taken?: boolean;
+  /** The answer was the copy on the device (service worker, `X-Boot`): ask the network next. */
+  copy?: { list?: boolean; sidebar?: boolean };
 };
 
 /** Path + query without `f` (htmx adds the remembered `f` itself, so it is compared apart). */

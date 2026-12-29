@@ -14,16 +14,16 @@
 #zen-bar .zen-keys span { display: inline-flex; gap: 4px; align-items: center; }
 
 /* The list: one calm column, larger rows; headers, filters and empty states give way. */
-#app.zen #list { padding: 4px 24px 48px; }
-#app.zen #list > * { max-width: 880px; margin-inline: auto; }
-#app.zen #list :is(nav.filters, .empty) { display: none; }
+#app.zen :is(.list-view, #list-view-x) { padding: 4px 24px 48px; }
+#app.zen :is(.list-view, #list-view-x) > * { max-width: 880px; margin-inline: auto; }
+#app.zen :is(.list-view, #list-view-x) :is(nav.filters, .empty) { display: none; }
 /* Zen hides the list head visually but keeps its <h1> for assistive tech. */
-#app.zen #list .list-head { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-#app.zen #list :is(#threads:not(.screener), .zen-group) .thread-row { height: 66px; font-size: var(--fs); }
+#app.zen :is(.list-view, #list-view-x) .list-head { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+#app.zen :is(.list-view, #list-view-x) :is(:is(.threads, #threads-x):not(.screener), .zen-group) .thread-row { height: 66px; font-size: var(--fs); }
 /* Brand rows: tiles (radius 14, 2px apart, hover --paper2); the cursor lifts into a card, no accent mark. */
-#app.zen #list :is(#threads:not(.screener), .zen-group) .thread-row { border-radius: var(--r-row); margin-bottom: 2px; }
-#app.zen #list .thread-row.selected { background: var(--card); box-shadow: 0 0 0 1px var(--edge), var(--lift-1); }
-#app.zen.zen-peek #list > *, #app.zen #list:has(.screener) > * { max-width: none; }
+#app.zen :is(.list-view, #list-view-x) :is(:is(.threads, #threads-x):not(.screener), .zen-group) .thread-row { border-radius: var(--r-row); margin-bottom: 2px; }
+#app.zen :is(.list-view, #list-view-x) .thread-row.selected { background: var(--card); box-shadow: 0 0 0 1px var(--edge), var(--lift-1); }
+#app.zen.zen-peek :is(.list-view, #list-view-x) > *, #app.zen :is(.list-view, #list-view-x):has(.screener) > * { max-width: none; }
 .zen-group-head { display: flex; align-items: center; gap: 8px; margin: 18px 0 6px; padding: 0 20px; color: var(--mut); font-size: var(--fs-11_5); font-weight: 600; text-transform: uppercase; letter-spacing: .06em; }
 .zen-group-head .icon { width: 14px; height: 14px; }
 .zen-group ul { list-style: none; margin: 0; padding: 0; }

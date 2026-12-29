@@ -2,6 +2,7 @@
 // (idiomorph): nodes that did not change stay untouched, so nothing blinks. Rows that go
 // collapse and fade; rows that arrive grow in. All motion is off under prefers-reduced-motion.
 import { keepLazy } from './morph-core';
+import { laterHooks } from './later';
 import htmx from 'htmx.org';
 import { Idiomorph } from 'idiomorph';
 import { ensureActions } from './row-actions';
@@ -40,7 +41,7 @@ function handOver(el: HTMLElement): void {
   if (pointer.x < r.left || pointer.x > r.right || pointer.y < r.top || pointer.y > r.bottom) return;
   // The first visible row after the leaving one in document order, across stack and group borders:
   // the leaving row collapses and everything below slides up by its height.
-  const row = [...document.querySelectorAll<HTMLElement>('.thread-row')].find((r) =>
+  const row = [...document.querySelectorAll<HTMLElement>('#list .thread-row')].find((r) =>
     !!(el.compareDocumentPosition(r) & Node.DOCUMENT_POSITION_FOLLOWING) && !el.contains(r) && !r.closest('li.leaving') && r.offsetParent);
   if (!row) return;
   clearHover();
@@ -144,6 +145,8 @@ export function initMotion(): void {
       // Records of nodes the morph moved (removed and added again), read synchronously below.
       const watch = new MutationObserver(() => {});
       watch.observe(target, { childList: true, subtree: true });
+      // A refresh compares every row: rows still waiting to be drawn (`later.ts`) take part.
+      const later = laterHooks.prep(target, fragment as DocumentFragment);
       keepClientParts(target, fragment as DocumentFragment);
       Idiomorph.morph(target, [...(fragment as DocumentFragment).childNodes], {
         morphStyle: 'innerHTML',
@@ -160,6 +163,7 @@ export function initMotion(): void {
           },
         },
       });
+      later();
       const purged = dropMovedLeavers(watch.takeRecords());
       watch.disconnect();
       if (purged) { clearHover(); rehover(); } else restoreHover();

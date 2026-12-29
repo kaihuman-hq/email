@@ -107,7 +107,7 @@ export function initFilters(): void {
       } else el?.click();
       return;
     }
-    if (e.key !== 'f' || afterG || document.querySelector('dialog[open], .palette')) return;
+    if (e.key !== 'f' || afterG || document.querySelector('dialog[open], .palette-backdrop:not([hidden])')) return;
     if (document.getElementById('app')?.classList.contains('has-pane')) return;
     const row = chips();
     if (!row) return;

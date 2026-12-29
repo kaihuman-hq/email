@@ -33,6 +33,9 @@ import './chrome.css';
 import './reader.css';
 import './compose-head.css';
 import './forced-colors.css';
+import './native.css';
+import { drawAfterPaint, initLater } from './later';
+import { views } from './view-park-hook';
 import htmx from 'htmx.org';
 document.addEventListener('click', (e) => {
   const b = (e.target as Element).closest<HTMLElement>('.codeblock [data-copy]');
@@ -47,7 +50,9 @@ import { initImages, loadVisibleImages } from './images';
 import { initTheme, initBarMenu } from './theme';
 import { localizeTimes } from './time';
 import { autoLoadImages, sizeFrames } from './images';
-import { archive, closeReader, disarmAdvance, kaihuman, wantThread, wantedThread, markStackRead, moveTo, openRow, trash, waiting } from './islands/actions';
+import { archive, closeReader, disarmAdvance, kaihuman, wantThread, wantedThread, markStackRead, moveTo, openRow, openThread, trash, waiting } from './islands/actions';
+import { ownStep, paneShown, viewHash, type PaneState } from './nav-history';
+import { syncTitle } from './title';
 import { cacheable, lists, shown } from './list-cache.ts';
 import { threadIdOf, threads } from './thread-cache.ts';
 import { initPrefetch } from './prefetch';
@@ -82,7 +87,6 @@ import { initTouch } from './touch';
 import { initMore } from './more';
 import { initCalendar } from './calendar/view';
 import { afterFirstList } from './after-paint';
-import { initViewPrefetch } from './view-prefetch';
 import './v22-a.css';
 
 (window as unknown as { htmx: typeof htmx }).htmx = htmx;
@@ -106,6 +110,7 @@ document.addEventListener('htmx:afterSettle', (e) => {
   if (t?.id === 'list' && (!a || a === document.body)) document.getElementById('threads')?.focus({ preventScroll: true });
 }, true);
 initMotion();
+initLater();
 initRowActions();
 initTouch();
 initExport();
@@ -168,16 +173,20 @@ if (boot && !sameList(boot, initialList)) {
     // that `restore` had just set (C8, 1 load in 6 to 10: only when the pre-paint won the race).
     if (boot.filled) listEl.replaceChildren();
     paint(listEl, html);
+    // The rows came from the device (sw.js `boot`): the answer from the server morphs in.
+    if (boot.copy?.list) refresh(boot.url, '#list');
   });
   void bootText(boot.sidebar).then((html) => {
     if (!side || side.childElementCount) return; // a `mail-changed` refresh came first
     if (html === null) void htmx.ajax('get', '/sidebar', { target: '#sidebar', swap: 'innerHTML' });
     else paint(side, html);
+    if (html !== null && boot.copy?.sidebar) refresh('/sidebar', '#sidebar');
   });
 }
 
 const app = document.getElementById('app');
-const list = document.getElementById('list');
+// Kept views (`view-park.ts`) swap which element is `#list`: always look it up.
+const listEl = (): HTMLElement | null => document.getElementById('list');
 const q = document.getElementById('q') as HTMLInputElement | null;
 const backToContainer = () => void htmx.ajax('get', state.containerUrl, '#list');
 let fresh = true; // next list swap shows another view (not a refresh of the same one)
@@ -205,12 +214,23 @@ document.body.addEventListener('htmx:beforeRequest', (e) => {
     if (!url.startsWith('/search')) state.containerUrl = url;
     // v20: another view seen before paints its last copy now; the answer morphs into it.
     const copy = change && cacheable(url) ? lists.get(url) : undefined;
+    const from = shown.url;
+    views.now = url;
     painted = '';
-    if (copy && list) {
+    // Kept views: the element of a view seen before comes back as it was (no parse, no new style).
+    const keptHtml = copy ? views.take(from, url) : null;
+    if (keptHtml !== null) {
+      const el = listEl()!;
+      painted = url;
+      paintedHtml = keptHtml; // an equal answer leaves the kept rows as they are ('' = always morph)
+      for (const name of ['htmx:afterSwap', 'htmx:afterSettle']) el.dispatchEvent(new CustomEvent(name, { bubbles: true, detail: { target: el, elt: el } }));
+    } else if (copy && listEl()) {
       // Emptied first: htmx's per-node cleanup of the old rows costs more than the paint. fix2: at
       // scroll 0 while layout is clean (`dropRows`), so `restore` does not force a layout of the copy.
-      dropRows(list);
-      htmx.swap(list, copy, { swapStyle: 'innerHTML' } as never, { eventInfo: { target: list, elt: list } } as never);
+      // A view that can be kept leaves its element in the page instead (`views.leave`).
+      const el = views.leave(from) ?? listEl()!;
+      dropRows(el);
+      htmx.swap(el, copy, { swapStyle: 'innerHTML' } as never, { eventInfo: { target: el, elt: el } } as never);
       painted = url;
       paintedHtml = copy;
     }
@@ -237,7 +257,12 @@ document.body.addEventListener('htmx:beforeSwap', (e) => {
   }
   // fix WP-6: a view change replaces every row. htmx's per-node cleanup of the old rows (removeChild
   // + cleanup events per node) was ~40% of `g z` at 4x; islands still get their dispose event.
-  if (d.target?.id === 'list' && fresh && d.swapOverride !== 'morph' && (d as { shouldSwap?: boolean }).shouldSwap !== false) dropRows(d.target);
+  if (d.target?.id === 'list' && fresh && d.swapOverride !== 'morph' && (d as { shouldSwap?: boolean }).shouldSwap !== false) {
+    // A view that can be kept stays in the page; the answer goes into a new, empty `#list`.
+    const next = views.leave(shown.url);
+    if (next) (d as { target?: Element }).target = next;
+    dropRows(next ?? d.target);
+  }
   const id = threadIdOf(url);
   if (d.target?.id === 'pane' && id && /^\/threads\/\d+$/.test(url)) {
     threads.put(id, d.serverResponse);
@@ -293,11 +318,22 @@ function loadFailed(e: Event): void {
     void htmx.ajax('get', url, `#${t.id}`);
   });
   t.replaceChildren(box);
-  if (t.id === 'pane') { app?.classList.add('has-pane'); list?.setAttribute('inert', ''); }
+  if (t.id === 'pane') { app?.classList.add('has-pane'); listEl()?.setAttribute('inert', ''); }
   btn.focus();
 }
 document.body.addEventListener('htmx:responseError', loadFailed);
 document.body.addEventListener('htmx:sendError', loadFailed);
+
+// Back / Forward between an open thread and its list (nav-history.ts). A step to another view
+// also fires `hashchange` (below), which loads that view.
+addEventListener('popstate', (e) => {
+  if (ownStep()) return;
+  const url = fromHash(zenFromHash(location.hash));
+  if (url && url !== state.listUrl) return;
+  const id = (e.state as PaneState | null)?.pane;
+  if (id) openThread(id, false);
+  else closeReader();
+});
 
 // A list URL typed or pasted into the address bar (hash only: no reload) opens that view.
 addEventListener('hashchange', () => {
@@ -325,7 +361,7 @@ q?.addEventListener('keydown', (e) => {
 let focusWasIdle = false;
 document.addEventListener('htmx:beforeSwap', (e) => {
   focusWasIdle = !document.activeElement || document.activeElement === document.body;
-  if (((e as CustomEvent).detail?.target as Element | undefined)?.id === 'list') top = list?.scrollTop ?? 0;
+  if (((e as CustomEvent).detail?.target as Element | undefined)?.id === 'list') top = listEl()?.scrollTop ?? 0;
 });
 document.addEventListener('htmx:afterSettle', (e) => {
   const t = (e as CustomEvent).detail?.target as Element | undefined;
@@ -340,6 +376,9 @@ document.addEventListener('htmx:afterSettle', (e) => {
 
 document.body.addEventListener('htmx:afterSwap', (e) => {
   const target = (e as CustomEvent).detail?.target as Element | undefined;
+  // The rail shows while the agenda has content: a class, not `#app:has(#agenda:not(:empty))`,
+  // which made every DOM change in the app recheck the root (native-feel P1).
+  if (target?.id === 'agenda') document.getElementById('app')?.classList.toggle('rail-on', target.childNodes.length > 0);
   // Mark the sidebar link of the current list (container, view, label or spam).
   // Filters (`f`) do not change which view is current.
   const current = withoutF(state.listUrl);
@@ -350,30 +389,52 @@ document.body.addEventListener('htmx:afterSwap', (e) => {
   if (target?.id === 'list') {
     shown.url = state.listUrl;
     remember(state.listUrl);
-    const hash = zenHash(toHash(state.listUrl));
-    if (hash && hash !== location.hash) history.replaceState(history.state, '', location.pathname + location.search + hash);
     // A morph is a refresh of the same view; it must not use up the `fresh` of a view change in flight.
     const refreshed = wasMorph(target);
     const isNew = fresh && !refreshed;
+    const hash = zenHash(toHash(state.listUrl));
+    if (hash) viewHash(hash, isNew);
     restore(isNew);
-    if (!isNew && list) list.scrollTop = top;
+    if (!isNew && target) (target as HTMLElement).scrollTop = top;
     if (!refreshed) fresh = false;
+    drawAfterPaint(); // Overview rows below the fold (`later.ts`)
   }
   // A thread, compose or rules page opens in place, over the list.
   if (target?.id === 'pane') {
+    delete (target as HTMLElement).dataset.closing;
     app?.classList.add('has-pane');
-    list?.setAttribute('inert', '');
+    listEl()?.setAttribute('inert', '');
     target.scrollTop = 0;
+    const id = target.querySelector<HTMLElement>(':scope > article[data-thrid]')?.dataset.thrid;
+    if (id) paneShown(id);
   }
+  if (target?.id === 'pane' || target?.id === 'list') syncTitle();
   localizeTimes(target ?? document);
   autoLoadImages(target ?? document);
   sizeFrames(target ?? document);
 });
 
 // A click outside a picker cancels a pending auto-advance (`]`, `e` … in the reader).
+// native-feel P1: a right click on a row opens the row menu at the pointer (Shift keeps the browser's).
+document.addEventListener('contextmenu', (e) => {
+  const el = e.target as Element;
+  const row = el.closest<HTMLElement>('#list .thread-row');
+  if (!row || e.shiftKey || el.closest('input, textarea, .screener select')) return;
+  e.preventDefault();
+  setCursor(row, false);
+  void import('./row-menu').then((m) => m.openMenu({ x: e.clientX, y: e.clientY }, row, true));
+});
 document.addEventListener('pointerdown', (e) => {
   if (!(e.target as Element).closest?.('.palette, dialog')) disarmAdvance();
 }, { capture: true });
+// native-feel P1: a row is selected on mouse down, as in a desktop list (the open follows on click;
+// the cursor's prefetch starts ~100 ms sooner). Buttons, picks and modified clicks keep their own.
+document.addEventListener('pointerdown', (e) => {
+  const el = e.target as Element;
+  const row = el.closest?.<HTMLElement>('#list .thread-row');
+  if (!row || e.pointerType !== 'mouse' || e.button || e.shiftKey || e.metaKey || e.ctrlKey || el.closest('[data-act], .lead, a[href]:not(.line), input, select, button')) return;
+  setCursor(row, false);
+});
 
 const palette = (mode?: string) => window.dispatchEvent(new CustomEvent('open-palette', { detail: { mode } }));
 
@@ -453,7 +514,6 @@ initBarMenu();
 initView();
 initLiveUpdates();
 initPrefetch();
-initViewPrefetch();
 initImages();
 // v21: on-device AI is its own chunk, loaded when idle after the first paint and only where the API exists.
 if (['Summarizer', 'LanguageModel', 'Rewriter'].some((k) => k in globalThis)) {

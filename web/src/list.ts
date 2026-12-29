@@ -1,5 +1,6 @@
 // List state that must survive fragment swaps: cursor row, picked rows, open stacks.
 import { leave } from './motion';
+import { drawLater } from './later';
 import { afterRemoval, restoredCursor } from './cursor-core';
 import { rowShown } from './rows-core';
 import { otherTab, pickTab } from './overview-tab-core';
@@ -99,11 +100,22 @@ function paintAria(row: HTMLElement | null): void {
   else box.removeAttribute('aria-activedescendant');
 }
 
+let scrollLater = false;
+/** The list is shown again (reader closed): bring the cursor into view if it moved meanwhile. */
+export function flushScroll(): void {
+  if (!scrollLater) return;
+  scrollLater = false;
+  cursor()?.scrollIntoView({ block: 'nearest' });
+}
+
 export function setCursor(row: HTMLElement | null, scroll = true): void {
   document.querySelectorAll('#list .thread-row.selected').forEach((r) => r.classList.remove('selected'));
+  // A class, not `.screener-row:has(.selected)`: that rule restyled the whole list on every move.
+  document.querySelectorAll('#list .screener-row.cur').forEach((r) => r.classList.remove('cur'));
   paintAria(row);
   if (!row) return;
   row.classList.add('selected');
+  row.closest('.screener-row')?.classList.add('cur');
   cursorKey = keyOf(row);
   const quad = row.closest<HTMLElement>('.quad');
   if (quad) {
@@ -113,7 +125,11 @@ export function setCursor(row: HTMLElement | null, scroll = true): void {
   const all = rows();
   lastOrder = all.map(keyOf);
   cursorIndex = Math.max(0, all.indexOf(row));
-  if (scroll) row.scrollIntoView({ block: 'nearest' });
+  // While a thread is open the list is hidden (content-visibility): scroll once it shows again.
+  if (scroll) {
+    if (document.getElementById('app')?.classList.contains('has-pane')) scrollLater = true;
+    else row.scrollIntoView({ block: 'nearest' });
+  }
   document.dispatchEvent(new CustomEvent('cursor-change', { detail: row }));
 }
 
@@ -160,6 +176,7 @@ function paintPicks(): void {
   const bar = document.getElementById('selbar');
   if (bar) {
     bar.hidden = picked.size === 0;
+    document.getElementById('app')?.classList.toggle('picking-on', picked.size > 0);
     const s = bar.querySelector('strong');
     if (s) s.textContent = `${picked.size} selected`;
     const all = bar.querySelector<HTMLElement>('[data-act=pick-all]');
@@ -311,6 +328,16 @@ let topSet = false;
 /** The list was scrolled to the top before a view swap (main.ts `dropRows`): `restore` skips that. */
 export const atTop = (): void => { topSet = true; };
 
+/** A waiting template holds the cursor to restore, a pick or an open stack. */
+function needsLater(l: HTMLElement): boolean {
+  const keys = [wanted, cursorKey, ...picked].filter(Boolean);
+  return [...l.querySelectorAll<HTMLTemplateElement>('template[data-later]')].some((t) =>
+    keys.some((k) => k.startsWith('stack:')
+      ? t.content.querySelector(`li.stack[data-stack="${CSS.escape(k.slice(6))}"]`)
+      : t.content.querySelector(`.thread-row[data-thrid="${CSS.escape(k)}"]`))
+    || [...openStacks].some((k) => t.content.querySelector(`li.stack[data-stack="${CSS.escape(k)}"]`)));
+}
+
 export function restore(fresh: boolean): void {
   const l = list();
   if (!l) return;
@@ -334,6 +361,9 @@ export function restore(fresh: boolean): void {
     markQuad(first);
     if (fresh) cursorKey = quadCursor[quadKey] ?? '';
   }
+  // Rows after the fold wait in templates (`later.ts`): draw them now when the cursor to restore
+  // or an open stack is among them.
+  if (l.querySelector('template[data-later]') && needsLater(l)) drawLater(l);
   l.querySelectorAll<HTMLElement>('li.stack').forEach((s) => {
     if (s.dataset.stack && openStacks.has(s.dataset.stack)) toggleStack(s, true);
   });

@@ -173,6 +173,8 @@ async fn logout_kills_a_copied_cookie() {
     let (s, h) = send(&app, post_with("/logout", &c, "")).await;
     assert_eq!(s, StatusCode::SEE_OTHER);
     assert_eq!(h[header::LOCATION], "/login");
+    // Offline copies (mail, queued actions, local outbox) leave the device with the session.
+    assert_eq!(h["clear-site-data"], r#""cache", "storage""#);
     assert!(
         set_cookies(&h)
             .iter()
@@ -197,6 +199,7 @@ async fn revoke_all_ends_every_session() {
     let (s, h) = send(&app, post_with("/sessions/revoke-all", &a, "")).await;
     assert_eq!(s, StatusCode::SEE_OTHER);
     assert_eq!(h[header::LOCATION], "/login");
+    assert_eq!(h["clear-site-data"], r#""cache", "storage""#);
     for c in [&a, &b] {
         assert_eq!(
             get_with(&app, "/sidebar", c).await.0,

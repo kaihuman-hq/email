@@ -48,8 +48,9 @@ function bind(m: Menu): void {
   });
 }
 
-/** Open the menu for `row`, under (or above, near the bottom) the ⋯ button `at`. */
-export function openMenu(at: HTMLElement, row: HTMLElement): void {
+/** Open the menu for `row`, under (or above, near the bottom) the ⋯ button `at`, or at the pointer
+ * for a right click (`ctx`: Done, Delete and Move come first, as in a native context menu). */
+export function openMenu(at: HTMLElement | { x: number; y: number }, row: HTMLElement, ctx = false): void {
   const m = menu();
   if (!m) return;
   bind(m);
@@ -60,7 +61,9 @@ export function openMenu(at: HTMLElement, row: HTMLElement): void {
     head: row.classList.contains('stack-head'),
     container: row.dataset.container ?? row.closest<HTMLElement>('[data-container]')?.dataset.container ?? '',
     unread: row.classList.contains('unread'),
+    ctx,
   });
+  m.querySelector<HTMLElement>('hr[data-ctx]')?.toggleAttribute('hidden', !ctx);
   m.querySelectorAll<HTMLButtonElement>('[role=menuitem]').forEach((b) => {
     const s = show[b.dataset.act ?? ''];
     b.hidden = !s;
@@ -68,7 +71,7 @@ export function openMenu(at: HTMLElement, row: HTMLElement): void {
   });
   row.classList.add('menu-open');
   m.showPopover();
-  const r = at.getBoundingClientRect();
+  const r = at instanceof HTMLElement ? at.getBoundingClientRect() : { top: at.y, bottom: at.y, right: at.x + m.offsetWidth };
   const h = m.offsetHeight;
   const w = m.offsetWidth;
   const below = r.bottom + 4 + h <= innerHeight - 8;

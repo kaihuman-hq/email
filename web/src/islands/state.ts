@@ -9,7 +9,7 @@ import { closeReader, moveTo, refresh, send, settle } from './actions';
 export interface PaletteCmd { group: string; label: string; key?: string; desc?: string; disabled?: boolean; run: () => void; runAlways?: () => void }
 
 const app = () => document.getElementById('app');
-const openArticle = () => document.querySelector<HTMLElement>('#pane article[data-thrid]');
+const openArticle = () => document.querySelector<HTMLElement>('#pane:not([data-closing]) article[data-thrid]');
 const reading = () => !!app()?.classList.contains('has-pane');
 const open = (mode: string): void => void window.dispatchEvent(new CustomEvent('open-palette', { detail: { mode } }));
 const url = (id: string, what: string) => `/threads/${encodeURIComponent(id)}/${what}`;

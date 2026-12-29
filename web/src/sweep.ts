@@ -125,7 +125,7 @@ function typing(t: EventTarget | null): boolean {
 
 function onKey(e: KeyboardEvent): void {
   if (!page() || e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
-  if (document.querySelector('dialog[open], .palette, #pane > *')) return;
+  if (document.querySelector('dialog[open], .palette-backdrop:not([hidden]), #pane > *')) return;
   if (typing(e.target)) return;
   if ((e.target as Element | null)?.closest?.('button, a[href], summary') && (e.key === 'Enter' || e.key === ' ')) return;
   if (e.key === 'g') { gAt = Date.now(); return; }

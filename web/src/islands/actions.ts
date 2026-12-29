@@ -1,13 +1,15 @@
 import htmx from 'htmx.org';
-import { clearPicks, cursor, cursorToRestored, isHead, members, pickedCount, removeRows, setCursor, stackOf, targets, type Target } from '../list';
+import { clearPicks, cursor, cursorToRestored, flushScroll, isHead, members, pickedCount, removeRows, setCursor, stackOf, targets, type Target } from '../list';
 import { runUndo, toast } from '../toast';
 import { threadIdOf, threads } from '../thread-cache.ts';
-import { failedPost, own, withRetry } from '../net.ts';
+import { failedPost, own, queueFirst, queueLater, withRetry } from '../net.ts';
 import { advanceTarget } from '../advance-core.ts';
 import { composeUrl, replyPlace, replyScroll } from '../reply-slot-core.ts';
 import { dropThread, listItems } from '../prefetch';
 import { lists, shown } from '../list-cache.ts';
 import { todoLink } from '../kaihuman-core.ts';
+import { paneClosed } from '../nav-history';
+import { syncTitle } from '../title';
 
 const NAMES: Record<string, string> = {
   screener: 'Screener',
@@ -19,7 +21,7 @@ const NAMES: Record<string, string> = {
   todo: 'To do',
 };
 const app = () => document.getElementById('app');
-const openArticle = () => document.querySelector<HTMLElement>('#pane article[data-thrid]');
+const openArticle = () => document.querySelector<HTMLElement>('#pane:not([data-closing]) article[data-thrid]');
 
 export interface Current { id: string; row: HTMLElement | null }
 
@@ -73,7 +75,21 @@ export function closeReader(): void {
   a.classList.remove('has-pane');
   document.getElementById('list')?.removeAttribute('inert');
   const pane = document.getElementById('pane');
-  if (pane) pane.innerHTML = '';
+  // Empty the hidden pane after the list is painted: tearing down a thread and its mail frames took
+  // most of Esc (native-feel P1). Nothing new may have opened meanwhile.
+  const old = pane?.firstElementChild;
+  if (pane && old) {
+    pane.dataset.closing = '';
+    requestAnimationFrame(() => setTimeout(() => {
+      if (!('closing' in pane.dataset)) return;
+      delete pane.dataset.closing;
+      if (old.isConnected && !a.classList.contains('has-pane')) pane.replaceChildren();
+    }, 0));
+  }
+  // The hidden list (content-visibility) skipped the cursor's scrolls while reading: catch up now.
+  flushScroll();
+  paneClosed();
+  syncTitle();
 }
 
 /** Open a thread in the pane: a prefetched copy paints at once (then only mark read is sent when
@@ -87,21 +103,26 @@ export function openThread(id: string, unread = true): void {
     const shownId = openArticle()?.dataset.thrid;
     if (pane && shownId && shownId !== id) pane.replaceChildren(Object.assign(document.createElement('div'), { className: 'pane-loading' }));
     void htmx.ajax('get', `/threads/${encodeURIComponent(id)}`, '#pane');
+    // Offline the stored copy answers, which does not mark it read on the server: queue that.
+    if (unread && queueFirst()) void queueLater('POST', `/threads/${encodeURIComponent(id)}/read`, 'value=true');
     return;
   }
   const idle = !document.activeElement || document.activeElement === document.body || pane.contains(document.activeElement);
+  delete pane.dataset.closing;
   htmx.swap(pane, html, { swapStyle: 'innerHTML' } as never, { eventInfo: { target: pane, elt: pane } } as never);
   if (idle) pane.querySelector<HTMLElement>('.thread-body')?.focus({ preventScroll: true });
   if (!unread) return;
   own.add(id);
-  void fetch(`/threads/${encodeURIComponent(id)}/read`, {
+  const readUrl = `/threads/${encodeURIComponent(id)}/read`;
+  if (queueFirst()) { void queueLater('POST', readUrl, 'value=true'); return; }
+  void fetch(readUrl, {
     method: 'POST',
     headers: { 'HX-Request': 'true', Accept: 'application/json' },
     body: new URLSearchParams({ value: 'true' }),
   }).then(
     // `own` hides this write's SSE echo, so the unread counts follow here.
     (r) => { if (r.ok) htmx.trigger(document.body, 'mail-changed'); },
-    () => {},
+    () => void queueLater('POST', readUrl, 'value=true'),
   );
 }
 /** Open a list row's thread (its unread mark goes at once). */
@@ -141,10 +162,14 @@ function failed(url: string, body: URLSearchParams, r: Response | undefined): vo
 // Plain fetch, not htmx.ajax: htmx queues requests per element and would drop all but the
 // first and last of a parallel batch.
 // v20: 3 retries on no answer / 502-504 (`net.ts`), never on 4xx.
+// Offline (native-feel): no connection (or older writes still waiting) puts the write in the
+// device queue (`offline-queue.ts`), sent in order once the network answers.
 export async function send(url: string, values: Record<string, string>): Promise<void> {
   const body = new URLSearchParams(values);
   touched(url);
+  if (queueFirst() && await queueLater('POST', url, body.toString())) return;
   const r = await withRetry(() => fetch(url, { method: 'POST', headers: { 'HX-Request': 'true' }, body }));
+  if (!r && await queueLater('POST', url, body.toString())) return;
   if (!r?.ok) {
     failed(url, body, r);
     throw new Error(`POST ${url} failed`);
@@ -200,6 +225,11 @@ export const stackContext = (): { name: string; current: string } | null => {
 async function sendJson<T>(url: string, values: Record<string, string>): Promise<T> {
   const body = new URLSearchParams(values);
   touched(url);
+  if (!navigator.onLine) {
+    // Stack moves need the server's answer (which threads, which rule): never queued.
+    toast('Stacks need a connection: nothing was changed.');
+    throw new Error('offline');
+  }
   const r = await withRetry(() => fetch(url, { method: 'POST', headers: { 'HX-Request': 'true', Accept: 'application/json' }, body }));
   if (!r?.ok) {
     failed(url, body, r);
@@ -254,9 +284,14 @@ function trashStack(head: HTMLElement): void {
 }
 
 /** Undo deletes; 409 means the undo window has passed. */
+const untrash = async (id: string): Promise<number> => {
+  const url = `/threads/${encodeURIComponent(id)}/untrash`;
+  // Offline: queued behind its delete, so the server undoes it in order.
+  if (queueFirst() && await queueLater('POST', url)) return 200;
+  return fetch(url, { method: 'POST', headers: { 'HX-Request': 'true' } }).then((r) => r.status).catch(() => 0);
+};
 const untrashAll = (ids: string[]): Promise<void> =>
-  Promise.all(ids.map((id) => fetch(`/threads/${encodeURIComponent(id)}/untrash`, { method: 'POST', headers: { 'HX-Request': 'true' } })
-    .then((r) => r.status).catch(() => 0)))
+  Promise.all(ids.map(untrash))
     .then((codes) => {
       refresh();
       if (codes.some((c) => c === 409)) toast('Too late to undo: already in Gmail’s Trash.');
@@ -305,6 +340,8 @@ const errorText = async (r: Response): Promise<string> =>
 async function postAlways(id: string, container: string, always = true): Promise<AlwaysResult> {
   const url = `/threads/${encodeURIComponent(id)}/container`;
   const body = new URLSearchParams(always ? { container, always: '1' } : { container });
+  // Offline: a plain move waits in the queue; the sender rule needs the server's answer.
+  if (queueFirst()) { await post(id, container); return { rule: null }; }
   touched(url);
   const r = await withRetry(() => fetch(url, { method: 'POST', headers: { 'HX-Request': 'true', Accept: 'application/json' }, body }));
   if (r?.status === 400 || r?.status === 409) {

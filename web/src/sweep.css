@@ -1,6 +1,6 @@
 /* Sweep view (`/sweep`, zero plan F1; markup web/sweep_templates.rs, logic sweep.ts). Brand tokens
    only: cards on paper, lime only on the suggested action. Also the rule suggestion line (F2). */
-#list:has(> #sweep) { display: block; overflow: auto; }
+:is(.list-view, #list-view-x):has(> #sweep) { display: block; overflow: auto; }
 .sweep { max-width: 860px; margin: 0 auto; padding: 8px 20px 48px; display: grid; gap: 16px; align-content: start; }
 .sweep-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 16px; padding: 8px 4px 0; }
 .sweep-head h1 { margin: 0; font: var(--t-title); letter-spacing: var(--t-title-ls); color: var(--fg); }

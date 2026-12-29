@@ -238,6 +238,10 @@ function Palette() {
       ? { group: 'New', label: `Create label “${r.name}”`, run: () => applyLabel(r.name, 'add') }
       : byName.get(r.name)!);
   });
+  const defaults = (n: number): Cmd[] => {
+    const dev = devEnabled();
+    return [...(currentThread() ? threadCommands : ruleThread() ? [ruleCommand] : []), ...(n ? [...bulkCommands, ...moveCommands] : []), ...commands].filter((c) => (dev || !c.dev) && (!c.when || c.when()));
+  };
   const show = (e: Event) => {
     opener = document.activeElement;
     const n = document.querySelector('#pane article[data-thrid]') ? 1 : targets().items.length;
@@ -295,8 +299,7 @@ function Palette() {
       setAll(movePicker(ctx.current, ctx.senders.length > 0));
       setHint(stack ? `Move ${stack.name} to…` : n === 1 ? 'Move conversation to…' : `Move ${n} conversations to…`);
     } else {
-      const dev = devEnabled();
-      setAll([...(currentThread() ? threadCommands : ruleThread() ? [ruleCommand] : []), ...(n ? [...bulkCommands, ...moveCommands] : []), ...commands].filter((c) => (dev || !c.dev) && (!c.when || c.when())));
+      setAll(defaults(n));
       setHint('');
     }
     setMode(m);
@@ -322,6 +325,10 @@ function Palette() {
     list?.querySelector('.active')?.scrollIntoView({ block: 'nearest' });
   };
   onMount(() => {
+    // The rows of the plain palette are built once while idle (hidden), so the first Ctrl K reuses
+    // them like any later one (`For` keeps rows by command).
+    const idle = (f: () => void) => ('requestIdleCallback' in window ? requestIdleCallback(f, { timeout: 4000 }) : setTimeout(f, 500));
+    idle(() => { if (!open()) setAll([...bulkCommands, ...moveCommands, ...commands]); }); // all rows of a usual first open, unfiltered
     window.addEventListener('open-palette', show);
     onCleanup(() => window.removeEventListener('open-palette', show));
   });
@@ -333,9 +340,11 @@ function Palette() {
     else if (mode() === 'move' && /^[1-6]$/.test(e.key)) { e.preventDefault(); run(all()[Number(e.key) - 1], always()); }
     else if (mode() === 'move' && e.key === 'Tab' && alwaysWho()) { e.preventDefault(); setAlways((a) => !a); }
   };
+  // Stays mounted while closed (hidden): reopening reuses the rows instead of building ~130 again,
+  // which was most of Ctrl K (cleanup round).
   return (
-    <Show when={open()}>
-      <div class="palette-backdrop" onClick={close}>
+    <>
+      <div class="palette-backdrop" hidden={!open()} onClick={close}>
         <div class="palette" role="dialog" aria-modal="true" aria-label="Command palette" onClick={(e) => e.stopPropagation()}>
           <div class="palette-input">
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="M20 20l-4-4" /></svg>
@@ -394,7 +403,7 @@ function Palette() {
           </Show>
         </div>
       </div>
-    </Show>
+    </>
   );
 }
 

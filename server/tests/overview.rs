@@ -235,6 +235,36 @@ async fn overview_quad_shows_12_items() {
 }
 
 #[tokio::test]
+async fn overview_draws_five_items_first_and_the_rest_later() {
+    let (app, state) = ctx();
+    for n in 1..=30 {
+        add(&state, n, Container::Feed);
+    }
+    let (_, h) = get(&app, "/overview").await;
+    let q = h.split(r#"data-quad="feed""#).nth(1).unwrap();
+    let q = q.split("</section>").next().unwrap();
+    let (now, later) = q.split_once("<template data-later>").expect("later rows");
+    assert_eq!(now.matches("<li ").count(), 5, "{now}");
+    let later = later.split("</template>").next().unwrap();
+    assert_eq!(later.matches("<li ").count(), 7, "{later}");
+    // Newest first across both parts.
+    assert!(
+        now.contains("zebra subject 30")
+            && later.contains("zebra subject 19<")
+            && now.contains("zebra subject 26<")
+    );
+    // A short card has no template.
+    let w = h
+        .split(r#"data-quad="waiting""#)
+        .nth(1)
+        .unwrap()
+        .split("</section>")
+        .next()
+        .unwrap();
+    assert!(!w.contains("<template"), "{w}");
+}
+
+#[tokio::test]
 async fn overview_has_a_todo_quad_and_feed_records_tabs() {
     let (app, state) = ctx();
     add(&state, 3, Container::Feed);

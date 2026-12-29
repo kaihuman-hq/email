@@ -2,6 +2,14 @@
 
 ## unreleased
 
+- App start: the first list comes from the copy on the device (service worker) and the server's answer morphs in, so on a slow link the rows no longer wait for the server.
+- Ctrl K opens faster, the first time too: the palette's rows are built while idle and stay styled while it is closed (first open 96 -> 80 ms at 4x CPU).
+- Lighter Overview: cards draw 5 rows and the rest only when a card is scrolled, clicked or moved in (about a third fewer elements); going back to a view that did not change no longer re-checks every row.
+- The first visit to Feed, Waiting, Overview or Today also shows at once: those views are built in the background while the app is idle (g o first visit 152 -> 72 ms at 4x CPU).
+- Going back to a list view seen before shows it at once: a view left stays in the page, hidden, and comes back as it was (at most 4 kept); key to painted view about twice as fast (g f 128 -> 64 ms at 4x CPU).
+- View switches draw only the rows on screen first: lists draw 20 items and Overview cards 8, the rest one frame later (`<template data-later>`, `web/src/later.ts`); key to painted view about 15 % faster.
+- Offline: the app opens without a connection and shows recent lists and threads kept on the device; Done, Delete, Move and read marks made offline wait and are sent in order; mail and replies written offline wait in a device outbox (undo kept, one-time key against double sends, migration 046); sign-out wipes everything (`Clear-Site-Data`).
+- Desktop feels like an app (native-feel phase 1): a cursor move, thread open, Done and compose restyle only what changed (no page-wide `:has()`; the list hides with `content-visibility`), so they paint in about half the time; Back / Forward move between views and open threads; the window title names the view or thread; a right click on a row opens its menu; quick tooltips show the key; app controls use the arrow cursor; rows select on mouse down; no rubber band on the shell.
 - Keelstack advice (2026-12-24): release builds use one codegen unit, clippy's perf group is denied, Fly concurrency limits are set, pnpm's one-day release age is stated in both workspaces, and delete-proposal domain keys match literally (no LIKE wildcards).
 - Agent API: optional `[agent] enabled` MCP endpoint (`POST /mcp`, 18 tools: search, read, contacts, calendar, drafts, organize) with its own OAuth server for Claude.ai custom connectors and personal tokens, owner page `/security/agents` (clients, grants, pause, revoke, audit log), agent drafts the owner sends from the composer (no send path for agents), and the `email-agent` command line client.
 

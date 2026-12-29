@@ -55,7 +55,7 @@ export function collapse(items: { thrid: string; info: NotifyInfo }[]): Note[] {
 }
 
 /** `(3) mail`; no prefix at zero. */
-export const badgeTitle = (base: string, n: number): string => (n > 0 ? `(${n > 99 ? '99+' : n}) ${base}` : base);
+export { badgeTitle } from './title-core.ts';
 
 /** fix3: answer of `POST /notify/test` (per device: push service host and HTTP status). */
 export type PushTest = { enabled?: boolean; errors?: string[]; devices?: { service: string; status?: number | null; ok: boolean; error?: string | null }[] };

@@ -115,7 +115,7 @@ function bindKeys(): void {
     if (html.getAttribute('data-keys') !== 'off' || e.metaKey || e.ctrlKey || e.key.length !== 1) return;
     const t = e.target as HTMLElement | null;
     if (t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable)) return;
-    if (document.querySelector('dialog[open], .palette')) return;
+    if (document.querySelector('dialog[open], .palette-backdrop:not([hidden])')) return;
     e.stopImmediatePropagation();
   }, true);
 }

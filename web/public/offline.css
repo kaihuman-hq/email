@@ -1,0 +1,9 @@
+/* Offline page (offline.html): the app's paper and ink colours, no app CSS needed. */
+:root { color-scheme: light dark; --bg: #f7f7f6; --fg: #191919; --mut: #8a8a88; --line: #e4e4e1; --card: #ffffff; }
+@media (prefers-color-scheme: dark) { :root { --bg: #191919; --fg: #f2f2f2; --mut: #8f8f8f; --line: #2e2e2e; --card: #222222; } }
+html, body { height: 100%; margin: 0; background: var(--bg); color: var(--fg); font: 400 15px/1.5 -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; overscroll-behavior: none; }
+.off { display: grid; justify-items: center; align-content: center; gap: 10px; height: 100%; padding: 24px; text-align: center; }
+.off h1 { margin: 8px 0 0; font-size: 20px; font-weight: 600; }
+.off p { margin: 0; color: var(--mut); max-width: 34ch; }
+.off button { margin-top: 10px; height: 36px; padding: 0 16px; border: 1px solid var(--line); border-radius: 999px; background: var(--card); color: var(--fg); font: 500 14px/1 inherit; cursor: default; }
+.off button:disabled { opacity: .6; }

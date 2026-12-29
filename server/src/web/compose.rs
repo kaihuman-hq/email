@@ -13,7 +13,7 @@ use crate::db::push::{kv_get, kv_set};
 use crate::db::threads::{self, Container, MessageRow};
 use crate::db::workflow::GmailOp;
 use crate::db::{DbResult, attachments, contacts, imap_queue, thread_state};
-use crate::db::{now_unix, outbox, outbox_attachments};
+use crate::db::{now_unix, outbox, outbox_attachments, send_keys};
 use crate::imap::ImapCommand;
 use crate::imap::parse;
 use crate::sender::quote::{self, Mode, Original, Quote};
@@ -344,6 +344,10 @@ pub struct SendForm {
     /// Comma-separated first-contact addresses the owner ticked ("I know this recipient").
     #[serde(default)]
     ack: String,
+    /// One-time key of a browser send (offline outbox): a replay with a used key answers with
+    /// the first send (`db::send_keys`); empty = none.
+    #[serde(default)]
+    client_key: String,
 }
 
 /// Where a sent reply puts its thread (`after` field of `POST /send`).
@@ -502,13 +506,52 @@ pub(crate) struct Sent {
 }
 
 pub async fn send(State(s): State<AppState>, Form(f): Form<SendForm>) -> AppResult<Markup> {
-    let r = send_core(&s, f).await?;
-    if r.later {
-        return Ok(super::compose_extra_templates::scheduled_toast(
-            r.send_at, r.now,
-        ));
+    let key = f.client_key.clone();
+    if key.is_empty() {
+        let r = send_core(&s, f).await?;
+        return Ok(sent_toast(r.later, &r.id, r.send_at, r.now));
     }
-    Ok(templates::toast(&r.id, outbox::UNDO_DELAY_SECS))
+    if !send_keys::valid(&key) {
+        return Err(AppError::bad("invalid client key"));
+    }
+    let k = key.clone();
+    match s
+        .db
+        .call(move |c| send_keys::claim(c, &k, now_unix()))
+        .await?
+    {
+        send_keys::Claim::Done(u) => {
+            return Ok(sent_toast(u.later, &u.outbox_id, u.send_at, now_unix()));
+        }
+        send_keys::Claim::Busy => {
+            return Err(AppError(StatusCode::CONFLICT, "already sending".into()));
+        }
+        send_keys::Claim::Fresh => {}
+    }
+    match send_core(&s, f).await {
+        Ok(r) => {
+            let u = send_keys::Used {
+                outbox_id: r.id.clone(),
+                later: r.later,
+                send_at: r.send_at,
+            };
+            s.db.call(move |c| send_keys::finish(c, &key, &u)).await?;
+            Ok(sent_toast(r.later, &r.id, r.send_at, r.now))
+        }
+        Err(e) => {
+            let _ = s.db.call(move |c| send_keys::release(c, &key)).await;
+            Err(e)
+        }
+    }
+}
+
+/// The answer to a send: "Sending… Undo" (undo window left), or the scheduled note.
+fn sent_toast(later: bool, id: &str, send_at: i64, now: i64) -> Markup {
+    if later {
+        return super::compose_extra_templates::scheduled_toast(send_at, now);
+    }
+    // A replay answers with the undo window that is left.
+    templates::toast(id, (send_at - now).clamp(0, outbox::UNDO_DELAY_SECS))
 }
 
 /// One API array element = one address (`Doe, John <a@b>` has a comma inside the name), so
@@ -569,6 +612,7 @@ impl SendForm {
                 .filter(|k| super::agent_draft_routes::is_agent_key(k))
                 .unwrap_or_default(),
             ack: String::new(),
+            client_key: String::new(),
         }
     }
 }

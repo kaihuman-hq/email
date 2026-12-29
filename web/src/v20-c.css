@@ -15,6 +15,10 @@
   box-shadow: var(--shadow-lg, 0 4px 16px rgb(0 0 0 / .2));
   pointer-events: none;
 }
+/* Offline (native-feel): copies on this device are shown; own changes and mail wait in the
+   device queue (`offline-queue.ts` sets `data-wait`, e.g. "1 mail waits"). */
+#app.offline::before { content: 'Offline · showing copies on this device · changes wait'; }
+#app.offline[data-wait]::before { content: 'Offline · ' attr(data-wait); }
 
 /* "Could not be saved" stays until Retry or ×, in its own root above the normal toasts. */
 #sticky-root { position: fixed; left: 50%; bottom: calc(max(44px, env(safe-area-inset-bottom)) + 52px); transform: translateX(-50%); z-index: 31; display: flex; }
@@ -23,8 +27,8 @@
 .toast.sticky [data-retry] { font-weight: 700; }
 
 /* Long lists: rows off screen skip layout and paint (zen peeks keep their own sizes). */
-#app:not(.zen) #threads > li:not(.stack):not(.leaving),
-#app:not(.zen) #threads .stack-items > li:not(.leaving) {
+#app:not(.zen) :is(.threads, #threads-x) > li:not(.stack):not(.leaving),
+#app:not(.zen) :is(.threads, #threads-x) .stack-items > li:not(.leaving) {
   content-visibility: auto;
   contain-intrinsic-size: auto var(--row2);
 }

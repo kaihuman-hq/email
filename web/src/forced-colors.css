@@ -9,7 +9,7 @@
     outline: 2px solid Highlight; outline-offset: 1px;
   }
   /* Selected row / stack head / Screener row: the inset accent bar is a box-shadow. */
-  .thread-row.selected, .stack-head.selected, .screener-row:has(.thread-row.selected), .sheet .row:focus-within {
+  .thread-row.selected, .stack-head.selected, .screener-row.cur, .sheet .row:focus-within {
     outline: 2px solid Highlight; outline-offset: -2px; border-inline-start: 4px solid Highlight;
   }
   .thread-row.picked { outline: 1px dashed CanvasText; outline-offset: -2px; }

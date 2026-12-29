@@ -1,14 +1,14 @@
 // Browser notifications for new mail (Screener / Needs answer, or all mail), the bell popover with
 // diagnostics, optional Web Push via `/sw.js`, plus the tab-title and favicon badge.
 // Server decides what is worth it (`GET /notify/info`); pure logic lives in `notify-core.ts`.
-import { badgeTitle, bellState, collapse, diagnose, prefOn, pushTestLine, shouldAlert, type Note, type PushTest, type NotifyInfo, type Perm, type PushState } from './notify-core.ts';
+import { bellState, collapse, diagnose, prefOn, pushTestLine, shouldAlert, type Note, type PushTest, type NotifyInfo, type Perm, type PushState } from './notify-core.ts';
 import { liveStatus } from './live';
 import { openThread } from './islands/actions';
 import { toast } from './toast';
+import { setTitleCount } from './title';
 import { afterFirstList } from './after-paint';
 
 const KEY = 'notify';
-const BASE_TITLE = document.title || 'mail';
 const supported = typeof Notification !== 'undefined';
 const pushSupported = 'serviceWorker' in navigator && typeof PushManager !== 'undefined';
 
@@ -159,7 +159,7 @@ function setFavicon(n: number): void {
 export function setBadge(n: number): void {
   if (n === lastBadge) return;
   lastBadge = n;
-  document.title = badgeTitle(BASE_TITLE, n);
+  setTitleCount(n);
   setFavicon(n);
 }
 let badgeTimer: ReturnType<typeof setTimeout> | undefined;

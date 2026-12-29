@@ -78,6 +78,10 @@ fn tabs(active: &str, totals: [i64; 2]) -> Markup {
     }
 }
 
+/// Items a card draws at once (a card shows about four at 1440 x 900). The rest wait in a template
+/// until the card needs them (`web/src/later.ts`): scrolled, focused, or not filled by these.
+const FOLD: usize = 5;
+
 fn quad(q: &Quad, now: i64, tab: Option<[i64; 2]>) -> Markup {
     let shown = q.rows.len() as i64; // threads, stacks expanded
     // The second tab starts hidden; the browser swaps them by the remembered choice.
@@ -100,7 +104,9 @@ fn quad(q: &Quad, now: i64, tab: Option<[i64; 2]>) -> Markup {
                 }
             }
             ul.quad-list data-container=(q.key) {
-                (templates::list_items(&q.rows, q.key, q.stacked, now))
+                // Items below the card's fold wait in `<template data-later>` until the first
+                // paint is on screen (`web/src/later.ts`).
+                (templates::list_items_folded(&q.rows, q.key, q.stacked, now, false, FOLD))
             }
             @if q.total > shown && shown > 0 {
                 button.quad-more type="button" hx-get=(q.open) hx-target="#list" { "All " (q.total) " in " (q.title) }

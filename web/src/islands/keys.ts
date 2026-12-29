@@ -81,7 +81,7 @@ export function keys(): void {
       palette();
       return;
     }
-    if (document.querySelector('dialog[open], .palette')) return;
+    if (document.querySelector('dialog[open], .palette-backdrop:not([hidden])')) return;
     if (e.key === 'Escape') {
       disarmAdvance();
       if (typing(e.target)) (e.target as HTMLElement).blur();

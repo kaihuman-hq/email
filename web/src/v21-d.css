@@ -28,9 +28,9 @@
   /* Compose button: its own layer above the list, clear of the tab bar and the home indicator. */
   #fab { position: fixed; z-index: 6; isolation: isolate; right: max(16px, env(safe-area-inset-right)); bottom: calc(54px + 16px + env(safe-area-inset-bottom)); display: grid; place-items: center; width: 56px; height: 56px; padding: 0; border-radius: 16px; box-shadow: var(--shadow-lg); }
   #fab .icon { width: 22px; height: 22px; }
-  #app:is(.has-pane, .sheet-open) #fab, #app:has(#selbar:not([hidden])) #fab { display: none; }
+  #app:is(.has-pane, .sheet-open) #fab, #app.picking-on #fab { display: none; }
   /* The last row clears the compose button (the tab bar is its own grid row). */
-  #list { padding-bottom: calc(56px + 32px); }
+  :is(.list-view, #list-view-x) { padding-bottom: calc(56px + 32px); }
   #selbar { bottom: 12px; }
 
   /* More: the server sidebar as a bottom sheet. */
@@ -79,7 +79,7 @@
 }
 
 /* ── Swipe (touch.ts): the row content follows the finger over a tinted strip with the action icon. ── */
-#list .thread-row { touch-action: pan-y; }
+:is(.list-view, #list-view-x) .thread-row { touch-action: pan-y; }
 .thread-row.swiping { --sw: var(--ok); overflow: clip; background: linear-gradient(to right, color-mix(in oklab, var(--sw) 24%, var(--bg)) var(--sx, 0px), var(--bg) var(--sx, 0px)); box-shadow: none; }
 .thread-row.swiping[data-swipe-dir='snooze'] { --sw: var(--acc); background: linear-gradient(to left, color-mix(in oklab, var(--sw) 24%, var(--bg)) var(--sx, 0px), var(--bg) var(--sx, 0px)); }
 .thread-row.swiping > * { transform: translateX(var(--dx, 0px)); }
