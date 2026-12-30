@@ -2,6 +2,7 @@
 
 ## unreleased
 
+- Scheduled deletes ("Delete in…", `delete_after` rules) take only mail that was scheduled: a thread that got a reply after the schedule is kept and loses its schedule labels, instead of the reply being deleted with it.
 - App start: the first list comes from the copy on the device (service worker) and the server's answer morphs in, so on a slow link the rows no longer wait for the server.
 - Ctrl K opens faster, the first time too: the palette's rows are built while idle and stay styled while it is closed (first open 96 -> 80 ms at 4x CPU).
 - Lighter Overview: cards draw 5 rows and the rest only when a card is scrolled, clicked or moved in (about a third fewer elements); going back to a view that did not change no longer re-checks every row.
