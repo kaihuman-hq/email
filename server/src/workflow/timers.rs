@@ -84,8 +84,10 @@ pub async fn tick(state: &AppState, now: i64) -> usize {
     }
 }
 
-/// Trash every thread whose `Delete/<date>` label is today or earlier (UTC); the usual commit
-/// path (undo window, then Gmail Trash) takes over. Returns the trashed thread ids.
+/// Trash every thread whose `Delete/<date>` label is today or earlier (UTC) and carried by every
+/// message; the usual commit path (undo window, then Gmail Trash) takes over. A thread with a
+/// message without the label (mail that came after the schedule) is kept and its schedule
+/// labels are dropped. Returns the trashed thread ids.
 pub async fn delete_due(state: &AppState, now: i64) -> Result<Vec<i64>, crate::db::DbError> {
     let today = now.div_euclid(86_400);
     let res = state
@@ -105,12 +107,26 @@ pub async fn delete_due(state: &AppState, now: i64) -> Result<Vec<i64>, crate::d
                 .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?
                 .collect::<Result<Vec<_>, _>>()?;
             drop(stmt);
+            let mut kept = Vec::new();
             for (id, label) in rows {
-                if crate::workflow::delete_after::parse(&label).is_some_and(|d| d <= today)
-                    && !ids.contains(&id)
-                    && crate::db::triage_log::trash(c, id, "expire", &[])?
+                if !crate::workflow::delete_after::parse(&label).is_some_and(|d| d <= today)
+                    || ids.contains(&id)
+                    || kept.contains(&id)
                 {
-                    ids.push(id);
+                    continue;
+                }
+                // Only mail the owner scheduled: a message that arrived later (a reply) does
+                // not carry the label, and a trash would take it along. Keep the thread and
+                // drop its schedule instead.
+                let scheduled = all_carry(c, id, &label)?;
+                if !scheduled {
+                    tracing::info!(gm_thrid = id, "scheduled delete skipped: newer mail");
+                    kept.push(id);
+                }
+                if !scheduled || crate::db::triage_log::trash(c, id, "expire", &[])? {
+                    if scheduled {
+                        ids.push(id);
+                    }
                     // Drop the schedule labels (locally + Gmail) so a restore is not trashed again.
                     let e = crate::workflow::smart::Effects {
                         remove_labels: crate::db::workflow::thread_labels(c, id)?
@@ -128,11 +144,11 @@ pub async fn delete_due(state: &AppState, now: i64) -> Result<Vec<i64>, crate::d
             let any = !ops.is_empty();
             push_ops(c, ops)?;
             tx.commit()?;
-            Ok((ids, any))
+            Ok((ids, kept, any))
         })
         .await;
     match res {
-        Ok((ids, any)) => {
+        Ok((ids, kept, any)) => {
             if any {
                 let _ = state.imap_tx.try_send(crate::imap::ImapCommand::Wake);
             }
@@ -140,6 +156,7 @@ pub async fn delete_due(state: &AppState, now: i64) -> Result<Vec<i64>, crate::d
                 crate::trash::schedule(state, id);
             }
             notify(state, &ids);
+            notify(state, &kept);
             Ok(ids)
         }
         Err(e) => {
@@ -147,6 +164,18 @@ pub async fn delete_due(state: &AppState, now: i64) -> Result<Vec<i64>, crate::d
             Err(e)
         }
     }
+}
+
+/// Every message of the thread carries `label` (Gmail labels are per message).
+fn all_carry(c: &rusqlite::Connection, gm_thrid: i64, label: &str) -> rusqlite::Result<bool> {
+    let mut stmt = c.prepare_cached("SELECT labels_json FROM messages WHERE gm_thrid = ?1")?;
+    let rows = stmt
+        .query_map([gm_thrid], |r| r.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(!rows.is_empty()
+        && rows.iter().all(|j| {
+            serde_json::from_str::<Vec<String>>(j).is_ok_and(|v| v.iter().any(|l| l == label))
+        }))
 }
 
 /// Zero plan F4: unread Feed / Records threads past their prefs' age go to Done (`via = expire`),

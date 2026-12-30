@@ -315,3 +315,32 @@ async fn untrash_drops_due_schedule_labels_and_already_trashed_is_not_new() {
         .unwrap();
     assert_eq!(a.container, Some(Container::Done));
 }
+
+#[tokio::test]
+async fn daily_job_keeps_a_thread_that_got_mail_after_it_was_scheduled() {
+    let c = ctx();
+    add(&c.state, 1, 10, "a@x.com", Container::Feed);
+    add(&c.state, 2, 11, "b@x.com", Container::Feed);
+    post(&c.app, "/threads/10/delete-after", "days=2", true).await;
+    post(&c.app, "/threads/11/delete-after", "days=2", true).await;
+    // A reply lands in thread 10 after the owner scheduled it: Gmail gives the new message
+    // no schedule label, so the owner never chose to delete it.
+    add(&c.state, 3, 10, "friend@x.com", Container::Feed);
+    let now = email_server::db::now_unix() + 3 * 86_400;
+    assert_eq!(delete_due(&c.state, now).await.unwrap(), vec![11]);
+    assert!(trashed(&c.state, 11));
+    assert!(
+        !trashed(&c.state, 10),
+        "the new reply would have been deleted"
+    );
+    // The schedule is dropped (it would hide the reply's thread as "Deletes …" forever).
+    assert!(
+        labels(&c.state, 10)
+            .iter()
+            .all(|l| !l.starts_with("Delete/")),
+        "{:?}",
+        labels(&c.state, 10)
+    );
+    assert!(delete_due(&c.state, now).await.unwrap().is_empty());
+    assert!(!trashed(&c.state, 10));
+}

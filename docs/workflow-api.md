@@ -1620,7 +1620,7 @@ Routes (form body, JSON answer, Gmail ops queued like other routes, 503 when the
   `{"threads":n,"changed":[..],"prev":{"<id>":"<container>"},"date":"YYYY-MM-DD"}`.
 
 Daily job (`workflow::timers::delete_due`, at start and once per UTC day): every live thread with
-a `Delete/<date>` label whose date is today or earlier is trashed and scheduled for commit, and its `To be deleted` / `Delete/*` labels are removed in the same transaction (Gmail ops queued), so a restore in Gmail is not trashed again; labels
+a `Delete/<date>` label whose date is today or earlier, carried by every message of the thread, is trashed (a thread with a message without that label, such as a later reply, is kept and only loses its schedule labels) and scheduled for commit, and its `To be deleted` / `Delete/*` labels are removed in the same transaction (Gmail ops queued), so a restore in Gmail is not trashed again; labels
 that do not parse as a valid `YYYY-MM-DD` are ignored. `To be deleted` and `Delete/*` are hidden
 from the sidebar Labels and from row label chips; a row shows `span.chip.chip-delete` ("Deletes 14 Mar",
 title "Deletes on <date>") and `data-delete-on` on `div.thread-row` and `article.thread`.
