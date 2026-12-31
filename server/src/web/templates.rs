@@ -1374,7 +1374,9 @@ fn thread_list_in(
     html! {
         @let h = help::container(c);
         @if let Some(b) = bar { (list_head_filtered_of(label(c), &h.subtitle, b, loaded)) } @else { (list_head(label(c), &h.subtitle, total)) }
-        @if rows.is_empty() {
+        // Not when a trailing section (To be deleted) holds the threads: the full-height empty
+        // state would push it off screen and read as "nothing here" under a count of 6.
+        @if rows.is_empty() && trailing.is_none() {
             @if let Some(b) = bar.filter(|b| b.active()) { (super::empty::filtered(&b.base)) }
             @else { (super::empty::view(c.as_str(), c.as_str(), &h.empty.0, &h.empty.1)) }
         }

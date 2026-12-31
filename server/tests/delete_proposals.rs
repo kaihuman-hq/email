@@ -407,3 +407,17 @@ async fn keep_removes_and_second_keep_silences_the_key() {
     let (_, page) = call(&c.app, "GET", "/view/proposed", "", false).await;
     assert!(!page.contains(&format!("data-key=\"from:{NEWS}\"")));
 }
+
+#[tokio::test]
+async fn list_with_only_proposals_shows_them_not_the_empty_state() {
+    // Owner case 2026-12-31: Records said 6 but showed "No records yet"; every thread there was
+    // proposed for deletion, and the full-height empty state pushed the section off screen.
+    let c = ctx(3600);
+    history(&c.state, NEWS, 100);
+    put(&c.state, msg(6, NEWS), Container::PaperTrail);
+    let (st, html) = call(&c.app, "GET", "/containers/paper-trail", "", false).await;
+    assert_eq!(st, StatusCode::OK);
+    let sec = section(&html).expect("no To be deleted section");
+    assert!(sec.contains("data-thrid=\"6\""));
+    assert!(!html.contains("No records yet"), "{html}");
+}

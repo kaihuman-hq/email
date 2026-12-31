@@ -36,3 +36,10 @@
 ## Row buttons and menu; list flicker after delete
 
 - Row actions + list flicker (2026-12-18): rows show four full-height buttons (Done, Delete, Move, ⋯; icon over a label, labels hidden in compact density) on a solid panel at the row's right end (`app.css`, "Hover actions"; template `#row-actions` in `index.html`; invite rows in `templates.rs::row_actions`). ⋯ (`data-act=menu`) opens one shared popover `#row-menu` (chunk `row-menu.ts`, pure `row-menu-core.ts`): Waiting, Label, To do, Delete in…, Mark read / unread (stack: Mark stack read), Report spam, All actions… (palette); the popover keeps its row as `menu.row`, which `main.ts` uses for `[data-act]` clicks inside it. Flicker cause: the view pills (`view-pills.ts`, built in the browser) are not in server markup, so every list refresh morph (4 s after a delete, live updates) turned them into the filter chips and they came back only at settle: for 1-2 frames the list jumped up 64px and back. `motion.ts::keepClientParts` puts a copy into the new markup first. Check: `web/e2e/list-flicker.mjs [base] [view]` (fresh mock demo). Screens `docs/design/row-actions/`.
+
+## Count says 6 but the list says "No records yet" (delete proposals)
+
+Owner case 2026-12-31: every thread in Records was a delete proposal, so the main list was empty
+and the full-height empty state (`.empty-rich`) pushed the "To be deleted" section below the fold.
+`templates.rs::thread_list_in` now skips the empty state when a trailing section is shown
+(`delete_proposals.rs::list_with_only_proposals_shows_them_not_the_empty_state`).
