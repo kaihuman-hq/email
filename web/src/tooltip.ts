@@ -2,6 +2,8 @@
 // box. On the first hover a `title` moves to `data-tip` (so the browser box never shows); the tip
 // shows after 450 ms, at once while the pointer moves along a bar, with the key from the title.
 // Mouse only; touch and keyboard keep what they had. Loaded with the late chunk (late.ts).
+// Sidebar tips sit beside the row. The tip goes when the pointer leaves its control or the window, the
+// control is swapped out, the page scrolls or hides: `pointerover` alone left it stuck at the edges.
 import { parseTip, place, tipDelay } from './tooltip-core';
 
 const SKIP = 'input, textarea, select, iframe, [contenteditable]';
@@ -33,14 +35,15 @@ function adopt(t: HTMLElement): string {
 }
 
 function show(t: HTMLElement): void {
-  if (!t.isConnected || owner !== t) return;
+  if (!t.isConnected || owner !== t || !t.matches(':hover')) return;
   const { text, key } = parseTip(t.dataset.tip ?? '');
   if (!text) return;
   const d = box();
   d.replaceChildren(text);
   if (key) d.append(Object.assign(document.createElement('kbd'), { textContent: key }));
   d.showPopover();
-  const at = place(t.getBoundingClientRect(), d.offsetWidth, d.offsetHeight, innerWidth, innerHeight);
+  const side = t.closest('#sidebar') ? 'right' : 'below';
+  const at = place(t.getBoundingClientRect(), d.offsetWidth, d.offsetHeight, innerWidth, innerHeight, side);
   d.style.translate = `${at.x}px ${at.y}px`;
 }
 
@@ -65,6 +68,11 @@ export function initTooltips(): void {
     owner = t;
     timer = setTimeout(() => show(t), tipDelay(performance.now(), warmUntil));
   }, { passive: true });
-  for (const ev of ['pointerdown', 'keydown', 'wheel', 'blur']) addEventListener(ev, hide, { capture: true, passive: true });
+  // Leaving the window (the sidebar is at its edge) fires no `pointerover`, only an `out` to nowhere.
+  document.addEventListener('pointerout', (e) => { if (!e.relatedTarget) hide(); }, { passive: true });
+  // A morph or swap can take the control away under a still pointer.
+  document.addEventListener('pointermove', () => { if (owner && !owner.isConnected) hide(); }, { passive: true });
+  for (const ev of ['pointerdown', 'keydown', 'wheel', 'scroll', 'blur']) addEventListener(ev, hide, { capture: true, passive: true });
+  document.addEventListener('visibilitychange', hide);
   document.addEventListener('htmx:beforeSwap', hide);
 }

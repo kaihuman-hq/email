@@ -27,8 +27,16 @@ test('the tip is quick right after another one', () => {
 });
 
 test('the tip sits below its anchor, above near the bottom, and on screen', () => {
-  assert.deepEqual(place({ top: 10, bottom: 40, left: 100, width: 40 }, 60, 24, 1000, 800), { x: 90, y: 46 });
-  assert.deepEqual(place({ top: 770, bottom: 796, left: 100, width: 40 }, 60, 24, 1000, 800), { x: 90, y: 740 });
-  assert.deepEqual(place({ top: 10, bottom: 40, left: 0, width: 20 }, 60, 24, 1000, 800).x, 4);
-  assert.deepEqual(place({ top: 10, bottom: 40, left: 990, width: 10 }, 60, 24, 1000, 800).x, 936);
+  const r = (top: number, bottom: number, left: number, width: number) => ({ top, bottom, left, width, right: left + width, height: bottom - top });
+  assert.deepEqual(place(r(10, 40, 100, 40), 60, 24, 1000, 800), { x: 90, y: 46 });
+  assert.deepEqual(place(r(770, 796, 100, 40), 60, 24, 1000, 800), { x: 90, y: 740 });
+  assert.deepEqual(place(r(10, 40, 0, 20), 60, 24, 1000, 800).x, 4);
+  assert.deepEqual(place(r(10, 40, 990, 10), 60, 24, 1000, 800).x, 936);
+});
+
+test('a sidebar tip sits beside its row, not over the next one', () => {
+  const row = { top: 100, bottom: 132, left: 0, right: 220, width: 220, height: 32 };
+  assert.deepEqual(place(row, 200, 40, 1000, 800, 'right'), { x: 228, y: 96 });
+  // No room on the right: falls back to below.
+  assert.deepEqual(place(row, 200, 40, 400, 800, 'right'), { x: 10, y: 138 });
 });

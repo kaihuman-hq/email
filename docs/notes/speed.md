@@ -162,3 +162,12 @@
 - Not done, and why: the shell `/`, `app.js` and `app.css` stay network first (a 304 round trip
   each on a slow link). Serving them from the cache first would save that round trip but can run
   an old `app.js` against a new server whose chunks `precache` already pruned.
+
+## Tooltips stuck on screen or too wide (sidebar)
+
+- 2026-12-31: the quick tip (`tooltip.ts`) hid only on the next `pointerover`, so leaving the window (the
+  sidebar sits at its left edge), or leaving during the 450 ms delay, left it on screen. Now it also hides on
+  `pointerout` to nowhere, `scroll`, `visibilitychange`, and when its control is gone (`pointermove` check);
+  `show` checks `:hover`. Sidebar tips sit beside the row (`place(..., 'right')` in `tooltip-core.ts`)
+  instead of covering the next one, and `.tip` is at most 260px wide with `text-wrap: pretty`
+  (`native.css`). Checks: `tooltip-core.test.ts`, `web/e2e/native-feel.mjs` (behaviour asserts).
