@@ -1,0 +1,58 @@
+/* View review (2026-12-31): one look across the secondary views, by the brand guide
+   (kaihuman-hq/brand desktop/README.md). Air, not lines; one title size; no all caps;
+   active pills are neutral; phone rows never overflow. Imported last, so it wins on order. */
+
+/* Titles: Sweep and Categories use the display title of the list views (34/40, 600). */
+@media (min-width: 721px) {
+  .sweep-head { padding: 32px 4px 4px; }
+  .sweep-head h1 { font: var(--t-display); letter-spacing: var(--t-display-ls); }
+  .cat-head h1 { margin: 32px 0 4px; font: var(--t-display); letter-spacing: var(--t-display-ls); }
+  .cat-head p { margin-bottom: 16px; font-size: 14px; }
+  /* Today: the head sits on the same 860px column as its cards. */
+  #app:not(.preview-on) .today-head { max-width: 860px; margin-inline: auto; padding-inline: 16px; padding-bottom: 16px; }
+}
+
+/* No all caps (brand: type). Status words, eyebrows and weekday names in sentence case.
+   The calendar CSS is a lazy chunk that loads later: its two selectors are doubled to win. */
+.sb-src, .proj-tl-head, .k-kind, .zen-group-head, .cal-dh .wd.wd, .cal-mhead.cal-mhead span { text-transform: none; letter-spacing: 0; }
+.sb-src::first-letter { text-transform: uppercase; }
+
+/* Air, not lines: rows are separated by space and lift on hover, never by rules. */
+.agenda-list li + li { border-top: 0; }
+.agenda-list a { border-radius: 10px; }
+.agenda-list { padding: 0 4px 4px; }
+.spam-list { padding: 0 8px 24px; }
+.spam-row, .spam-row:last-child { border: 0; margin-bottom: 2px; border-radius: var(--r-row); }
+.sched-list { display: grid; gap: 2px; }
+.sched-row { border-bottom: 0; padding: 12px 16px; border-radius: var(--r-row); }
+.sched-row:hover { background: var(--hover); }
+
+/* Agent drafts: one card row per draft (it was a single cramped line in a box). */
+.agent-drafts .agent-list > li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 12px 16px; border-radius: var(--r-row); }
+.agent-drafts .agent-list > li:hover { background: var(--hover); }
+.agent-drafts .agent-list > li > a { display: inline-flex; align-items: center; gap: 10px; color: var(--fg); font: var(--t-subject); text-decoration: none; }
+.agent-drafts > .sheet { padding: 4px; }
+
+/* Categories filter: the active pill is neutral ink like the view pills, not accent blue. */
+.cat-tab { border-color: transparent; background: var(--pane, var(--side)); color: var(--fg2); }
+.cat-tab:hover { border-color: transparent; background: var(--paper2, var(--hover)); color: var(--fg); }
+.cat-tab[aria-current=page] { border-color: transparent; background: var(--fg); color: var(--bg); }
+.cat-search input { height: 40px; padding: 0 16px; border-radius: 999px; }
+
+/* Screener: the subject keeps its room; "Allow into" goes when the list is not wide (the select names it). */
+@container list (max-width: 1300px) { .screener-row .decide-label { display: none; } }
+
+/* Phone (720px and below). */
+@media (max-width: 720px) {
+  /* Categories: name and count on line 1, category and Mail on line 2, buttons on the cursor row only. */
+  .cat-row { grid-template-columns: auto minmax(0, 1fr) auto; row-gap: 6px; }
+  .cat-row > .cat-n { grid-column: 3; grid-row: 1; }
+  .cat-row > .cat-current { grid-column: 2; grid-row: 2; }
+  .cat-row > .cat-mail { grid-column: 3; grid-row: 2; justify-self: end; }
+  .cat-row > .cat-set { grid-column: 1 / -1; grid-row: 3; min-width: 0; flex-wrap: wrap; }
+  .cat-row > .cat-domain { grid-column: 1 / -1; grid-row: 4; justify-self: start; }
+  .cat-row:not(.cursor) > :is(.cat-set, .cat-domain) { display: none; }
+  /* Sweep: the status word gets its own line when the title is long. */
+  .sb-top { flex-wrap: wrap; }
+  .sb-title { flex: 1 1 auto; }
+}
