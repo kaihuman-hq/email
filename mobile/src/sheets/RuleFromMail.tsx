@@ -11,6 +11,7 @@ import { showPill } from '../actions/pill';
 import { ERROR_MS, INFO_MS } from '../actions/pill-core.ts';
 import { queryClient } from '../data/cache';
 import { useConfig } from '../data/queries-triage';
+import { brand } from '../theme';
 import { font } from '../theme/tokens';
 import { VIEW_TITLE } from '../ui/views';
 import { isAppLabel } from './picker-core.ts';
@@ -197,8 +198,8 @@ export function RuleFromMail({ open, onClose, threadId }: { open: boolean; onClo
           </ScrollView>
           <Pressable onPress={create} disabled={!ready} accessibilityRole="button" accessibilityLabel="Create"
             accessibilityState={{ disabled: !ready }}
-            style={({ pressed }) => [s.create, { backgroundColor: pal.acc, opacity: !ready ? 0.4 : pressed ? 0.75 : 1 }]}>
-            <Text style={[s.createText, { color: pal.onAcc }]}>{busy ? 'Creating…' : 'Create'}</Text>
+            style={({ pressed }) => [s.create, { backgroundColor: brand.lime, opacity: !ready ? 0.4 : pressed ? 0.75 : 1 }]}>
+            <Text style={[s.createText, { color: brand.ink }]}>{busy ? 'Creating…' : 'Create'}</Text>
           </Pressable>
         </>
       ) : null}
@@ -208,7 +209,7 @@ export function RuleFromMail({ open, onClose, threadId }: { open: boolean; onClo
 
 const s = StyleSheet.create({
   note: { fontFamily: font.sans, fontSize: 15, paddingVertical: 12 },
-  head: { fontFamily: font.sansSemi, fontSize: 12, letterSpacing: 1.2, textTransform: 'uppercase', marginTop: 14, marginBottom: 8 },
+  head: { fontFamily: font.sansSemi, fontSize: 12, letterSpacing: 0, marginTop: 14, marginBottom: 8 },
   sub: { fontFamily: font.sansMedium, fontSize: 13, marginTop: 12, marginBottom: 6 },
   wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   chip: { minHeight: 44, borderWidth: 1, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 8, justifyContent: 'center', maxWidth: '100%' },

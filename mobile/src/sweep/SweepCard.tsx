@@ -201,7 +201,7 @@ const s = StyleSheet.create({
   time: { fontFamily: font.sans, fontSize: 13, fontVariant: ['tabular-nums'] },
   more: { fontFamily: font.sans, fontSize: 13, marginTop: 10 },
   suggest: { borderRadius: 16, paddingHorizontal: 14, paddingVertical: 12, gap: 2 },
-  sLabel: { fontFamily: font.sansMedium, fontSize: 11, letterSpacing: 0.6, textTransform: 'uppercase' },
+  sLabel: { fontFamily: font.sansMedium, fontSize: 11, letterSpacing: 0 },
   sAction: { fontFamily: font.sansSemi, fontSize: 17 },
   sRule: { fontFamily: font.sans, fontSize: 13, marginTop: 2 },
   hints: { flexDirection: 'row', justifyContent: 'space-between', paddingTop: 12 },

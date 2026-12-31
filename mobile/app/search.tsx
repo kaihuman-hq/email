@@ -168,7 +168,7 @@ export default function SearchScreen() {
 const st = StyleSheet.create({
   fill: { flex: 1 },
   closeText: { fontFamily: font.sansMedium, fontSize: 16 },
-  cap: { fontFamily: font.sansMedium, fontSize: 12, letterSpacing: 0.6, textTransform: 'uppercase', paddingHorizontal: space.l, paddingVertical: space.s },
+  cap: { fontFamily: font.sansMedium, fontSize: 12, letterSpacing: 0, paddingHorizontal: space.l, paddingVertical: space.s },
   recent: { paddingHorizontal: space.l, minHeight: 48, justifyContent: 'center', borderBottomWidth: StyleSheet.hairlineWidth },
   recentText: { fontFamily: font.sans, fontSize: 16 },
   row: { flexDirection: 'row', alignItems: 'flex-start', gap: 14, paddingHorizontal: gutter, paddingVertical: 14 },

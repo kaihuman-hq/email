@@ -253,7 +253,7 @@ const s = StyleSheet.create({
   box: { width: 22, height: 22, borderRadius: 6, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
   ruleText: { fontFamily: font.sansMedium, fontSize: 16 },
   does: { fontFamily: font.sans, fontSize: 13, marginTop: 2 },
-  label: { fontFamily: font.sansMedium, fontSize: 12, letterSpacing: 0.5, textTransform: 'uppercase', marginTop: 18, marginBottom: 4, paddingHorizontal: 4 },
+  label: { fontFamily: font.sansMedium, fontSize: 12, letterSpacing: 0, marginTop: 18, marginBottom: 4, paddingHorizontal: 4 },
   sample: { fontFamily: font.serif, fontSize: 16, paddingVertical: 10, paddingHorizontal: 4, borderBottomWidth: StyleSheet.hairlineWidth },
   setup: { flex: 1, borderRadius: 26, borderWidth: StyleSheet.hairlineWidth * 2, overflow: 'hidden' },
   setupTitle: { fontFamily: font.serif, fontSize: 28, lineHeight: 34 },

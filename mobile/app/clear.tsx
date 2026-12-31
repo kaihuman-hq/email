@@ -26,6 +26,7 @@ import { Ring } from '../src/gestures/Ring';
 import { SwipeRow } from '../src/gestures/SwipeRow';
 import { fade, settle, useReducedMotion } from '../src/gestures/motion';
 import { Later } from '../src/sheets/Later';
+import { brand } from '../src/theme';
 import { font } from '../src/theme/tokens';
 import { localDay } from '../src/when-core.ts';
 
@@ -219,11 +220,11 @@ function Target({ label, onPress, primary, disabled }: { label: string; onPress:
       accessibilityLabel={label}
       style={({ pressed }) => [
         s.target,
-        primary ? { backgroundColor: pal.acc } : { borderColor: pal.line2, borderWidth: 1 },
+        primary ? { backgroundColor: brand.lime } : { borderColor: pal.line2, borderWidth: 1 },
         { opacity: disabled ? 0.4 : pressed ? 0.7 : 1 },
       ]}
     >
-      <Text style={[s.targetText, { color: primary ? pal.onAcc : pal.fg }]}>{label}</Text>
+      <Text style={[s.targetText, { color: primary ? brand.ink : pal.fg }]}>{label}</Text>
     </Pressable>
   );
 }

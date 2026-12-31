@@ -69,3 +69,12 @@
 ## Mobile: To do card in the mail list
 
 - Mobile To do card (branch `claude/todo-mobile`): Mail list (`app/list.tsx`) shows `src/lists/TodoSection.tsx` under the view strip: `GET /list/todos` (existing), card "To do" + count (title tap folds, in memory), up to 3 compact rows (check circle, subject, sender · time; pure `src/lists/todo-core.ts`), "All N to-dos" opens the To do view; hidden when empty and in the To do view. Check / right swipe = op `done` (completes the to-do; server `api/actions.rs` now returns undo `todo on` + `prev`, test `done_completes_a_todo_and_undo_makes_it_a_todo_again`; fixture does the same). Fixture to-dos 1006, 1007, 3004, 3005. e2e `mobile/e2e/steps-todo.mjs` (step `todo` in `flow.mjs`; core / m3 steps scroll their rows into view below the card); shots `node mobile/e2e/shots-todo.mjs <base>/m/` -> `docs/design/mobile/todo/`. Gaps: fold state not remembered; a server to-do also shows as a row in the Done list.
+
+## View review: lime for the screener deck and sheet buttons, no all caps (2026-12-31)
+
+- All 22 app screens were shot (web export, mock demo, 390x844) and checked against the brand guide.
+- The filled button of the Screener / Clear deck (Let in, or the suggested Feed / Records / Done), the primary
+  button of a bottom sheet and "Create" in the rule-from-mail sheet were accent blue: now brand lime on ink
+  (`brand.lime` / `brand.ink`). Clear's unread dot is the lime mark like every other row.
+- No all caps: Zero's "Day", search group heads, Sweep labels, send menu, rule sheet and sender sheet heads.
+  Widgets keep their small caps labels (iOS widget style).
