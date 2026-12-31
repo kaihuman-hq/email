@@ -114,5 +114,13 @@ assert.deepEqual(menu, { open: true, first: 'done' }, 'right click opens the row
 await p.keyboard.press('Escape'); await p.waitForTimeout(300);
 await p.hover('#bar [title*="(c)"], #bar [data-tip*="(c)"]'); await p.waitForTimeout(800);
 assert.match(await p.evaluate(() => document.querySelector('.tip:popover-open')?.textContent ?? ''), /Compose\s*C/, 'quick tooltip with its key');
+const tipOpen = () => p.evaluate(() => !!document.querySelector('.tip:popover-open'));
+const nav = await p.locator('#sidebar [data-tip^="Screener:"], #sidebar [title^="Screener:"]').first().boundingBox();
+await p.mouse.move(nav.x + 20, nav.y + 10); await p.waitForTimeout(800);
+assert.ok(await p.evaluate(() => document.querySelector('.tip:popover-open')?.getBoundingClientRect().left >= document.querySelector('#sidebar').getBoundingClientRect().right - 16), 'sidebar tip beside the row');
+await p.mouse.move(-20, nav.y + 10); await p.waitForTimeout(200);
+assert.equal(await tipOpen(), false, 'tooltip goes when the pointer leaves the window');
+await p.mouse.move(nav.x + 20, nav.y + 10); await p.waitForTimeout(100); await p.mouse.move(-20, nav.y + 10); await p.waitForTimeout(800);
+assert.equal(await tipOpen(), false, 'no tooltip after leaving during its delay');
 console.log('PASS behaviour: title, Back / Forward, arrow cursor, right-click menu, tooltip');
 await b.close();
