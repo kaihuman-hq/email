@@ -67,7 +67,7 @@ function Letter({ m, onOriginal, onFold, onSender, fresh }: {
         <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8 }}>
           <T v="headline" numberOfLines={1} style={{ flexShrink: 1 }}>{who(m)}</T>
           <View style={{ flex: 1 }} />
-          {fresh ? <View style={[s.dot, { backgroundColor: c.acc }]} accessibilityLabel="Unread" /> : null}
+          {fresh ? <View style={[s.dot, { backgroundColor: c.mark, borderWidth: 1, borderColor: c.markEdge }]} accessibilityLabel="Unread" /> : null}
           <T v="meta" c="mut">{when(m.at)}</T>
         </View>
         <T v="meta" c="mut" numberOfLines={1}>{m.from.mine ? to : `${m.from.addr}${to ? `  ·  ${to}` : ''}`}</T>

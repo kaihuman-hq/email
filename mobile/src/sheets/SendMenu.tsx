@@ -48,7 +48,7 @@ export function SendMenu({ open, onClose, replyLike, onChoose }: {
 }
 
 const s = StyleSheet.create({
-  cap: { fontFamily: font.sansMedium, fontSize: 12, letterSpacing: 0.6, textTransform: 'uppercase', paddingTop: 4, paddingBottom: 4 },
+  cap: { fontFamily: font.sansMedium, fontSize: 12, letterSpacing: 0, paddingTop: 4, paddingBottom: 4 },
   pick: { paddingVertical: 12, gap: 8, borderBottomWidth: StyleSheet.hairlineWidth },
   input: { fontFamily: font.sans, fontSize: 17, borderWidth: 1, borderRadius: 12, paddingHorizontal: 14, minHeight: 48 },
   preview: { fontFamily: font.sansMedium, fontSize: 14 },

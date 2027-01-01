@@ -159,7 +159,7 @@ const s = StyleSheet.create({
   ringWrap: { width: RING, height: RING, alignItems: 'center', justifyContent: 'center' },
   halo: { position: 'absolute', width: RING + 64, height: RING + 64, borderRadius: (RING + 64) / 2, left: -32, top: -32 },
   inRing: { alignItems: 'center', justifyContent: 'center' },
-  dayLabel: { fontFamily: font.sansMedium, fontSize: 11, letterSpacing: 1.6, textTransform: 'uppercase', marginBottom: -2 },
+  dayLabel: { fontFamily: font.sansMedium, fontSize: 11, letterSpacing: 0, marginBottom: -2 },
   day: { fontFamily: font.serif, fontSize: 72, lineHeight: 80, letterSpacing: -1.5, fontVariant: ['tabular-nums'] },
   words: { alignItems: 'center' },
   zero: { fontFamily: font.serif, fontSize: 52, lineHeight: 60, marginTop: 30 },

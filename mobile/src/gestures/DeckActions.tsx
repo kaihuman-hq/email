@@ -2,6 +2,7 @@
 // does (Feed / Records = let in with that target), so every swipe has a button.
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { usePalette } from '../actions/palette';
+import { brand } from '../theme';
 import { font } from '../theme/tokens';
 
 export type Decision = 'block' | 'feed' | 'records' | 'allow' | 'done';
@@ -20,7 +21,7 @@ export function DeckActions({ onDecide, disabled, primary = 'allow' }: { onDecid
     <View style={s.row}>
       {buttons.map(({ d, label }) => {
         const isPrimary = d === primary;
-        const color = isPrimary ? pal.onAcc : d === 'block' ? pal.bad : pal.fg;
+        const color = isPrimary ? brand.ink : d === 'block' ? pal.bad : pal.fg;
         return (
           <Pressable
             key={d}
@@ -30,7 +31,7 @@ export function DeckActions({ onDecide, disabled, primary = 'allow' }: { onDecid
             accessibilityLabel={d === 'feed' ? 'Let in to Feed' : d === 'records' ? 'Let in to Records' : d === 'done' ? 'Let in to Done' : label}
             style={({ pressed }) => [
               s.btn,
-              isPrimary ? { backgroundColor: pal.acc, flex: 1.4 } : { borderColor: pal.line2, borderWidth: 1 },
+              isPrimary ? { backgroundColor: brand.lime, flex: 1.4 } : { borderColor: pal.line2, borderWidth: 1 },
               { opacity: disabled ? 0.4 : pressed ? 0.7 : 1 },
             ]}
           >

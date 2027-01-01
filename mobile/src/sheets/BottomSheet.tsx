@@ -9,6 +9,7 @@ import { scheduleOnRN } from 'react-native-worklets';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { usePalette } from '../actions/palette';
 import { fade, rise, settle, useReducedMotion } from '../gestures/motion';
+import { brand } from '../theme';
 import { font, radius } from '../theme/tokens';
 
 export interface BottomSheetProps {
@@ -142,11 +143,11 @@ export function SheetButton({ label, onPress, primary }: { label: string; onPres
       accessibilityLabel={label}
       style={({ pressed }) => [
         r.button,
-        primary ? { backgroundColor: pal.acc } : { borderColor: pal.line2, borderWidth: 1 },
+        primary ? { backgroundColor: brand.lime } : { borderColor: pal.line2, borderWidth: 1 },
         { opacity: pressed ? 0.75 : 1 },
       ]}
     >
-      <Text style={[r.buttonText, { color: primary ? pal.onAcc : pal.fg }]}>{label}</Text>
+      <Text style={[r.buttonText, { color: primary ? brand.ink : pal.fg }]}>{label}</Text>
     </Pressable>
   );
 }

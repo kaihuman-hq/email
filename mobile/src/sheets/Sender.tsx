@@ -89,7 +89,7 @@ export function Sender({ open, onClose, who }: { open: boolean; onClose: () => v
 
 const s = StyleSheet.create({
   addr: { fontFamily: font.sans, fontSize: 15, marginBottom: 6 },
-  head: { fontFamily: font.sansSemi, fontSize: 12, letterSpacing: 1.2, textTransform: 'uppercase', marginTop: 16, marginBottom: 8 },
+  head: { fontFamily: font.sansSemi, fontSize: 12, letterSpacing: 0, marginTop: 16, marginBottom: 8 },
   wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   chip: { minHeight: 44, borderWidth: 1, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 8, justifyContent: 'center' },
   chipText: { fontFamily: font.sansMedium, fontSize: 15 },
