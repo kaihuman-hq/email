@@ -205,3 +205,53 @@ fn account_and_review_kinds() {
         None
     );
 }
+
+fn role(from: &str, subject: &str) -> Option<Kind> {
+    role_transactional(&Facts {
+        from_addr: from,
+        subject,
+        body: "",
+        headers: &Headers::new(),
+        bulk_hint: false,
+    })
+}
+
+#[test]
+fn role_addresses_with_transactional_subjects() {
+    use Kind::*;
+    let stripe = "invoice+statements+acct_1S3BsPGpq0WepmXQ@stripe.com";
+    assert_eq!(
+        role(
+            stripe,
+            "Your receipt from NOVASCENT PRIVATE LIMITED #2057-1076"
+        ),
+        Some(Receipt)
+    );
+    assert_eq!(
+        role(
+            "info@wir-machen-druck.de",
+            "Ihre Bestellung 392741-85 befindet sich in der Produktion"
+        ),
+        Some(Order)
+    );
+    assert_eq!(
+        role("orders@shop.example", "Your order has shipped"),
+        Some(Shipping)
+    );
+    // A reply is a conversation, even from a role address.
+    assert_eq!(
+        role("info@wir-machen-druck.de", "Re: Ihre Bestellung 392741"),
+        None
+    );
+    assert_eq!(
+        role("info@wir-machen-druck.de", "AW: Rechnung 2026-12"),
+        None
+    );
+    // A person's address: never, whatever the subject.
+    assert_eq!(role("anna@example.com", "Invoice for March"), None);
+    // A role address without a transactional subject: left alone.
+    assert_eq!(
+        role("info@example.com", "Quick question about your talk"),
+        None
+    );
+}
