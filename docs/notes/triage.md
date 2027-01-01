@@ -68,3 +68,14 @@
 ## Inbox zero round 2: machine mail skips Needs answer, deadline reminders, Feed and Records leave the Gmail inbox
 
 - Inbox zero round 2 (2026-12-25; owner's mailbox showed 17 in the Gmail inbox, 9 by the app count): machine mail skips Needs answer (`triage/machine.rs`, wired after `decide` in `sync.rs::ingest` for new threads only), `is_automated` matches no-reply words inside a local part, notice kinds `account` / `review`, deadline reminders (`workflow/deadline.rs`, `sync.rs::deadline_reminder` after `on_new_message`, which clears reminders), Feed / Records leave the Gmail inbox (`Container::in_gmail_inbox`, one-time `db/inbox_out.rs`). API `docs/workflow-api.md`, "Inbox zero, round 2". Gaps: existing machine threads already in Needs answer are not moved (Sweep's notice batch takes them); the Sweep setup card is one-time, so an owner who answered it gets no `account` / `review` rules (add them under Rules); deadline dates are UTC days; weeklyfoo pitches and stale Waiting have no feature yet.
+
+## Receipts and orders from info@ or invoice@ addresses go to Records, not Needs answer
+
+2027-01-01: the owner asked why mail was "not archived anymore". Archiving itself worked (Feed and
+Records were out of the Gmail inbox), but a Stripe receipt (`invoice+statements+acct_…@stripe.com`)
+and order mails from `info@wir-machen-druck.de` sat in Needs answer, so in the Gmail inbox: those
+addresses carry no no-reply marker, so `is_automated` and `notice::kind` missed them.
+`notice::role_transactional` now gives a shipping / order / receipt kind to a role address
+(`ROLE_LOCALS`: info, invoice, billing, orders, shop, …) when the subject is not a reply;
+`sync.rs::machine_facts` treats that as machine mail, and `triage::machine::redirect` sends it to
+Records. New threads only; nothing already filed moves. People's addresses and replies are untouched.

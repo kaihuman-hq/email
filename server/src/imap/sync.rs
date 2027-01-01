@@ -2631,10 +2631,12 @@ fn machine_facts(p: &parse::ParsedMessage, now: i64) -> crate::triage::machine::
         bulk_hint: false,
     };
     let day = crate::workflow::deadline::find(&p.subject, &p.body_text, now);
+    // A receipt or order from `info@` / `invoice+…@` is machine mail too.
+    let role = crate::workflow::notice::role_transactional(&facts);
     crate::triage::machine::Machine {
-        automated: crate::workflow::is_automated(&facts),
+        automated: crate::workflow::is_automated(&facts) || role.is_some(),
         bulk: facts.is_bulk(),
-        kind: crate::workflow::notice::kind(&facts),
+        kind: crate::workflow::notice::kind(&facts).or(role),
         deadline: day.is_some(),
         due_soon: day.is_some_and(|d| crate::workflow::deadline::remind_at(d, now).is_none()),
     }
@@ -2903,6 +2905,53 @@ mod tests {
             assert_eq!(at % 86_400, 7 * 3600);
             assert_eq!(at / 86_400, now_unix() / 86_400 + 9);
             assert_eq!(thread_state::get(c, 10)?.unwrap().remind_at, None);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn receipts_from_role_addresses_skip_needs_answer() {
+        use crate::db::rules::{RuleAction, upsert_rule};
+        let db = Db::open_in_memory().unwrap();
+        let cfg = cfg();
+        db.with_conn(|c| {
+            upsert_rule(c, "@stripe.com", RuleAction::Allow, Container::NeedsAnswer)?;
+            upsert_rule(
+                c,
+                "@druck.example",
+                RuleAction::Allow,
+                Container::NeedsAnswer,
+            )?;
+            let put = |c: &mut Connection, uid, thrid, from: &str, subject: &str| {
+                ingest(c, &cfg, &fetched_subject(uid, thrid, from, subject), false)
+                    .map(|r| r.container)
+            };
+            assert_eq!(
+                put(
+                    c,
+                    1,
+                    10,
+                    "invoice+statements+acct_1@stripe.com",
+                    "Your receipt from ACME LIMITED #2057-1076"
+                )?,
+                Container::PaperTrail
+            );
+            assert_eq!(
+                put(
+                    c,
+                    2,
+                    20,
+                    "info@druck.example",
+                    "Ihre Bestellung 392741 bei DRUCK"
+                )?,
+                Container::PaperTrail
+            );
+            // The same role address writing back about something: Needs answer.
+            assert_eq!(
+                put(c, 3, 30, "info@druck.example", "Frage zu Ihren Druckdaten")?,
+                Container::NeedsAnswer
+            );
             Ok(())
         })
         .unwrap();

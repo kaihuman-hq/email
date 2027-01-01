@@ -82,6 +82,64 @@ pub fn kind(f: &Facts<'_>) -> Option<Kind> {
     }
 }
 
+/// A shipping, order or receipt notice from a role address (`info@`, `orders@`,
+/// `invoice+statements@`) that is not a reply. Shops and payment services often send from
+/// such an address without any no-reply marker, so [`kind`] never sees them as machine mail
+/// and their receipts waited in Needs answer. People's addresses and replies get `None`.
+pub fn role_transactional(f: &Facts<'_>) -> Option<Kind> {
+    if is_reply(f.subject) || !role_local(f.from_addr) {
+        return None;
+    }
+    let s = Norm::new(f.subject);
+    if is_shipping(&s) {
+        Some(Kind::Shipping)
+    } else if is_order(&s) {
+        Some(Kind::Order)
+    } else if s.any_word(RECEIPT_WORDS) || s.any_sub(RECEIPT_SUBS) {
+        Some(Kind::Receipt)
+    } else {
+        None
+    }
+}
+
+/// Local parts that name a function, not a person (first `+` / `.` / `-` / `_` word).
+const ROLE_LOCALS: &[&str] = &[
+    "info",
+    "invoice",
+    "invoices",
+    "billing",
+    "receipt",
+    "receipts",
+    "order",
+    "orders",
+    "shop",
+    "store",
+    "statements",
+    "payments",
+    "rechnung",
+    "rechnungen",
+    "bestellung",
+    "kundenservice",
+    "service",
+];
+
+fn role_local(from: &str) -> bool {
+    let local = from
+        .trim()
+        .rsplit_once('@')
+        .map_or("", |(l, _)| l)
+        .to_ascii_lowercase();
+    let first = local.split(['+', '.', '-', '_']).next().unwrap_or("");
+    ROLE_LOCALS.contains(&first)
+}
+
+fn is_reply(subject: &str) -> bool {
+    let head = subject.trim_start().to_ascii_lowercase();
+    ["re:", "aw:", "fwd:", "fw:", "wg:", "antw:"]
+        .iter()
+        .any(|p| head.starts_with(p))
+}
+
 /// CI outcome from a subject: `Some(true)` ok, `Some(false)` failed, `None` unknown.
 /// "fixed" wins over a failure word ("Build fixed (was broken)").
 pub fn ci_ok(subject: &str) -> Option<bool> {
