@@ -88,6 +88,7 @@ import { initMore } from './more';
 import { initCalendar } from './calendar/view';
 import { afterFirstList } from './after-paint';
 import './v22-a.css';
+import './views.css';
 
 (window as unknown as { htmx: typeof htmx }).htmx = htmx;
 // cascivo moves focus into any settled swap when focus is on <body>; a background fragment
