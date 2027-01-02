@@ -131,13 +131,23 @@ async fn today_sections_in_order_and_empty_ones_absent() {
     add(&state, 4, Container::Done);
     set(&state, 4, &format!("remind_at = {}", day_start() + 60));
     add_from(&state, 5, Container::Waiting, "me@gmail.com");
+    // Needs answer mail someone sent long ago, not flagged: a reply I owe (zero round 3).
+    add_from(&state, 6, Container::NeedsAnswer, "ann@x.com");
     let (st, h) = get(&app, "/today?tzo=0").await;
     assert_eq!(st, StatusCode::OK);
     let pos = |k: &str| {
         h.find(&format!(r#"data-quad="{k}""#))
             .unwrap_or_else(|| panic!("{k}: {h}"))
     };
-    assert!(pos("needs") < pos("todo") && pos("todo") < pos("due") && pos("due") < pos("stale"));
+    assert!(pos("needs") < pos("todo") && pos("todo") < pos("due") && pos("due") < pos("owed"));
+    assert!(pos("owed") < pos("stale"));
+    let owed = section(&h, "owed").unwrap();
+    assert!(owed.contains(r#"data-thrid="6""#) && owed.contains("Replies you owe"));
+    assert!(owed.contains(" days\""), "age note: {owed}");
+    assert!(
+        !owed.contains(r#"data-thrid="1""#),
+        "shown under Needs you already"
+    );
     assert!(section(&h, "needs").unwrap().contains(r#"data-thrid="1""#));
     assert!(
         section(&h, "due").unwrap().contains("reminder 00:01"),
@@ -157,7 +167,7 @@ async fn today_sections_in_order_and_empty_ones_absent() {
     set(&state2, 1, "needs_action = 1");
     let (_, h2) = get(&app2, "/today?tzo=0").await;
     assert!(h2.contains(r#"data-quad="needs""#));
-    for k in ["todo", "due", "stale"] {
+    for k in ["todo", "due", "owed", "stale"] {
         assert!(!h2.contains(&format!(r#"data-quad="{k}""#)), "{k}");
     }
 }

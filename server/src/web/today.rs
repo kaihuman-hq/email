@@ -1,6 +1,6 @@
 //! Today (`GET /today?tzo=<minutes>`, v21 WP-B, design `docs/plans/v21-r3.md` D2): the local day in
-//! one request. Sections (empty ones are not rendered): Agenda, Needs you, To do, Due today, No
-//! answer yet, Problems. Thread sections are `section.quad` with ordinary unstacked rows, so the
+//! one request. Sections (empty ones are not rendered): Agenda, Needs you, To do, Due today,
+//! Replies you owe, No answer yet, Problems. Thread sections are `section.quad` with ordinary unstacked rows, so the
 //! list keys, `[` `]` and the row actions work as in the Overview. A thread shows once, in the
 //! first section it qualifies for (row ids are unique per page).
 
@@ -26,6 +26,10 @@ use crate::db::{DbResult, imap_queue, outbox, thread_state, workflow as wf};
 const CAP: usize = 20;
 /// Waiting threads count as "no answer yet" after this many days.
 const STALE_DAYS: i64 = 3;
+/// A Waiting thread with no message at all for this long is listed too (zero round 3).
+const QUIET_DAYS: i64 = 14;
+/// Needs answer mail from someone else older than this is a reply I owe (zero round 3).
+const OWED_DAYS: i64 = 3;
 
 pub fn router() -> Router<AppState> {
     Router::new().route("/today", get(today_view))
@@ -213,9 +217,26 @@ pub fn load(c: &rusqlite::Connection, me: &[String], now: i64, tzo: i64) -> DbRe
         rows,
         notes,
     });
-    // 5. No answer yet.
-    let stale = today::stale_waiting(c, me, now, STALE_DAYS)?;
+    // 5. Replies you owe: Needs answer mail someone sent days ago.
+    let owed = today::owed_replies(c, me, now, OWED_DAYS)?;
+    let total = owed.len();
+    let notes = age_notes(&owed, now);
+    let (mut rows, dropped) = rows_of(c, me, owed, &mut seen)?;
+    rows.truncate(CAP);
+    let total = total - dropped;
+    secs.push(Sec {
+        key: "owed",
+        title: "Replies you owe",
+        icon: "reply",
+        total,
+        open: Some("/containers/needs-answer"),
+        rows,
+        notes,
+    });
+    // 6. No answer yet.
+    let stale = today::stale_waiting(c, me, now, STALE_DAYS, QUIET_DAYS)?;
     let total = stale.len();
+    let notes = age_notes(&stale, now);
     let (mut rows, dropped) = rows_of(c, me, stale, &mut seen)?;
     rows.truncate(CAP);
     let total = total - dropped;
@@ -226,7 +247,7 @@ pub fn load(c: &rusqlite::Connection, me: &[String], now: i64, tzo: i64) -> DbRe
         total,
         open: Some("/containers/waiting"),
         rows,
-        notes: vec![],
+        notes,
     });
     // The counts above are per section; a thread shown earlier is not repeated, so a section
     // whose rows were all shown before has nothing left to list and is left out.
@@ -283,13 +304,34 @@ async fn agenda(s: &AppState, now: i64, tzo: i64) -> Vec<Ev> {
     ev.into_iter().map(|(_, e)| e).collect()
 }
 
+/// "9 days" for each thread: how long it has been quiet.
+fn age_notes(list: &[ThreadRow], now: i64) -> Vec<(i64, String)> {
+    list.iter()
+        .map(|t| {
+            let d = ((now - t.last_message_at) / 86_400).max(1);
+            (
+                t.gm_thrid,
+                format!("{d} day{}", if d == 1 { "" } else { "s" }),
+            )
+        })
+        .collect()
+}
+
 fn note_row(markup: String, note: &str) -> String {
-    // Each row is one `<li ...>`; the note rides on it as `data-due` (CSS shows it).
-    markup.replacen(
-        "<li ",
-        &format!("<li data-due=\"{}\" ", note.replace('"', "")),
-        1,
-    )
+    // Each row is one `<li ...>`; the note rides on it as `data-due` and as the first chip of
+    // the row's `.meta`, so it lines up with the other chips instead of covering them.
+    let note = maud::html! { (note) }.into_string();
+    markup
+        .replacen(
+            "<li ",
+            &format!("<li data-due=\"{}\" ", note.replace('"', "")),
+            1,
+        )
+        .replacen(
+            "<span class=\"meta\">",
+            &format!("<span class=\"meta\"><span class=\"chip chip-due\">{note}</span>"),
+            1,
+        )
 }
 
 fn section(sec: &Sec, now: i64) -> Markup {

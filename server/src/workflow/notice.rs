@@ -102,6 +102,28 @@ pub fn role_transactional(f: &Facts<'_>) -> Option<Kind> {
     }
 }
 
+/// A shipping, order, receipt or account notice (plans, contracts, terms of service) from any
+/// address, when it is not a reply. The caller uses it only for senders the owner never wrote
+/// to: a shop or service writing from `support@` / `hello@` / `brand@brand.com` is not a
+/// person waiting for an answer (zero round 3). People the owner writes to never get here.
+pub fn stranger_notice(f: &Facts<'_>) -> Option<Kind> {
+    if is_reply(f.subject) {
+        return None;
+    }
+    let s = Norm::new(f.subject);
+    if is_shipping(&s) {
+        Some(Kind::Shipping)
+    } else if is_order(&s) {
+        Some(Kind::Order)
+    } else if s.any_word(RECEIPT_WORDS) || s.any_sub(RECEIPT_SUBS) {
+        Some(Kind::Receipt)
+    } else if is_account(&s) {
+        Some(Kind::Account)
+    } else {
+        None
+    }
+}
+
 /// Local parts that name a function, not a person (first `+` / `.` / `-` / `_` word).
 const ROLE_LOCALS: &[&str] = &[
     "info",
@@ -301,6 +323,17 @@ fn is_account(s: &Norm) -> bool {
         "tarif",
         "preisänderung",
         "probeabo",
+        // Terms and policy updates (zero round 3): kept in Records, nothing to answer.
+        "terms of service",
+        "terms of use",
+        "terms and conditions",
+        "privacy policy",
+        "nutzungsbedingungen",
+        "agb",
+        "datenschutzerklärung",
+        "datenschutzhinweise",
+        "datenschutzbestimmungen",
+        "vertragsupdate",
     ]) || s.any_sub(&["vertragsverlängerung", "aboverlängerung"])
 }
 

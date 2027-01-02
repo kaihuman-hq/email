@@ -834,6 +834,16 @@ impl Config {
             .find(|i| i.email.eq_ignore_ascii_case(email.trim()))
     }
 
+    /// The user's own addresses: identities, then the Gmail login (the set the start-up
+    /// `stats::rebuild` uses, so readers that call `stats::ensure` with it never rebuild).
+    pub fn own_addresses(&self) -> Vec<String> {
+        self.identities
+            .iter()
+            .map(|i| i.email.clone())
+            .chain([self.gmail.username.clone()])
+            .collect()
+    }
+
     /// True when `addr` is one of the user's own addresses (identities or Gmail login).
     pub fn is_own_address(&self, addr: &str) -> bool {
         self.identity(addr).is_some() || self.gmail.username.eq_ignore_ascii_case(addr.trim())
