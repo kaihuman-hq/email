@@ -2380,6 +2380,8 @@ fn ingest_parsed(
             .chain(&parsed.cc_addrs)
             .all(|a| cfg.is_own_address(a));
     let mut suggest_feed = false;
+    // A pitch that triage put in Feed joins the "Pitches" stack (below).
+    let mut pitch = false;
     let container = if known {
         current.or(label_container).unwrap_or(Container::Done)
     } else if backfill && prior.is_none() && (label_container.is_some() || !in_inbox) {
@@ -2404,7 +2406,10 @@ fn ingest_parsed(
         )?;
         suggest_feed = d.suggest_feed;
         if prior.is_none() && label_container.is_none() && !backfill {
-            crate::triage::machine::redirect(d.container, machine_facts(&parsed, now_unix()))
+            let m = machine_facts(conn, cfg, &parsed, now_unix())?;
+            let c = crate::triage::machine::redirect(d.container, m);
+            pitch = m.pitch && c == Container::Feed;
+            c
         } else {
             d.container
         }
@@ -2486,6 +2491,13 @@ fn ingest_parsed(
         (None, false)
     } else {
         classify_message(conn, cfg, &nm, container, suggest_feed, !known)?
+    };
+    let group = if pitch && group.is_none() {
+        let g = crate::triage::pitch::group();
+        wf::set_group(conn, gm_thrid, Some(&g))?;
+        Some(g)
+    } else {
+        group
     };
     let container_changed = current.is_some_and(|c| c != container);
     if container_changed {
@@ -2622,7 +2634,12 @@ fn ingest_parsed(
 }
 
 /// What [`crate::triage::machine::redirect`] needs to know about a new message.
-fn machine_facts(p: &parse::ParsedMessage, now: i64) -> crate::triage::machine::Machine {
+fn machine_facts(
+    conn: &Connection,
+    cfg: &Config,
+    p: &parse::ParsedMessage,
+    now: i64,
+) -> DbResult<crate::triage::machine::Machine> {
     let facts = Facts {
         from_addr: &p.from_addr,
         subject: &p.subject,
@@ -2633,13 +2650,30 @@ fn machine_facts(p: &parse::ParsedMessage, now: i64) -> crate::triage::machine::
     let day = crate::workflow::deadline::find(&p.subject, &p.body_text, now);
     // A receipt or order from `info@` / `invoice+…@` is machine mail too.
     let role = crate::workflow::notice::role_transactional(&facts);
-    crate::triage::machine::Machine {
-        automated: crate::workflow::is_automated(&facts) || role.is_some(),
-        bulk: facts.is_bulk(),
-        kind: crate::workflow::notice::kind(&facts).or(role),
+    let automated = crate::workflow::is_automated(&facts);
+    let bulk = facts.is_bulk();
+    // Round 3: someone I never wrote to. A notice from them (order, receipt, terms) is
+    // machine mail; a group mail without me in To / Cc or a pitch is not a question to me.
+    let me = cfg.own_addresses();
+    let stranger = !crate::db::contacts::wrote_to_addr(conn, &me, &p.from_addr)?;
+    let notice = if stranger && !automated {
+        crate::workflow::notice::stranger_notice(&facts)
+    } else {
+        None
+    };
+    let person = stranger && !automated && !bulk;
+    Ok(crate::triage::machine::Machine {
+        automated: automated || role.is_some() || notice.is_some(),
+        bulk,
+        kind: crate::workflow::notice::kind(&facts).or(role).or(notice),
         deadline: day.is_some(),
         due_soon: day.is_some_and(|d| crate::workflow::deadline::remind_at(d, now).is_none()),
-    }
+        bcc: person
+            && crate::triage::machine::bcc_only(p.to_addrs.iter().chain(&p.cc_addrs), |a| {
+                cfg.is_own_address(a)
+            }),
+        pitch: person && crate::triage::pitch::is_pitch(&p.subject, &p.body_text),
+    })
 }
 
 /// Machine mail with a deadline that sits outside the open lists (Records, Feed) gets a
@@ -2955,6 +2989,73 @@ mod tests {
             Ok(())
         })
         .unwrap();
+    }
+
+    fn raw_mail(
+        uid: u32,
+        thrid: u64,
+        from: &str,
+        to: &str,
+        subject: &str,
+        body: &str,
+    ) -> FetchedMessage {
+        let mut f = fetched(uid, u64::from(uid) + 9000, thrid, from, &["\\Inbox"]);
+        let raw = format!(
+            "From: {from}\r\nTo: {to}\r\nSubject: {subject}\r\nMessage-ID: <{uid}@r3>\r\n\r\n{body}\r\n"
+        );
+        f.raw = Some(raw.into_bytes());
+        f
+    }
+
+    #[test]
+    fn round3_strangers_notices_group_mail_and_pitches_skip_needs_answer() {
+        use crate::db::rules::{RuleAction, upsert_rule};
+        let db = Db::open_in_memory().unwrap();
+        let cfg = cfg();
+        db.with_conn(|c| {
+            for d in ["@service.example", "@church.example", "@friend.example"] {
+                upsert_rule(c, d, RuleAction::Allow, Container::NeedsAnswer)?;
+            }
+            let me = "me@gmail.com";
+            let put = |c: &mut Connection, uid, thrid, from: &str, to: &str, subject: &str, body: &str| {
+                ingest(c, &cfg, &raw_mail(uid, thrid, from, to, subject, body), false)
+            };
+            // A terms notice from support@ of a service I never wrote to: Records.
+            let r = put(c, 1, 10, "support@service.example", me,
+                "We're updating our Terms of Service, effective January 28", "Summary")?;
+            assert_eq!(r.container, Container::PaperTrail);
+            // A group mail where I am only in Bcc: Feed.
+            let r = put(c, 2, 20, "leader@church.example", "a@x.example, b@y.example",
+                "Registration opens soon", "Dear parents,")?;
+            assert_eq!(r.container, Container::Feed);
+            // A pitch from a stranger, let in or not: Feed, in the Pitches stack.
+            let r = put(c, 3, 30, "maker@startup.example", me,
+                "One for the tools section", "Hi, I built a tool.")?;
+            assert_eq!(r.container, Container::Feed);
+            assert_eq!(r_group(c, 30)?.as_deref(), Some(crate::triage::pitch::GROUP_KEY));
+            // Someone I write to: the same mails stay where the rule puts them.
+            let mut sent = fetched_to(4, 9100, 40, me, "pal@friend.example", &["\\Sent"]);
+            sent.raw = Some(format!(
+                "From: {me}\r\nTo: pal@friend.example\r\nSubject: hi\r\nMessage-ID: <s4@r3>\r\n\r\nhi\r\n"
+            ).into_bytes());
+            ingest(c, &cfg, &sent, false)?;
+            let r = put(c, 5, 50, "pal@friend.example", "a@x.example, b@y.example",
+                "Would this fit a future issue?", "You are in Bcc")?;
+            assert_eq!(r.container, Container::NeedsAnswer);
+            let r = put(c, 6, 60, "pal@friend.example", me,
+                "Änderung unserer AGB", "Kurz")?;
+            assert_eq!(r.container, Container::NeedsAnswer);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    fn r_group(c: &Connection, thrid: i64) -> DbResult<Option<String>> {
+        Ok(c.query_row(
+            "SELECT group_key FROM threads WHERE gm_thrid = ?1",
+            [thrid],
+            |r| r.get(0),
+        )?)
     }
 
     #[test]

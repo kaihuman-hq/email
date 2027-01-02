@@ -255,3 +255,31 @@ fn role_addresses_with_transactional_subjects() {
         None
     );
 }
+
+fn stranger(subject: &str) -> Option<Kind> {
+    stranger_notice(&Facts {
+        from_addr: "support@service.example",
+        subject,
+        body: "",
+        headers: &Headers::new(),
+        bulk_hint: false,
+    })
+}
+
+#[test]
+fn stranger_notices_cover_terms_and_orders_but_not_replies_or_chat() {
+    use Kind::*;
+    assert_eq!(
+        stranger("We're updating our Terms of Service, effective January 28"),
+        Some(Account)
+    );
+    assert_eq!(
+        stranger("Vertragsupdate: Du musst nichts tun"),
+        Some(Account)
+    );
+    assert_eq!(stranger("Änderung unserer AGB"), Some(Account));
+    assert_eq!(stranger("Your order has shipped"), Some(Shipping));
+    assert_eq!(stranger("Re: Your order has shipped"), None);
+    assert_eq!(stranger("Quick question about your project"), None);
+    assert_eq!(stranger("Lunch next week?"), None);
+}

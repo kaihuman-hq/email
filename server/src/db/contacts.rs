@@ -54,6 +54,23 @@ fn like_pattern(s: &str) -> String {
     format!("%{e}%")
 }
 
+/// Have I ever written to `addr` (To / Cc of my mail)? Reads `contacts.sent`, which the
+/// `messages` triggers keep current (migration 023). Used by triage to tell a person I talk
+/// to from a shop, a service or a stranger (zero round 3).
+pub fn wrote_to_addr(conn: &Connection, me: &[String], addr: &str) -> DbResult<bool> {
+    use rusqlite::OptionalExtension;
+    let a = addr.trim().to_ascii_lowercase();
+    if a.is_empty() || me.is_empty() {
+        return Ok(false);
+    }
+    stats::ensure(conn, me)?;
+    let sent: Option<i64> = conn
+        .prepare_cached("SELECT sent FROM contacts WHERE email = ?1")?
+        .query_row([&a], |r| r.get(0))
+        .optional()?;
+    Ok(sent.unwrap_or(0) > 0)
+}
+
 /// Contacts matching `q` (substring of name or address), best first. Addresses you sent to
 /// weigh 5×, other appearances (sender, to, cc) 1×; recency breaks ties. `own` are excluded.
 /// Reads the `contacts` table (migration 023; built for `own` through [`stats::ensure`]).
@@ -227,6 +244,30 @@ mod tests {
             Some((String::new(), "a@x.com".into()))
         );
         assert_eq!(parse_addr("nope"), None);
+    }
+
+    #[test]
+    fn wrote_to_addr_is_true_only_for_my_recipients() {
+        let db = Db::open_in_memory().unwrap();
+        db.with_conn(|c| {
+            let me = "me@example.com";
+            let own = [me.to_string()];
+            upsert_message(c, &m(1, 10, "shop@x.com", "Shop", &[me]), Container::Feed)?;
+            upsert_message(
+                c,
+                &m(2, 20, me, "Me", &["Ann <ann@x.com>"]),
+                Container::Done,
+            )?;
+            assert!(wrote_to_addr(c, &own, "ANN@x.com")?);
+            assert!(!wrote_to_addr(c, &own, "shop@x.com")?, "only wrote to me");
+            assert!(!wrote_to_addr(c, &own, "nobody@x.com")?);
+            assert!(
+                !wrote_to_addr(c, &[], "ann@x.com")?,
+                "no own address: unknown"
+            );
+            Ok(())
+        })
+        .unwrap();
     }
 
     #[test]

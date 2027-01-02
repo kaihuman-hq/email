@@ -17,12 +17,8 @@
 .agenda-when { flex: none; width: 5.5em; color: var(--mut); font-variant-numeric: tabular-nums; }
 .agenda-what { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-/* "wakes 14:00" / "reminder 16:00" on Due today rows. */
-.quad-list > li[data-due] { position: relative; }
-.quad-list > li[data-due]::after {
-  content: attr(data-due); position: absolute; right: 14px; bottom: 3px; padding: 0 6px; border-radius: 6px;
-  background: var(--hover); color: var(--acc-text); font-size: var(--fs-12_5); pointer-events: none;
-}
+/* "wakes 14:00" / "reminder 16:00" / "9 days" on Today rows: the first chip of `.meta`. */
+.quad-list .chip-due { background: var(--hover); color: var(--acc-text); }
 
 /* First run: "Getting your mail" with a short guide to the five containers. */
 .first-guide { list-style: none; display: grid; gap: 6px; margin: 14px 0 0; padding: 0; max-width: 46ch; text-align: left; }

@@ -47,29 +47,83 @@ pub fn due_between(conn: &Connection, from: i64, to: i64) -> DbResult<Vec<Due>> 
     Ok(out)
 }
 
-/// Waiting threads whose newest message is mine and older than `days`, oldest first.
-pub fn stale_waiting(
+/// Threads of `container` quiet since before `cutoff`, oldest first, each with whether its
+/// newest message is mine.
+fn quiet_in(
     conn: &Connection,
     me: &[String],
-    now: i64,
-    days: i64,
-) -> DbResult<Vec<ThreadRow>> {
-    let cutoff = now - days * 86_400;
+    container: &str,
+    cutoff: i64,
+) -> DbResult<Vec<(ThreadRow, bool)>> {
     let mut stmt = conn.prepare_cached(&format!(
         "SELECT {THREAD_COLS},
                 (SELECT m.from_addr FROM messages m WHERE m.gm_thrid = t.gm_thrid
                  ORDER BY m.received_at DESC, m.id DESC LIMIT 1)
          FROM threads t INDEXED BY idx_threads_container_date
-         WHERE t.container = 'waiting' AND t.last_message_at < ?1 AND t.trashed_at IS NULL
+         WHERE t.container = ?2 AND t.last_message_at < ?1 AND t.trashed_at IS NULL
          ORDER BY t.last_message_at ASC, t.gm_thrid ASC"
     ))?;
-    let rows = stmt.query_map([cutoff], |r| {
+    let rows = stmt.query_map(rusqlite::params![cutoff, container], |r| {
         Ok((ThreadRow::from_row(r)?, r.get::<_, Option<String>>(8)?))
     })?;
     let mut out = Vec::new();
     for r in rows {
         let (t, from) = r?;
-        if from.is_some_and(|f| me.iter().any(|m| m.eq_ignore_ascii_case(&f))) {
+        let mine = from.is_some_and(|f| me.iter().any(|m| m.eq_ignore_ascii_case(&f)));
+        out.push((t, mine));
+    }
+    Ok(out)
+}
+
+/// Waiting threads that went quiet, oldest first: my message is the newest and older than
+/// `days`, or nothing at all happened for `quiet_days` (a thread set to Waiting on someone
+/// else's mail, zero round 3: it sat there for weeks without a word).
+pub fn stale_waiting(
+    conn: &Connection,
+    me: &[String],
+    now: i64,
+    days: i64,
+    quiet_days: i64,
+) -> DbResult<Vec<ThreadRow>> {
+    let quiet = now - quiet_days * 86_400;
+    Ok(quiet_in(conn, me, "waiting", now - days * 86_400)?
+        .into_iter()
+        .filter(|(t, mine)| *mine || t.last_message_at < quiet)
+        .map(|(t, _)| t)
+        .collect())
+}
+
+/// Needs answer threads whose newest message is a person's (not mine, no notice kind, no
+/// stack, not a no-reply address) and older than `days`: replies I owe (zero round 3),
+/// oldest first. Receipts and notices that still sit in Needs answer are Sweep's job.
+pub fn owed_replies(
+    conn: &Connection,
+    me: &[String],
+    now: i64,
+    days: i64,
+) -> DbResult<Vec<ThreadRow>> {
+    let mut machine = conn.prepare_cached(
+        "SELECT notice_kind IS NOT NULL OR group_key IS NOT NULL FROM threads WHERE gm_thrid = ?1",
+    )?;
+    let mut last_from = conn.prepare_cached(
+        "SELECT from_addr FROM messages WHERE gm_thrid = ?1
+         ORDER BY received_at DESC, id DESC LIMIT 1",
+    )?;
+    let headers = crate::workflow::Headers::new();
+    let mut out = Vec::new();
+    for (t, mine) in quiet_in(conn, me, "needs-answer", now - days * 86_400)? {
+        if mine || machine.query_row([t.gm_thrid], |r| r.get::<_, bool>(0))? {
+            continue;
+        }
+        let from: String = last_from.query_row([t.gm_thrid], |r| r.get(0))?;
+        let facts = crate::workflow::Facts {
+            from_addr: &from,
+            subject: "",
+            body: "",
+            headers: &headers,
+            bulk_hint: false,
+        };
+        if !crate::workflow::is_automated(&facts) {
             out.push(t);
         }
     }
@@ -184,12 +238,41 @@ mod tests {
             thread(c, 3, "waiting", "me@x.com", now - 2 * 86_400); // too new
             thread(c, 4, "waiting", "them@x.com", now - 9 * 86_400); // they wrote last
             thread(c, 5, "done", "me@x.com", now - 9 * 86_400); // not waiting
-            let ids: Vec<i64> = stale_waiting(c, &me, now, 3)
+            thread(c, 6, "waiting", "them@x.com", now - 20 * 86_400); // quiet for weeks
+            let ids: Vec<i64> = stale_waiting(c, &me, now, 3, 14)
                 .unwrap()
                 .iter()
                 .map(|t| t.gm_thrid)
                 .collect();
-            assert_eq!(ids, vec![2, 1]);
+            assert_eq!(ids, vec![6, 2, 1]);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn owed_replies_are_old_needs_answer_threads_they_wrote_last() {
+        let db = Db::open_in_memory().unwrap();
+        let me = vec!["me@x.com".to_string()];
+        let now = 100 * 86_400;
+        db.with_conn(|c| {
+            thread(c, 1, "needs-answer", "ann@x.com", now - 9 * 86_400);
+            thread(c, 2, "needs-answer", "bob@x.com", now - 4 * 86_400);
+            thread(c, 3, "needs-answer", "cat@x.com", now - 86_400); // too new
+            thread(c, 4, "needs-answer", "me@x.com", now - 9 * 86_400); // I wrote last
+            thread(c, 5, "waiting", "dan@x.com", now - 9 * 86_400); // not Needs answer
+            thread(c, 6, "needs-answer", "no-reply@shop.x", now - 9 * 86_400); // a machine
+            thread(c, 7, "needs-answer", "billing@shop.x", now - 9 * 86_400);
+            c.execute(
+                "UPDATE threads SET notice_kind = 'receipt' WHERE gm_thrid = 7",
+                [],
+            )?;
+            let ids: Vec<i64> = owed_replies(c, &me, now, 3)
+                .unwrap()
+                .iter()
+                .map(|t| t.gm_thrid)
+                .collect();
+            assert_eq!(ids, vec![1, 2]);
             Ok(())
         })
         .unwrap();
